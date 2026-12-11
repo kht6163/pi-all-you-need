@@ -13,8 +13,9 @@
 // its scope's CPU-seconds (Stage 11.6q, wave 11.6 S5: what a run costs the machine, beside its wall time) and, with
 // PIAYN_TEST_PEAK=1, its "memory peak" (how DEFAULT_CAP was measured): both from the journal's line systemd writes as
 // the scope ends, read from its cgroup ("Consumed 1min 2.3s CPU time over ..., 9.8G memory peak."; a scope that ends
-// well is collected then, so `systemctl show -p CPUUsageNSec` no longer has it). A scope of a fraction of a second
-// may get no such line: "(not in the journal)".
+// well is collected then, so `systemctl show -p CPUUsageNSec` no longer has it). A scope still loaded after 5 s (the
+// processes a run left behind still in it: no journal line yet) or a failed one: CPUUsageNSec, said "so far" for the
+// first. A scope of a fraction of a second may get no line: "(not in the journal)".
 // Only transient piayn-test-* units: never the production piayn service, never a daemon-reload (AGENTS 3).
 // package.json: `bun run test` (scripts/test-run.ts whole), `bun run e2e`, `bun run capped -- <command>`;
 // scripts/related-tests.ts --run and scripts/test-files.ts (`bun run t <files> [-t ...]`) wrap their bun test runs with
@@ -135,16 +136,20 @@ export function showProps(out: string): Record<string, string> {
 /**
  * After a capped run: its scope's Result when the unit is still loaded (a failed one: a scope that ends well is
  * collected), then reset so none is left. A scope still stopping (its other processes) is waited for, 5 s at most.
+ * cpu: its CPU-seconds while it is still loaded (a failed one; one its leftover processes still run in: no journal
+ * line yet), else null.
  */
-export async function scopeResult(unit: string): Promise<string | null> {
+export async function scopeResult(unit: string): Promise<{ result: string | null; cpu: number | null; running?: true }> {
+  let p: Record<string, string> = {};
+  const cpu = () => (/^\d+$/.test(p.CPUUsageNSec ?? "") ? Number(p.CPUUsageNSec) / 1e9 : null);
   for (let i = 0; i < 50; i++) {
-    const p = showProps(run(["systemctl", "--user", "show", `${unit}.scope`, "-p", "Result", "-p", "LoadState", "-p", "ActiveState"]).out);
-    if (p.LoadState !== "loaded") return null;
+    p = showProps(run(["systemctl", "--user", "show", `${unit}.scope`, "-p", "Result", "-p", "LoadState", "-p", "ActiveState", "-p", "CPUUsageNSec"]).out);
+    if (p.LoadState !== "loaded") return { result: null, cpu: null };
     if (p.ActiveState === "active" || p.ActiveState === "deactivating") { await Bun.sleep(100); continue; }
     if (p.ActiveState === "failed") run(["systemctl", "--user", "reset-failed", `${unit}.scope`]);
-    return p.Result || null;
+    return { result: p.Result || null, cpu: cpu() };
   }
-  return null;
+  return { result: null, cpu: cpu(), running: true };
 }
 
 /** Runs a plan with stdio inherited and signals passed on; resolves to the exit code (128 + n for a signal). */
@@ -158,19 +163,19 @@ export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
   for (const [s, h] of handlers) process.off(s, h);
   if (child.signalCode) code = 128 + (constants.signals[child.signalCode as keyof typeof constants.signals] ?? 0);
   if (plan.capped) {
-    const result = await scopeResult(plan.unit);
+    const { result, cpu: shown, running } = await scopeResult(plan.unit);
     if (result === "oom-kill") {
       console.error(capFailure(plan.unit, plan.cap));
       if (!code) code = 1;
     }
-    // (the journal line comes as the scope ends: a second at most)
+    // (the journal line comes as the scope ends: a second at most; none while leftovers keep it running)
     let journal = "";
-    for (let i = 0; i < 10 && !journal.includes("Consumed "); i++) {
+    for (let i = 0; i < 10 && !running && !journal.includes("Consumed "); i++) {
       if (i) await Bun.sleep(100);
       journal = run(["journalctl", "--user", "-u", `${plan.unit}.scope`, "--no-pager", "-o", "cat"]).out;
     }
-    const cpu = cpuOf(journal);
-    console.error(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}`);
+    const cpu = shown ?? cpuOf(journal);
+    console.error(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}${running ? " (so far: processes the run left still run in it)" : ""}`);
     if (plan.env.PIAYN_TEST_PEAK === "1") console.error(`capped: ${plan.unit}.scope memory peak ${peakOf(journal) ?? "(not in the journal)"} (cap ${plan.cap})`);
   }
   return code;
