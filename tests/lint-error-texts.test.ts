@@ -18,7 +18,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDict } from "../src/web-build.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { codesOf, hasText, read, textsOf } from "./helpers/error-codes.ts";
 
 const KNOWN_FILE = join(ROOT, "tests/lint-error-texts.known.json");
@@ -56,5 +56,5 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
     // every line says why; a feature's own text names a key the dictionary has
     expect(known.filter((c) => typeof why[c] !== "string" || why[c].length < 12)).toEqual([]);
     expect(known.filter((c) => /^text: /.test(why[c]) && typeof KO[/^text: (\S+)/.exec(why[c])![1]] !== "string").map((c) => `${c}: ${why[c]}`)).toEqual([]);
-  }, 30_000); // (src/ and web/ parsed once each, 0.75 s alone; a whole-tree lint under load, JR2)
+  }, TREE_LINT_MS); // (src/ and web/ parsed once each, 0.75 s alone; a whole-tree lint under load, JR2)
 });

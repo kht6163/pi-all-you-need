@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { treeMark } from "../scripts/related-tests.ts";
 import { tsFiles } from "./helpers/ast-names.ts";
+import { treeHelpers, treeScan } from "./helpers/tree-scan.ts";
 import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const SKIPS = new Set(["skip", "todo", "skipIf"]);
@@ -46,44 +47,16 @@ function emptyTests(file: string, src: string, seen = { n: 0 }): string[] {
 // 5 s is a net for a hang, and such a lint's fixed work reached it when a run filled every core (FX9: lint-server-hooks,
 // lint-source-text at load 38). Asked of the files with a `// related: whole-tree` mark of top-level areas (src/, tests/,
 // ... or none: a mark on web/core/ reads tens of files): a test(…) / it(…), beforeAll or beforeEach whose function lists
-// a folder of the checkout — readdirSync / readdir / a Bun.Glob's scan with ROOT, root or import.meta.dir in its
-// arguments, a function of the file that does (in turn), or a helper of tests/helpers/ that does (tsFiles, …).
-const LISTS = ["readdirSync", "readdir", "scanSync", "scan"];
-const calleeOf = (c: ts.CallExpression) => (ts.isIdentifier(c.expression) ? c.expression.text : ts.isPropertyAccessExpression(c.expression) ? c.expression.name.text : "");
-const fnOf = (n: ts.Node): [string, ts.Node] | null =>
-  ts.isFunctionDeclaration(n) && n.name && n.body ? [n.name.text, n.body]
-    : ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) ? [n.name.text, n.initializer.body] : null;
-/** `sf`'s functions that list a checkout folder (in turn) added to `known`, and whether a node does. */
-function listers(sf: ts.SourceFile, known: ReadonlySet<string>): { names: Set<string>; lists: (n: ts.Node) => boolean } {
-  const names = new Set(known);
-  const lists = (n: ts.Node): boolean => {
-    if (ts.isCallExpression(n)) {
-      const name = calleeOf(n);
-      if (LISTS.includes(name) ? /\b(?:ROOT|root)\b|import\.meta\.dir/.test(n.arguments.map((a) => a.getText(sf)).join(",")) : names.has(name)) return true;
-    }
-    if (ts.isIdentifier(n) && names.has(n.text) && !LISTS.includes(n.text) && !fnOf(n.parent)) return true; // (passed by name)
-    return !!ts.forEachChild(n, (c) => lists(c) || undefined);
-  };
-  for (let grew = true; grew;) {
-    grew = false;
-    const visit = (n: ts.Node): void => { const f = fnOf(n); if (f && !names.has(f[0]) && lists(f[1])) { names.add(f[0]); grew = true; } ts.forEachChild(n, visit); };
-    visit(sf);
-  }
-  return { names, lists };
-}
+// a folder of the checkout as tests/helpers/tree-scan.ts finds it (the finder of the marks' guard, Stage 11.8y).
 const parse = (file: string, src: string) => ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 /** The helpers' functions that list a checkout folder (tests/helpers/*.ts: path -> text). */
-const helperListers = (helpers: Map<string, string>): Set<string> => {
-  const out = new Set<string>();
-  for (const [f, src] of helpers) for (const n of listers(parse(f, src), new Set()).names) out.add(n);
-  return out;
-};
+const helperListers = (helpers: Map<string, string>): Set<string> => treeHelpers([...helpers].map(([f, src]) => parse(f, src)));
 /** The tests and hooks of `src` (named `file`) that list a checkout folder without a time limit: "<file>:<line>: <name>". */
 function untimedTreeTests(file: string, src: string, helpers: ReadonlySet<string>): string[] {
   const areas = treeMark(src);
   if (!areas || !areas.every((a) => /^[\w.-]+\/$/.test(a))) return [];
   const sf = parse(file, src);
-  const { lists } = listers(sf, helpers);
+  const { lists } = treeScan(sf, helpers);
   const chain = (e: ts.Expression): string[] | null => {
     if (ts.isIdentifier(e)) return ["test", "it", "beforeAll", "beforeEach"].includes(e.text) ? [e.text] : null;
     if (ts.isPropertyAccessExpression(e)) { const c = chain(e.expression); return c && [...c, e.name.text]; }

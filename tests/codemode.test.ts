@@ -17,7 +17,7 @@ import { BACKGROUND_TOOL } from "../src/background.ts";
 import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { registerSecret } from "../src/mask.ts";
-import { tmpHome } from "./helpers/env.ts";
+import { tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
@@ -155,7 +155,7 @@ describe("code mode: setting and resolution", () => {
     expect(A.onlyModelTools(true).at(-1)).toEqual({ name: ARCHIFY_TOOL });
     const waiting = { tools: [{ name: "codemode" }], deferred: [{ name: ARCHIFY_TOOL }] };
     expect([offeredAsWanted(waiting, "only", true), offeredAsWanted(waiting, "only", false)]).toEqual([false, true]);
-  });
+  }, TREE_LINT_MS);
 
   test("code mode on: the section's first line names the offered tools as scripts call them (Stage 4.7b, D219)", async () => {
     const rt = createCodemodeRuntime({ maxWorkers: 1 });

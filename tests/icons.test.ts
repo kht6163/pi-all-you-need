@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { pageDoc, spriteDoc } from "./helpers/sheet.ts";
 
 const ICONISH = /icon/i;
@@ -95,5 +95,5 @@ describe("the icons' sprite (web/icons.svg)", () => {
     for (const u of pageDoc().querySelectorAll("use")) { const m = /^\{\{ICONS_SVG\}\}#i-([a-z0-9-]+)$/.exec(u.getAttribute("href") ?? ""); if (m && !used.has(m[1]!)) used.set(m[1]!, "public/index.html"); }
     expect(used.size).toBeGreaterThan(50);
     expect([...used].filter(([n]) => !ids.has(n))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

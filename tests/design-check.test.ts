@@ -14,7 +14,7 @@ import { framesApart } from "../web/features/design/check-run.ts";
 import { MEASURE, probeScript, withCheckProbe } from "../src/design/check-probe.ts";
 import { CHECK_TEXT_MAX, checkText, PAGE_CHARS, PAGE_ITEMS, PAGE_TEXT_NOTE } from "../src/design/tool.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { client, newSession, runTools, sseState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -237,7 +237,7 @@ describe("no browser on the server (Stage 10.5h)", () => {
     };
     for (const d of ["src", "bin", "web"]) walk(join(root, d));
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });
 
 describe("the routes, a fake tab on the session's stream", () => {

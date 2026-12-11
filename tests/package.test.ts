@@ -11,7 +11,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { join, relative } from "node:path";
 import { VENDOR_PUBLIC } from "../src/vendor.ts";
 import { buildWeb } from "../src/web-build.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { spawnServe } from "./helpers/server.ts";
 
@@ -59,7 +59,7 @@ describe("the tarball (bun pm pack)", () => {
     // what is in it at all: the five folders and the files at the top
     const tops = [...new Set(listing.map((f) => (f.includes("/") ? `${f.split("/")[0]}/` : f)))].sort();
     expect(tops.filter((t) => !t.endsWith("/") ? !/^(LICENSE|README(\.[a-z-]+)?\.md|THIRD_PARTY_NOTICES\.md|package\.json)$/i.test(t) : !["bin/", "src/", "web/", "public/", "vendor/"].includes(t))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("package.json: the name pi-all-you-need (D554; the command piayn), published (no private), its bin, engines, the files, exact dependencies and no lifecycle script", () => {
     expect(PKG.name).toBe("pi-all-you-need");

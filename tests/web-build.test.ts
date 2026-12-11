@@ -455,7 +455,7 @@ describe("lints", () => {
     walk(join(ROOT, "web"));
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) expect([f, forbiddenIn(f, readFileSync(f, "utf8"))]).toEqual([f, []]);
-  });
+  }, TREE_LINT_MS);
   test("the pages: every <script> loads a file (no inline script), no <style>, no style attribute", async () => {
     const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
     const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });

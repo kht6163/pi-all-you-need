@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mayName } from "./helpers/ast-cache.ts";
+import { treeHelpers, treeScan } from "./helpers/tree-scan.ts";
 import { join } from "node:path";
 import ts from "typescript";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, testRuns, treeMark, type Input } from "../scripts/related-tests.ts";
@@ -121,57 +122,18 @@ describe("scripts/related-tests.ts", () => {
   // missed and turned red only in the merge lane): every test that lists a repository folder itself — an area's folder
   // (src, bin, scripts, web, public, tests, tests/e2e.d), or any of the checkout's folders recursively — or through a
   // helper that does (tsFiles, pageFiles, ...) carries one. Read with TypeScript's parser: calls of readdirSync,
-  // readdir, a Bun.Glob's scan, a local function that calls one, a helper of tests/helpers/ that lists, git ls-files.
+  // readdir, a Bun.Glob's scan, a local function that calls one, a helper of tests/helpers/ that lists, git ls-files
+  // (tests/helpers/tree-scan.ts, the finder tests/lint-tests.test.ts's TREE_LINT_MS check uses too).
   test("(Stage 11.6m) every test that lists a whole folder of the checkout carries a `// related: whole-tree` mark", () => {
-    const AREA = /^join\((?:ROOT|root|import\.meta\.dir, "\.\."), (?:"(?:src|bin|scripts|web|public|tests|tests\/e2e\.d)"|[a-z]\w*)\)$/;
-    const each = (n: ts.Node, f: (n: ts.Node) => void) => { f(n); n.forEachChild((c) => each(c, f)); };
-    const callsIn = (n: ts.Node) => { const out: (ts.CallExpression | ts.NewExpression)[] = []; each(n, (c) => { if (ts.isCallExpression(c) || ts.isNewExpression(c)) out.push(c); }); return out; };
-    const callee = (c: ts.CallExpression | ts.NewExpression) => ts.isIdentifier(c.expression) ? c.expression.text : ts.isPropertyAccessExpression(c.expression) ? c.expression.name.text : "";
-    const fnName = (n: ts.Node) => ts.isFunctionDeclaration(n) && n.name ? n.name.text
-      : (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isVariableDeclaration(n.parent) && ts.isIdentifier(n.parent.name) ? n.parent.name.text : null;
-    const flat = (n: ts.Node) => n.getText().replace(/\s+/g, " ");
-    /** the listings of a file: [function names that list (for a helper), the listing calls' texts] */
-    const scan = (sf: ts.SourceFile, helpers: Set<string>): [Set<string>, string[]] => {
-      const listers = new Set(["readdirSync", "readdir", "scanSync", "scan"]), fns = new Set<string>(), hits: string[] = [];
-      for (let more = true; more;) {
-        more = false;
-        each(sf, (n) => { const f = fnName(n); if (f && !listers.has(f) && callsIn(n).some((c) => listers.has(callee(c)))) { listers.add(f); more = true; } });
-      }
-      // an argument as its last declaration before it (const SRC = join(ROOT, "src"); readdirSync(SRC))
-      const value = (a: ts.Expression) => {
-        let v: ts.Node = a;
-        if (ts.isIdentifier(a)) each(sf, (n) => { if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === a.text && n.initializer && n.pos < a.pos) v = n.initializer; });
-        return flat(v);
-      };
-      const recursive = (f: string) => callsIn(sf).some((c) => callee(c) === f && (() => { for (let p: ts.Node | undefined = c.parent; p; p = p.parent) if (fnName(p) === f) return true; return false; })());
-      for (const c of callsIn(sf)) {
-        const name = callee(c), args = c.arguments ?? [];
-        let hit = helpers.has(name) && args.every((a) => /\bROOT\b|^"/.test(flat(a)));
-        if (!hit && listers.has(name) && args[0]) {
-          const glob = name === "scanSync" || name === "scan";
-          const cwd = glob && ts.isObjectLiteralExpression(args[0]) ? args[0].properties.find((p) => p.name?.getText() === "cwd") : undefined;
-          const at = cwd && ts.isPropertyAssignment(cwd) ? value(cwd.initializer) : value(args[0]);
-          const deep = glob || (name !== "readdirSync" && name !== "readdir" && recursive(name)) || args.slice(1).some((o) => /\brecursive: true/.test(flat(o)));
-          hit = AREA.test(at) || (deep && /\bROOT\b|import\.meta\.dir/.test(at) && !at.includes("node_modules"));
-        }
-        if (!hit && args.some((a) => /^\[?"git", "ls-files"/.test(flat(a))) && /\bROOT\b/.test(flat(c))) hit = true;
-        if (!hit) continue;
-        hits.push(flat(c).slice(0, 80));
-        for (let p: ts.Node | undefined = c.parent; p; p = p.parent) { const f = fnName(p); if (f) fns.add(f); }
-      }
-      return [fns, hits];
-    };
     const WORDS = ["readdir", "scan", "ls-files"];
     const parse = (f: string) => ts.createSourceFile(f, readFileSync(join(ROOT, f), "utf8"), ts.ScriptTarget.Latest, true);
-    const helperFiles = readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => parse(`tests/helpers/${f}`));
-    const helpers = new Set<string>();
-    for (let more = true; more;) { more = false; for (const sf of helperFiles) for (const f of scan(sf, helpers)[0]) if (!helpers.has(f)) { helpers.add(f); more = true; } }
+    const helpers = treeHelpers(readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => parse(`tests/helpers/${f}`)));
     expect([...helpers]).toEqual(expect.arrayContaining(["tsFiles", "pageFiles", "serverFiles"])); // (the check sees the helpers)
     const unmarked: string[] = [];
     for (const f of readdirSync(join(ROOT, "tests")).filter((f) => /\.test\.tsx?$/.test(f)).sort()) {
       const text = readFileSync(join(ROOT, "tests", f), "utf8");
       if (treeMark(text) || !mayName(text, [...WORDS, ...helpers])) continue;
-      const hits = scan(parse(`tests/${f}`), helpers)[1];
+      const hits = treeScan(parse(`tests/${f}`), helpers).hits;
       if (hits.length) unmarked.push(`tests/${f}: ${hits[0]}`);
     }
     expect(unmarked).toEqual([]);

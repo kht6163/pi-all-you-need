@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cssParts } from "../src/web-build.ts";
 import { cssRules, decls, type CssRule } from "./helpers/sheet.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 type Rule = { wrap: string; sel: string; body: string };
 const rulesOf = (src: string): Rule[] => cssParts(src).filter((p): p is Rule => !("text" in p)).map((r) => ({ wrap: r.wrap.replace(/\s+/g, " "), sel: r.sel.replace(/\s+/g, " "), body: r.body.replace(/\s+/g, " ") }));
@@ -84,5 +84,5 @@ describe("modal glass (Stage 10.2a, D482)", () => {
       }
     }
     expect(out).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

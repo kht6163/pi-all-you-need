@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const WEB = join(ROOT, "web");
 const walk = (d: string, out: string[] = []): string[] => {
@@ -47,7 +47,7 @@ describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
       if (got.has("PiaynLib") && scope.includes(f) && !KEEPS_OBJECT.has(f)) bad.push(`${rel(f)}: PiaynLib`);
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
   test("every imported name is its module's export", async () => {
     const seen: string[] = [];
     let n = 0;
