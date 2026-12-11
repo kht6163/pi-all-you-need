@@ -91,13 +91,13 @@ const READERS: Readonly<Record<string, ArgsCheck>> = {
   file: refuses("C", "--compile"),
   find: (args) => !args.some((arg) => FIND_ACTIONS.has(arg)),
   git: gitReads,
-  grep: anyArgs, head: anyArgs, id: anyArgs, jq: anyArgs, ls: anyArgs, md5sum: anyArgs, nl: anyArgs, printenv: anyArgs,
+  grep: anyArgs, head: anyArgs, id: anyArgs, jq: anyArgs, ls: anyArgs, md5: anyArgs, md5sum: anyArgs, nl: anyArgs, printenv: anyArgs,
   // `printf -v name` and `test -v name` evaluate a subscript in the name, which can run a command: `a[$(…)]`.
   printf: (args) => !(args[0] ?? "").startsWith("-v"),
   pwd: anyArgs, readlink: anyArgs, realpath: anyArgs,
   // A hostname program runs to fill in hyperlinks.
   rg: refuses("", "--pre", "--hostname-bin"),
-  sha1sum: anyArgs, sha256sum: anyArgs,
+  sha1sum: anyArgs, sha256sum: anyArgs, shasum: anyArgs, // (md5, shasum: macOS's, Stage 11.6e)
   // A compress program runs when sort spills to temporary files.
   sort: refuses("o", "--output", "--compress-program"),
   stat: anyArgs, tail: anyArgs,

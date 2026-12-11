@@ -22,6 +22,7 @@ import { applyEdits } from "../src/lsp/tool.ts";
 import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
 import { hostPath } from "../src/platform/path-env.ts";
+import { utf8Locale } from "../src/platform/index.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-lsp-");
@@ -83,7 +84,7 @@ describe("language servers", () => {
     // commands' HOME, the root
     const s = state();
     expect([s.argv[0], s.env.HOME, s.env.LANG, s.cwd, s.init.rootUri, s.init.options.tsserver.path, s.folders])
-      .toEqual([join(packages, "typescript-language-server", "lib", "cli.mjs"), hostHomeOf(join(tmp, "home")), "C.UTF-8", root, `file://${root}`, join(packages, "typescript", "lib"), [`file://${root}`]]);
+      .toEqual([join(packages, "typescript-language-server", "lib", "cli.mjs"), hostHomeOf(join(tmp, "home")), utf8Locale(), root, `file://${root}`, join(packages, "typescript", "lib"), [`file://${root}`]]);
     const list = await servers();
     expect(list).toEqual([expect.objectContaining({ key: `${pid}:typescript`, projectId: pid, serverId: "typescript", server: "typescript-language-server", version: "fake-lsp 1.0", state: "running", folders: [root], openDocs: 2, typescript: "shipped", restarts: 0 })]);
     expect(list[0].memoryMB).toBeGreaterThan(0);

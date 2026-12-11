@@ -21,6 +21,7 @@ import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.t
 import { fakeLoginPath, fakeSsh, reText, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { gate } from "./helpers/gate.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
+import { utf8Locale } from "../src/platform/index.ts";
 
 cleanEnv();
 // (Stage 6.5n, D354) the server stops BEFORE the temp folder goes: bun runs a scope's afterAll hooks in the order they
@@ -290,7 +291,7 @@ describe("a remote project", () => {
     const d = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "diagnostics", path: "r.ts" })}`))[0];
     expect(d.output).toBe("r.ts:2:13 error: fake error: hello(); // ERROR [fake E1]");
     const st = JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
-    expect([st.argv[0], st.env.HOME, st.cwd, st.env.LANG]).toEqual([expect.stringMatching(new RegExp(`^${rhome}/\\.cache/piayn/lsp/[0-9a-f]{12}/typescript-language-server/lib/cli\\.mjs$`)), rhome, root, "C.UTF-8"]);
+    expect([st.argv[0], st.env.HOME, st.cwd, st.env.LANG]).toEqual([expect.stringMatching(new RegExp(`^${rhome}/\\.cache/piayn/lsp/[0-9a-f]{12}/typescript-language-server/lib/cli\\.mjs$`)), rhome, root, utf8Locale()]);
     const dir = st.argv[0].split("/typescript-language-server/")[0];
     expect(existsSync(join(dir, ".ok"))).toBe(true);
     const e = (await runTools(c, sid, `STUB_TOOL:edit ${JSON.stringify({ path: "r.ts", edits: [{ oldText: "export function", newText: "// ERROR too\nexport function" }] })}`))[0];

@@ -199,8 +199,8 @@ describe("a local project (the server's own environment has them)", () => {
     const pid = (await c.post("/api/projects", { path: root })).j.id;
     fresh();
     await symbols(await session(pid), "a.py");
-    // (hostToolEnv's TZ: the server's own, or its default)
-    expect(seen(root)).toEqual({ vars: { ...NONE, TZ: process.env.TZ ?? "Asia/Seoul" }, ...CLEAN });
+    // (hostToolEnv's TZ: the server's own, none without it — Stage 11.6e, D579)
+    expect(seen(root)).toEqual({ vars: { ...NONE, ...(process.env.TZ ? { TZ: process.env.TZ } : {}) }, ...CLEAN });
   }, 60_000);
 });
 

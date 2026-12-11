@@ -48,7 +48,7 @@ describe("Antigravity's lookups over HTTP (the fake agy)", () => {
     expect(calls.map((x) => x.argv)).toEqual([["models"], ["agents"], ["--version"]]);
     expect(calls[0]!.cwd).toBe(join(home, "data", "run", "antigravity-cwd"));
     expect(calls[0]!.home).toBe(hostHome);
-    expect(calls[0]!.env.filter((n) => n !== "PWD" && n !== "SHLVL" && n !== "_")).toEqual(["HOME", "LANG", "LOGNAME", "PATH", "TERM", "TZ", "USER"]);
+    expect(calls[0]!.env.filter((n) => n !== "PWD" && n !== "SHLVL" && n !== "_" && n !== "TZ")).toEqual(["HOME", "LANG", "LOGNAME", "PATH", "TERM", "USER"]); // (TZ: the server's when it has one, D579)
     await waitLog(s, "antigravity: agy models looked up (4 entries)");
   }, 30_000);
 

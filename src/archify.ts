@@ -22,6 +22,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { registerExtension } from "./features/extensions.ts";
+import { utf8Locale } from "./platform/index.ts";
 import type { BuiltinSkill } from "./prompts.ts";
 
 export const ARCHIFY_ID = "archify";
@@ -53,7 +54,7 @@ export function archifySkills(isEnabled: (id: string) => boolean): BuiltinSkill[
  */
 export function archifyRunEnv(home: string, tmp: string, cache: string): Record<string, string> {
   return {
-    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: tmp,
+    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: utf8Locale(), TERM: "dumb", ...(process.env.TZ ? { TZ: process.env.TZ } : {}), TMPDIR: tmp, // (D579: as host-shell.ts toolEnv)
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
     ARCHIFY_UPDATE_CHECK_DISABLED: "1", ARCHIFY_CHROME: "",
     ...ARCHIFY_GIT_ENV,

@@ -13,6 +13,12 @@ export function hostOs(platform: string = process.platform): Os | undefined {
   return platform === "linux" || platform === "darwin" ? platform : undefined;
 }
 
+/**
+ * (Stage 11.6e, D579) The UTF-8 locale an OS has, for the environments piayn makes (LANG): macOS has no C.UTF-8 (perl
+ * warns on every run, initdb refuses), every macOS has en_US.UTF-8. `platform`: process.platform's or an SSH host's OS.
+ */
+export const utf8Locale = (platform: string = process.platform): string => (platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8");
+
 /** Where ps is looked for, in order (both OSes have /bin/ps; some Linux images only /usr/bin/ps). */
 export const PS_CANDIDATES = ["/bin/ps", "/usr/bin/ps"] as const;
 

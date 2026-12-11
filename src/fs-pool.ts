@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
 import { LineSplitter } from "./line-split.ts";
+import { utf8Locale } from "./platform/index.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
 
@@ -399,7 +400,7 @@ export function hostHelper(helperJs: string, env: Record<string, string>): Helpe
   }) as unknown as HelperProc;
 }
 /** The environment of hostHelperPool's helpers when none is given (tests): PATH and LANG only. */
-export const HELPER_ENV: Readonly<Record<string, string>> = { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" };
+export const HELPER_ENV: Readonly<Record<string, string>> = { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: utf8Locale() };
 /**
  * (Stage 6.4b) A pool of hostHelper()s: `env` their environment (default HELPER_ENV), `log`, `timeoutMs` (the per-call
  * deadline, default FS_CALL_TIMEOUT_MS) and the pool's options (a `spawn` given replaces hostHelper).

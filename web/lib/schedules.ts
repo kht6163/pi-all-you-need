@@ -24,10 +24,11 @@ function localParts(at: any) {
   return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
 }
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-/** The draft of a new schedule: once, at the next whole hour. */
+/** The draft of a new schedule: once, at the next whole hour of this browser's clock (Stage 11.6e: not UTC's — India's is :30). */
 function freshDraft(now: any) {
-  const at = Math.ceil((now + MINUTE) / HOUR) * HOUR;
-  return { text: "", kind: "once", ...localParts(at), days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5], compact: false };
+  const at = new Date(now + MINUTE);
+  if (at.getMinutes() || at.getSeconds() || at.getMilliseconds()) at.setHours(at.getHours() + 1, 0, 0, 0);
+  return { text: "", kind: "once", ...localParts(at.getTime()), days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5], compact: false };
 }
 /** An editor's draft from schedule `s` (as /state gives it), or a new one's when `s` is absent. */
 export function schedDraft(s: any, now: any) {

@@ -104,6 +104,15 @@ describe("lib.d/schedules.js (Stage 5.0m): the editor's draft and its time", () 
     expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 2880, window: undefined } }, now)).toMatchObject({ amount: 2, unit: "days" });
     expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 120, window: { from: "09:00", to: "17:00", days: [1, 2, 3, 4, 5] } } }, now)).toMatchObject({ amount: 2, unit: "hours", win: true, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5] });
   });
+  test("(Stage 11.6e) the next whole hour of this browser's clock, in a zone a half or three quarters off UTC's hours too", () => {
+    const was = process.env.TZ;
+    try {
+      for (const tz of ["Asia/Kolkata", "Asia/Kathmandu", "America/St_Johns", "UTC"]) {
+        process.env.TZ = tz; // (bun follows a TZ changed while it runs)
+        expect([tz, UI.schedDraft(undefined, new Date(2026, 9, 4, 10, 17).getTime()).time, UI.schedDraft(undefined, new Date(2026, 9, 4, 10, 59, 30).getTime()).time]).toEqual([tz, "11:00", "12:00"]);
+      }
+    } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+  });
 
   test("schedDraftTime: the data the routes take, or an error key; schedTimeKey changes only with the time", () => {
     const d = UI.schedDraft(undefined, now);

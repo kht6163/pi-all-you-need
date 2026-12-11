@@ -12,7 +12,10 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { archifyRunEnv } from "../src/archify.ts";
+import { HELPER_ENV } from "../src/fs-pool.ts";
 import { HOST_PATH, hostToolEnv } from "../src/host-shell.ts";
+import { utf8Locale } from "../src/platform/index.ts";
 import { ProjectStore } from "../src/projects.ts";
 
 cleanEnv();
@@ -23,8 +26,18 @@ const SEES_US = `kill -0 ${process.pid} && echo sees-us`;
 describe("the environment", () => {
   test("hostToolEnv: the PATH, HOME, the session's D-Bus / runtime / ssh agent variables; nothing else of the server's", () => {
     const env = hostToolEnv("/home/u", { PATH: "/evil", TZ: "UTC", XDG_RUNTIME_DIR: "/run/user/1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus", SSH_AUTH_SOCK: "bad\nvalue", PIAYN_KEY: "k", OPENAI_API_KEY: "s" });
-    expect(env).toMatchObject({ PATH: HOST_PATH, HOME: "/home/u", LANG: "C.UTF-8", TERM: "dumb", TZ: "UTC", XDG_RUNTIME_DIR: "/run/user/1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus" });
+    expect(env).toMatchObject({ PATH: HOST_PATH, HOME: "/home/u", LANG: utf8Locale(), TERM: "dumb", TZ: "UTC", XDG_RUNTIME_DIR: "/run/user/1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus" });
     expect(Object.keys(env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].includes(k))).toEqual([]);
+  });
+  test("(Stage 11.6e, D579) no TZ of the server's: none (the system's zone, not Korea's); the UTF-8 locale this OS has", () => {
+    const env = hostToolEnv("/home/u", {});
+    expect(["TZ" in env, "TZ" in archifyRunEnv("/h", "/t", "/c") === !!process.env.TZ, env.LANG, archifyRunEnv("/h", "/t", "/c").LANG, HELPER_ENV.LANG]).toEqual([false, true, utf8Locale(), utf8Locale(), utf8Locale()]);
+    expect([utf8Locale("darwin"), utf8Locale("linux")]).toEqual(["en_US.UTF-8", "C.UTF-8"]); // (macOS has no C.UTF-8)
+    // perl takes it (a locale it lacks: "Setting locale failed" on every run); macOS on the CI
+    const perl = Bun.which("perl", { PATH: env.PATH });
+    if (!perl) return;
+    const r = Bun.spawnSync([perl, "-MPOSIX", "-e", "print setlocale(LC_CTYPE)"], { env, stdout: "pipe", stderr: "pipe" });
+    expect([r.stdout.toString(), r.stderr.toString()]).toEqual([env.LANG, ""]);
   });
 });
 

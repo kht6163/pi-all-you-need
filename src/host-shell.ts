@@ -12,6 +12,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { utf8Locale } from "./platform/index.ts";
 import { hostPath } from "./platform/path-env.ts";
 
 // shellQuote: any string as one shell word (single quotes); ENTRY_HOST_SH: entry-host.sh (writeHostFiles writes it)
@@ -31,15 +32,13 @@ export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as cons
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The tool environment with `home` as HOME (the base of what hostToolEnv, below, gives every project's commands). */
+/**
+ * The tool environment with `home` as HOME (the base of what hostToolEnv, below, gives every project's commands).
+ * (Stage 11.6e, D579) TZ only when the server has one (a service has none: the system's zone, /etc/localtime — not
+ * the Korean default the sandbox needed); LANG the UTF-8 locale this OS has (src/platform/index.ts utf8Locale).
+ */
 export function toolEnv(home: string): Record<string, string> {
-  return {
-    PATH: HOST_PATH,
-    HOME: home,
-    LANG: "C.UTF-8",
-    TERM: "dumb",
-    TZ: process.env.TZ ?? "Asia/Seoul",
-  };
+  return { PATH: HOST_PATH, HOME: home, LANG: utf8Locale(), TERM: "dumb", ...(process.env.TZ ? { TZ: process.env.TZ } : {}) };
 }
 
 // The environment of every local project's commands (Stage 4.7c, D220: once a host-mode project's; Stage 6.4a, D351:
@@ -64,7 +63,7 @@ const SAFE_VALUE = /^[^\0\n]{1,4096}$/;
 export function hostToolEnv(home: string, from: Record<string, string | undefined> = process.env): Record<string, string> {
   let user = "";
   try { user = userInfo().username; } catch {}
-  const env: Record<string, string> = { PATH: HOST_PATH, HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: from.TZ ?? "Asia/Seoul" };
+  const env: Record<string, string> = { PATH: HOST_PATH, HOME: home, LANG: utf8Locale(), TERM: "dumb", ...(from.TZ ? { TZ: from.TZ } : {}) };
   if (user && SAFE_VALUE.test(user)) { env.USER = user; env.LOGNAME = user; }
   for (const k of HOST_ENV_PASS) { const v = from[k]; if (typeof v === "string" && SAFE_VALUE.test(v)) env[k] = v; }
   return env;

@@ -32,7 +32,7 @@ describe("plan.ts: what may run in plan mode", () => {
   });
 
   test("only commands that read pass, with arguments that keep them reading", () => {
-    for (const command of ["ls -la ~/src", "cat package.json | head -20", "cd src && grep -rn TODO .", "find . -name '*.ts' -not -path './node_modules/*'", "git status", "git --no-pager log --oneline -5", "rg --glob '*.md' pi", "wc -l src/plan.ts; pwd"]) {
+    for (const command of ["ls -la ~/src", "cat package.json | head -20", "cd src && grep -rn TODO .", "find . -name '*.ts' -not -path './node_modules/*'", "git status", "git --no-pager log --oneline -5", "rg --glob '*.md' pi", "wc -l src/plan.ts; pwd", "md5 -q a.txt", "shasum -a 256 a.txt"]) { // (md5, shasum: macOS's md5sum and sha256sum, Stage 11.6e)
       expect([command, readOnlyCommand(command)]).toEqual([command, true]);
     }
     for (const command of ["rm -rf build", "git commit -am x", "git -c core.pager=evil log", "git diff --output=patch.diff", "git log --outp=log.txt", "find . -name x -delete", "find . -exec rm {} ;", "sort -o out.txt in.txt", "sort --compress=sh big.txt", "rg --pre ./run.sh foo", "printf -v 'a[$(touch pwned)]' x", "sed -i s/a/b/ f", "ls && rm x", "npm install", "uniq in out", "tree -o x", ""]) {

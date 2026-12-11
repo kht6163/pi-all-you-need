@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "../git-safe.ts";
 import { pathsOf } from "../path-flavor.ts";
+import { utf8Locale } from "../platform/index.ts";
 import { envPath } from "../search-path.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
@@ -267,7 +268,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     let captured: { env: Record<string, string>; source: HostInfo["envSource"] };
     try { captured = await captureEnv(h); } catch {
       o.log(`[ssh ${nameOf(hostId)}] the login environment could not be read: a minimal one is used`);
-      captured = { env: { HOME: pa.platform.home, LANG: "C.UTF-8" }, source: "fallback" };
+      captured = { env: { HOME: pa.platform.home, LANG: utf8Locale(pa.platform.os) }, source: "fallback" };
     }
     try {
       const r = await reapRemote(h);

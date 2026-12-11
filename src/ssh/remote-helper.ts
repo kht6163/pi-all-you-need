@@ -30,6 +30,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { spawn } from "node:child_process";
 import { noEnvFileArgs } from "../bun-env.ts";
+import { utf8Locale } from "../platform/index.ts";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError } from "../fs-browse.ts";
 import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO_HELPER } from "./frames.ts";
 import { fsMode, type FsTools } from "./remote-fs.ts";
@@ -172,7 +173,7 @@ export function cleanEnv(env: Record<string, unknown>): Record<string, string> {
     out[k] = v;
   }
   out.TERM = "dumb"; out.PAGER = "cat"; out.GIT_PAGER = "cat";
-  if (!out.LANG) out.LANG = "C.UTF-8";
+  if (!out.LANG) out.LANG = utf8Locale(); // (this host's OS: macOS has no C.UTF-8, Stage 11.6e, D579)
   return out;
 }
 

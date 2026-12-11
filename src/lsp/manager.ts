@@ -147,7 +147,8 @@ export class LspInstance {
       init = { ...((init as object) ?? {}), ...this.rustSettings };
     }
     let proc: LongProc;
-    try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), ...runtime.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
+    // (Stage 11.6e, D579: no LANG / LC_ALL of its own — the sandbox's C.UTF-8, which macOS lacks; the backend's commands' locale)
+    try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), ...runtime.env } }); }
     catch (e: any) { return this.fail(`could not start: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     // (Stage 11.4q, AU3 #3) stopped while it started (a bundle or binary on its way, the spawn under way): the stop saw
     // no process to end, so this one would run on with no owner (a switched-off lsp, a removed project's server)
