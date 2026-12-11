@@ -3,21 +3,25 @@
 // before 2.23 in front of this computer's: no `switch` or `restore`, no %(worktreepath), and the options it does not
 // know — rev-parse prints them back as it does any unknown flag, every other command exits 129 "unknown option"
 // (--path-format 2.31, --no-write-fetch-head and --no-auto-maintenance 2.29, --show-scope 2.26, --end-of-options
-// 2.24). It writes what it refused to a log: each fallback is seen taken.
+// 2.24; Stage 11.6z: --no-auto-gc 2.23, rev-list's --no-object-names 2.24). `--version` says 2.22.0. It writes what it
+// refused to a log: each fallback is seen taken.
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { switchBranch, fetchFolder, localRefs } from "../src/branches.ts";
 import { revertFile } from "../src/changes.ts";
 import { commitInfo } from "../src/commit.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
+import { createGhChecks, createGhRunner, ghEnv } from "../src/github.ts";
+import { createGitHost, gitRemote, mirrorState, PushError } from "../src/git-host.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
+import { createPush } from "../src/push.ts";
 import { createSkillGit } from "../src/skills/git.ts";
 import { createUpdater, fetchArgs } from "../src/update-apply.ts";
 import { baseByName, checkWorktreeSupport, claimPath, dropClaim, newClaim } from "../src/worktrees.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { commitSkillRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, withGitPath } from "./helpers/git-remote.ts";
 
@@ -31,14 +35,16 @@ const fake = join(tmp, "old-git"), log = join(tmp, "refused.log");
 mkdirSync(fake);
 writeFileSync(join(fake, "git"), `#!/bin/bash
 # a git before 2.23 (tests/old-git.test.ts)
+[ "$1" = --version ] && { echo "git version 2.22.0"; exit 0; }
 a=("$@"); i=0
 while [ $i -lt $# ]; do case \${a[$i]} in -c|-C) i=$((i+2));; -*) i=$((i+1));; *) break;; esac; done
+[ $i -ge $# ] && exec '${real}' "$@"
 sub=\${a[$i]}; rest=("\${a[@]:$((i+1))}")
 case $sub in switch|restore) echo "$sub" >> '${log}'; echo "git: '$sub' is not a git command. See 'git --help'." >&2; exit 1;; esac
 keep=()
 for x in "\${rest[@]}"; do
   case $x in
-    --path-format=*|--end-of-options|--no-write-fetch-head|--no-auto-maintenance|--show-scope)
+    --path-format=*|--end-of-options|--no-write-fetch-head|--no-auto-maintenance|--show-scope|--no-auto-gc|--no-object-names)
       echo "$sub $x" >> '${log}'
       if [ "$sub" = rev-parse ]; then printf '%s\\n' "$x"; else echo "error: unknown option \\\`\${x#--}'" >&2; exit 129; fi;;
     --format=*worktreepath*) echo "$sub worktreepath" >> '${log}'; echo "fatal: unknown field name: worktreepath" >&2; exit 128;;
@@ -146,4 +152,66 @@ describe.skipIf(!HTTP_BACKEND)("piayn's own git from before 2.23 (a skill instal
     const own = refused().filter((x) => /^(init|ls-remote|fetch) /.test(x));
     expect(own.filter((x) => x !== "fetch --no-write-fetch-head")).toEqual([]);
   });
+});
+
+// (Stage 11.6z, D584) Push's host git from before 2.23, the same fake as the host git (createGitHost's `git`: never PATH's,
+// which must be root's under /usr): the whole preview (ls-remote, the mirror's fetch, the bundle's checks, the objects
+// the push adds) and the push, against git-http-backend on loopback; then a second preview on the same mirror.
+describe.skipIf(!HTTP_BACKEND)("push's host git from before 2.23 (preview, the bundle's checks, push)", async () => {
+  const data = join(tmp, "push-data"), pushRun = join(data, "run");
+  mkdirSync(join(pushRun, "pgids"), { recursive: true });
+  const ghBin = join(tmp, "gh");
+  copyFileSync(join(ROOT, "tests", "fixtures", "fake-gh"), ghBin);
+  chmodSync(ghBin, 0o755);
+  const ghDir = join(tmp, "ghconf");
+  mkdirSync(join(ghDir, "fake"), { recursive: true });
+  const from = { ...process.env, GH_CONFIG_DIR: ghDir };
+  const checks = createGhChecks({ path: ghBin, cwd: join(pushRun, "gh"), env: ghEnv(from) });
+  const gh = createGhRunner({ path: ghBin, cwd: join(pushRun, "gh"), checks, env: ghEnv(from) });
+  const remote = gitHttpRemote(join(tmp, "push-remote"));
+  afterAll(() => remote.stop());
+  const oldGit = join(fake, "git");
+  const gitHost = createGitHost({ dataDir: data, runDir: pushRun, checks, env: from, remote: gitRemote(remote.base), git: { path: oldGit, real: oldGit } });
+  const logs: string[] = [];
+  const dir = join(tmp, "push-project");
+  mkdirSync(dir);
+  const entries: unknown[] = [];
+  const push = createPush({
+    enabled: () => true, gitHost, gh, dataDir: data, log: (l) => logs.push(l), perHour: 10_000,
+    session: async () => ({ sub: false, occupied: () => false, conv: { submit: async (x: unknown) => { entries.push(x); } } }),
+    folderOf: async () => ({ pid: "poldpush001", runner: runners.get({ id: "poldpush001", path: dir }), cwd: dir }),
+  });
+  afterAll(() => push.stop());
+  const commit = (file: string) => { writeFileSync(join(dir, file), `${file}\n`); gitIn(dir, ["add", "--", file]); gitIn(dir, ["commit", "-qm", `add ${file}`]); return gitIn(dir, ["rev-parse", "HEAD"]).trim(); };
+  const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof PushError ? `${e.code}: ${e.message}` : `other: ${e?.message ?? e}`; } };
+
+  test("a new branch previewed and pushed, then a fast-forward of it on the same mirror", async () => {
+    const bare = remote.repo("acme/old");
+    gitIn(dir, ["init", "-q", "-b", "main"]);
+    commit("README");
+    gitIn(dir, ["push", "-q", bare, "main"]);
+    gitIn(dir, ["remote", "add", "origin", "https://github.com/acme/old.git"]);
+    gitIn(dir, ["checkout", "-qb", "feat"]);
+    const c1 = commit("a.txt");
+    let pv: any;
+    expect(await code((async () => {
+      const t: any = await push.request("1", { action: "preview" });
+      pv = ((await push.request("1", { action: "preview", token: t.preview.token, retype: "acme/old" })) as any).preview;
+    })())).toBe("ok");
+    expect(pv).toMatchObject({ stage: "ready", branch: "feat", sha: c1, newBranch: true, ahead: 1, diffstat: { files: 1, added: 1, removed: 0 }, warnings: [] });
+    expect(await push.request("1", { action: "push", token: pv.token, sha: pv.sha, acks: pv.needs.acks })).toMatchObject({ ok: true, pushed: { sha: c1, newBranch: true } });
+    expect(gitIn(bare, ["rev-parse", "refs/heads/feat"]).trim()).toBe(c1);
+    // the mirror an old fetch wrote FETCH_HEAD into is still the server's: the next preview uses it
+    const mirror = join(data, "push", "poldpush001", "acme__old.git");
+    expect([existsSync(join(mirror, "FETCH_HEAD")), mirrorState(mirror).problem]).toEqual([true, undefined]);
+    const c2 = commit("b.txt");
+    const pv2: any = ((await push.request("1", { action: "preview" })) as any).preview;
+    expect(pv2).toMatchObject({ stage: "ready", sha: c2, newBranch: false, ahead: 1 });
+    expect(await push.request("1", { action: "push", token: pv2.token, sha: pv2.sha, acks: pv2.needs.acks })).toMatchObject({ ok: true });
+    expect(gitIn(bare, ["rev-parse", "refs/heads/feat"]).trim()).toBe(c2);
+    expect(logs.filter((l) => /made again|refused/.test(l))).toEqual([]);
+    // each fallback taken (the remote's fetch, the bundle's, rev-list's names); --no-auto-gc never asked for
+    const seen = refused().filter((x) => /^(fetch|rev-list) /.test(x));
+    expect([...new Set(seen)].sort()).toEqual(["fetch --no-write-fetch-head", "rev-list --no-object-names"]);
+  }, 60_000);
 });

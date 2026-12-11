@@ -27,6 +27,8 @@
  * `--upload-pack`, `--receive-pack`, `--exec`, `-o`, `--mirror`, `--all`, `--tags`, `--force`, `--delete`, `--prune`, a
  * `+` on a push refspec; the one lease form is `--force-with-lease=refs/heads/<b>:<the previewed remote id or empty>`
  * (user decision 3: a compare-and-swap, never a history overwrite: the server checked the pushed commit descends from it).
+ * (Stage 11.6z, D584) git 2.17 or newer: a git older than a step's one newer option (exit 129) runs that argv without it
+ * (NEWER, the only other form the runner takes).
  *
  * The fixed prefix (gitHostPrefix: hooks, fsmonitor, attributes, askpass, ssh, proxies, alternates commands, bundle URIs,
  * commit-graph / multi-pack-index / bitmaps / reverse indexes, redirects, cookies, extra headers, every protocol but the
@@ -63,8 +65,13 @@ export const PUSH_MIRROR_MAX = 2 * 1024 * 1024 * 1024;
 export const GIT_HOST_AS = 2 * 1024 * 1024 * 1024;
 /** Host and jail gits at a time, in all. */
 export const GIT_HOST_CONCURRENCY = 2;
-/** The oldest git push runs: 2.38 has safe.bareRepository. */
-export const GIT_MIN_VERSION: readonly [number, number] = [2, 38];
+/**
+ * The oldest git push runs (Stage 11.6z, D584; 2.38 until then, for safe.bareRepository alone, which an older git ignores:
+ * every step names its repository with --git-dir). 2.17 is Ubuntu 18.04's; below it GIT_HOST_CONFIG loses more than
+ * defense in depth (core.hooksPath 2.9, protocol.allow 2.12, http.followRedirects 2.13). A git older than a step's one
+ * newer option runs it without (NEWER).
+ */
+export const GIT_MIN_VERSION: readonly [number, number] = [2, 17];
 /** The shell the limits are set in (POSIX: Linux's dash, macOS's bash 3.2 in POSIX mode). */
 const SH = "/bin/sh";
 /**
@@ -189,12 +196,15 @@ export const gitHostArgs = {
   fetchRemote: (remote: GitRemote, repo: string, s: string, branch: string | undefined, def: string | undefined): string[] => {
     const specs = [...(branch !== undefined ? [`+${branchRef(branch)}:refs/piayn/s${sid(s)}/remote`] : []), ...(def !== undefined ? [`+${anyRef(def)}:refs/piayn/s${sid(s)}/base`] : [])];
     if (!specs.length) refuse("nothing to fetch");
-    return ["-c", "fetch.fsckObjects=false", "-c", "transfer.fsckObjects=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", "--no-recurse-submodules", urlOk(remote, repo), ...specs];
+    return ["-c", "fetch.fsckObjects=false", "-c", "transfer.fsckObjects=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", urlOk(remote, repo), ...specs];
   },
-  /** The bundle into the quarantine repository, strictly checked (fsck), kept as one pack (unpackLimit 1). */
+  /**
+   * The bundle into the quarantine repository, strictly checked (fsck), kept as one pack (unpackLimit 1). (No fetch
+   * takes --no-auto-gc, 2.23: the prefix's gc.auto=0 and maintenance.auto=false say the same to every git.)
+   */
   fetchBundle: (bundle: string, branch: string): string[] => [
     "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "fetch.unpackLimit=1", "-c", "transfer.unpackLimit=1",
-    "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", plainPath(bundle), `+${branchRef(branch)}:refs/piayn/head`,
+    "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", plainPath(bundle), `+${branchRef(branch)}:refs/piayn/head`,
   ],
   /** The commit an id names (a tag peeled; a blob or tree: fails). */
   revParse: (h: string): string[] => ["rev-parse", "--verify", "--quiet", `${hex(h)}^{commit}`],
@@ -215,7 +225,7 @@ export const gitHostArgs = {
    * link or a submodule standing in for `.github`).
    */
   ciPaths: (base: string, h: string): string[] => ["diff-tree", "-r", "-z", "--no-renames", "--name-only", hex(base), hex(h), "--", ...CI_PATHSPECS],
-  /** Every object the push adds (ids only: names never parsed). */
+  /** Every object the push adds (ids only: names never parsed; an old git's names after the id are cut by the reader). */
   objects: (h: string, nots: readonly string[]): string[] => ["rev-list", "--objects", "--no-object-names", hex(h), "--not", ...hexes(nots)],
   /** Objects' contents (stdin: their ids), a stream. */
   catBatch: (): string[] => ["cat-file", "--batch"],
@@ -239,10 +249,32 @@ const tryBuild = (f: () => string[]): string[] | undefined => { try { return f()
 const after = (a: string | undefined, p: string) => (a !== undefined && a.startsWith(p) ? a.slice(p.length) : "\0");
 const notsOf = (args: readonly string[], from: number) => args.slice(from);
 /**
- * Whether `args` is exactly an argv gitHostArgs builds for `step` (with this remote; paths under `pushDir`): the runner's
- * own check, rebuilt and compared. Nothing else is ever spawned.
+ * (Stage 11.6z, D584) A step's one option an older git refuses (exit 129, nothing done), and where it stands in the
+ * builder's argv: the runner then runs that argv without it, once. --no-write-fetch-head (2.29; without it the server's
+ * own mirror or quarantine repository gets a FETCH_HEAD nothing reads), --no-object-names (2.24; the reader takes each
+ * line's id).
+ */
+const NEWER: Partial<Record<GitStep, { opt: string; at: number }>> = {
+  fetchRemote: { opt: "--no-write-fetch-head", at: 7 },
+  fetchBundle: { opt: "--no-write-fetch-head", at: 11 },
+  objects: { opt: "--no-object-names", at: 2 },
+};
+/** A builder's argv without its step's NEWER option (undefined: none there). */
+export function olderGitArgs(step: GitStep, args: readonly string[]): string[] | undefined {
+  const n = NEWER[step];
+  return n && args[n.at] === n.opt ? [...args.slice(0, n.at), ...args.slice(n.at + 1)] : undefined;
+}
+/**
+ * Whether `args` is exactly an argv gitHostArgs builds for `step` (with this remote; paths under `pushDir`), or that argv
+ * without the step's NEWER option (olderGitArgs): the runner's own check, rebuilt and compared. Nothing else is ever
+ * spawned.
  */
 export function allowedGitHostArgs(step: GitStep, args: readonly string[], o: { remote: GitRemote; pushDir: string }): boolean {
+  if (builtArgs(step, args, o)) return true;
+  const n = NEWER[step];
+  return !!n && Array.isArray(args) && args[n.at] !== n.opt && builtArgs(step, [...args.slice(0, n.at), n.opt, ...args.slice(n.at)], o);
+}
+function builtArgs(step: GitStep, args: readonly string[], o: { remote: GitRemote; pushDir: string }): boolean {
   if (!Array.isArray(args) || args.length < 1 || args.length > 40 || args.some((a) => typeof a !== "string" || a.length > 4096 || /[\0\n\r]/.test(a))) return false;
   const under = (p: string | undefined) => typeof p === "string" && p !== o.pushDir && holds(o.pushDir, p);
   const A = gitHostArgs;
@@ -255,8 +287,8 @@ export function allowedGitHostArgs(step: GitStep, args: readonly string[], o: { 
       break;
     }
     case "fetchRemote": {
-      const repo = repoOfUrl(o.remote, args[10] ?? "");
-      const specs = args.slice(11);
+      const repo = repoOfUrl(o.remote, args[9] ?? "");
+      const specs = args.slice(10);
       const m = specs.map((s) => /^\+refs\/heads\/(.+):refs\/piayn\/s([0-9]+)\/(remote|base)$/.exec(s));
       if (repo && m.length >= 1 && m.length <= 2 && m.every(Boolean)) {
         const b = m.find((x) => x![3] === "remote")?.[1], d = m.find((x) => x![3] === "base")?.[1];
@@ -264,7 +296,7 @@ export function allowedGitHostArgs(step: GitStep, args: readonly string[], o: { 
       }
       break;
     }
-    case "fetchBundle": built = under(args[13]) ? tryBuild(() => A.fetchBundle(args[13]!, /^\+refs\/heads\/(.+):refs\/piayn\/head$/.exec(args[14] ?? "")?.[1] ?? "\0")) : undefined; break;
+    case "fetchBundle": built = under(args[12]) ? tryBuild(() => A.fetchBundle(args[12]!, /^\+refs\/heads\/(.+):refs\/piayn\/head$/.exec(args[13] ?? "")?.[1] ?? "\0")) : undefined; break;
     case "revParse": built = tryBuild(() => A.revParse((args[3] ?? "").replace(/\^\{commit\}$/, ""))); break;
     case "catExists": built = tryBuild(() => A.catExists((args[2] ?? "").replace(/\^\{commit\}$/, ""))); break;
     case "isAncestor": built = tryBuild(() => A.isAncestor(args[2] ?? "", args[3] ?? "")); break;
@@ -395,7 +427,8 @@ export function gitVersionOk(text: string): boolean {
 export const MIRROR_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n";
 const MIRROR_HEAD = /^ref: refs\/heads\/[A-Za-z0-9._-]{1,100}\n$/;
 const MIRROR_DIRS = /^(?:refs|refs\/heads|refs\/tags|refs\/piayn|refs\/piayn\/s[0-9]{1,15}|objects|objects\/info|objects\/pack|objects\/[0-9a-f]{2})$/;
-const MIRROR_FILES = /^(?:HEAD|config|description|packed-refs|refs\/piayn\/s[0-9]{1,15}\/(?:remote|base)|objects\/[0-9a-f]{2}\/[0-9a-f]{38}|objects\/pack\/pack-[0-9a-f]{40}\.(?:pack|idx))$/;
+// (FETCH_HEAD: what a git before 2.29 writes after the server's own fetch, NEWER; nothing reads it)
+const MIRROR_FILES = /^(?:HEAD|FETCH_HEAD|config|description|packed-refs|refs\/piayn\/s[0-9]{1,15}\/(?:remote|base)|objects\/[0-9a-f]{2}\/[0-9a-f]{38}|objects\/pack\/pack-[0-9a-f]{40}\.(?:pack|idx))$/;
 const WALK_MAX = 200_000;
 /**
  * A mirror as the host finds it (lstat only, links never followed; design §4.4, reviews A1 / B2): `problem` when
@@ -606,7 +639,10 @@ export function createGitHost(o: GitHostOptions): GitHost {
       ownFolder(pushDir); // (before its home: a data/push planted as a link is never followed)
       ownFolder(homeDir);
       const env = gitHostEnv(s.proto, remote, { from, pushHome: homeDir, ghConfigDir: o.checks.configDir });
-      return await spawnRead(step, [...(step === "init" ? [] : gitHostPrefix(r.gitDir!, s.proto, remote, s.proto === "remote" ? gh : undefined)), ...args], ghCwd, env, r);
+      const prefix = step === "init" ? [] : gitHostPrefix(r.gitDir!, s.proto, remote, s.proto === "remote" ? gh : undefined);
+      const res = await spawnRead(step, [...prefix, ...args], ghCwd, env, r);
+      const older = res.code === 129 ? olderGitArgs(step, args) : undefined;
+      return older ? await spawnRead(step, [...prefix, ...older], ghCwd, env, r) : res;
     } finally { give(); }
   };
 
@@ -614,7 +650,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
     const s = GIT_STEPS[step];
     if (!s || s.where !== "jail" || !allowedGitHostArgs(step, args, { remote, pushDir })) throw new PushError(502, "push_failed", "refused: not an allowed git call");
     const mine = (p: string | undefined) => typeof p === "string" && holds(pushDir, p) && p !== pushDir && resolve(p) === p;
-    if (!mine(r.q) || !mine(r.mirror) || (step === "fetchBundle" ? !mine(r.bundle) || args[13] !== r.bundle : r.bundle !== undefined)) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
+    if (!mine(r.q) || !mine(r.mirror) || (step === "fetchBundle" ? !mine(r.bundle) || args.at(-2) !== r.bundle : r.bundle !== undefined)) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
     check(false);
     r.signal?.throwIfAborted();
     await take(r.signal);
@@ -625,7 +661,10 @@ export function createGitHost(o: GitHostOptions): GitHost {
       let isDir = false;
       try { const st = lstatSync(r.q); isDir = st.isDirectory() && !st.isSymbolicLink(); } catch {}
       if (!isDir) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
-      return await spawnRead(step, [...gitHostPrefix(r.q, s.proto, remote), ...args], r.q, gitJailEnv(s.proto, r.q, r.mirror), r);
+      const prefix = gitHostPrefix(r.q, s.proto, remote), env = gitJailEnv(s.proto, r.q, r.mirror);
+      const res = await spawnRead(step, [...prefix, ...args], r.q, env, r);
+      const older = res.code === 129 ? olderGitArgs(step, args) : undefined;
+      return older ? await spawnRead(step, [...prefix, ...older], r.q, env, r) : res;
     } finally { give(); }
   };
 

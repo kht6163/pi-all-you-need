@@ -567,7 +567,7 @@ export function createPush(d: PushDeps): Push {
         // git fetched nothing, the branch is whole in this target's mirror already: see quarantinePack)
         const ob = await jail("objects", gitHostArgs.objects(sha, nots));
         if (ob.code !== 0 || ob.large) { if (ob.large) throw new PushError(413, "push_too_large", "the commits to push are too large to push from here"); logFail("rev-list --objects", ob); throw failed(); }
-        const ids = lines(ob.stdout);
+        const ids = lines(ob.stdout).map((l) => l.split(" ", 1)[0]!); // (a git before 2.24 names each object after its id: never read)
         if (!ids.every((x) => HEX40.test(x))) throw failed();
         if (qp && idx) {
           const pi = await jail("packIndex", gitHostArgs.packIndex(), { stdin: idx });

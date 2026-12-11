@@ -3274,7 +3274,7 @@
     "err.push_gh_busy": "GitHub is busy or the hourly push limit is used up: try again in a while.",
     "err.push_gh_missing": "gh is not installed or set up for the server (it signs the push in to GitHub).",
     "err.push_gh_signed_out": "GitHub refused the server's gh login (gh auth login, or check gh auth status).",
-    "err.push_git_missing": "The server has no git it can use (2.38 or newer under /usr, with prlimit and setpriv).",
+    "err.push_git_missing": "The server has no git it can use (2.17 or newer under /usr; on macOS the Command Line Tools' or Xcode's).",
     "err.push_git_changed": "git changed since the server started: restart the server.",
     "err.push_failed": "The push failed (the server log says why).",
 

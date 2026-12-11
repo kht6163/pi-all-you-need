@@ -3270,7 +3270,7 @@
     "err.push_gh_busy": "GitHub が混んでいるか、1 時間あたりの push の上限に達しました。しばらくしてから試してください。",
     "err.push_gh_missing": "サーバーに gh がインストールされていないか設定されていません(push は gh で GitHub にサインインします)。",
     "err.push_gh_signed_out": "GitHub がサーバーの gh のログインを拒否しました(gh auth login、または gh auth status を確認)。",
-    "err.push_git_missing": "サーバーに使える git がありません(/usr 以下の 2.38 以上、prlimit と setpriv が必要)。",
+    "err.push_git_missing": "サーバーに使える git がありません(/usr 以下の 2.17 以上。macOS では Command Line Tools または Xcode のもの)。",
     "err.push_git_changed": "サーバーの起動後に git が変わりました。サーバーを再起動してください。",
     "err.push_failed": "push できませんでした(理由はサーバーのログにあります)。",
 

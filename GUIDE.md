@@ -2403,7 +2403,7 @@ the agent's repository directly:
    `gh auth git-credential` under a fixed `git` argv allowlist (`src/git-host.ts`).
 
 A repository whose mirror would grow past 2 GiB is refused (`push_too_large`, "the repository is too large to push
-from here"). The server's `git` for push is a git 2.38 or newer that root owns: on Linux under `/usr`, on macOS the
+from here"). The server's `git` for push is a git 2.17 or newer that root owns: on Linux under `/usr`, on macOS the
 Command Line Tools' or Xcode's, never Homebrew's (see [Linux and macOS](#linux-and-macos)); without one, push answers
 `push_git_missing`.
 

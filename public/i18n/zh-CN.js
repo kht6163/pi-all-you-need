@@ -3271,7 +3271,7 @@
     "err.push_gh_busy": "GitHub 繁忙，或每小时的推送次数已用完：请稍后再试。",
     "err.push_gh_missing": "服务器没有安装或配置 gh（推送通过 gh 登录 GitHub）。",
     "err.push_gh_signed_out": "GitHub 拒绝了服务器的 gh 登录（gh auth login，或检查 gh auth status）。",
-    "err.push_git_missing": "服务器没有可用的 git（需要 /usr 下 2.38 或更新的版本，以及 prlimit 和 setpriv）。",
+    "err.push_git_missing": "服务器没有可用的 git（需要 /usr 下 2.17 或更新的版本；macOS 上为 Command Line Tools 或 Xcode 自带的）。",
     "err.push_git_changed": "服务器启动后 git 已变更：请重启服务器。",
     "err.push_failed": "推送失败（原因见服务器日志）。",
 

@@ -3,7 +3,7 @@
 // there before the server started, and push runs it with gh's credential helper — D349). The macOS meaning of that:
 // - /usr/bin/git is never pinned: it is xcrun's shim — at each run it reads DEVELOPER_DIR, /var/db/xcode_select_link
 //   and its cache under $TMPDIR, and without the Command Line Tools it opens an install dialog. The real git is the
-//   Command Line Tools' or Xcode's (Apple Git, 2.39 or newer: past GIT_MIN_VERSION 2.38);
+//   Command Line Tools' or Xcode's (Apple Git, 2.39 or newer: past GIT_MIN_VERSION 2.17);
 // - homebrew's git (/opt/homebrew, /usr/local: the user's) is refused, as Linux refuses ~/.local/bin's;
 // - the file and every folder up to / must be root's with no group or other write (rootChain): /Applications is
 //   usually writable by the admin group, so Xcode's git counts only on a Mac where it is not — the CLT's is the usual one.

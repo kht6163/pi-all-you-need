@@ -3294,7 +3294,7 @@
     "err.push_gh_busy": "GitHub이 바쁘거나 시간당 푸시 한도를 다 썼어요. 잠시 뒤에 다시 하세요.",
     "err.push_gh_missing": "서버에 gh가 설치되어 있지 않거나 설정되지 않았어요(푸시는 gh로 GitHub에 로그인해요).",
     "err.push_gh_signed_out": "GitHub이 서버의 gh 로그인을 거절했어요(gh auth login, 또는 gh auth status 확인).",
-    "err.push_git_missing": "서버에 쓸 수 있는 git이 없어요(/usr 아래의 2.38 이상, prlimit·setpriv 필요).",
+    "err.push_git_missing": "서버에 쓸 수 있는 git이 없어요(/usr 아래의 2.17 이상, macOS는 Command Line Tools나 Xcode의 것).",
     "err.push_git_changed": "서버가 시작된 뒤 git이 바뀌었어요. 서버를 다시 시작하세요.",
     "err.push_failed": "푸시하지 못했어요(이유는 서버 로그에 있어요).",
 

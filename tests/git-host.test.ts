@@ -1,7 +1,8 @@
 // Push's host git (Stage 3.5d, D116; src/git-host.ts; design push.md §4, §8.2), without GitHub and without any network:
 // - the argv allowlist: every builder's exact argv, the runner's rebuild (allowedGitHostArgs) taking those and nothing
 //   else (--upload-pack, another -c, a forced or `+` push, tags, other lease forms, a non-hex id, an odd branch, another
-//   URL, a file: remote), refused before any spawn;
+//   URL, a file: remote), refused before any spawn; (Stage 11.6z, D584) and each of those without its step's one newer
+//   option (an older git's form: --no-write-fetch-head, --no-object-names), at its place only;
 // - the fixed prefix byte for byte (review S2: the credential settings' order), the remote override changing exactly the
 //   URL base, the protocol and the helper's scope, and the production default;
 // - the environments: built from a polluted server environment (no GIT_DIR / GIT_SSH_COMMAND / proxies / traces /
@@ -24,7 +25,7 @@ import { join } from "node:path";
 import { createGhChecks, ghEnv } from "../src/github.ts";
 import {
   allowedGitHostArgs, createGitHost, GIT_HOST_CONFIG, GITHUB_REMOTE, gitHostArgs, gitHostEnv, gitHostPath, gitHostPrefix, gitJailEnv, gitRemote,
-  gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, ulimitPrefix, type GitHost,
+  gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, olderGitArgs, PushError, quarantinePack, remoteUrl, dropRefsInput, ulimitPrefix, type GitHost,
 } from "../src/git-host.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -61,9 +62,9 @@ describe("the argv allowlist", () => {
     expect(Object.fromEntries(all.map(([k, a], i) => [`${i} ${k}`, a.join(" ")]))).toEqual({
       "0 init": "init --bare --quiet --template= /h/data/push/pabcdefghij/acme__api.git",
       "1 lsRemote": "ls-remote --heads https://github.com/acme/api.git refs/heads/feat/x refs/heads/main",
-      "2 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc --no-recurse-submodules https://github.com/acme/api.git +refs/heads/feat/x:refs/piayn/s12/remote +refs/heads/main:refs/piayn/s12/base",
-      "3 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc --no-recurse-submodules https://github.com/acme/api.git +refs/heads/main:refs/piayn/s12/base",
-      "4 fetchBundle": "-c transfer.fsckObjects=true -c fetch.fsckObjects=true -c fetch.unpackLimit=1 -c transfer.unpackLimit=1 fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc /h/data/push/tmp/0123.bundle +refs/heads/feat/x:refs/piayn/head",
+      "2 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules https://github.com/acme/api.git +refs/heads/feat/x:refs/piayn/s12/remote +refs/heads/main:refs/piayn/s12/base",
+      "3 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules https://github.com/acme/api.git +refs/heads/main:refs/piayn/s12/base",
+      "4 fetchBundle": "-c transfer.fsckObjects=true -c fetch.fsckObjects=true -c fetch.unpackLimit=1 -c transfer.unpackLimit=1 fetch --quiet --no-tags --no-write-fetch-head /h/data/push/tmp/0123.bundle +refs/heads/feat/x:refs/piayn/head",
       "5 revParse": `rev-parse --verify --quiet ${H}^{commit}`,
       "6 catExists": `cat-file -e ${H}^{commit}`,
       "7 isAncestor": `merge-base --is-ancestor ${H} ${H2}`,
@@ -81,12 +82,21 @@ describe("the argv allowlist", () => {
       "19 dropRefs": "update-ref --stdin",
       "20 ciPaths": `diff-tree -r -z --no-renames --name-only ${H2} ${H} -- .github .husky .devcontainer .gitmodules .vscode/tasks.json`,
     });
+    // (Stage 11.6z, D584) a git older than the step's one newer option: the same argv without it, the only other form
+    expect(all.map(([k, a]) => olderGitArgs(k, a)?.join(" ")).filter(Boolean)).toEqual([
+      "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-recurse-submodules https://github.com/acme/api.git +refs/heads/feat/x:refs/piayn/s12/remote +refs/heads/main:refs/piayn/s12/base",
+      "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-recurse-submodules https://github.com/acme/api.git +refs/heads/main:refs/piayn/s12/base",
+      "-c transfer.fsckObjects=true -c fetch.fsckObjects=true -c fetch.unpackLimit=1 -c transfer.unpackLimit=1 fetch --quiet --no-tags /h/data/push/tmp/0123.bundle +refs/heads/feat/x:refs/piayn/head",
+      `rev-list --objects ${H} --not ${H2} ${H3}`,
+    ]);
     expect(dropRefsInput(["12", "7"])).toBe("delete refs/piayn/s12/remote\ndelete refs/piayn/s12/base\ndelete refs/piayn/s7/remote\ndelete refs/piayn/s7/base\n");
   });
 
   test("allowedGitHostArgs takes exactly those and refuses every other argv", () => {
-    for (const [step, a] of all) expect(allowedGitHostArgs(step, a, ok)).toBe(true);
+    for (const [step, a] of all) expect([allowedGitHostArgs(step, a, ok), allowedGitHostArgs(step, olderGitArgs(step, a) ?? a, ok)]).toEqual([true, true]);
     const push = gitHostArgs.push(R, "acme/api", H, "feat/x", "");
+    const fr = gitHostArgs.fetchRemote(R, "acme/api", "12", "feat/x", "main"), fb = gitHostArgs.fetchBundle("/h/data/push/tmp/0123.bundle", "feat/x");
+    const drop = (a: string[], x: string) => a.filter((y) => y !== x);
     const bad: [Parameters<typeof allowedGitHostArgs>[0], string[]][] = [
       ["push", [...push.slice(0, 6), "--upload-pack=x", ...push.slice(6)]],
       ["push", push.map((a) => a.replace(`${H}:`, `+${H}:`))],
@@ -120,7 +130,17 @@ describe("the argv allowlist", () => {
       ["log", [...gitHostArgs.log(H, [H2]).slice(0, 1), "--ext-diff", ...gitHostArgs.log(H, [H2]).slice(1)]],
       ["catBatch", ["cat-file", "--batch", "--follow-symlinks"]],
       ["dropRefs", ["update-ref", "-d", "refs/heads/main"]],
-      ["objects", ["rev-list", "--objects", H, "--not", H2]],
+      ["objects", ["rev-list", "--objects", H, "--not", H2, "--no-object-names"]],
+      ["objects", ["rev-list", "--objects", "--no-object-names", "--no-object-names", H, "--not", H2]],
+      // (Stage 11.6z) only the step's one newer option may be missing, and only that: never another, never it elsewhere
+      ["fetchRemote", drop(fr, "--no-recurse-submodules")],
+      ["fetchRemote", [...drop(fr, "--no-write-fetch-head"), "--no-write-fetch-head"]],
+      ["fetchRemote", drop(drop(fr, "--no-write-fetch-head"), "--quiet")],
+      ["fetchRemote", [...fr.slice(0, 7), "--no-auto-gc", ...fr.slice(7)]],
+      ["fetchBundle", drop(fb, "--no-tags")],
+      ["fetchBundle", drop(drop(fb, "--no-write-fetch-head"), "--no-tags")],
+      ["fetchBundle", drop(fb, "--no-write-fetch-head").map((a) => a.replace("fsckObjects=true", "fsckObjects=false"))],
+      ["revParse", gitHostArgs.revParse(H).filter((a) => a !== "--quiet")],
       ["revParse", gitHostArgs.catExists(H)],
       ["catExists", gitHostArgs.revParse(H)],
       ["ciPaths", [...gitHostArgs.ciPaths(H2, H).slice(0, 8), ".", ...gitHostArgs.ciPaths(H2, H).slice(8)]],
@@ -227,8 +247,8 @@ describe("the prefix and the environments", () => {
     const no = ["", "a".repeat(101), "HEAD", "refs/heads/x", "heads/x", "tags/v1", "remotes/o/x", "-x", "x..y", "x.lock", "x/", "x y", "x~1", "a^", "x:y", "ü", "a@{1}", "a".repeat(40), "A".repeat(40), "b".repeat(64), "x\ny", "ghp_" + "a".repeat(36)];
     expect(yes.filter((b) => !isPushBranch(b))).toEqual([]);
     expect(no.filter((b) => isPushBranch(b))).toEqual([]);
-    expect(["git version 2.53.0", "git version 2.38.0", "git version 3.0.1"].map(gitVersionOk)).toEqual([true, true, true]);
-    expect(["git version 2.37.9", "git version 1.99.0", "", "version 2.50", "git version x"].map(gitVersionOk)).toEqual([false, false, false, false, false]);
+    expect(["git version 2.53.0", "git version 2.38.0", "git version 2.25.1", "git version 2.17.1", "git version 3.0.1"].map(gitVersionOk)).toEqual([true, true, true, true, true]);
+    expect(["git version 2.16.6", "git version 1.99.0", "", "version 2.50", "git version x"].map(gitVersionOk)).toEqual([false, false, false, false, false]);
     expect(gitHostPath({ PATH: "/usr/bin:/bin" })?.real).toMatch(HOST_GIT_DIR);
     const fake = join(tmp, "fakegit");
     writeFileSync(fake, "#!/bin/sh\n");
@@ -349,11 +369,16 @@ describe("the mirror's and the quarantine repository's allowlists", () => {
 
   test("a mirror: what the server makes passes; anything planted (links, commit-graph, bitmaps, hooks, alternates, config) is a problem", () => {
     expect(mirrorState(fresh("ok"))).toEqual({ size: 1 + 4 + 3 + 41 + MIRROR_CONFIG.length + 23 });
+    // (Stage 11.6z) what a git before 2.29 writes after the server's fetch
+    const fh = fresh("fetch_head");
+    writeFileSync(join(fh, "FETCH_HEAD"), `${H}\t\tbranch 'main' of https://github.com/acme/api\n`);
+    expect(mirrorState(fh).problem).toBeUndefined();
     const planted: [string, (d: string) => void][] = [
       ["objects link", (d) => { rmSync(join(d, "objects"), { recursive: true }); symlinkSync(tmp, join(d, "objects")); }],
       ["pack link", (d) => { rmSync(join(d, "objects", "pack"), { recursive: true }); symlinkSync(tmp, join(d, "objects", "pack")); }],
       ["refs/piayn link", (d) => { rmSync(join(d, "refs", "piayn"), { recursive: true }); symlinkSync(tmp, join(d, "refs", "piayn")); }],
       ["config link", (d) => { rmSync(join(d, "config")); symlinkSync(join(tmp, "x"), join(d, "config")); }],
+      ["FETCH_HEAD link", (d) => symlinkSync(join(tmp, "x"), join(d, "FETCH_HEAD"))],
       ["hooks", (d) => mkdirSync(join(d, "hooks"))],
       ["alternates", (d) => writeFileSync(join(d, "objects", "info", "alternates"), "/x\n")],
       ["commit-graph", (d) => writeFileSync(join(d, "objects", "info", "commit-graph"), "")],
