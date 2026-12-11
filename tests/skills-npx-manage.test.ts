@@ -7,9 +7,10 @@
 // gives its fake.
 // Run: bun run t tests/skills-npx-manage.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findSkillsCli } from "../src/skills/cli-pin.ts";
+import { tidySkillsFolder } from "../src/skills/extract.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
 import { registerSkillManager, skillManager } from "../src/skills/managers.ts";
 import { createNpxSkills, folderRefused } from "../src/skills/npx.ts";
@@ -170,8 +171,28 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     const e = await errOf(() => x.install(pv.previewId, ["alpha", "beta"], true));
     expect([e.status, e.code]).toEqual([502, "skill_cli_failed"]);
     expect(["alpha", "beta"].map((n) => readFileSync(join(s.home, "skills", n, "SKILL.md"), "utf8"))).toEqual(["edited", "mine"]);
-    expect(readdirSync(join(s.home, "data", "skills", "backup"))).toEqual([]);
+    expect([existsSync(join(s.home, "data", "skills", "backup")), readdirSync(join(s.home, "skills")).sort()]).toEqual([false, ["alpha", "beta"]]);
     expect(x.manager.list().map((m) => [m.name, m.modified])).toEqual([["alpha", true]]);
+  }, 30_000);
+
+  test("(RV2 #4) a server that stops during a replacing add: its next start's tidy puts the old folders back; a finished add keeps them as backups", async () => {
+    const s = setup();
+    const { x } = npxOf(s);
+    await x.install((await x.preview("o/r")).previewId, ["alpha"], false);
+    writeFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "edited");
+    mkdirSync(join(s.home, "skills", "beta"));
+    writeFileSync(join(s.home, "skills", "beta", "SKILL.md"), "mine");
+    const pv = await x.preview("o/r");
+    const adding = x.install(pv.previewId, ["alpha", "beta"], true);
+    // (the skills folder as a server stopped now would leave it, then its next start's tidy)
+    const snap = join(s.t, "snap");
+    cpSync(join(s.home, "skills"), snap, { recursive: true, verbatimSymlinks: true });
+    tidySkillsFolder(snap);
+    expect(["alpha", "beta"].map((n) => readFileSync(join(snap, n, "SKILL.md"), "utf8"))).toEqual(["edited", "mine"]);
+    expect((await adding).installed.map((i) => i.name)).toEqual(["alpha", "beta"]);
+    const b = join(s.home, "data", "skills", "backup");
+    expect(readdirSync(b).map((d) => readFileSync(join(b, d, "SKILL.md"), "utf8")).sort()).toEqual(["edited", "mine"]);
+    expect(readdirSync(join(s.home, "skills")).sort()).toEqual(["alpha", "beta"]);
   }, 30_000);
 
   test("(Stage 11.5d, F2a) replacing another manager's skill: its record let go only once the add wrote the name (forget, the new folder kept) — an add that fails leaves its folder and its record", async () => {

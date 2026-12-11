@@ -27,7 +27,7 @@ import { randomBytes } from "node:crypto";
 import { cpSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { LookupFn } from "../addresses.ts";
-import { backupPath, findSkills, parseLsTree, readSkillMd, removeSkillFolder, writeSkillFolder, type FoundSkill } from "./extract.ts";
+import { asidePath, backupPath, findSkills, parseLsTree, readSkillMd, removeSkillFolder, writeSkillFolder, type FoundSkill } from "./extract.ts";
 import { bareDirOf, createSkillGit, skillGitArgs, type SkillGitLimits } from "./git.ts";
 import { changedFiles, folderHash, hashFiles, hashFolder } from "./hash.ts";
 import { SkillError, skillError } from "./job.ts";
@@ -146,11 +146,11 @@ export function createGitSkills(o: GitSkillsOptions) {
     const by = holder(name);
     if (by && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name, by });
     // (another manager's skill: copied to a backup, then removed through it — its CLI's remove takes the folder, AU2 #1 —,
-    // so its own record lets it go too; not moved first: that CLI might not let go of a name whose folder is gone)
+    // so its own record lets it go too; not moved first: that CLI might not let go of a name whose folder is gone; the copy
+    // beside it, RV2 #4: a server that stops before the new folder is written gets it back at its next start)
     let kept: string | undefined;
     if (by && by !== "git" && by !== "local") {
-      kept = backupPath(dataDir, name);
-      mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
+      kept = asidePath(skillsDir, name);
       cpSync(join(skillsDir, name), kept, { recursive: true, verbatimSymlinks: true });
       try { await skillManager(by)?.remove(name); } catch (e: any) { log(`skills: the ${by} skill ${name} could not be removed first: ${e?.message ?? e}`); }
     }
@@ -159,7 +159,12 @@ export function createGitSkills(o: GitSkillsOptions) {
     } catch (e) {
       // (the folder its manager took: back from the backup)
       if (kept && holder(name) === undefined) { try { renameSync(kept, join(skillsDir, name)); } catch {} }
+      if (kept && holder(name) !== undefined) rmSync(kept, { recursive: true, force: true });
       throw e;
+    }
+    if (kept) {
+      const to = backupPath(dataDir, name);
+      try { mkdirSync(dirname(to), { recursive: true, mode: 0o700 }); renameSync(kept, to); } catch (e: any) { log(`skills: ${name}'s old folder could not be kept in ${to}: ${e?.message ?? e}`); }
     }
     const fh = hashFiles(files);
     const now = Date.now();

@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../src/git-safe.ts";
 import { findSkills, pathRefusal, SKILL_LIMITS, SKILLS_MAX, tidySkillsFolder, type TreeEntry } from "../src/skills/extract.ts";
@@ -310,12 +310,20 @@ describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend 
     registerSkillManager("npx-fake", {
       list: () => [...held].map((name) => ({ kind: "npx-fake", id: `npx-fake:${name}`, name, source: "o/swap" })),
       check: async () => [], update: async () => { throw new Error("not here"); },
-      remove: async (n) => { removed.push(n); held.delete(n); rmSync(join(home, "skills", n), { recursive: true, force: true }); },
+      remove: async (n) => {
+        removed.push(n); held.delete(n); rmSync(join(home, "skills", n), { recursive: true, force: true });
+        // (RV2 #4) the skills folder as a server stopped now would leave it, then its next start's tidy: the old one back
+        const snap = join(home, "snap");
+        cpSync(join(home, "skills"), snap, { recursive: true, verbatimSymlinks: true });
+        tidySkillsFolder(snap);
+        restored = readFileSync(join(snap, n, "SKILL.md"), "utf8");
+      },
     });
+    let restored = "";
     const p = await gs.preview({ source: `${remote.base}o/swap.git` });
     expect(await acode(gs.install(p.previewId, ["swap"], false))).toEqual(["skill_exists", "npx-fake"]);
     await gs.install(p.previewId, ["swap"], true);
-    expect([removed, readFileSync(join(dir, "SKILL.md"), "utf8"), Object.keys(gs.lock.read().skills)]).toEqual([["swap"], md("swap"), ["swap"]]);
+    expect([removed, restored, readFileSync(join(dir, "SKILL.md"), "utf8"), Object.keys(gs.lock.read().skills), readdirSync(join(home, "skills"))]).toEqual([["swap"], "edited by hand", md("swap"), ["swap"], ["swap"]]);
     const b = join(home, "data", "skills", "backup");
     expect(readdirSync(b).map((x) => readFileSync(join(b, x, "SKILL.md"), "utf8"))).toEqual(["edited by hand"]);
   }, 30_000);

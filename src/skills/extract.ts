@@ -141,6 +141,14 @@ export function backupPath(dataDir: string, name: string): string {
 }
 
 /**
+ * (RV2 #4) Where a skill's old folder waits while a step that may not finish runs: beside it, where tidySkillsFolder
+ * (each start) puts it back if the skill's folder is missing.
+ */
+export function asidePath(skillsDir: string, name: string, nonce = randomBytes(6).toString("hex")): string {
+  return join(skillsDir, `.piayn-old-${name}-${nonce}`);
+}
+
+/**
  * Writes `files` as the skill folder `skillsDir/name` (see the head of this file). `old`: what happens to a folder there
  * — "backup" (moved to `backup`), "remove", or "refuse" (there must be none: thrown skill_exists {by: "local"}).
  */
@@ -163,7 +171,7 @@ export function writeSkillFolder(skillsDir: string, name: string, files: { rel: 
   let there = false;
   try { lstatSync(target); there = true; } catch {}
   if (there && old.kind === "refuse") { rmSync(tmp, { recursive: true, force: true }); throw skillError("skill_exists", 409, "a skill of that name is there already", { name, by: "local" }); }
-  const aside = join(skillsDir, `.piayn-old-${name}-${nonce}`);
+  const aside = asidePath(skillsDir, name, nonce);
   if (there) renameSync(target, aside);
   try { renameSync(tmp, target); } catch (e) {
     if (there) { try { renameSync(aside, target); } catch {} }

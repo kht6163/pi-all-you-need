@@ -41,7 +41,7 @@ import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, openSync
 import { dirname, join } from "node:path";
 import { Refusal } from "../refusal.ts";
 import { findSkillsCli } from "./cli-pin.ts";
-import { backupPath, SKILL_LIMITS } from "./extract.ts";
+import { asidePath, backupPath, SKILL_LIMITS } from "./extract.ts";
 import { changedFiles, folderHash, hashFolder, type FileHashes } from "./hash.ts";
 import { SkillError, skillError } from "./job.ts";
 import { managedBy, skillManager, type CheckFinding, type ManagedSkill, type SkillManager, type UpdateDone } from "./managers.ts";
@@ -274,12 +274,12 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     const aside: [string, string][] = [];
     let r: NpxRun, landed: string[];
     try {
+      // (RV2 #4) moved aside in the skills folder: a server that stops during the add gets it back at its next start
       for (const [n, by] of held) {
-        const to = backupPath(dataDir, n);
-        mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+        const to = asidePath(p.skills, n);
         renameSync(join(p.skills, n), to);
         aside.push([n, to]);
-        log(`skills: ${n} (${by}) moved to ${to} before the npx add`);
+        log(`skills: ${n} (${by}) moved aside before the npx add`);
       }
       r = await run({ op: "add", source: pv.source, names });
       if (r.tooLarge) { await undo(names); judge(r, "add"); }
@@ -296,7 +296,11 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     } finally {
       // (AU2 #4) a name the add did not write: its old folder back where it was
       for (const [n, to] of aside) {
-        if (there(join(p.skills, n))) continue;
+        if (there(join(p.skills, n))) {
+          const kept = backupPath(dataDir, n);
+          try { mkdirSync(dirname(kept), { recursive: true, mode: 0o700 }); renameSync(to, kept); log(`skills: ${n}'s old folder kept in ${kept}`); } catch (e: any) { log(`skills: ${n}'s old folder could not be kept in ${kept}: ${e?.message ?? e}`); }
+          continue;
+        }
         try { renameSync(to, join(p.skills, n)); log(`skills: ${n} put back from ${to} (the npx add did not write it)`); } catch (e: any) { log(`skills: ${n} could not be put back from ${to}: ${e?.message ?? e}`); }
       }
     }
