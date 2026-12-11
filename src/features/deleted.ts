@@ -29,6 +29,7 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
+import { refusalReply, refuse } from "../refusal.ts";
 import { AUTO_COMPACT_MAX, BACKUP_DAYS, currentNextSeq, databaseStats, purgeStatus, readLast, requestCompact, retryPurge, writeLast, writePlan } from "../purge.ts";
 import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
 import { SpendDoc } from "../spend.ts";
@@ -199,7 +200,7 @@ export function registerDeleted(d: DeletedDeps) {
   /** "Delete for good": `ids` and what was deleted with them, finished now. */
   const purgeNow = (only?: string) => serial(async () => {
     const items = await read(), now = Date.now();
-    if (only !== undefined && !items[only]) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    if (only !== undefined && !items[only]) throw refuse(RestoreRefused, "not_in_trash", "the session is not in the trash");
     const ids = only !== undefined ? withChildren(items, only, () => true) : Object.keys(items).filter((id) => trashState(items[id]!, now) === "trash");
     await finishMany(ids);
     return ids;
@@ -207,16 +208,16 @@ export function registerDeleted(d: DeletedDeps) {
 
   const restoreOne = async (id: string): Promise<void> => {
     const it = (await read())[id];
-    if (!it) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
-    const late = (x: Deleted) => { if (trashState(x, Date.now()) !== "trash") throw new RestoreRefused("restore_too_late", "the session is being deleted for good; it cannot be restored"); };
+    if (!it) throw refuse(RestoreRefused, "not_in_trash", "the session is not in the trash");
+    const late = (x: Deleted) => { if (trashState(x, Date.now()) !== "trash") throw refuse(RestoreRefused, "restore_too_late", "the session is being deleted for good; it cannot be restored"); };
     late(it);
     if (it.link) {
       const pm: any = await h.snapshot(SessionMeta, Number(it.link) as any, context).catch(() => undefined);
-      if (!pm?.createdAt || pm.deletedAt) throw new RestoreRefused("restore_parent_deleted", `the session it belongs to (${it.link}) is deleted; restore that one`);
+      if (!pm?.createdAt || pm.deletedAt) throw refuse(RestoreRefused, "restore_parent_deleted", `the session it belongs to (${it.link}) is deleted; restore that one`);
     }
-    if (it.projectId && !d.projects.get(it.projectId)) throw new RestoreRefused("restore_project_gone", "its project is no longer in the list");
+    if (it.projectId && !d.projects.get(it.projectId)) throw refuse(RestoreRefused, "restore_project_gone", "its project is no longer in the list");
     const conv = await h.conversation(Number(id) as any, context).catch(() => undefined);
-    if (!conv) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    if (!conv) throw refuse(RestoreRefused, "not_in_trash", "the session is not in the trash");
     await restoreSession(conv, late);
     d.revive(id);
     log(`session ${id} restored from the trash`);
@@ -331,7 +332,7 @@ export function registerDeleted(d: DeletedDeps) {
   };
 
   const refused = (e: unknown) => {
-    if (e instanceof RestoreRefused) return d.json(e.code === "not_in_trash" ? 404 : 409, { error: e.message, code: e.code });
+    if (e instanceof RestoreRefused) return d.json(...refusalReply(e));
     throw e;
   };
   d.route("/api/trash", { tree: true }, async ({ req, url, smallJson }) => {

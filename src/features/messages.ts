@@ -9,7 +9,7 @@ import type { createAgentDefs } from "../agent-defs.ts";
 import { ProjectError } from "../projects.ts";
 import { ExpansionTooLarge, SkillOff, type expandCommand, type Expanded } from "../prompts.ts";
 import { personRequest } from "../mcp/tools.ts";
-import { looseRequestId, refusalBody } from "../refusal.ts";
+import { looseRequestId, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import type { registerPipRoutes } from "./pip.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -40,18 +40,18 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
     // checkout), so no idle timeout (a client cut off at 60 s would send again)
     if (preparing?.(String(conv.id))) srv.timeout(req, 0);
     const raw = await readBody(req, MAX_REQUEST_BODY);
-    if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
-    if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
+    if (raw === undefined) return json(...refusalReply(refuse(Refusal, "message_too_large", "request too large", { status: 413 }), "none"));
+    if (raw.length > 200_000) return json(...refusalReply(refuse(Refusal, "message_too_large", "message too large", { status: 413 }), "none"));
     // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts. A
     // typed template / skill's expansion is capped too: prompts.ts EXPANDED_MAX, 413 message_too_large)
     let body: any;
-    try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
+    try { body = JSON.parse(raw); } catch { return json(...refusalReply(refuse(Refusal, "bad_json_body", "invalid JSON", { status: 400 }), "none")); }
     // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
     const atts = body?.attachments === undefined ? [] : body.attachments;
     if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
-      return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
+      return json(...refusalReply(refuse(Refusal, Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment", atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", { status: 400 }), "none"));
     }
-    if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
+    if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(...refusalReply(refuse(Refusal, "text_required", "text is required", { status: 400 }), "none"));
     const requestId = looseRequestId(body.requestId);
     // (Stage 6.0g, D332) a person's message: the request id the send carries is marked a person's (the client's id, so a
     // retry is the same submission); the MCP unattended gate and ask take nothing else for a person's (fail closed)
@@ -81,15 +81,15 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       const pid = await sessionProject(agent, conv).catch(() => "");
       const def = (await agentDefs.effective(pid || undefined).catch(() => [])).find((d) => d.name === call[1] && d.use.includes("subagent"));
       if (def) {
-        if (atts.length) return json(400, { error: "an @agent call takes no attachments", code: "agent_call_attachments" });
+        if (atts.length) return json(...refusalReply(refuse(Refusal, "agent_call_attachments", "an @agent call takes no attachments", { status: 400 }), "none"));
         const work = call[2]!.trim();
-        if (!work) return json(400, { error: `say what ${def.name} should do after @${def.name}`, code: "agent_call_empty", params: { name: def.name } });
+        if (!work) return json(...refusalReply(refuse(Refusal, "agent_call_empty", `say what ${def.name} should do after @${def.name}`, { status: 400, params: { name: def.name } }), "none"));
         try {
           const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
           if (g.refuse) return g.refuse;
           await notePersonMessage(String(conv.id)); // a person writes (Agent Teams' relay count, as a message)
           const r = await agent.callAgent(conv, def.name, work, body.text, mark);
-          if ("refuse" in r) return json(409, { error: r.refuse, code: "agent_call_refused", params: { name: def.name } });
+          if ("refuse" in r) return json(...refusalReply(refuse(Refusal, "agent_call_refused", r.refuse, { status: 409, params: { name: def.name } }), "none"));
           return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
         } catch (e) {
           if (e instanceof SessionGone) return gone();
@@ -123,14 +123,14 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about, ...(timeGap ? { timeGap } : {}) });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
-      if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
-      if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
-      if (e instanceof SkillOff) return json(e.status, refusalBody(e, "none")); // (Stage 11.1b, D559) /skill: of an off skill: 409 skill_off
+      if (e instanceof UploadError) return json(...refusalReply(e, "none"));
+      if (e instanceof ExpansionTooLarge) return json(...refusalReply(e, "none"));
+      if (e instanceof SkillOff) return json(...refusalReply(e, "none")); // (Stage 11.1b, D559) /skill: of an off skill: 409 skill_off
       if (e instanceof ProjectError) return codedError(e);
-      if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
-      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-      if (e instanceof QueueChanging || e instanceof InterruptNotSent) return json(409, { error: e.message, code: e.code });
-      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(...refusalReply(e, "none")); }
+      if (e instanceof QueueFull) return json(...refusalReply(e, "none"));
+      if (e instanceof QueueChanging || e instanceof InterruptNotSent) return json(...refusalReply(e, "none"));
+      if (e instanceof SendRefused) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

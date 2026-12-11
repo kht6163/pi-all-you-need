@@ -7,7 +7,7 @@ import { ScheduleDoc } from "./schedules.ts";
 import { linkInstructions, withoutLinkInstructions } from "./links.ts";
 import { maskAll, maskClip } from "./mask.ts";
 import type { ModelRef } from "./provider.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { checkSendable, context, forkedField, getSession, redactions, SessionGone, SessionMeta, TITLE_MAX, type ForkedFrom } from "./session-base.ts";
 import { SUBAGENT_MESSAGE_KIND } from "./subagents.ts";
 import { HISTORY_PAGE, HISTORY_SCAN, isForkable, isUserEntry, uploadOwner, userItem } from "./transcript.ts";
@@ -18,7 +18,7 @@ import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS } from "./upload.ts";
  * not_forkable (not one of the assistant's finished answers), 404 no such session (SessionGone covers it otherwise).
  */
 export class ForkRefused extends Refusal {
-  constructor(message: string, code: string, status: number) { super(code, status, message); }
+  static override mask = "none" as const;
 }
 /**
  * The entry a fork of `conv` ends with: one of its visible entries (its own, or one it inherited as a fork; entries()
@@ -26,11 +26,11 @@ export class ForkRefused extends Refusal {
  * otherwise.
  */
 export async function forkPoint(conv: any, entryId: number): Promise<any> {
-  if (!Number.isSafeInteger(entryId) || entryId < 1) throw new ForkRefused("invalid entryId", "bad_entry", 400);
+  if (!Number.isSafeInteger(entryId) || entryId < 1) throw refuse(ForkRefused, "bad_entry", "invalid entryId", { status: 400 });
   const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
   const entry = page.items?.[0];
-  if (!entry || Number(entry.id) !== entryId) throw new ForkRefused("no such message in this session", "no_such_entry", 404);
-  if (entry.kind !== "pi.assistant" || !isForkable(entry.model?.[0])) throw new ForkRefused("fork from one of the assistant's finished answers", "not_forkable", 400);
+  if (!entry || Number(entry.id) !== entryId) throw refuse(ForkRefused, "no_such_entry", "no such message in this session", { status: 404 });
+  if (entry.kind !== "pi.assistant" || !isForkable(entry.model?.[0])) throw refuse(ForkRefused, "not_forkable", "fork from one of the assistant's finished answers", { status: 400 });
   return entry;
 }
 /** The " (fork)" a fork's title ends with (a resend's: " (edit)" / " (retry)"); the source's title is cut so the whole fits TITLE_MAX. */
@@ -140,10 +140,10 @@ const isResendable = (e: any) => isUserEntry(e) || e?.kind === SUBAGENT_MESSAGE_
  * bad_entry 400, no_such_entry 404, not_resendable 400 (another kind, or no user message before the answer).
  */
 export async function resendPoint(conv: any, entryId: number): Promise<ResendPoint> {
-  if (!Number.isSafeInteger(entryId) || entryId < 1) throw new ForkRefused("invalid entryId", "bad_entry", 400);
+  if (!Number.isSafeInteger(entryId) || entryId < 1) throw refuse(ForkRefused, "bad_entry", "invalid entryId", { status: 400 });
   const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
   let entry = page.items?.[0];
-  if (!entry || Number(entry.id) !== entryId) throw new ForkRefused("no such message in this session", "no_such_entry", 404);
+  if (!entry || Number(entry.id) !== entryId) throw refuse(ForkRefused, "no_such_entry", "no such message in this session", { status: 404 });
   if (entry.kind === "pi.assistant") {
     // the answer's prompt: the newest user message before it (pages newest first, at most HISTORY_SCAN entries)
     let cursor: unknown, seen = 0, found: any;
@@ -153,9 +153,9 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
       seen += (p.items ?? []).length;
       cursor = p.next;
     } while (!found && cursor !== undefined && seen < HISTORY_SCAN);
-    if (!found) throw new ForkRefused("no message of yours before this answer", "not_resendable", 400);
+    if (!found) throw refuse(ForkRefused, "not_resendable", "no message of yours before this answer", { status: 400 });
     entry = found;
-  } else if (!isResendable(entry)) throw new ForkRefused("send one of your messages again", "not_resendable", 400);
+  } else if (!isResendable(entry)) throw refuse(ForkRefused, "not_resendable", "send one of your messages again", { status: 400 });
   const id = Number(entry.id);
   const prev = (await conv.entries({ maxEntryId: id - 1 }, 1, undefined, context)).items?.[0];
   const item: any = userItem(entry.model?.[0]?.content, entry);
@@ -178,14 +178,14 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
  * (the caller expands an edited "/name ..." again).
  */
 export function resendText(point: ResendPoint, edited: unknown): { text: string; edited: boolean; command?: ResendCommand } {
-  if (edited !== undefined && typeof edited !== "string") throw new ForkRefused("text must be text", "bad_text", 400);
+  if (edited !== undefined && typeof edited !== "string") throw refuse(ForkRefused, "bad_text", "text must be text", { status: 400 });
   const shown = maskAll(point.text), typed = point.command?.typed;
   const same = { text: point.text, edited: false, ...(point.command ? { command: point.command } : {}) };
   if (edited === undefined || edited.trim() === shown.trim()) return same;
   if (typed !== undefined && edited.trim() === maskAll(typed).trim()) return same;
   const base = typed ?? point.text; // what the user edited
-  if (maskAll(base) !== base && redactions(edited) > redactions(base)) throw new ForkRefused("the message keeps hidden ([REDACTED]) parts", "text_masked", 400);
-  if (!edited.trim() && !point.attachments.length) throw new ForkRefused("text is required", "text_required", 400);
+  if (maskAll(base) !== base && redactions(edited) > redactions(base)) throw refuse(ForkRefused, "text_masked", "the message keeps hidden ([REDACTED]) parts", { status: 400 });
+  if (!edited.trim() && !point.attachments.length) throw refuse(ForkRefused, "text_required", "text is required", { status: 400 });
   checkSendable(edited); // as sendMessage, before the fork exists (InputRejected: 400 input_unscannable)
   return { text: edited, edited: true };
 }

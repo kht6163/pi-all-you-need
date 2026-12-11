@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
+import { refuse } from "../src/refusal.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -15,7 +16,7 @@ const ctx = A.context;
 describe("sendWaiting (Stage 5.5d)", () => {
   /** A send that is refused by the given errors in turn, then answers "sent". */
   const sends = (...errors: unknown[]) => { let n = 0; const f = async () => { n++; const e = errors.shift(); if (e) throw e; return "sent"; }; return { f, tries: () => n }; };
-  const gate = () => { let open!: () => void; const until = new Promise<void>((r) => { open = r; }); return { e: new A.SendRefused("a command runs", "shell_running", 409, until), open }; };
+  const gate = () => { let open!: () => void; const until = new Promise<void>((r) => { open = r; }); return { e: refuse(A.SendRefused, "shell_running", "a command runs", { status: 409, extra: { until } }), open }; };
 
   test("an answer at once; a refusal with until: waited for, then tried again", async () => {
     expect(await A.sendWaiting(async () => 7)).toBe(7);
@@ -29,7 +30,7 @@ describe("sendWaiting (Stage 5.5d)", () => {
   });
 
   test("thrown at once, after giveUp: another error, a refusal without until, wait false, an aborted signal", async () => {
-    const other = new Error("boom"), bare = new A.SendRefused("no", "pip_off"), g = gate();
+    const other = new Error("boom"), bare = refuse(A.SendRefused, "pip_off", "no"), g = gate();
     const aborted = AbortSignal.abort(new Error("closing"));
     for (const [e, o] of [[other, {}], [bare, {}], [g.e, { wait: false }], [g.e, { signal: aborted }]] as const) {
       const gaveUp: unknown[] = [];
@@ -45,7 +46,7 @@ describe("sendWaiting (Stage 5.5d)", () => {
     ac.abort(new Error("closing"));
     await expect(p).rejects.toBe(g.e);
     expect(gaveUp).toEqual([]);
-    const h = gate(), again = new A.SendRefused("still", "shell_running", 409, new Promise(() => {}));
+    const h = gate(), again = refuse(A.SendRefused, "shell_running", "still", { status: 409, extra: { until: new Promise(() => {}) } });
     const s = sends(h.e, again);
     await expect(A.sendWaiting(s.f, { waitMs: 20 })).rejects.toBe(again);
     expect(s.tries()).toBe(2);

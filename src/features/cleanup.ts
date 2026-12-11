@@ -23,6 +23,7 @@ import { NUM_ID } from "../ids.ts";
 import { hiddenLink, linkKind } from "../links.ts";
 import { maskAll } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
 import { WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
@@ -211,7 +212,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (error) return error;
         const ids = body?.ids;
         if (!Array.isArray(ids) || !ids.length || ids.length > CLEANUP_MAX || !ids.every((x: unknown) => typeof x === "string" && NUM_ID.test(x))) {
-          return json(400, { error: `send {ids: 1 to ${CLEANUP_MAX} session ids}`, code: "bad_cleanup" });
+          return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {ids: 1 to ${CLEANUP_MAX} session ids}`, { status: 400 }), "none"));
         }
         const done: string[] = [], stayed: { id: string; why: string }[] = [];
         for (const id of [...new Set(ids as string[])]) {
@@ -235,7 +236,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       // {sessions, worktrees, changes, changesMore?, env, unknown, bytes, bytesUnknown}}; 400 bad_days.
       if (req.method === "GET") {
         const days = Number(url.searchParams.get("days") ?? "30");
-        if (!(CLEANUP_DAYS as readonly number[]).includes(days)) return json(400, { error: "days must be 0, 7, 30 or 90", code: "bad_days" });
+        if (!(CLEANUP_DAYS as readonly number[]).includes(days)) return json(...refusalReply(refuse(Refusal, "bad_days", "days must be 0, 7, 30 or 90", { status: 400 }), "none"));
         return json(200, await plan(days));
       }
       // POST /api/cleanup {ids (at most CLEANUP_MAX session ids, from a plan), mode: "worktrees" | "sessions"}: each, in
@@ -247,7 +248,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       if (error) return error;
       const ids = body?.ids, mode = body?.mode;
       if (!Array.isArray(ids) || !ids.length || ids.length > CLEANUP_MAX || !ids.every((x: unknown) => typeof x === "string" && NUM_ID.test(x)) || (mode !== "worktrees" && mode !== "sessions")) {
-        return json(400, { error: `send {ids: 1 to ${CLEANUP_MAX} session ids, mode: "worktrees" or "sessions"}`, code: "bad_cleanup" });
+        return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {ids: 1 to ${CLEANUP_MAX} session ids, mode: "worktrees" or "sessions"}`, { status: 400 }), "none"));
       }
       const done: string[] = [], stayed: { id: string; why: string }[] = [];
       for (const id of [...new Set(ids as string[])]) {

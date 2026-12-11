@@ -4,6 +4,7 @@
  * registerQueueRoutes with src/server.ts sessionRoute where the handler was.
  */
 import { editQueued, SessionGone, withdrawQueued, type Agent } from "../agent.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { ID_SUB, type Json, type Log, type SessionRouteFn } from "./route.ts";
 
 export type QueueRouteDeps = { sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent };
@@ -25,24 +26,24 @@ export function registerQueueRoutes({ sessionRoute, json, log, agent }: QueueRou
     if (req.method === "POST") {
       if (len > 1024) return json(413, { error: "request too large" });
       const sid = Number(sub);
-      if (sub === undefined || !Number.isSafeInteger(sid) || sid <= 0) return json(400, { error: "say which queued message to move", code: "bad_queue_move" });
+      if (sub === undefined || !Number.isSafeInteger(sid) || sid <= 0) return json(...refusalReply(refuse(Refusal, "bad_queue_move", "say which queued message to move", { status: 400 }), "none"));
       const { body, error } = await smallJson(1024);
       if (error) return error;
       const mode = body?.mode;
       if (mode === "edit") {
         let r: Awaited<ReturnType<typeof editQueued>>;
         try { r = await editQueued(conv, sid); } catch (e) { if (e instanceof SessionGone) return gone(); throw e; }
-        if (r === "gone") return json(409, { error: "that message has already gone to the agent", code: "queue_already_sent" });
-        if (r === "not_editable") return json(409, { error: "only your own queued messages can be edited", code: "queue_not_editable" });
-        if (r === "masked") return json(409, { error: "the message holds hidden ([REDACTED]) parts; cancel it and type it again", code: "queue_text_masked" });
+        if (r === "gone") return json(...refusalReply(refuse(Refusal, "queue_already_sent", "that message has already gone to the agent", { status: 409 }), "none"));
+        if (r === "not_editable") return json(...refusalReply(refuse(Refusal, "queue_not_editable", "only your own queued messages can be edited", { status: 409 }), "none"));
+        if (r === "masked") return json(...refusalReply(refuse(Refusal, "queue_text_masked", "the message holds hidden ([REDACTED]) parts; cancel it and type it again", { status: 409 }), "none"));
         return json(200, r);
       }
-      if (mode !== "steer" && mode !== "followUp" && mode !== "interrupt") return json(400, { error: 'mode must be "steer", "followUp", "interrupt" or "edit"', code: "bad_queue_move" });
+      if (mode !== "steer" && mode !== "followUp" && mode !== "interrupt") return json(...refusalReply(refuse(Refusal, "bad_queue_move", 'mode must be "steer", "followUp", "interrupt" or "edit"', { status: 400 }), "none"));
       let r: Awaited<ReturnType<Agent["moveQueued"]>>;
       try { r = await agent.moveQueued(conv, sid, mode); } catch (e) { if (e instanceof SessionGone) return gone(); throw e; }
-      if (r === "gone") return json(409, { error: "that message has already gone to the agent", code: "queue_already_sent" });
-      if (r === "changing") return json(409, { error: "the queue keeps changing; try again", code: "queue_changing" });
-      if (r === "not_movable") return json(409, { error: "reports cannot be sent as an Interrupt", code: "queue_not_movable" });
+      if (r === "gone") return json(...refusalReply(refuse(Refusal, "queue_already_sent", "that message has already gone to the agent", { status: 409 }), "none"));
+      if (r === "changing") return json(...refusalReply(refuse(Refusal, "queue_changing", "the queue keeps changing; try again", { status: 409 }), "none"));
+      if (r === "not_movable") return json(...refusalReply(refuse(Refusal, "queue_not_movable", "reports cannot be sent as an Interrupt", { status: 409 }), "none"));
       if (mode === "interrupt") log(`session ${id} queued message ${sid} sent as an Interrupt`);
       return json(200, { moved: true });
     }

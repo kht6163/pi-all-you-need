@@ -14,7 +14,7 @@ import { SessionGone, setSessionTags, TagsRefused, type Agent } from "../agent.t
 import { normalizeTags, SESSION_TAGS_EXTENSION, TagsInvalid } from "../session-tags.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
-import { isJsonObject, objectRequired } from "../refusal.ts";
+import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type SessionTagRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -28,10 +28,10 @@ export function registerSessionTagRoutes({ sessionRoute, json, log, agent, exten
   // Session tags (Stage 3.8h, D151): POST {tags} replaces the session's tags (see the head of this file).
   sessionRoute("tags", {}, async ({ req, smallJson, conv, id, gone }) => {
     if (req.method !== "POST") return;
-    if (!extensions.isEnabled(SESSION_TAGS_EXTENSION)) return json(409, { error: "session tags are turned off in Settings > Extensions", code: "session_tags_off" });
+    if (!extensions.isEnabled(SESSION_TAGS_EXTENSION)) return json(...refusalReply(refuse(Refusal, "session_tags_off", "session tags are turned off in Settings > Extensions", { status: 409 }), "none"));
     const { body, error } = await smallJson(2048);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, objectRequired("bad_tags"));
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_tags", OBJECT_REQUIRED, { status: 400 }), "none"));
     try {
       const tags = normalizeTags(body.tags);
       const session = await setSessionTags(conv, tags, agent);
@@ -39,8 +39,8 @@ export function registerSessionTagRoutes({ sessionRoute, json, log, agent, exten
       notify(JSON.stringify({ id: String(conv.id), tags: session.tags ?? [] }), "tags");
       return json(200, { ok: true, tags: session.tags ?? [], session });
     } catch (e) {
-      if (e instanceof TagsInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-      if (e instanceof TagsRefused) return json(409, { error: e.message, code: e.code });
+      if (e instanceof TagsInvalid) return json(...refusalReply(e));
+      if (e instanceof TagsRefused) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

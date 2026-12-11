@@ -16,6 +16,7 @@
  */
 import { containsKnownSecret, maskAll } from "./mask.ts";
 import { registerExtension } from "./features/extensions.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The switch (Settings > Extensions; off by default, as pi-pocket's). */
 export const SESSION_TAGS_EXTENSION = "session-tags";
@@ -29,8 +30,10 @@ export const MAX_TAG_CHARS = 32;
 export const TAG_RULE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.\-/+:]*$/u;
 
 /** A refused tag list: code bad_tags (not a list, too many, a bad tag) or tag_secret; params for the message. */
-export class TagsInvalid extends Error {
-  constructor(message: string, readonly code: "bad_tags" | "tag_secret", readonly params?: Record<string, string | number>) { super(message); }
+export class TagsInvalid extends Refusal {
+  static override status = 400;
+  static override mask = "none" as const;
+  declare readonly code: "bad_tags" | "tag_secret";
 }
 
 /**
@@ -38,19 +41,19 @@ export class TagsInvalid extends Error {
  * empty list is fine (the session's tags are removed).
  */
 export function normalizeTags(raw: unknown): string[] {
-  if (!Array.isArray(raw)) throw new TagsInvalid("tags must be a list of names", "bad_tags");
+  if (!Array.isArray(raw)) throw refuse(TagsInvalid, "bad_tags", "tags must be a list of names");
   // (a list longer than twice the limit is refused before anything is looked at: it cannot be 10 tags with repeats)
-  if (raw.length > MAX_TAGS * 2) throw new TagsInvalid(`a session has ${MAX_TAGS} tags at most`, "bad_tags", { max: MAX_TAGS });
+  if (raw.length > MAX_TAGS * 2) throw refuse(TagsInvalid, "bad_tags", `a session has ${MAX_TAGS} tags at most`, { params: { max: MAX_TAGS } });
   const out = new Set<string>();
   for (const item of raw) {
     const name = typeof item === "string" ? item.trim().toLowerCase() : "";
     if (!name || [...name].length > MAX_TAG_CHARS || !TAG_RULE.test(name)) {
-      throw new TagsInvalid(`a tag is 1 to ${MAX_TAG_CHARS} letters, digits or - _ . / + :, starting with a letter or a digit`, "bad_tags", { max: MAX_TAG_CHARS });
+      throw refuse(TagsInvalid, "bad_tags", `a tag is 1 to ${MAX_TAG_CHARS} letters, digits or - _ . / + :, starting with a letter or a digit`, { params: { max: MAX_TAG_CHARS } });
     }
-    if (containsKnownSecret(name) || maskAll(name) !== name) throw new TagsInvalid("a tag cannot hold a secret", "tag_secret");
+    if (containsKnownSecret(name) || maskAll(name) !== name) throw refuse(TagsInvalid, "tag_secret", "a tag cannot hold a secret");
     out.add(name);
   }
-  if (out.size > MAX_TAGS) throw new TagsInvalid(`a session has ${MAX_TAGS} tags at most`, "bad_tags", { max: MAX_TAGS });
+  if (out.size > MAX_TAGS) throw refuse(TagsInvalid, "bad_tags", `a session has ${MAX_TAGS} tags at most`, { params: { max: MAX_TAGS } });
   return [...out].sort();
 }
 

@@ -15,6 +15,7 @@
  * Nothing here imports src/server.ts.
  */
 import type { Agent } from "../agent.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { onSessionDeleted } from "../session-meta.ts";
 import type { Json, SessionRouteFn } from "./route.ts";
 
@@ -26,7 +27,7 @@ export function registerSeenRoutes({ sessionRoute, json, agent }: SeenRouteDeps)
     const { body, error } = await smallJson(64);
     if (error) return error;
     const at = body?.at, keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
-    if (keys.length !== 1 || !Number.isSafeInteger(at) || at <= 0) return json(400, { error: "the body is {at}: a run's end in ms", code: "bad_seen" });
+    if (keys.length !== 1 || !Number.isSafeInteger(at) || at <= 0) return json(...refusalReply(refuse(Refusal, "bad_seen", "the body is {at}: a run's end in ms", { status: 400 }), "none"));
     const id = String(conv.id);
     agent.activity.setSeen(id, at);
     return json(200, { ok: true, seenAt: agent.activity.field(id).seenAt ?? null });

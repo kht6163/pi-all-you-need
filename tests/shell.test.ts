@@ -14,6 +14,7 @@ import { gate } from "./helpers/gate.ts";
 import * as A from "../src/agent.ts";
 import { summarize } from "../src/agent.ts";
 import { longestKnownSecret, registerSecret } from "../src/mask.ts";
+import { refuse } from "../src/refusal.ts";
 import { scheduleRequest } from "../src/schedules.ts";
 import { MAX_SHELL_COMMAND, runOutput, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
 import { registerShellRoutes } from "../src/features/shell.ts";
@@ -162,7 +163,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
     try {
       conv = await A.createSession(agent, dir);
       const cid = String(conv.id);
-      off = A.registerSendGate((id) => held && id === cid ? new A.SendRefused("a command runs", "shell_running", 409, until) : undefined);
+      off = A.registerSendGate((id) => held && id === cid ? refuse(A.SendRefused, "shell_running", "a command runs", { status: 409, extra: { until } }) : undefined);
       const e: any = await A.sendMessage(conv, "hello", { whenBusy: "steer", choose: agent.chooseNext }).catch((x) => x);
       expect([e instanceof A.SendRefused, e.code, e.status]).toEqual([true, "shell_running", 409]);
       // the folder-busy check (Stage 3.3a) sees the gate's work; the answer-only check does not

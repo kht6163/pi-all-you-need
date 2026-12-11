@@ -7,7 +7,7 @@
  * goes to every open stream as `event: drain` (src/server.ts), so another tab or a reload shows it. Counts and times only.
  */
 import { Drain, type DrainCounts, type DrainView } from "../drain.ts";
-import { isJsonObject } from "../refusal.ts";
+import { isJsonObject, refuse } from "../refusal.ts";
 import { registerSendGate, SendRefused } from "../session-send.ts";
 import type { RestartGate } from "./about.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -22,7 +22,7 @@ export { Drain };
 export function holdSends(): () => void {
   let done!: () => void;
   const until = new Promise<void>((r) => { done = r; });
-  const off = registerSendGate(() => new SendRefused("the server is about to restart (an update or a restart): send again once it is back", "server_restarting", 409, until));
+  const off = registerSendGate(() => refuse(SendRefused, "server_restarting", "the server is about to restart (an update or a restart): send again once it is back", { status: 409, extra: { until } }));
   let gone = false;
   return () => { if (gone) return; gone = true; off(); done(); };
 }

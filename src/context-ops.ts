@@ -5,7 +5,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import type { Agent } from "./agent.ts";
 import { maskAll, maskClip, maskExec, scanExhausted } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { context, readModelChoice, redactions, sessionBusy, SessionGone, SessionMeta, withSessionLock } from "./session-base.ts";
 
 // ---- the session's context by hand (Stage 2.2d; adapted from pi-pocket (MIT) commands.ts compact / reset /
@@ -21,7 +21,7 @@ export const MAX_INSTRUCTIONS = 8000;
 export const MAX_HANDOFF = 20_000;
 /** A compact / reset / instructions request the server refuses: {error, code, params?} with this status. */
 export class ContextRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 /**
  * One of the three texts, checked before anything is written: absent / null is "", anything else must be a string;
@@ -30,10 +30,10 @@ export class ContextRefused extends Refusal {
  */
 export function contextText(raw: unknown, field: string, max: number): string {
   if (raw === undefined || raw === null) return "";
-  if (typeof raw !== "string") throw new ContextRefused(`${field} must be text`, "bad_text", 400);
+  if (typeof raw !== "string") throw refuse(ContextRefused, "bad_text", `${field} must be text`, { status: 400 });
   const t = raw.trim();
-  if (t.length > max) throw new ContextRefused(`${field} is longer than ${max} characters`, "text_too_long", 413, { max });
-  if (scanExhausted(t)) throw new ContextRefused(`${field} cannot be scanned for secrets`, "input_unscannable", 400);
+  if (t.length > max) throw refuse(ContextRefused, "text_too_long", `${field} is longer than ${max} characters`, { status: 413, params: { max } });
+  if (scanExhausted(t)) throw refuse(ContextRefused, "input_unscannable", `${field} cannot be scanned for secrets`, { status: 400 });
   return t;
 }
 /** The meta check of every action: SessionGone when the session was deleted meanwhile (read-only commit). */
@@ -91,7 +91,7 @@ export async function compactSession(agent: Pick<Agent, "chooseNext">, conv: any
   return withSessionLock(String(conv.id), async () => {
     const cur = await conv.agent(context);
     const choice = await readModelChoice(conv, cur); // SessionGone when deleted
-    if (await compactionRunning(conv)) throw new ContextRefused("a compaction is already running", "compacting", 409);
+    if (await compactionRunning(conv)) throw refuse(ContextRefused, "compacting", "a compaction is already running", { status: 409 });
     await applyNextChoice(agent, conv, cur, choice);
     return Number(await conv.compact(focus ? maskExec(focus) : undefined, context));
   });
@@ -151,7 +151,7 @@ export async function sessionInstructions(conv: any): Promise<{ text: string; ma
  * (instructions_masked), since the literal would replace the real value. Returns the stored text, display-masked.
  */
 export async function setSessionInstructions(conv: any, raw: unknown): Promise<string> {
-  if (typeof raw !== "string") throw new ContextRefused("text must be text", "bad_text", 400);
+  if (typeof raw !== "string") throw refuse(ContextRefused, "bad_text", "text must be text", { status: 400 });
   const text = contextText(raw, "instructions", MAX_INSTRUCTIONS);
   return withSessionLock(String(conv.id), async () => {
     await requireLive(conv);
@@ -159,7 +159,7 @@ export async function setSessionInstructions(conv: any, raw: unknown): Promise<s
     const shown = maskAll(before);
     if (text === shown) return shown; // the editor's text back unchanged
     if (shown !== before && redactions(text) > redactions(before)) {
-      throw new ContextRefused("the instructions keep hidden ([REDACTED]) parts", "instructions_masked", 400);
+      throw refuse(ContextRefused, "instructions_masked", "the instructions keep hidden ([REDACTED]) parts", { status: 400 });
     }
     const stored = text ? maskExec(text) : "";
     if (stored !== before) await conv.configure({ instructions: stored || null }, context);

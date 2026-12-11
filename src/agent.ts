@@ -21,6 +21,7 @@ import { pricingModels, type PriceSource } from "./models.ts"; // estimated pric
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
+import { refuse } from "./refusal.ts";
 import { buildRegistry, modelsGeneration, resolveThinking } from "./registry.ts";
 import { withRestartNote } from "./restart-note.ts"; // (Stage 11.2b, D566)
 import { createConfinedEnv } from "./confined-env.ts";
@@ -1686,7 +1687,6 @@ function readLineCut(call: any, result: any) {
 
 /** What a model check needs from the provider directory (server.ts passes ProviderDirectory). */
 export type ProviderChecks = { isConfigured(providerId: string): Promise<boolean>; needsSignIn(providerId: string): boolean };
-const choiceError = (code: string, status: number, message: string) => new ProviderError(code, status, message);
 
 /**
  * The model the session's next message uses and whether it can be sent: GET /api/sessions/:id/model and the send gate.
@@ -1728,17 +1728,17 @@ export async function sessionModelInfo(agent: Agent, conv: any, checks: Provider
  * ProviderError: model_pinned 409, unknown_model 400, bad_thinking 400, provider_unconfigured 409, needs_sign_in 409.
  */
 export async function checkModelChoice(agent: Agent, input: any, checks: ProviderChecks): Promise<{ ref: ModelRef; thinkingLevel: string }> {
-  if (agent.pinnedRef()) throw choiceError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+  if (agent.pinnedRef()) throw refuse(ProviderError, "model_pinned", "the model is pinned with --model / PIAYN_MODEL", { status: 409 });
   const provider = input?.provider, modelId = input?.modelId, level = input?.thinkingLevel;
   if (typeof provider !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(provider) || typeof modelId !== "string" || !/^[^\s\x00-\x1f\x7f]{1,256}$/.test(modelId)) {
-    throw choiceError("unknown_model", 400, "that model is not available; reload the list");
+    throw refuse(ProviderError, "unknown_model", "that model is not available; reload the list", { status: 400 });
   }
   let m: any;
   try { m = agent.registry.getModel(provider, modelId); } catch { m = undefined; }
-  if (!m) throw choiceError("unknown_model", 400, "that model is not available; reload the list");
-  if (level !== undefined && level !== null && (typeof level !== "string" || !(THINKING_LEVELS as readonly string[]).includes(level))) throw choiceError("bad_thinking", 400, "unsupported thinking level");
-  if (provider !== STUB_PROVIDER && !(await checks.isConfigured(provider))) throw choiceError("provider_unconfigured", 409, "this model's provider is not set up");
-  if (checks.needsSignIn(provider)) throw choiceError("needs_sign_in", 409, "sign-in expired; sign in again under Providers");
+  if (!m) throw refuse(ProviderError, "unknown_model", "that model is not available; reload the list", { status: 400 });
+  if (level !== undefined && level !== null && (typeof level !== "string" || !(THINKING_LEVELS as readonly string[]).includes(level))) throw refuse(ProviderError, "bad_thinking", "unsupported thinking level", { status: 400 });
+  if (provider !== STUB_PROVIDER && !(await checks.isConfigured(provider))) throw refuse(ProviderError, "provider_unconfigured", "this model's provider is not set up", { status: 409 });
+  if (checks.needsSignIn(provider)) throw refuse(ProviderError, "needs_sign_in", "sign-in expired; sign in again under Providers", { status: 409 });
   const ref = { provider, modelId };
   return { ref, thinkingLevel: agent.clampThinking(ref, typeof level === "string" ? level : agent.defaultThinking(ref)) };
 }
@@ -1763,7 +1763,7 @@ export async function modelProblem(agent: Pick<Agent, "registry">, checks: Provi
  */
 export async function setSessionModel(agent: Agent, conv: any, input: any, checks: ProviderChecks) {
   // also {follow: true}: under a pin the session's own pick (kept for when the pin is gone) is not dropped
-  if (agent.pinnedRef()) throw choiceError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+  if (agent.pinnedRef()) throw refuse(ProviderError, "model_pinned", "the model is pinned with --model / PIAYN_MODEL", { status: 409 });
   if (input?.follow === true) {
     await withSessionLock(String(conv.id), async () => {
       const meta = await conv.commit(async (tx: any) => {

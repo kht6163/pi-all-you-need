@@ -23,7 +23,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { readCapped } from "./context-files.ts";
 import { knownSecretCount } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import type { SkillOverrides } from "./skills/modes.ts";
 import type { SkillMode, SkillModeFrom, SkillSource } from "./shared/skills.ts";
 
@@ -46,12 +46,14 @@ const DESCRIPTION_LENGTH = 60;
  */
 export const EXPANDED_MAX = 200_000 + COMMAND_FILE_MAX;
 /** An expansion over EXPANDED_MAX (the server answers 413 message_too_large, as for a typed text too long). */
-export class ExpansionTooLarge extends Error {
-  readonly code = "message_too_large";
+export class ExpansionTooLarge extends Refusal {
+  static override status = 413;
+  static override mask = "none" as const;
 }
 /** (Stage 11.1b, D559) /skill:<name> of a skill whose mode is off: 409 skill_off {name}, nothing sent. */
 export class SkillOff extends Refusal {
-  constructor(name: string) { super("skill_off", 409, `the skill ${name} is turned off`, { name }); }
+  static override status = 409;
+  static override mask = "none" as const;
 }
 
 /**
@@ -161,7 +163,7 @@ export function fillTemplate(content: string, args: readonly string[], max = EXP
   let len = 0, at = 0;
   const add = (s: string) => {
     len += s.length;
-    if (len > max) throw new ExpansionTooLarge(`the expanded template is over ${max} characters`);
+    if (len > max) throw refuse(ExpansionTooLarge, "message_too_large", `the expanded template is over ${max} characters`);
     parts.push(s);
   };
   for (const m of content.matchAll(PLACEHOLDER)) {
@@ -194,9 +196,9 @@ export function expandCommand(text: string, set: CommandSet): Expanded | undefin
   if (sk) {
     const skill = set.skills.find((s) => s.name === sk[1]);
     if (!skill) return undefined;
-    if (modeOf(skill) === "off") throw new SkillOff(skill.name);
+    if (modeOf(skill) === "off") throw refuse(SkillOff, "skill_off", `the skill ${skill.name} is turned off`, { params: { name: skill.name } });
     const msg = skillMessage(skill, sk[2] ?? "");
-    if (msg.length > EXPANDED_MAX) throw new ExpansionTooLarge(`the expanded skill is over ${EXPANDED_MAX} characters`);
+    if (msg.length > EXPANDED_MAX) throw refuse(ExpansionTooLarge, "message_too_large", `the expanded skill is over ${EXPANDED_MAX} characters`);
     return { text: msg, typed, kind: "skill", name: skill.name };
   }
   const tm = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(typed);

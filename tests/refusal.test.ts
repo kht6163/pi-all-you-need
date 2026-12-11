@@ -48,14 +48,14 @@ describe("refusals", () => {
       ["PrCommentRefused", refuse(PrCommentRefused, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
       ["ShellRefused", new ShellRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
       ["GoalRefused", new GoalRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
-      ["ContextRefused", new ContextRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
+      ["ContextRefused", refuse(ContextRefused, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
       ["McpRefused", refuse(McpRefused, "mcp_busy", "m", { params: P }), { code: "mcp_busy", status: 409, message: "m", params: P }],
       ["BgRefused", new BgRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
       ["AgentDefError", new AgentDefError("m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
-      ["SendRefused", new SendRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
-      ["ForkRefused", new ForkRefused("m", "c", 404), { code: "c", status: 404, message: "m", params: undefined }],
+      ["SendRefused", refuse(SendRefused, "c", "m"), { code: "c", status: 409, message: "m", params: undefined }],
+      ["ForkRefused", refuse(ForkRefused, "c", "m", { status: 404 }), { code: "c", status: 404, message: "m", params: undefined }],
       ["ExtensionRefused", refuse(ExtensionRefused, "c", "m", { status: 400 }), { code: "c", status: 400, message: "m", params: undefined }],
-      ["ContinueRefused", new ContinueRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
+      ["ContinueRefused", refuse(ContinueRefused, "c", "m"), { code: "c", status: 409, message: "m", params: undefined }],
       // status, code, message, params
       ["PushError", refuse(PushError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
       ["WorktreeError", refuse(WorktreeError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
@@ -80,7 +80,7 @@ describe("refusals", () => {
     }
     // SendRefused keeps its own field
     const until = Promise.resolve();
-    expect(new SendRefused("m", "c", 409, until).until).toBe(until);
+    expect(refuse(SendRefused, "c", "m", { status: 409, extra: { until } }).until).toBe(until);
     // (Stage 11.8l) the git / files / project markers answer with the mask their routes used
     expect([BranchError, ChangesError, PrWatchRefused, TreeError, UploadError, ViewError, PushError, ProjectError, WorktreeError, PrCommentRefused].map((C) => C.mask))
       .toEqual(["message", "message", "message", "none", "none", "none", "all", "all", "all", "all"]);

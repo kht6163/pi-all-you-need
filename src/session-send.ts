@@ -11,7 +11,7 @@ import { scheduledContent, ScheduleLate, ScheduleStale } from "./schedules.ts";
 import { isPipRelay } from "./pip.ts";
 import type { Interrupter } from "./queue-move.ts";
 import { ATTACH_ENTRY_KIND, type AttachmentRef, type ImageContent, imageLimitsOf, type ModelImageInput } from "./upload.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { timeGapEntry } from "./time-gap.ts";
 import { checkSendable, context, liveMeta, type OwnModel, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock } from "./session-base.ts";
 import { CONTINUABLE, userItem } from "./transcript.ts";
@@ -44,7 +44,9 @@ export async function imageInput(agent: Pick<Agent, "models">, conv: any, next?:
  * reason is gone (a scheduled message waits for it instead of failing: sendScheduled).
  */
 export class SendRefused extends Refusal {
-  constructor(message: string, code: string, status = 409, readonly until?: Promise<unknown>) { super(code, status, message); }
+  static override status = 409;
+  /** set by refuse's extra: {until} */
+  declare readonly until?: Promise<unknown>;
 }
 /**
  * Sends with `send` (a sendMessage) and, while a send gate refuses it saying when it is over (SendRefused with `until`:
@@ -148,23 +150,25 @@ export const MAX_QUEUED = 10;
  * call, no deadline, D526 — also in a turn no person started), so what queued behind it waits for that answer; the
  * refusal says so (its message and params), so a webhook's log line, a member's report and a schedule's note name it.
  */
-export class QueueFull extends Error {
-  readonly code = "queue_full";
-  readonly params: { max: number; asking?: true };
-  constructor(message: string, asking = false) {
-    super(asking ? `${message} (an ask card waits for the person's answer)` : message);
-    this.params = { max: MAX_QUEUED, ...(asking ? { asking: true as const } : {}) };
-  }
+export class QueueFull extends Refusal {
+  static override status = 409;
+  static override mask = "none" as const;
+  declare readonly params: { max: number; asking?: true };
 }
+/** The QueueFull refusal: 409 queue_full {max, asking?}. */
+const queueFull = (message: string, asking: boolean): QueueFull =>
+  refuse(QueueFull, "queue_full", asking ? `${message} (an ask card waits for the person's answer)` : message, { params: { max: MAX_QUEUED, ...(asking ? { asking: true as const } : {}) } });
 /** A pi.live doc's Ask call parked on its answer (src/ask.ts ASK_TOOL; not imported: that module is the tool's). */
 const askWaits = (live: any): boolean => Array.isArray(live?.tools) && live.tools.some((s: any) => s?.name === "ask" && s.status === "sleeping");
 /** The composer's Interrupt (Stage 5.0a, D262): the queue kept changing while its request ids were read (409). */
-export class QueueChanging extends Error {
-  readonly code = "queue_changing";
+export class QueueChanging extends Refusal {
+  static override status = 409;
+  static override mask = "none" as const;
 }
 /** The composer's Interrupt (Stage 5.0a, D262): its task ended without sending the message (409; a retry makes a new one). */
-export class InterruptNotSent extends Error {
-  readonly code = "interrupt_not_sent";
+export class InterruptNotSent extends Refusal {
+  static override status = 409;
+  static override mask = "none" as const;
 }
 /** What the upload layer adds to a message (Uploads.forMessage): references, image parts, the note for the model. */
 export type MessageAttachments = { refs: AttachmentRef[]; images: ImageContent[]; note: string };
@@ -359,8 +363,8 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
         if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
         return task !== undefined ? { task, started: true } : { id };
       }, context);
-      if ("full" in r) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`, r.asking);
-      if ("again" in r) { if (attempt >= 3) throw new QueueChanging("the queue keeps changing; try again"); continue; }
+      if ("full" in r) throw queueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`, !!r.asking);
+      if ("again" in r) { if (attempt >= 3) throw refuse(QueueChanging, "queue_changing", "the queue keeps changing; try again"); continue; }
       if ("idle" in r) { idleOnly = false; await conv.configure(cmWanted, context); continue; }
       if ("task" in r) return r;
       return { id: String(r.id) };
@@ -368,12 +372,13 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
   });
   if ("id" in out) return out;
   const sent = await how.interrupt!.wait(conv, out.task, requestId!, out.started);
-  if (sent === undefined) throw new InterruptNotSent("the Interrupt message could not be sent; try again");
+  if (sent === undefined) throw refuse(InterruptNotSent, "interrupt_not_sent", "the Interrupt message could not be sent; try again");
   return { id: sent };
 }
 /** Continue refused (POST /continue): {error, code} with `status` over HTTP. */
 export class ContinueRefused extends Refusal {
-  constructor(message: string, code: string, status = 409) { super(code, status, message); }
+  static override status = 409;
+  static override mask = "none" as const;
 }
 /**
  * Continue (Stage 4.7l, D224; pi-durable 1.5 `submit({type: "continue"})`): a run that ended without an answer
@@ -395,8 +400,8 @@ export async function continueSession(agent: Pick<Agent, "chooseNext">, conv: an
       if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
       if (requestId !== undefined && await tx.submissionByRequest(conv.id, requestId)) return true;
       const live = await tx.doc(LiveDoc, conv.id);
-      if (live.run !== undefined) throw new ContinueRefused("the session is working", "session_busy");
-      if (!live.runFailure || !CONTINUABLE.has(live.runFailure.reason)) throw new ContinueRefused("there is no failed run to continue", "not_continuable");
+      if (live.run !== undefined) throw refuse(ContinueRefused, "session_busy", "the session is working");
+      if (!live.runFailure || !CONTINUABLE.has(live.runFailure.reason)) throw refuse(ContinueRefused, "not_continuable", "there is no failed run to continue");
       if (m.archivedAt) delete m.archivedAt;
       m.updatedAt = Date.now();
       return false;
@@ -413,7 +418,7 @@ export async function continueSession(agent: Pick<Agent, "chooseNext">, conv: an
       const sub = await conv.submit({ type: "continue", ...(requestId !== undefined ? { requestId } : {}) }, context);
       return { id: String(sub.id) };
     } catch (e) {
-      if (e instanceof ConversationBusy) throw new ContinueRefused("the session is working", "session_busy");
+      if (e instanceof ConversationBusy) throw refuse(ContinueRefused, "session_busy", "the session is working");
       throw e;
     }
   });

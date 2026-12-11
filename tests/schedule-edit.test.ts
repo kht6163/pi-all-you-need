@@ -13,6 +13,7 @@ import * as A from "../src/agent.ts";
 import { checkMoment, checkRepeat, MAX_AHEAD_MS, WhenError } from "../src/when.ts";
 import { ScheduleDoc, scheduleEdit, ScheduleRefused, scheduleRequest } from "../src/schedules.ts";
 import { pausedNote } from "../src/pip.ts";
+import { refuse } from "../src/refusal.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -92,7 +93,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
     let release!: () => void;
     const until = new Promise<void>((r) => { release = r; });
     let held = true;
-    const off = A.registerSendGate((id) => held && id === String(c.id) ? new A.SendRefused("a command runs", "shell_running", 409, until) : undefined);
+    const off = A.registerSendGate((id) => held && id === String(c.id) ? refuse(A.SendRefused, "shell_running", "a command runs", { status: 409, extra: { until } }) : undefined);
     return { release: () => { held = false; release(); off(); }, off };
   }
 

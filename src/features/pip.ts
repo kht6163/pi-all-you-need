@@ -33,6 +33,7 @@ import { errLine, maskAll, maskClip } from "../mask.ts";
 import { ABOUT_MAX, aboutContext, PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
 import type { ProjectRunners } from "../project-runner.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
+import { refuse } from "../refusal.ts";
 import { scheduleRequest } from "../schedules.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { MAX_MODEL_IMAGES, Uploads } from "../upload.ts";
@@ -135,7 +136,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     }
   });
   registerSendGate((cid) => (pipId !== undefined && String(Number(cid)) === pipId && !enabled()
-    ? new SendRefused("PiP is turned off in Settings > Extensions", "pip_off", 409, untilOn()) : undefined));
+    ? refuse(SendRefused, "pip_off", "PiP is turned off in Settings > Extensions", { status: 409, extra: { until: untilOn() } }) : undefined));
   // PiP deleted through the generic route: the next open makes a new one (its follows and courier end themselves: a
   // courier waiting for the switch is let go, finds the session gone and ends). Its uploads folder goes after the
   // session's lock (an `after` hook: the helper's start and remove never hold up the delete or the abort of its run)

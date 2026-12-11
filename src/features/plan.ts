@@ -11,7 +11,7 @@ import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
 import { PROGRESS_EXTENSION } from "../progress.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { isJsonObject, looseRequestId, objectRequired, refusalBody } from "../refusal.ts";
+import { isJsonObject, looseRequestId, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type PlanRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -45,9 +45,9 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, objectRequired("bad_plan"));
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_plan", OBJECT_REQUIRED, { status: 400 }), "none"));
     const approve = body.approve === true;
-    if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
+    if (!approve && typeof body.on !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_plan", "on must be true or false (or approve: true)", { status: 400 }), "none"));
     const pushPlan = () => refreshState(conv.id, "plan");
     const pushGoal = () => refreshState(conv.id, "goal");
     try {
@@ -68,11 +68,11 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
       const planOff = async () => {
         const done = requestId !== undefined ? await submittedRequest(conv, mark) : undefined;
-        return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
+        return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(...refusalReply(refuse(Refusal, "plan_off", "plan mode is not on", { status: 409 }), "none"));
       };
       const prev = (await sessionPlan(agent, conv)).plan;
       if (!prev) return await planOff();
-      if (await sessionWorking(conv)) return json(409, { error: "the session is working: approve the plan once it has answered", code: "session_busy" });
+      if (await sessionWorking(conv)) return json(...refusalReply(refuse(Refusal, "session_busy", "the session is working: approve the plan once it has answered", { status: 409 }), "none"));
       const g = await modelGate(conv);
       if (g.refuse) return g.refuse;
       const off = await setPlanMode(conv, false, agent);
@@ -100,9 +100,9 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       log(`session ${id} plan approved`);
       return json(202, { ok: true, approved: true, ...sent, ...(set?.goal ? { goal: set.goal } : {}) });
     } catch (e) {
-      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none")); // (a "!" command runs: Stage 3.1c)
-      if (e instanceof GoalRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof QueueFull) return json(...refusalReply(e, "none"));
+      if (e instanceof SendRefused) return json(...refusalReply(e, "none")); // (a "!" command runs: Stage 3.1c)
+      if (e instanceof GoalRefused) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

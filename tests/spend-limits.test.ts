@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
 import { registerSpendRoutes } from "../src/features/spend.ts";
+import { refuse } from "../src/refusal.ts";
 import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -131,12 +132,12 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
 
   test("a non-occupying gate refuses a send but leaves sessionOccupied / sendRefusal alone; a default gate occupies", async () => {
     const id = String(s1.id);
-    const off = A.registerSendGate((cid) => (cid === id ? new A.SendRefused("sample refusal", "sample_gate", 409) : undefined), { occupies: false });
+    const off = A.registerSendGate((cid) => (cid === id ? refuse(A.SendRefused, "sample_gate", "sample refusal", { status: 409 }) : undefined), { occupies: false });
     try {
       expect(((await refused(s1)) as A.SendRefused).code).toBe("sample_gate");
       expect([A.sendRefusal(id), await A.sessionOccupied(s1), await A.sessionWorking(s1)]).toEqual([undefined, false, false]);
     } finally { off(); }
-    const occ = A.registerSendGate((cid) => (cid === id ? new A.SendRefused("sample refusal", "sample_gate", 409) : undefined));
+    const occ = A.registerSendGate((cid) => (cid === id ? refuse(A.SendRefused, "sample_gate", "sample refusal", { status: 409 }) : undefined));
     try { expect([A.sendRefusal(id)?.code, await A.sessionOccupied(s1)]).toEqual(["sample_gate", true]); } finally { occ(); }
     expect(await A.sessionOccupied(s1)).toBe(false);
   });

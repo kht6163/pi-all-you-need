@@ -31,7 +31,7 @@ import { ProjectError, type ProjectStore } from "../projects.ts";
 import { runOutput, SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { badRequestId, isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { badRequestId, isJsonObject, objectRequired, refusalBody, refuse } from "../refusal.ts";
 import { stubEnv } from "../stub-env.ts";
 
 export type ShellRouteDeps = {
@@ -104,7 +104,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
   // no message starts a run while a command runs (a scheduled one waits for `until`)
   registerSendGate((cid) => {
     const r = running.get(String(Number(cid)));
-    return r ? new SendRefused("a command runs in this session: wait for it or stop it first", "shell_running", 409, r.done) : undefined;
+    return r ? refuse(SendRefused, "shell_running", "a command runs in this session: wait for it or stop it first", { status: 409, extra: { until: r.done } }) : undefined;
   });
   // a deleted session's command is killed, and has ended (its process gone) before the worktree is removed
   onSessionDeleted(async (cid) => {

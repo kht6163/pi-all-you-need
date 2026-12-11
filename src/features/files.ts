@@ -13,7 +13,7 @@ import { maskAll, maskDeep } from "../mask.ts";
 import type { PathFlavor } from "../path-flavor.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { commandRows, type CommandSet } from "../prompts.ts";
-import { refusalBody } from "../refusal.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { SECURITY_HEADERS } from "../static.ts";
 import { DOWNLOADS_PER_PROJECT, HTML_PREVIEW_HEADERS, openDownload, rawHtml, rawImage, viewFile, ViewError, type ViewTarget } from "../view.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -93,7 +93,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
       if (verb === "download") {
         const key = own ? `archify:${conv.id}` : `project:${p!.id}`;
         const check = url.searchParams.get("check") === "1";
-        if (!check && (downloads.get(key) ?? 0) >= DOWNLOADS_PER_PROJECT) return json(429, { error: `at most ${DOWNLOADS_PER_PROJECT} downloads at once per project`, code: "download_busy" });
+        if (!check && (downloads.get(key) ?? 0) >= DOWNLOADS_PER_PROJECT) return json(...refusalReply(refuse(Refusal, "download_busy", `at most ${DOWNLOADS_PER_PROJECT} downloads at once per project`, { status: 429 }), "none"));
         if (!check) downloads.set(key, (downloads.get(key) ?? 0) + 1);
         let held = !check;
         const free = () => { if (!held) return; held = false; const n = (downloads.get(key) ?? 1) - 1; if (n > 0) downloads.set(key, n); else downloads.delete(key); };
@@ -112,15 +112,15 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
       }
       if (verb === "html") {
         const page = await rawHtml(target, path);
-        if (page === undefined) return json(404, { error: "no such page", code: "no_such_file" });
+        if (page === undefined) return json(...refusalReply(refuse(Refusal, "no_such_file", "no such page", { status: 404 }), "none"));
         if (url.searchParams.get("check") === "1") return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, "cache-control": "private, no-store" } });
         return new Response(page, { status: 200, headers: HTML_PREVIEW_HEADERS });
       }
       const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
-      if (!img) return json(404, { error: "no such image", code: "no_such_file" });
+      if (!img) return json(...refusalReply(refuse(Refusal, "no_such_file", "no such image", { status: 404 }), "none"));
       return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
     } catch (e) {
-      if (e instanceof ViewError) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ViewError) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }
@@ -133,7 +133,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
   sessionRoute("files", {}, async ({ req, url, conv, gone }) => {
     if (req.method !== "GET") return;
     const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since"), fresh = url.searchParams.get("fresh") === "1";
-    if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
+    if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(...refusalReply(refuse(Refusal, "bad_query", "invalid q", { status: 400 }), "none"));
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));

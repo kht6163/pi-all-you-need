@@ -4,7 +4,7 @@
  * with src/server.ts sessionRoute where the handler was. The work itself is src/context-ops.ts (agent.ts exports it).
  */
 import { compactOutcome, compactSession, ContextRefused, resetSession, SessionGone, sessionInstructions, setSessionInstructions, type Agent } from "../agent.ts";
-import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 
 export type ContextOpsRouteDeps = {
@@ -30,7 +30,7 @@ export function registerContextOpsRoutes({ sessionRoute, json, log, agent, model
       if (verb === "instructions" && req.method === "GET") return json(200, await sessionInstructions(conv));
       const { body, error } = await smallJson(verb === "reset" ? 128 * 1024 : 64 * 1024);
       if (error) return error;
-      if (!isJsonObject(body)) return json(400, objectRequired("bad_text"));
+      if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_text", OBJECT_REQUIRED, { status: 400 }), "none"));
       if (verb === "instructions") {
         const text = await setSessionInstructions(conv, body.text);
         log(`session ${id} instructions ${text ? `set (${text.length} chars)` : "cleared"}`);
@@ -48,7 +48,7 @@ export function registerContextOpsRoutes({ sessionRoute, json, log, agent, model
       const r = await compactOutcome(agent, task);
       return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, task });
     } catch (e) {
-      if (e instanceof ContextRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ContextRefused) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

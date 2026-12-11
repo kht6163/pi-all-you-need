@@ -11,6 +11,7 @@ import { type Drain, drainTotal } from "../drain.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { MeUpdate } from "../shared/update.ts";
 import { UPLOAD_MAX_BYTES } from "../upload.ts";
 import { versionInfo } from "../version.ts";
@@ -128,17 +129,17 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   };
   route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
-    if (gate.busy() === "update") return json(409, { error: "an update is under way", code: "update_busy" });
+    if (!supervised) return json(...refusalReply(refuse(Refusal, "not_supervised", "not supervised (started with --no-supervise); restart the server by hand", { status: 409 }), "none"));
+    if (gate.busy() === "update") return json(...refusalReply(refuse(Refusal, "update_busy", "an update is under way", { status: 409 }), "none"));
     if (drain && new URL(req.url).searchParams.get("when") === "idle" && drainTotal(drain.view().counts) > 0) {
       const v = drain.begin("restart", async () => {
         const r = await restartNow(undefined, req);
         return r.restarting ? { ok: true } : { ok: false, code: String(r.body?.code ?? "restart_start"), error: String(r.body?.error ?? "") };
       });
-      if (!v) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+      if (!v) return json(...refusalReply(refuse(Refusal, "restart_busy", "a restart is being prepared already", { status: 409 }), "none"));
       return json(202, { ok: true, waiting: true, drain: v });
     }
-    if (!gate.take("restart")) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+    if (!gate.take("restart")) return json(...refusalReply(refuse(Refusal, "restart_busy", "a restart is being prepared already", { status: 409 }), "none"));
     const r = await restartNow(srv, req);
     if (!r.restarting) gate.release();
     return json(r.status, r.body);

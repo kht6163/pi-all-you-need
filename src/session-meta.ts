@@ -11,6 +11,7 @@ import { HeldDoc } from "./held.ts";
 import { wakeWorkflows } from "./workflows.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DeletedDoc, type Deleted, type GoneSpend, haltAt } from "./deleted-doc.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
 import type { Agent } from "./agent.ts";
 
@@ -252,7 +253,7 @@ export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent,
  */
 export async function setSessionTags(conv: any, tags: readonly string[], agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
   return changeMeta(conv, (m) => {
-    if (m.pip) throw new TagsRefused("PiP's conversation has no tags");
+    if (m.pip) throw refuse(TagsRefused, "tags_not_here", "PiP's conversation has no tags");
     if (tags.length) m.tags = [...tags]; else delete m.tags;
   }, agent?.projectOf, statusOf(agent));
 }
@@ -266,7 +267,10 @@ export async function markDesignOpened(conv: any): Promise<boolean> {
   return on;
 }
 /** setSessionTags on a session that cannot have tags (PiP's): 409 tags_not_here. */
-export class TagsRefused extends Error { readonly code = "tags_not_here"; }
+export class TagsRefused extends Refusal {
+  static override status = 409;
+  static override mask = "none" as const;
+}
 /**
  * The id of the submission admitted with `requestId` in this session, or undefined (an approval sent again with the
  * same requestId after the first one went through: POST /plan answers as it did then).
@@ -455,9 +459,12 @@ export function deletedItem(m: any, at: number, now: boolean, by: string | undef
   };
 }
 
-/** A restore refused (409): why. */
-export class RestoreRefused extends Error {
-  constructor(readonly code: "restore_too_late" | "restore_parent_deleted" | "restore_project_gone" | "not_in_trash", message: string) { super(message); }
+/** A restore refused (409; not_in_trash 404): why. */
+export class RestoreRefused extends Refusal {
+  static override statuses = { not_in_trash: { status: 404 }, restore_too_late: {}, restore_parent_deleted: {}, restore_project_gone: {} };
+  static override status = 409;
+  static override mask = "none" as const;
+  declare readonly code: "restore_too_late" | "restore_parent_deleted" | "restore_project_gone" | "not_in_trash";
 }
 /**
  * (Stage 9.5g1, D449) Back from the trash: under its lock, one commit takes the tombstone and the item away (archived
@@ -469,7 +476,7 @@ export async function restoreSession(conv: any, check: (it: Deleted) => void | P
   const it = await withSessionLock(id, () => conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     const d = await tx.doc(DeletedDoc), it: Deleted | undefined = d.items[id];
-    if (!m.createdAt || !m.deletedAt || !it) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    if (!m.createdAt || !m.deletedAt || !it) throw refuse(RestoreRefused, "not_in_trash", "the session is not in the trash");
     await check({ ...it });
     delete m.deletedAt;
     if (it.archived) m.archivedAt = it.archived;

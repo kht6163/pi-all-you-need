@@ -14,6 +14,7 @@ import type { McpGate } from "./mcp/tools.ts";
 import type { PlanState } from "./plan.ts";
 import type { ProgressRow } from "./progress.ts";
 import type { ModelRef } from "./provider.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -146,8 +147,9 @@ export const TITLE_MAX = 80;
 export class SessionGone extends Error {}
 /** A rename with an unusable title; the server answers 400 with the message. */
 /** A title refused by renameSession; code (+ params) is what the web UI shows in its own language. */
-export class TitleInvalid extends Error {
-  constructor(message: string, readonly code: string, readonly params?: Record<string, unknown>) { super(message); }
+export class TitleInvalid extends Refusal {
+  static override status = 400;
+  static override mask = "none" as const;
 }
 
 // Per-session in-process lock (one process per home, flock): send, rename, archive and delete of the same session run
@@ -165,12 +167,12 @@ export function withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T>
 
 /** The server's title rule (public/lib.js normalizeTitle is the same, for the UI): throws TitleInvalid. */
 export function normalizeTitle(raw: unknown): string {
-  if (typeof raw !== "string") throw new TitleInvalid("title must be a string", "title_required");
+  if (typeof raw !== "string") throw refuse(TitleInvalid, "title_required", "title must be a string");
   const t = raw.replace(/\s+/g, " ").trim();
-  if (!t) throw new TitleInvalid("title is required", "title_required");
-  if (t.length > TITLE_MAX) throw new TitleInvalid(`title is longer than ${TITLE_MAX} characters`, "title_too_long", { max: TITLE_MAX });
+  if (!t) throw refuse(TitleInvalid, "title_required", "title is required");
+  if (t.length > TITLE_MAX) throw refuse(TitleInvalid, "title_too_long", `title is longer than ${TITLE_MAX} characters`, { params: { max: TITLE_MAX } });
   // unreachable at 80 characters; kept so every stored user text goes through the same fail-closed scan as messages
-  if (scanExhausted(t)) throw new TitleInvalid("title cannot be scanned for secrets", "title_unscannable");
+  if (scanExhausted(t)) throw refuse(TitleInvalid, "title_unscannable", "title cannot be scanned for secrets");
   return t;
 }
 
@@ -217,8 +219,9 @@ export async function getSession(agent: Agent, id: string) {
  * is unreachable in practice: a message body over 200 KB gets 413 first, and 200 KB cannot exhaust the 1.5 M-hash
  * budget (at most ~200 K windows). It guards direct callers and any future larger limit.
  */
-export class InputRejected extends Error {
-  readonly code = "input_unscannable";
+export class InputRejected extends Refusal {
+  static override status = 400;
+  static override mask = "none" as const;
 }
 
 const ownOf = (m: any): OwnModel | undefined => {
@@ -244,7 +247,7 @@ async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLeve
 
 /** sendMessage's check of the text alone (InputRejected), also run by a resend before its fork exists (resendText). */
 export function checkSendable(text: string): void {
-  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
+  if (scanExhausted(text)) throw refuse(InputRejected, "input_unscannable", `message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
 }
 const redactions = (s: string) => s.split("[REDACTED]").length - 1;
 

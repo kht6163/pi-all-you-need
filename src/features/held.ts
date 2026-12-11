@@ -16,7 +16,7 @@
 import { sendHeld, SendRefused, SessionGone, type Agent } from "../agent.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { refusalBody } from "../refusal.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type HeldRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -36,17 +36,17 @@ export function registerHeldRoutes({ sessionRoute, json, log, agent, registerSta
       return held.length ? { held } : {};
     },
   });
-  const gone409 = () => json(409, { error: "that message is no longer held", code: "held_gone" });
+  const gone409 = () => json(...refusalReply(refuse(Refusal, "held_gone", "that message is no longer held", { status: 409 }), "none"));
   const send = async (conv: any, id: string, key?: string): Promise<Response> => {
     const g = await modelGate(conv);
     if (g.refuse) return g.refuse;
     let r: Awaited<ReturnType<typeof sendHeld>>;
     try { r = await sendHeld(agent, conv, key); } catch (e) {
-      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof SendRefused) return json(...refusalReply(e, "none"));
       throw e;
     }
     if (r === "gone") return gone409();
-    if (r === "full") return json(409, { error: `the queue would pass ${maxQueued} messages; wait or withdraw some`, code: "held_queue_full", params: { max: maxQueued } });
+    if (r === "full") return json(...refusalReply(refuse(Refusal, "held_queue_full", `the queue would pass ${maxQueued} messages; wait or withdraw some`, { status: 409, params: { max: maxQueued } }), "none"));
     log(`session ${id}: ${r} held message${r === 1 ? "" : "s"} sent`);
     await refreshState(id, "held");
     return json(200, { sent: r });
@@ -56,7 +56,7 @@ export function registerHeldRoutes({ sessionRoute, json, log, agent, registerSta
     if (len > 1024) return json(413, { error: "request too large" });
     try {
       if (req.method === "DELETE") {
-        if (sub === undefined) return json(400, { error: "say which held message", code: "bad_held_action" });
+        if (sub === undefined) return json(...refusalReply(refuse(Refusal, "bad_held_action", "say which held message", { status: 400 }), "none"));
         if (!(await agent.held.drop(conv, sub))) return gone409();
         log(`session ${id}: a held message dropped`);
         await refreshState(id, "held");
@@ -65,15 +65,15 @@ export function registerHeldRoutes({ sessionRoute, json, log, agent, registerSta
       const { body, error } = await smallJson(1024);
       if (error) return error;
       if (sub === undefined) {
-        if (body?.action !== "send") return json(400, { error: 'say {action: "send"}', code: "bad_held_action" });
+        if (body?.action !== "send") return json(...refusalReply(refuse(Refusal, "bad_held_action", 'say {action: "send"}', { status: 400 }), "none"));
         return await send(conv, id);
       }
       if (body?.mode === "send") return await send(conv, id, sub);
-      if (body?.mode !== "edit") return json(400, { error: 'mode must be "send" or "edit"', code: "bad_held_action" });
+      if (body?.mode !== "edit") return json(...refusalReply(refuse(Refusal, "bad_held_action", 'mode must be "send" or "edit"', { status: 400 }), "none"));
       const r = await agent.held.edit(conv, sub);
       if (r === "gone") return gone409();
-      if (r === "not_editable") return json(409, { error: "only your own held messages can be edited", code: "held_not_editable" });
-      if (r === "masked") return json(409, { error: "the message holds hidden ([REDACTED]) parts; drop it and type it again", code: "held_text_masked" });
+      if (r === "not_editable") return json(...refusalReply(refuse(Refusal, "held_not_editable", "only your own held messages can be edited", { status: 409 }), "none"));
+      if (r === "masked") return json(...refusalReply(refuse(Refusal, "held_text_masked", "the message holds hidden ([REDACTED]) parts; drop it and type it again", { status: 409 }), "none"));
       await refreshState(id, "held");
       return json(200, r);
     } catch (e) {

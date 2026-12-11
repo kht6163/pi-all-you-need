@@ -11,7 +11,7 @@ import { maskAll, maskDeep } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, SkillOff, type Expanded } from "../prompts.ts";
-import { badRequestId, refusalBody, refuse } from "../refusal.ts";
+import { badRequestId, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import { fullWorktreeSettings } from "../worktree-settings.ts";
 import { copyPlan, setupChoice } from "../worktree-finish.ts";
@@ -109,18 +109,18 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
+    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_worktree", "worktree must be true or false", { status: 400 }), "none"));
     const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
     try {
       await forkPoint(conv, entryId);
       const pid = await sessionProject(agent, conv);
-      if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
+      if (!pid) return json(...refusalReply(refuse(Refusal, "project_required", "this session belongs to no project", { status: 400 }), "none"));
       const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p, mark) => forkSession(agent, conv, entryId, p, mark), obj.setup);
       const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
       log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
       return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
     } catch (e) {
-      if (e instanceof ForkRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ForkRefused) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }
@@ -147,10 +147,10 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
     const { body, error } = await smallJson(MAX_REQUEST_BODY);
     if (error) return error;
     const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
-    if (typeof obj.text === "string" && obj.text.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
-    if (badRequestId(obj.requestId)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
-    if (obj.model !== undefined && (obj.model === null || typeof obj.model !== "object" || Array.isArray(obj.model))) return json(400, { error: "that model is not available; reload the list", code: "unknown_model" });
+    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_worktree", "worktree must be true or false", { status: 400 }), "none"));
+    if (typeof obj.text === "string" && obj.text.length > 200_000) return json(...refusalReply(refuse(Refusal, "message_too_large", "message too large", { status: 413 }), "none"));
+    if (badRequestId(obj.requestId)) return json(...refusalReply(refuse(Refusal, "bad_request_id", "invalid requestId", { status: 400 }), "none"));
+    if (obj.model !== undefined && (obj.model === null || typeof obj.model !== "object" || Array.isArray(obj.model))) return json(...refusalReply(refuse(Refusal, "unknown_model", "that model is not available; reload the list", { status: 400 }), "none"));
     const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
     const requestId: string | undefined = obj.requestId;
     try {
@@ -159,7 +159,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       const expanded: Expanded | undefined = command ? { ...command, text } : edited ? await expandFor(conv, text) : undefined;
       if (expanded) checkSendable(expanded.text); // (as resendText for the text: before the fork exists)
       const pid = await sessionProject(agent, conv);
-      if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
+      if (!pid) return json(...refusalReply(refuse(Refusal, "project_required", "this session belongs to no project", { status: 400 }), "none"));
       // the model: the one asked for (the fork's own), else this session's next (the send gate, as POST /messages)
       let own: { ref: { provider: string; modelId: string }; thinkingLevel: string } | undefined, next: { provider: string; modelId: string } | undefined;
       if (obj.model) {
@@ -204,11 +204,11 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 },
       }));
     } catch (e) {
-      if (e instanceof ForkRefused) return json(e.status, refusalBody(e, "none"));
-      if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
-      if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
-      if (e instanceof SkillOff) return json(e.status, refusalBody(e, "none")); // (Stage 11.1b) an edited /skill: of an off skill
-      if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
+      if (e instanceof ForkRefused) return json(...refusalReply(e, "none"));
+      if (e instanceof UploadError) return json(...refusalReply(e, "none"));
+      if (e instanceof ExpansionTooLarge) return json(...refusalReply(e, "none"));
+      if (e instanceof SkillOff) return json(...refusalReply(e, "none")); // (Stage 11.1b) an edited /skill: of an off skill
+      if (e instanceof InputRejected) return json(...refusalReply(e, "none"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }

@@ -151,7 +151,7 @@ export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildca
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
-import { badRequestId, isJsonObject, refusalBody, refuse } from "./refusal.ts";
+import { badRequestId, isJsonObject, Refusal, refusalBody, refusalReply, refuse } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
@@ -181,13 +181,6 @@ export type ServeOptions = {
   repo?: string;
 };
 
-/** HTTP status per sign-in / provider error code (LoginError from credentials.ts, registry.ts, login-flow.ts). */
-const LOGIN_STATUS: Record<string, number> = {
-  unknown_provider: 404, flow_gone: 404, prompt_gone: 404, not_stored: 404,
-  login_unsupported: 400, empty_answer: 400, bad_answer: 400, bad_field: 400,
-  login_busy: 409, env_managed: 409,
-  credentials_corrupt: 500, credentials_fs: 500,
-};
 /**
  * The /api/<area> paths fetch() still answers itself, ahead of the global route table (login, logout) or after it
  * (the session list, feed and routes); src/features/route.ts routeTable refuses them.
@@ -764,12 +757,12 @@ export async function serve(opts: ServeOptions) {
   };
   /** A coded error as JSON {error (English, masked), code, params?}; anything else is rethrown (500, logged). */
   const codedError = (e: unknown): Response => {
-    if (e instanceof ProjectError) return json(e.status, refusalBody(e, "all"));
-    if (e instanceof ProviderError) return json(e.status, refusalBody(e, "all"));
-    if (e instanceof WorktreeError) return json(e.status, refusalBody(e, "all"));
-    if (e instanceof SshError) return json(e.status, maskDeep(e.body())); // an SSH remote project's host refused (Stage 3.9e1)
+    if (e instanceof ProjectError) return json(...refusalReply(e, "all"));
+    if (e instanceof ProviderError) return json(...refusalReply(e, "all"));
+    if (e instanceof WorktreeError) return json(...refusalReply(e, "all"));
+    if (e instanceof SshError) return json(...refusalReply(e, "all")); // an SSH remote project's host refused (Stage 3.9e1)
     const le = e instanceof LoginError ? e : e instanceof ModelsError && (e as any).cause instanceof LoginError ? (e as any).cause as LoginError : undefined;
-    if (le) return json(LOGIN_STATUS[le.code] ?? 400, { error: maskAll(le.message || le.code), code: le.code });
+    if (le) return json(...refusalReply(le)); // (its status: credentials.ts LOGIN_ERRORS; mask "message")
     throw e;
   };
   /**
@@ -780,9 +773,9 @@ export async function serve(opts: ServeOptions) {
   const modelGate = async (conv: any): Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }> => {
     const info = await sessionModelInfo(agent, conv, directory);
     const next = info.model ?? undefined;
-    if (info.state === "provider_unconfigured") return { refuse: json(409, { error: next ? "this model's provider is not set up" : "no provider is configured", code: "provider_unconfigured", ...(next ? { params: maskDeep({ model: next.modelId, provider: next.provider }) } : {}) }) };
-    if (info.state === "model_unavailable") return { refuse: json(409, { error: next?.provider === PROVIDER_ID ? `CLIProxyAPI does not offer the selected model (${next.modelId})` : `the selected model is not available (${next?.provider}/${next?.modelId})`, code: "model_unavailable", params: maskDeep(next ? { model: next.modelId, provider: next.provider } : {}) }) };
-    if (info.state === "needs_sign_in") return { refuse: json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } }) };
+    if (info.state === "provider_unconfigured") return { refuse: json(...refusalReply(refuse(Refusal, "provider_unconfigured", next ? "this model's provider is not set up" : "no provider is configured", { status: 409, params: next ? maskDeep({ model: next.modelId, provider: next.provider }) : undefined }), "none")) };
+    if (info.state === "model_unavailable") return { refuse: json(...refusalReply(refuse(Refusal, "model_unavailable", next?.provider === PROVIDER_ID ? `CLIProxyAPI does not offer the selected model (${next.modelId})` : `the selected model is not available (${next?.provider}/${next?.modelId})`, { status: 409, params: maskDeep(next ? { model: next.modelId, provider: next.provider } : {}) }), "none")) };
+    if (info.state === "needs_sign_in") return { refuse: json(...refusalReply(refuse(Refusal, "needs_sign_in", "sign-in expired; sign in again under Providers", { status: 409, params: { provider: next!.provider } }), "none")) };
     return { next };
   };
   // (Stage 6.8j, D365) The sessions whose worktree is being made (newSession), by id: settles when it has ended (made or
@@ -795,7 +788,7 @@ export async function serve(opts: ServeOptions) {
    * worktreeStep. (Stage 10.3f) "fetch" (its base fetched first) and "copy" (the ignored files copied one by one) too.
    */
   const worktreeSteps = new Map<string, WorktreeMakeStep | "setup">();
-  registerSendGate((cid) => { const p = prepares.get(String(Number(cid))); return p ? new SendRefused("its worktree is being made", "worktree_preparing", 409, p) : undefined; });
+  registerSendGate((cid) => { const p = prepares.get(String(Number(cid))); return p ? refuse(SendRefused, "worktree_preparing", "its worktree is being made", { status: 409, extra: { until: p } }) : undefined; });
   /** `event: worktree` on every open stream (Stage 6.8j): {id, branch, skipped?} once made, {id, failed: {error, code, params?}} once not. */
   const tellWorktree = (body: Record<string, unknown>) => { const d = JSON.stringify(maskDeep(body)); for (const st of streams) st.notify?.(d, "worktree"); };
   /**
@@ -940,7 +933,7 @@ export async function serve(opts: ServeOptions) {
         madeLine(made);
         tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.setup ? { setup: made.setup } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
       }, (e) => {
-        tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : { error: "the worktree could not be made", code: "worktree_failed" } });
+        tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : refusalBody(refuse(Refusal, "worktree_failed", "the worktree could not be made", { status: 500 }), "none") });
         closeStreamsOf(sid);
       });
       return { conv, preparing: true };
@@ -1107,8 +1100,8 @@ export async function serve(opts: ServeOptions) {
   sessionRoute("history", {}, async ({ req, url, conv }) => {
     if (req.method !== "GET") return;
     const b = url.searchParams.get("before"), l = url.searchParams.get("limit");
-    if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(400, { error: "invalid before", code: "bad_before" });
-    if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(400, { error: "invalid limit", code: "bad_limit" });
+    if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(...refusalReply(refuse(Refusal, "bad_before", "invalid before", { status: 400 }), "none"));
+    if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(...refusalReply(refuse(Refusal, "bad_limit", "invalid limit", { status: 400 }), "none"));
     const stopped = await stoppedTasks(agent, conv);
     const live = (await viewOnce(conv, context))?.docs?.["pi.live"];
     return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live, await mcpCardFor(agent, conv)));
@@ -1119,7 +1112,7 @@ export async function serve(opts: ServeOptions) {
   sessionRoute("search", {}, async ({ req, url, conv, gone }) => {
     if (req.method !== "GET") return;
     const q = (url.searchParams.get("q") ?? "").trim();
-    if (!q || q.length > MAX_SEARCH_QUERY) return json(400, { error: "invalid query", code: "bad_find_query", params: { max: MAX_SEARCH_QUERY } });
+    if (!q || q.length > MAX_SEARCH_QUERY) return json(...refusalReply(refuse(Refusal, "bad_find_query", "invalid query", { status: 400, params: { max: MAX_SEARCH_QUERY } }), "none"));
     try { return json(200, await searchSession(agent, conv, q)); } catch (e) {
       if (e instanceof SessionGone) return gone();
       throw e;
@@ -1211,7 +1204,7 @@ export async function serve(opts: ServeOptions) {
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const rid = isJsonObject(body) ? body.requestId : undefined;
-    if (badRequestId(rid)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
+    if (badRequestId(rid)) return json(...refusalReply(refuse(Refusal, "bad_request_id", "invalid requestId", { status: 400 }), "none"));
     try {
       const g = await modelGate(conv);
       if (g.refuse) return g.refuse;
@@ -1219,8 +1212,8 @@ export async function serve(opts: ServeOptions) {
       log(`session ${id}: its failed run continues`);
       return json(202, r);
     } catch (e) {
-      if (e instanceof ContinueRefused) return json(e.status, refusalBody(e, "none"));
-      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "message"));
+      if (e instanceof ContinueRefused) return json(...refusalReply(e, "none"));
+      if (e instanceof SendRefused) return json(...refusalReply(e, "message"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1276,7 +1269,7 @@ export async function serve(opts: ServeOptions) {
     if (error) return error;
     try {
       if (verb === "rename") {
-        if (typeof body?.title !== "string") return json(400, { error: "title is required", code: "title_required" });
+        if (typeof body?.title !== "string") return json(...refusalReply(refuse(Refusal, "title_required", "title is required", { status: 400 }), "none"));
         return json(200, { ok: true, session: await renameSession(conv, body.title, agent) });
       }
       if (verb === "archive") {
@@ -1286,11 +1279,11 @@ export async function serve(opts: ServeOptions) {
       // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`;
       // then its worktree folder goes (the branch stays). (Stage 11.2c, D567) {members: true}: a lead's team members
       // outside its worktree go with it too (none: they stay, as before)
-      if (body?.members !== undefined && typeof body.members !== "boolean") return json(400, { error: "members must be true or false", code: "bad_delete" });
+      if (body?.members !== undefined && typeof body.members !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_delete", "members must be true or false", { status: 400 }), "none"));
       await deleteWhole(conv, id, { members: body?.members === true });
       return json(200, { ok: true });
     } catch (e) {
-      if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof TitleInvalid) return json(...refusalReply(e));
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1377,7 +1370,7 @@ export async function serve(opts: ServeOptions) {
       const len = Number(req.headers.get("content-length") ?? 0);
       const cap = req.method === "POST" && UPLOAD_POST.test(url.pathname) ? MAX_UPLOAD_BODY : MAX_REQUEST_BODY;
       // (a message POST says "message_too_large": the web UI then tells "message too long", not "file too large")
-      if (len > cap) return json(413, { error: "request too large", code: req.method === "POST" && MESSAGES_POST.test(url.pathname) ? "message_too_large" : "too_large" });
+      if (len > cap) return json(...refusalReply(refuse(Refusal, req.method === "POST" && MESSAGES_POST.test(url.pathname) ? "message_too_large" : "too_large", "request too large", { status: 413 }), "none"));
       // 4. State-changing API requests must be JSON (an HTML form cannot send application/json) -> 415.
       if (stateChanging && (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return json(415, { error: "content-type must be application/json" });
 
@@ -1422,10 +1415,10 @@ export async function serve(opts: ServeOptions) {
       // Small JSON bodies (provider page, rename / archive / delete): a per-route cap below the global 1 MiB, then a
       // parse; "" is {}.
       const smallJson = async (max: number): Promise<{ body?: any; error?: Response }> => {
-        if (len > max) return { error: json(413, { error: "request too large", code: "too_large" }) };
+        if (len > max) return { error: json(...refusalReply(refuse(Refusal, "too_large", "request too large", { status: 413 }), "none")) };
         const raw = await readBody(req, max);
-        if (raw === undefined) return { error: json(413, { error: "request too large", code: "too_large" }) };
-        try { return { body: JSON.parse(raw || "{}") }; } catch { return { error: json(400, { error: "invalid JSON", code: "bad_json_body" }) }; }
+        if (raw === undefined) return { error: json(...refusalReply(refuse(Refusal, "too_large", "request too large", { status: 413 }), "none")) };
+        try { return { body: JSON.parse(raw || "{}") }; } catch { return { error: json(...refusalReply(refuse(Refusal, "bad_json_body", "invalid JSON", { status: 400 }), "none")) }; }
       };
 
       if (url.pathname === "/api/logout" && req.method === "POST") {
@@ -1441,7 +1434,7 @@ export async function serve(opts: ServeOptions) {
       // process's clock; activity.ts); now: the server's clock, which the browser's seen marks compare against.
       if (url.pathname === "/api/sessions" && req.method === "GET") {
         const pid = url.searchParams.get("project");
-        if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
+        if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
         // ?all=1: subagents too (Stage 3.2h; left out by default: their parent shows them)
         const page = await listSessionPage(agent, { archived: url.searchParams.get("archived") === "1", all: url.searchParams.get("all") === "1", ...(pid !== null ? { projectId: pid } : {}) });
         // (Stage 10.6au) a row whose worktree is still being made says so, not the branch it attached first (as /state)
@@ -1500,10 +1493,10 @@ export async function serve(opts: ServeOptions) {
         if (error) return error;
         const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
         const raw = obj.projectId;
-        if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
-        if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
-        if (obj.background !== undefined && typeof obj.background !== "boolean") return json(400, { error: "background must be true or false", code: "bad_worktree" });
-        const bw = (reason: string, error: string) => json(400, { error, code: "bad_worktree", params: { reason } });
+        if (typeof raw !== "string" || raw === "") return json(...refusalReply(refuse(Refusal, "project_required", "choose a project for the new session (projectId)", { status: 400 }), "none"));
+        if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_worktree", "worktree must be true or false", { status: 400 }), "none"));
+        if (obj.background !== undefined && typeof obj.background !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_worktree", "background must be true or false", { status: 400 }), "none"));
+        const bw = (reason: string, error: string) => json(...refusalReply(refuse(Refusal, "bad_worktree", error, { status: 400, params: { reason } }), "none"));
         const b = obj.base;
         const base: WorktreeBase | undefined = b === undefined ? undefined : b === "head" || b === "default" ? { kind: b }
           : b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).length === 1 && refShape(b.ref) ? { kind: "ref", ref: b.ref } : undefined;
@@ -1513,7 +1506,7 @@ export async function serve(opts: ServeOptions) {
         if (obj.copy !== undefined && typeof obj.copy !== "boolean") return bw("bad_copy", "copy must be true or false");
         // (Stage 10.3b, D487) setup: on / off only; the command's text is the project's settings', never a request's
         if (obj.setup !== undefined && typeof obj.setup !== "boolean") return bw("bad_setup", "setup must be true or false (the command itself is set in the project's worktree settings)");
-        if (obj.branch !== undefined && (typeof obj.branch !== "string" || obj.branch.length > 200)) return json(400, { error: "that is not a valid branch name", code: "bad_branch" });
+        if (obj.branch !== undefined && (typeof obj.branch !== "string" || obj.branch.length > 200)) return json(...refusalReply(refuse(Refusal, "bad_branch", "that is not a valid branch name", { status: 400 }), "none"));
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
         await projects.retry(pid); // (Stage 10.6ao: a person's new session dials a failed host again, its backoff no bar)
@@ -1538,17 +1531,17 @@ export async function serve(opts: ServeOptions) {
         let uploads: Uploads;
         try { uploads = await uploadsFor(conv); } catch (e) { return codedError(e); }
         if (up[2] === undefined && req.method === "POST") {
-          if (uploadsInFlight >= UPLOAD_CONCURRENCY) return json(429, { error: "too many uploads in progress", code: "busy" });
+          if (uploadsInFlight >= UPLOAD_CONCURRENCY) return json(...refusalReply(refuse(Refusal, "busy", "too many uploads in progress", { status: 429 }), "none"));
           uploadsInFlight++;
           try {
             const raw = await readBody(req, MAX_UPLOAD_BODY);
-            if (raw === undefined) return json(413, { error: "upload too large", code: "too_large" });
+            if (raw === undefined) return json(...refusalReply(refuse(Refusal, "too_large", "upload too large", { status: 413 }), "none"));
             let body: any;
-            try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_data" }); }
-            if (typeof body?.name !== "string" || body.name.length > 1024 || typeof body?.data !== "string") return json(400, { error: "name and data (base64) are required", code: "bad_data" });
-            if (body.data.length > Math.ceil(UPLOAD_MAX_BYTES / 3) * 4) return json(413, { error: "file too large (max 10 MiB)", code: "too_large" });
+            try { body = JSON.parse(raw); } catch { return json(...refusalReply(refuse(Refusal, "bad_data", "invalid JSON", { status: 400 }), "none")); }
+            if (typeof body?.name !== "string" || body.name.length > 1024 || typeof body?.data !== "string") return json(...refusalReply(refuse(Refusal, "bad_data", "name and data (base64) are required", { status: 400 }), "none"));
+            if (body.data.length > Math.ceil(UPLOAD_MAX_BYTES / 3) * 4) return json(...refusalReply(refuse(Refusal, "too_large", "file too large (max 10 MiB)", { status: 413 }), "none"));
             // strict base64 (Buffer.from would silently skip anything else); one linear regex
-            if (body.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return json(400, { error: "data is not base64", code: "bad_data" });
+            if (body.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return json(...refusalReply(refuse(Refusal, "bad_data", "data is not base64", { status: 400 }), "none"));
             const bytes = new Uint8Array(Buffer.from(body.data, "base64"));
             const saved = await uploads.save(up[1], body.name, bytes);
             log(`upload in session ${up[1]}: ${saved.path} (${saved.size} bytes, ${saved.mime})`);
@@ -1557,7 +1550,7 @@ export async function serve(opts: ServeOptions) {
             if (saved.image) void modelGate(conv).then((g) => imageInput(agent, conv, g.next)).then((m) => uploads.prepareAhead(up[1], saved, bytes, m)).catch(() => {});
             return json(201, saved);
           } catch (e) {
-            if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
+            if (e instanceof UploadError) return json(...refusalReply(e, "none"));
             throw e;
           } finally { uploadsInFlight--; }
         }
@@ -1566,7 +1559,7 @@ export async function serve(opts: ServeOptions) {
           // files here -> {files: [{name, size}]} (a reload puts back only those)
           const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
           try { return json(200, { files: await uploads.present(up[1], names) }); }
-          catch (e) { if (e instanceof UploadError) return json(e.status, refusalBody(e, "none")); throw e; }
+          catch (e) { if (e instanceof UploadError) return json(...refusalReply(e, "none")); throw e; }
         }
         if (up[2] !== undefined && req.method === "GET") {
           // An <img> GET carries no Origin: Sec-Fetch-Site, when the browser sends it, must say same-origin (or none: typed

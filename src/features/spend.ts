@@ -155,11 +155,11 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
   const unGate = registerSendGate((c) => {
     if (!enabled()) return undefined;
     if (closed ? loading() : !ledger.loadEnded && loading())
-      return new SendRefused(loadingText, "spend_loading", 503, closed ? never : ledger.readLimits().then(() => (loading() ? ledger.loadDone : undefined)));
+      return refuse(SendRefused, "spend_loading", loadingText, { status: 503, extra: { until: closed ? never : ledger.readLimits().then(() => (loading() ? ledger.loadDone : undefined)) } });
     if (!ledger.hasLimits()) return undefined;
     const cid = String(Number(c)), l = ledger.limitsFor(cid);
-    if (l.session && l.session.used >= l.session.limit) return new SendRefused((l.session.of === cid ? sessionText : parentText)(l.session.used, l.session.limit), "spend_session_limit", 409, closed ? never : change.p);
-    if (l.daily && l.daily.used >= l.daily.limit) return new SendRefused(dailyText(l.daily.used, l.daily.limit), "spend_daily_limit", 409, closed ? never : Promise.race([change.p, armMidnight()]));
+    if (l.session && l.session.used >= l.session.limit) return refuse(SendRefused, "spend_session_limit", (l.session.of === cid ? sessionText : parentText)(l.session.used, l.session.limit), { status: 409, extra: { until: closed ? never : change.p } });
+    if (l.daily && l.daily.used >= l.daily.limit) return refuse(SendRefused, "spend_daily_limit", dailyText(l.daily.used, l.daily.limit), { status: 409, extra: { until: closed ? never : Promise.race([change.p, armMidnight()]) } });
     return undefined;
   }, { occupies: false });
 
