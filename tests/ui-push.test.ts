@@ -6,10 +6,11 @@
 // Run: bun test tests/ui-push.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { code } from "./helpers/code-ast.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -96,8 +97,10 @@ describe("lib.d/push.js", () => {
     for (const l of I18N_LOCALES) expect([l, dicts[l]!["ext.push.desc"]!.includes("--auth off")]).toEqual([l, true]);
     expect(dicts.en!["ext.push.desc"]).toContain("anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can push under your GitHub account");
     // every key the feature (web/features/push, Stage 8.3g) names exists
-    const frag = readdirSync(join(ROOT, "web/features/push")).map((f) => readFileSync(join(ROOT, "web/features/push", f), "utf8")).join("\n") + publicSource("lib.d/push.js");
-    for (const m of frag.matchAll(/"(push\.[\w.-]+)"/g)) expect([m[1], typeof dicts.en![m[1]!]]).toEqual([m[1], "string"]);
+    // (its string literals, parsed)
+    const named = [...code([...readdirSync(join(ROOT, "web/features/push")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/push/${f}`), "web/lib/push.ts", "web/lib/push-first.ts"]).strings].filter((s) => /^push\.[\w.-]+$/.test(s));
+    expect(named.length).toBeGreaterThan(20);
+    expect(named.filter((k) => typeof dicts.en![k] !== "string")).toEqual([]);
     for (const k of ["secret_like", "ci_config", "large_change"]) for (const p of ["push.warnLine.", "push.ack.", "push.warn."]) expect([p + k, typeof dicts.en![p + k]]).toEqual([p + k, "string"]);
     for (const r of ["non-fast-forward", "stale", "protected", "other"]) expect(typeof dicts.en![`push.rejected.${r}`]).toBe("string");
   });

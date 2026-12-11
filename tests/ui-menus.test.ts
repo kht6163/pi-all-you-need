@@ -64,7 +64,7 @@ test("the four menus import them, and no copy of the ring or the place is left (
   expect(chooser).toContain('placeUnder(box, r, "left", w, h);');
   for (const x of ['menuKeys(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'placeUnder(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
   // the page's scripts lend them no more and keep no copy
-  const code = uiSources().filter((f) => f.name.endsWith(".js")).map((f) => f.src).join("\n");
-  const count = (s: string) => code.split(s).length - 1;
-  expect([count("items[(n + items.length) % items.length].focus()"), count("Math.max(8, r.top - h - 4)"), count('el("button", "wt-opt")'), count("menuKeys("), count("placeUnder(")]).toEqual([0, 0, 0, 0, 0]);
+  const bad: string[] = [];
+  for (const { name, src } of uiSources()) for (const s of ["items[(n + items.length) % items.length].focus()", "Math.max(8, r.top - h - 4)", 'el("button", "wt-opt")', "menuKeys(", "placeUnder("]) if (name.endsWith(".js") && src.includes(s)) bad.push(`${name}: ${s}`);
+  expect(bad).toEqual([]);
 });

@@ -17,11 +17,14 @@ const DICT = (globalThis as any).PiaynLocales;
 describe("Stage 2.5q: in-app confirmations", () => {
   test("no window.confirm / alert / prompt anywhere in public/*.js", () => {
     // every UI script but the dictionaries, as served (fragments included; tests/helpers/source.ts uiCode, Stage 3.0t)
-    for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
+    const bad: string[] = [];
+    for (const { name: f, src } of uiCode()) {
+      if (!f.endsWith(".js")) continue;
       // strip line comments so a mention in prose does not count
       const code = src.split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
-      expect([f, code.match(/(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(/g)]).toEqual([f, null]);
+      for (const m of code.match(/(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(/g) ?? []) bad.push(`${f}: ${m}`);
     }
+    expect(bad).toEqual([]);
   });
   test("the new texts exist in every locale (archive.done keeps {title}, prov.logout_title keeps {name})", () => {
     for (const l of LOCALES) {

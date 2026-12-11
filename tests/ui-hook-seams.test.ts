@@ -4,16 +4,13 @@
 // React's now and run in their own tests (below); this file keeps the hook list's shape (Stage 8.9c: the source runs of
 // app.js's functions went with them).
 import { describe, expect, test } from "bun:test";
-import { headSource } from "./helpers/source.ts"; // (the hook list: the page head, web/core/page-head.ts, Stage 8.8e)
+import { declaredHooks } from "./helpers/orders.ts"; // (the hook list: the page head, web/core/page-head.ts, Stage 8.8e)
 
-const declared: string[] = JSON.parse(/const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!);
 describe("the hook list (Stage 3.4b)", () => {
-  test("one name per line, the three seams declared", () => {
-    const list = /const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!;
-    const lines = list.split("\n").slice(1, -1);
-    expect(lines.length).toBe(declared.length);
-    for (const l of lines) expect(l).toMatch(/^ {2}"\w+",?$/);
-    expect(lines.at(-1)).not.toEndWith(",");
+  // (Stage 11.7f, D585: the list as parsed; how its source lines are laid out is not read any more)
+  test("each name once, the three seams declared", () => {
+    const declared = declaredHooks();
+    expect(new Set(declared).size).toBe(declared.length);
     for (const h of ["settingsTab", "sessionRow", "deleteConfirm"]) expect(declared).toContain(h);
   });
 });

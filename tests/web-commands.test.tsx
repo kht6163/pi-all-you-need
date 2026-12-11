@@ -21,8 +21,9 @@ const CMD = await import("../web/features/composer/commands.ts");
 const { CommandPopup } = await import("../web/features/composer/Popups.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
-let asked: string[], notices: [string, string | undefined][], dropped: string[], submits: number, args: any;
-beforeEach(() => { asked = []; notices = []; dropped = []; submits = 0; args = null; R.resetCommands(); CMD.resetCommandsPopup(); document.body.replaceChildren(); });
+let asked: string[], notices: [string, string | undefined][], dropped: string[], pastes: [string | null, unknown][], submits: number, args: any;
+let parked = new Map<string, string>();
+beforeEach(() => { asked = []; notices = []; dropped = []; pastes = []; parked = new Map(); submits = 0; args = null; R.resetCommands(); CMD.resetCommandsPopup(); document.body.replaceChildren(); });
 afterEach(() => { setPage(null); delete g.__piaynPageComposer; });
 
 function page(sid: string | null = "1") {
@@ -34,7 +35,7 @@ function page(sid: string | null = "1") {
     thinkingArgs: () => args,
   });
   g.__piaynPageComposer = {
-    autosize() {}, sync() {}, scheduleDraft() {}, dropDraft: (id: string) => dropped.push(id), setPastes() {}, texts: new Map(),
+    autosize() {}, sync() {}, scheduleDraft() {}, dropDraft: (id: string) => dropped.push(id), setPastes: (id: string | null, v: unknown) => pastes.push([id, v]), texts: parked,
     notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice() {},
   };
   const form = document.createElement("form"), ta = document.createElement("textarea"), host = document.createElement("span");
@@ -123,7 +124,15 @@ describe("the submit (hook 100)", () => {
     p.ta.value = "/compact keep it short";
     expect(CMD.submitCommand({ value: "hello", full: "hello" })).toBe(false);
     await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });
-    expect([seen, p.ta.value, dropped]).toEqual([[["keep it short", "1"]], "", ["1"]]);
+    expect([seen, p.ta.value, dropped, pastes]).toEqual([[["keep it short", "1"]], "", ["1"], [["1", {}]]]);
+    // (Stage 11.7f, was ui-paste's source count) switched away meanwhile: only that session's parked copy goes, its pastes too
+    parked.set("1", "/compact x");
+    act(() => { stores().session.setState({ sid: "2" }); });
+    CMD.clearText("1", "/compact x");
+    CMD.clearText("1", "/other");
+    expect([dropped, pastes]).toEqual([["1", "1"], [["1", {}], ["1", {}]]]);
+    act(() => { stores().session.setState({ sid: "1" }); });
+    dropped.length = 0; pastes.length = 0;
     answer = () => "not now";
     p.ta.value = "/compact";
     await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });

@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { headSource, cssSource, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, uiSources, withLocale } from "./helpers/source.ts";
+import { isDictionary, loadLib, missingFrom, missingKeys, uiSources, withLocale } from "./helpers/source.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
@@ -79,7 +79,8 @@ describe("lib.d/extensions.js", () => {
 describe("Settings > Extensions: a group's card (GitHub)", () => {
   const row = (id: string, on = false) => ({ id, on, default: false, set: false, title: `T ${id}`, desc: `D ${id}` });
   test("extensionGroups: the members on one entry where the first stands, in the server's order (also apart, or one alone)", () => {
-    for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`  registerExtensionGroup("github", "${f}");`); // (Stage 8.8v: its register())
+    // (each of pr-watch, push and pr-comment registers itself on "github" as web/lib loads — Stage 8.8v: its register(): the
+    // next line's grouping runs on those registrations)
     // (Stage 9.9f) pr-create's own registration: run in tests/web-pr-create.test.tsx "its switch on the GitHub card …"
     const ids = (out: any[]) => out.map((g) => (g.group ? `${g.group}[${g.rows.map((r: any) => r.id).join(",")}]` : g.row.id));
     expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("subagents")])))
@@ -109,21 +110,21 @@ describe("Settings > Extensions in the page", () => {
   // went with it: the three fragments, Settings > Projects' sandbox line, button and dialog, the topbar chip's shield,
   // the folder picker's note, the switch's texts and the route's codes in every language, the shield-off icon
   test("(Stage 6.5b) no host mode in the page: no fragment, no handler, no texts, no icon", () => {
-    const sources = uiSources();
-    expect(sources.map((s) => s.name).filter((n) => /host-mode/.test(n))).toEqual([]);
+    const sources = uiSources(), bad: string[] = [];
+    for (const { name } of sources) if (/host-mode/.test(name)) bad.push(name);
     expect(["app.d/host-mode.js", "lib.d/host-mode.js", "css.d/host-mode.css"].filter((f) => existsSync(join(ROOT, "public", f)))).toEqual([]);
     // (Stage 8.9c: the page as it runs registers none of them - an unknown hook name throws there - and calls none)
     expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => pageRegistries().called.includes(h))).toEqual([]);
     // (Stage 6.6r) and the three seams themselves: not in the hooks' list, emitted nowhere in the page
-    const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
-    expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => declared.includes(h) || sources.some((s) => s.src.includes(`emit("${h}"`)))).toEqual([]);
+    const declared = pageRegistries().declared; // (the page head's hookRegistry list, Stage 8.8e)
+    for (const h of ["projectRow", "projectChip", "pickerFoot"]) if (declared.includes(h) || sources.some((s) => s.src.includes(`emit("${h}"`))) bad.push(h);
     expect([...names(pageFiles()).ids].filter((n) => /^hm[A-Z]/.test(n))).toEqual([]);
-    expect(["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"].filter((w) => sources.some((s) => !isDictionary(s.name) && s.src.includes(w)))).toEqual([]);
+    for (const w of ["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"]) if (sources.some((s) => !isDictionary(s.name) && s.src.includes(w))) bad.push(w);
+    expect(bad).toEqual([]);
     expect(Object.keys(UI).filter((k) => /^hostMode/.test(k))).toEqual([]);
-    for (const loc of I18N_LOCALES) {
-      const d = publicSource(`i18n/${loc}.js`);
-      expect([loc, [...d.matchAll(/^\s*"((?:ext\.host-projects|hm)\.[\w.-]+|err\.(?:host_projects_off|sandbox_confirm|bad_sandbox|host_unsafe_project|host_overlap|host_remote_project))":/gm)].map((m) => m[1]), d.includes("// ---- host-mode")]).toEqual([loc, [], false]);
-    }
+    // (the dictionaries as loaded: no key of the switch, its route's codes or the host mode's texts)
+    const gone = /^(?:(?:ext\.host-projects|hm)\.[\w.-]+|err\.(?:host_projects_off|sandbox_confirm|bad_sandbox|host_unsafe_project|host_overlap|host_remote_project))$/;
+    for (const loc of I18N_LOCALES) expect([loc, Object.keys((globalThis as any).PiaynLocales[loc]).filter((k) => gone.test(k))]).toEqual([loc, []]);
   });
 
   // Stage 6.5c (D353): no text says the tools, background tasks, goal checks, MCP servers, Archify or language servers run
@@ -131,15 +132,14 @@ describe("Settings > Extensions in the page", () => {
   // the user since 6.4a (D351). A design page's isolated frame is said without the word too.
   test("(Stage 6.5c) no text in any language says sandbox", () => {
     for (const loc of I18N_LOCALES) {
-      const src = publicSource(`i18n/${loc}.js`);
-      // (every value: one with a comment after it too, escapes kept; the count is the dictionary's whole key set)
-      const values = [...src.matchAll(/^\s*"([^"]+)":\s*"((?:[^"\\]|\\.)*)"/gm)];
-      expect([loc, values.length]).toEqual([loc, Object.keys((globalThis as any).PiaynLocales[loc]).length]);
-      const said = values.filter((m) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(m[2]!)).map((m) => m[1]);
+      // (every value of the dictionary as loaded)
+      const d: Record<string, string> = (globalThis as any).PiaynLocales[loc];
+      expect([loc, Object.keys(d).length > 500]).toEqual([loc, true]);
+      const said = Object.entries(d).filter(([, v]) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(v)).map(([k]) => k);
       expect([loc, said]).toEqual([loc, []]);
       // (6.5f) ext.ssh.desc, rewritten in 6.5c, no longer says Archify is off for remote projects: it runs on this
       // server for them since Stage 3.9m (D175; src/ssh/types.ts SSH_REMOTE_OFF is push since wave 7.6, D402)
-      expect([loc, values.find((m) => m[1] === "ext.ssh.desc")![2]!.includes("Archify")]).toEqual([loc, false]);
+      expect([loc, typeof d["ext.ssh.desc"], d["ext.ssh.desc"]!.includes("Archify")]).toEqual([loc, "string", false]);
     }
   });
 });

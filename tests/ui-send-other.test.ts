@@ -5,7 +5,6 @@
 // Run: bun test tests/ui-send-other.test.ts
 import { describe, expect, test } from "bun:test";
 import { loadLib } from "./helpers/source.ts";
-import { readFileSync } from "node:fs";
 
 const L = loadLib();
 const ev = (o: object) => ({ key: "Enter", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, isComposing: false, keyCode: 13, ...o });
@@ -49,13 +48,11 @@ describe("send keys (lib.d/send-other.js)", () => {
     for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"], ["Alt Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);
     expect(rows.some(([k]: any) => k === "Shift Enter")).toBe(false);
   });
-  test("the page's composer (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey with the page's Mac and touch; the flag set before the submit takes it at once (web/core/composer.ts, Stage 8.7a; the behavior: tests/web-composer.test.tsx)", () => {
-    // (the page hands the composer its Mac and touch: the sends in Chrome, tests/e2e.d/queue-modes.ts and composer-send.ts)
-    const comp = readFileSync(new URL("../web/core/composer.ts", import.meta.url), "utf8");
-    expect(comp).toContain('const send = sendKey(e, { mac: env.mac(), touch: env.touch() });');
-    expect(comp).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }');
-    expect(comp).toContain("whenBusy: other ? otherMode(c.sendMode()) : c.sendMode() };");
-    expect(comp.slice(comp.indexOf("async submit() {"), comp.indexOf("async submit() {") + 200)).toContain("const other = sendOther;");
-    // (the box textarea#text, one row, enterkeyhint "enter": tests/web-composer.test.tsx "the box: textarea#text, …")
-  });
+  // the page's composer (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey with the page's Mac and touch; the
+  // flag set before the submit takes it at once (web/core/composer.ts, Stage 8.7a)
+  // (the page hands the composer its Mac and touch: the sends in Chrome, tests/e2e.d/queue-modes.ts and composer-send.ts)
+  // (Stage 11.7f, D585) run: tests/web-composer.test.tsx "Enter is a new line, Ctrl+Shift+Enter sends the other way; on a
+  // touch screen no key sends (the button only)" and "Alt+Enter sends the other way …" (the other way's whenBusy, the
+  // flag taken at once: the next send a plain one); the Mac chord: sendKey's own run above
+  // (the box textarea#text, one row, enterkeyhint "enter": tests/web-composer.test.tsx "the box: textarea#text, …")
 });

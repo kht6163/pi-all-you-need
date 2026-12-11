@@ -436,3 +436,16 @@ describe("the list and the stars (web/core/models.ts)", () => {
     expect([msg.fn(), msg.kind, page.posts]).toEqual([tt("model.change_failed", { error: "no project" }), "error", []]);
   });
 });
+
+describe("(Stage 11.7f, D585) Tags (web/ui/model-rows.tsx; was ui-sheets' source order)", () => {
+  test("Tags: needs sign-in, the context, images, reasoning, code mode, in that order (the settings' radios' class by default)", async () => {
+    const { Tags } = await import("../web/ui/model-rows.tsx");
+    const { createElement } = await import("react");
+    const { fmtContext } = await import("../web/lib/core-models.ts");
+    const host = document.createElement("div");
+    const r = W.render(createElement(Tags, { m: { needsSignIn: true, contextWindow: 200000, vision: true, reasoning: true, toolMode: "code_mode" } }), { container: host });
+    expect([host.firstElementChild!.className, [...host.querySelectorAll(".tag")].map((x) => x.textContent)])
+      .toEqual(["pv-tags", [tt("prov.needs_sign_in"), fmtContext(200000), tt("pv.tag.vision"), tt("pv.tag.reasoning"), tt("model.tag.codeMode")]]);
+    r.unmount();
+  });
+});

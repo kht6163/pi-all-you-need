@@ -8,8 +8,6 @@
 // Run: bun test tests/ui-sheets.test.ts
 import { code, pageFiles } from "./helpers/code-ast.ts";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { focusBack, loggedOut } from "../web/core/page-head.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { uiSources } from "./helpers/source.ts";
@@ -29,17 +27,20 @@ describe("the page head's sheet helpers (Stage 5.5o; web/core/page-head.ts since
     expect(log).toEqual([["focus", "a"]]);
   });
   test("cycleTab, lineFocus, msgLine and errLine are gone from the page's scripts (nothing called them)", () => {
-    const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
-    for (const f of ["cycleTab", "lineFocus", "msgLine", "errLine"]) expect([f, code.includes(`function ${f}(`)]).toEqual([f, false]);
+    const bad: string[] = [];
+    for (const { name, src } of uiSources()) for (const f of ["cycleTab", "lineFocus", "msgLine", "errLine"]) if (name.endsWith(".js") && src.includes(`function ${f}(`)) bad.push(`${name}: ${f}`);
+    expect(bad).toEqual([]);
+    expect(["cycleTab", "lineFocus", "msgLine", "errLine"].filter((f) => code(pageFiles()).names.has(f))).toEqual([]); // (the page's code, parsed)
   });
 });
 
 test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), nothing else; the page asks it, no copy of the test left", () => {
   expect([loggedOut(new Error("unauthorized")), loggedOut(Object.assign(new Error("unauthorized"), { code: "bad_key" })), loggedOut(new Error("Not Found"))]).toEqual([true, false, false]);
   // (Stage 5.5w) nor in the fragments: the page's scripts have no copy of its test (its one copy: web/core/page-head.ts)
-  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
-  expect([code.split('err.message === "unauthorized" && !err.code').length - 1, code.split('err.message !== "unauthorized" || err.code').length - 1]).toEqual([0, 0]);
-  expect(readFileSync(join(import.meta.dir, "..", "web/core/page-head.ts"), "utf8").split('err.message === "unauthorized" && !err.code').length - 1).toBe(1);
+  // (its one copy, web/core/page-head.ts: the runs above)
+  const bad: string[] = [];
+  for (const { name, src } of uiSources()) for (const s of ['err.message === "unauthorized" && !err.code', 'err.message !== "unauthorized" || err.code']) if (name.endsWith(".js") && src.includes(s)) bad.push(`${name}: ${s}`);
+  expect(bad).toEqual([]);
 });
 
 // (pollLater / pollSoon, Stage 5.5y: the boards' timers moved with them to web/features/running/store.ts in Stage 8.4b: tests/web-running.test.tsx)
@@ -50,9 +51,7 @@ describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test
   test("a model's tags: needs sign-in, the context, images, reasoning, code mode, in that order; the composer's menu and the settings' radios draw one component", () => {
     // (app.js modelTags until Stage 8.7d: web/ui/model-rows.tsx Tags, the menu's with class mm-tags, the radios' pv-tags;
     // drawn: tests/web-model-chip.test.tsx, web-models-tab.test.tsx)
-    const rows = readFileSync(join(import.meta.dir, "..", "web/ui/model-rows.tsx"), "utf8"), tags = rows.slice(rows.indexOf("export function Tags"));
-    const order = ["prov.needs_sign_in", "fmtContext", "pv.tag.vision", "pv.tag.reasoning", "model.tag.codeMode"].map((k) => tags.indexOf(k));
-    expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!))).toBe(true);
+    // (Stage 11.7f, D585) their order, drawn: tests/web-model-chip.test.tsx "(Stage 11.7f) Tags: needs sign-in, the context, …"
     // (the menu's rows draw Tags in .mm-tags: tests/web-model-chip.test.tsx "opens with its layer: …")
     expect(code(pageFiles()).names.has("modelTags")).toBe(false); // (AST)
   });
@@ -62,10 +61,10 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
   // (every sheet is React's since Stage 8.7f — all designs 8.3j, Running now and the subagents' sheets 8.4b–c, the SSH
   // login question 8.2f, push, PR watch and the branch picker 8.3g, Usage 8.7f: web/core/sheet.tsx Sheet keeps Tab in)
   test("one copy: no other focus-back guard, Tab ring or Tab edge loop in the page's code", () => {
-    const code = uiSources().filter((f) => f.name.endsWith(".js")).map((f) => [f.name, f.src] as const);
-    const count = (re: RegExp) => code.flatMap(([name, src]) => [...src.matchAll(re)].map(() => name));
-    expect(count(/\.closest\("\[inert\]"\) && [\w.$()"]+\.getClientRects\(\)\.length\) [\w.$()"]+\.focus\(\)/g)).toEqual([]);
-    expect(count(/\(e\.shiftKey \? -1 : 1\) \+ \w+\.length\) % \w+\.length\]\.focus\(\)/g)).toEqual([]); // (cycleTab: gone, Stage 8.8e)
-    expect(count(/e\.shiftKey && \(?i <= 0\)?\)/g)).toEqual([]); // (trapTab: gone with the last vanilla sheet, Stage 8.7f)
+    // (the focus-back guard; cycleTab's ring, gone in Stage 8.8e; trapTab's edge, gone with the last vanilla sheet, 8.7f)
+    const res = [/\.closest\("\[inert\]"\) && [\w.$()"]+\.getClientRects\(\)\.length\) [\w.$()"]+\.focus\(\)/, /\(e\.shiftKey \? -1 : 1\) \+ \w+\.length\) % \w+\.length\]\.focus\(\)/, /e\.shiftKey && \(?i <= 0\)?\)/];
+    const bad: string[] = [];
+    for (const { name, src } of uiSources()) for (const re of res) if (name.endsWith(".js") && re.test(src)) bad.push(`${name}: ${re}`);
+    expect(bad).toEqual([]);
   });
 });

@@ -202,6 +202,13 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     await P.onLogClick({ target: b } as any);
     expect([copied, b.querySelector("span")!.textContent, b.firstElementChild!.className]).toEqual(["abc", "code.copied", "check"]);
     clearTimeout((b as any).__t);
+    // (Stage 11.7f, was ui-diff's source check) a diff fence's block copies its source (__code), not the drawn lines
+    log.innerHTML = '<div class="codeblock"><pre><code>drawn</code></pre><button class="cb-copy"><span>Copy</span></button></div>';
+    (log.firstElementChild as any).__code = "-a\n+b";
+    const d = log.querySelector(".cb-copy") as HTMLElement;
+    await P.onLogClick({ target: d } as any);
+    expect(copied).toBe("-a\n+b");
+    clearTimeout((d as any).__t);
   });
 
   test("(was app.d/branch.js) a switch's answer and the open session's state: the cached worktrees follow (3.2i, 3.3e); the lists, the notice; openInWorktree", () => {

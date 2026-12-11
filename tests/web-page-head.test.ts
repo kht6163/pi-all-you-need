@@ -93,6 +93,24 @@ describe("pageHead", () => {
     } finally { g.EventSource = was; hub.visibility = vis; hub.online = onl; }
   });
 
+  test("(Stage 11.7f) aux streams: App's three go to the hub's registry; a tab shown again and the network back go to the hub; none of it draws or emits (was ui-aux-streams' source checks)", () => {
+    const aux = head.hub.aux, was = { auxStream: aux.auxStream, openAux: aux.openAux, closeAux: aux.closeAux, visibility: head.hub.visibility, online: head.hub.online };
+    const seen: unknown[][] = [], before = log.length;
+    Object.assign(aux, { auxStream: (...a: unknown[]) => seen.push(["auxStream", ...a]), openAux: (...a: unknown[]) => { seen.push(["openAux", ...a]); return "h"; }, closeAux: (...a: unknown[]) => seen.push(["closeAux", ...a]) });
+    Object.assign(head.hub, { visibility: () => seen.push(["visibility"]), online: () => seen.push(["online"]) });
+    const emits: unknown[] = [], emit = head.App.emit;
+    head.App.emit = (...a: unknown[]) => { emits.push(a); return emit(...a); };
+    try {
+      head.App.auxStream("k", { x: 1 });
+      expect(head.App.openAux("k", "7")).toBe("h");
+      head.App.closeAux("why", "k");
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+    } finally { Object.assign(aux, { auxStream: was.auxStream, openAux: was.openAux, closeAux: was.closeAux }); Object.assign(head.hub, { visibility: was.visibility, online: was.online }); head.App.emit = emit; }
+    expect(seen).toEqual([["auxStream", "k", { x: 1 }], ["openAux", "k", "7"], ["closeAux", "why", "k"], ["visibility"], ["online"]]);
+    expect([log.slice(before), emits]).toEqual([[], []]); // (no render, status, resume or probe of the main view; no hook)
+  });
+
   test("hook / sse / overlay (web/core/hub.ts, sse.ts, layers.ts) register on the head (no stand-in legacy needed)", () => {
     const was = g.PiaynBridge;
     g.PiaynBridge = undefined;

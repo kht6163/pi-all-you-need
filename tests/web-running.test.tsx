@@ -172,6 +172,32 @@ describe("Running now", () => {
     opener.remove();
   });
 
+  test("(Stage 11.7f) a row's run so far, its subagents by state, a linked one's note (none with agents), the No progress pill's words (was ui-running's source checks)", async () => {
+    await fresh();
+    const now = Date.now(), at = now - 600_000;
+    const answer = { now, schedules: [], sessions: [
+      { id: "7", title: "A", busy: true, stalled: at, stalledAgents: ["kid"], progress: { turns: 2, tools: 3, since: now - 60_000, now: { tool: "bash" } }, agents: { working: 1, done: 2 } },
+      { id: "8", title: "B", linked: true },
+      { id: "9", title: "C", linked: true, agents: { queued: 1 } },
+    ] };
+    holdApi((path) => (path === "/api/running" ? answer : undefined));
+    const { runningView } = await import("../web/lib/running.ts");
+    const { subagentGroupText, subagentProgressText } = await import("../web/lib/subagents.ts");
+    const { priorityStalledText } = await import("../web/lib/priority.ts");
+    const v = runningView(answer).sessions;
+    await act(async () => { S.openRunning(); });
+    await waitFor(() => expect(q('#rn-matrix .rn-row[data-sid="9"]')).not.toBeNull());
+    const row = (sid: string) => q(`#rn-matrix .rn-row[data-sid="${sid}"]`);
+    const parts = subagentProgressText(v[0].progress, now, { coarse: true }) as { kind: string; text: string }[];
+    expect(parts.length).toBeGreaterThan(0);
+    expect([...row("7").querySelectorAll(".rn-progress > span")].map((s) => [s.className, s.textContent])).toEqual(parts.map((p) => [`rn-progress-${p.kind}`, p.text]));
+    expect([row("7").querySelector(".rn-agents-text")!.textContent, row("7").querySelector(".rn-note"), row("8").querySelector(".rn-note")!.textContent, row("9").querySelector(".rn-note"), row("9").querySelector(".rn-agents-text")!.textContent])
+      .toEqual([subagentGroupText(v[0].agents), null, T("rn.linkedNote"), null, subagentGroupText(v[2].agents)]);
+    const pill = row("7").querySelector('.rn-pill[data-kind="stalled"]') as HTMLElement;
+    expect([pill.textContent, pill.title, pill.title.includes("kid")]).toEqual([T("rn.stalled"), priorityStalledText(v[0]), true]);
+    await act(async () => { S.closeRunning(false); });
+  });
+
   test("Stop: its POST, held while on its way; a failure's line; the last board shows at once at the next opening while it asks again", async () => {
     await fresh();
     const now = Date.now();

@@ -10,7 +10,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
+import ts from "typescript";
 import { code, pageFiles } from "./helpers/code-ast.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 import { loadLib } from "./helpers/source.ts";
 
 const L = loadLib();
@@ -50,25 +52,25 @@ describe("lib.d/panels.js", () => {
 });
 
 describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its calls", () => {
-  const src = readFileSync(join(ROOT, "web/features/panels/index.ts"), "utf8");
-  const body = (name: string) => { const i = src.indexOf(`function ${name}(`); return src.slice(i, src.indexOf("\n}\n", i)); };
-  test("the hooks: restored after files (65, web/features/files) and design (181), a waiting canvas on the state, forgotten with the session", () => {
-    expect(src).toContain("  onOpen(194, pnlRestore);");
-    expect(src).toContain("  onState(194, waitState);");
-    expect(src).toMatch(/ {2}onForget\(84, \(id\) => \{ write\("tab", panelsDrop/);
-    const r = body("pnlRestore");
-    expect(r).toContain('if (v.f && !filesOpen && innerWidth >= 600) openFiles({ quiet: true });');
-    expect(r).toContain('else if (!v.f && filesOpen) closeFiles(false);');
-    expect(r).toContain("if (!v) return;"); // (no record: what shows stays)
-    expect(body("openDesign")).toContain("if (innerWidth < 900 ||");
-    expect(body("designOk")).toContain("if (on === true) return true;"); // (the switch through the design feature's dsnSwitch)
+  const PANELS = "web/features/panels/index.ts";
+  test("the hooks: restored after files (65, web/features/files) and design (181), a waiting canvas on the state, forgotten with the session (the page's registries, run)", () => {
+    const h = pageRegistries().hooks, at = (name: string, who: string) => h[name]!.filter((x) => x.who === who).map((x) => x.order);
+    expect([at("sessionOpen", PANELS), at("state", PANELS), at("sessionForget", PANELS), at("sessionOpen", "web/features/files/index.ts"), at("sessionOpen", "web/features/design/index.ts")])
+      .toEqual([[194], [194], [84], [65], [181]]);
+    // (Stage 11.7f, D585) what the restore does — the Files tile back (not under 600 px), closed when its record says so,
+    // no record keeps what shows, the canvas back (not under 900 px): tests/e2e.d/files.ts "files (Stage 5.0w): the tile
+    // comes back …; 390 px opens nothing" and tests/e2e.d/design.ts "design (Stage 5.0w): the canvas comes back …"
   });
   test("only a person's open and close are recorded: the Files tile and the design canvas import pnlNote (panels/note.ts; tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
     // (Stage 9.0b) imported, not lent by the page: note.ts imports neither feature (their stores import it)
-    const note = readFileSync(join(ROOT, "web/features/panels/note.ts"), "utf8");
-    expect(note).not.toMatch(/from "\.\.\/(design|files)\//);
+    expect([...code(["web/features/panels/note.ts"]).strings].filter((s) => /^\.\.\/(design|files)\//.test(s))).toEqual([]); // (its imports, parsed)
     for (const f of ["web/features/files/store.ts", "web/features/design/store.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes('import { pnlNote } from "../panels/note.ts";')]).toEqual([f, true]);
-    expect(src).toContain("noteShows.design = (sid) =>");
+    // (the canvas as it shows, for pnlNote: index.ts sets noteShows.design — parsed)
+    const sf = ts.createSourceFile("index.ts", readFileSync(join(ROOT, PANELS), "utf8"), ts.ScriptTarget.Latest, true);
+    const sets: string[] = [];
+    const visit = (n: ts.Node): void => { if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) sets.push(n.left.getText(sf)); ts.forEachChild(n, visit); };
+    visit(sf);
+    expect(sets).toContain("noteShows.design");
     expect(code(pageFiles()).names.has("pnlNote")).toBe(false);
   });
 });

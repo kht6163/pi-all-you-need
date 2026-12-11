@@ -32,7 +32,12 @@ const api = async (path: string, init?: RequestInit) => {
   throw new Error(`no fake for ${path}`);
 };
 const { standInPorts, resetPorts } = await import("./helpers/ports.ts");
-standInPorts({ flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]) });
+let refuse: (() => string) | undefined;
+standInPorts({
+  flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]),
+  runCompact: async (sid: string, arg: string) => { log.push(["runCompact", sid, arg]); return refuse; }, runReset: async (sid: string, arg: string) => { log.push(["runReset", sid, arg]); return refuse; },
+  editInstructions: async (sid: string) => { log.push(["editInstructions", sid]); },
+});
 
 H.resetPageHead(); M.resetPageMe(); C.resetPageComposer();
 const head = H.pageHead({ current: () => null, resume: () => null, render: () => {}, setStatus: () => {}, showLogin: () => log.push(["login"]), probe: async () => "ok", setDrawer: () => {} });
@@ -42,6 +47,7 @@ const me = M.pageMe({
   loggedOut: () => false, readyModelText: () => "ready-model", syncComposer: () => cp.syncComposer(),
   notice: (msg, kind, action) => cp.notice(msg, kind as string, action as any), noticeAction: () => cp.noticeNow().action,
 });
+localStorage.setItem("piayn-busy-mode", "followUp"); // (the remembered busy mode the part loads as it is made)
 const cp = C.pageComposerPart({
   api, uuid: () => "u1", first: (n, a) => head.App.first(n, a), emit: (n, a) => head.App.emit(n, a), showLogin: () => {},
   mac: () => false, touch: () => false, mobile: () => false, creating: () => null, ensureSession: async () => "s1", askedForProject: () => false, refreshSessions: () => {},
@@ -176,6 +182,34 @@ describe("pageComposerPart", () => {
     expect((document.getElementById("text") as HTMLTextAreaElement).value).toBe("");
     expect(typeof (document.getElementById("form") as HTMLFormElement).onsubmit).toBe("function");
   });
+
+  test("(Stage 11.7f) made: the remembered busy mode loaded; setBusyMode the composer's; a draft written at once on pagehide and a hidden tab (was ui-queue-modes' and ui-composer's source checks)", () => {
+    const S = pageStores();
+    expect(S.composer.getState().busyMode).toBe("followUp");
+    cp.setBusyMode("steer");
+    expect(S.composer.getState().busyMode).toBe("steer");
+    localStorage.removeItem("piayn-busy-mode");
+    const box = document.getElementById("text") as HTMLTextAreaElement;
+    S.session.setState({ sid: "s9" } as any);
+    const typed = (v: string) => { box.value = v; cp.COMPOSER.scheduleDraft(); };
+    try {
+      typed("on its way out");
+      expect(localStorage.getItem("piayn.draft.s9")).toBeNull(); // (400 ms later, else)
+      window.dispatchEvent(new Event("pagehide"));
+      expect(localStorage.getItem("piayn.draft.s9")).toBe("on its way out");
+      typed("tab hidden");
+      document.dispatchEvent(new Event("visibilitychange")); // (shown: nothing yet)
+      expect(localStorage.getItem("piayn.draft.s9")).toBe("on its way out");
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(localStorage.getItem("piayn.draft.s9")).toBe("tab hidden");
+    } finally {
+      delete (document as any).visibilityState;
+      box.value = "";
+      localStorage.removeItem("piayn.draft.s9");
+      S.session.setState({ sid: null } as any);
+    }
+  });
 });
 
 describe("pageModelCommands", () => {
@@ -184,6 +218,15 @@ describe("pageModelCommands", () => {
     for (const n of ["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "plan", "until", "export"]) expect([n, head.App.commandNames().includes(n)]).toEqual([n, true]);
     const why = await head.App.commandRun("stop")("", "s1");
     expect(typeof why).toBe("function");
+    // (Stage 11.7f, was ui-commands' source check) /compact, /reset and /instructions are the dialogs' requests (the
+    // ports runCompact / runReset / editInstructions, web/features/ctx's); a refusal's words come back as the error's why
+    const ran = () => log.filter((x) => /^(runCompact|runReset|editInstructions)$/.test(String(x[0])));
+    for (const n of ["compact", "reset", "instructions"]) await head.App.commandRun(n)("short", "s1");
+    expect(ran()).toEqual([["runCompact", "s1", "short"], ["runReset", "s1", "short"], ["editInstructions", "s1"]]);
+    refuse = () => "too small";
+    try {
+      for (const n of ["compact", "reset"]) expect(await head.App.commandRun(n)("", "s1").then(() => null, (e: any) => e.why)).toBe(refuse);
+    } finally { refuse = undefined; }
   });
 
   test("thinkingArgs: null while the list loads (then again); the chip's model's levels, or the models that have them", async () => {

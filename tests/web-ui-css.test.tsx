@@ -76,3 +76,81 @@ describe("ui-projects", () => {
     expect(page().querySelectorAll("[style]").length).toBe(0);
   });
 });
+
+// (Stage 11.7f, D585) the rest of the ui-* files' stylesheet and markup checks, the same way
+describe("ui-running", () => {
+  test("the timeline's 101 data-x steps (left: N%), the run's tool line clipped, one column on a phone", () => {
+    const steps = Array.from({ length: 101 }, (_, n) => n);
+    expect(steps.map((n) => one(`.rn-tl [data-x="${n}"]`, "left"))).toEqual(steps.map((n) => `${n}%`));
+    expect(one(".rn-progress-now", "text-overflow")).toBe("ellipsis");
+    expect(one(".rn-row", "grid-template-columns", "(max-width: 699px)")).toBe("minmax(0, 1fr)");
+  });
+});
+
+describe("ui-groups", () => {
+  test("a group's rules; Show earlier hidden while [hidden] or the group folded", () => {
+    expect(noRule([".tool-group", ".tool-group-head", ".tool-group-body", ".tool-group.open > .tool-group-head .chev"])).toEqual([]);
+    expect(one(".tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier", "display")).toBe("none");
+  });
+});
+
+describe("ui-paste", () => {
+  test("a long message folded to a height, no fade once it fits; the hint is the composer's (no #paste-hint in the page)", () => {
+    expect([one(".bubble.long.folded", "max-height") !== null, one(".bubble.long.folded.fits", "mask-image")]).toEqual([true, "none"]);
+    expect(page().getElementById("paste-hint")).toBeNull();
+  });
+});
+
+describe("ui-diff", () => {
+  test("a diff's line numbers and a closed fence's diff have their rules", () => {
+    expect(noRule([".ln .no", ".codeblock[data-fold=closed] .cb-diff"])).toEqual([]);
+  });
+});
+
+describe("ui-context-panel", () => {
+  test("(Stage 10.4k, D501) no panel of its own: no #cxp wrap, scrim, foot or close rule", () => {
+    expect(styleRules().map((r) => r.selectorText as string).filter((s) => /\.cxp-(wrap|scrim|foot|close)\b/.test(s))).toEqual([]);
+  });
+});
+
+describe("ui-log-visibility", () => {
+  test("content-visibility auto on the log's items (where scroll anchoring is) and the sidebar's rows, nowhere else", () => {
+    expect(styleRules().filter((r) => r.style.getPropertyValue("content-visibility") === "auto").map((r) => r.selectorText)).toEqual(["#col > [data-key], #hist > [data-key]", ".s-row"]);
+    expect(one("#col > [data-key], #hist > [data-key]", "content-visibility", "(overflow-anchor:auto)")).toBe("auto");
+  });
+});
+
+describe("ui-peek", () => {
+  test("the preview's panel, log, form and box have their rules", () => {
+    expect(noRule([".peek-panel", ".peek-log", ".peek-form", ".peek-text"])).toEqual([]);
+  });
+});
+
+const TOUCH = "(hover: none), (pointer: coarse)";
+describe("ui-queue-modes", () => {
+  test("touch: the chip's buttons 44 px both ways (a 44 px ::after around them), the menu's rows 44 high", () => {
+    expect([one(".q-mode::after, .q-chip-x::after", "inset", TOUCH), one(".q-opt", "min-height", TOUCH)]).toEqual(["calc(50% - 22px)", "44px"]);
+  });
+});
+
+describe("ui-quote-reply", () => {
+  test("touch: the offer, the remove and the clear 44 px", () => {
+    expect([one(".qr-offer", "min-height", TOUCH), one(".qr-remove", "width", TOUCH), one(".qr-remove", "height", TOUCH), one(".qr-clear", "min-height", TOUCH)]).toEqual(["44px", "44px", "44px", "44px"]);
+  });
+});
+
+describe("ui-subagent-models", () => {
+  test("(Stage 8.7g, D426) no #st-agent-models section in the page: the settings dialog draws it", () => {
+    expect(page().getElementById("st-agent-models")).toBeNull();
+  });
+});
+
+describe("ui-sources", () => {
+  test("the page as served (no web build): the language's dictionary script, the dictionaries' meta in the head, no stylesheet link of its own, no placeholder left", async () => {
+    const { loadStatic } = await import("../src/static.ts");
+    const { ROOT } = await import("./helpers/env.ts");
+    const served = await loadStatic(`${ROOT}/public`)(new Request("http://x/"), "/")!.text();
+    const d = new DOMParser().parseFromString(served, "text/html");
+    expect([!!d.head.querySelector("meta#i18n"), d.querySelectorAll('script[src^="/assets/i18n/"]').length, d.querySelectorAll('link[rel="stylesheet"]').length, served.includes("{{")]).toEqual([true, 1, 0, false]);
+  });
+});

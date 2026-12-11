@@ -4,14 +4,11 @@
 // Map-backed (and a throwing) Storage, the i18n texts, and source checks of app.js (the paste handler, the expansion
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";
-import { cssSource, htmlSource, itemsSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
-const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
 const LOCALES = ["ko", "en", "ja", "zh-CN"];
 for (const l of LOCALES) require(`../public/i18n/${l}.js`);
@@ -114,7 +111,6 @@ describe("lib.js long messages", () => {
 });
 
 describe("i18n and app.js wiring", () => {
-  const html = htmlSource();
   test("texts in every language", () => {
     for (const l of LOCALES) for (const k of ["composer.pasteHint", "composer.pasteNotKept", "chat.showMore", "chat.showLess"]) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
     for (const l of LOCALES) expect(DICT[l]["composer.pasteHint"]).toContain("[Pasted #…]");
@@ -123,30 +119,22 @@ describe("i18n and app.js wiring", () => {
   // web/features/composer (tests/web-composer.test.tsx "long pastes"); a command and a missing #id drop them here
   test("a command, a forgotten session and a missing #id drop the pastes; no-session ones move in", () => {
     // (Stage 8.7c: a command's text: web/features/composer/commands.ts clearText, tests/web-commands.test.tsx)
-    const clr = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
-    expect(clr.split("c.setPastes(id, {});").length - 1).toBe(2);
+    // (both its branches drop the pastes, Stage 11.7f: tests/web-commands.test.tsx "a known name runs its runner …")
     // a forgotten session's pastes go with it (the page's sessionForget handler, as registered at runtime); the open
     // one's text stays: forgetSession emits sessionForget for any session (tests/web-page-sessions.test.ts "forgetSession")
     expect(pageRegistries().hooks.sessionForget!.some((h) => h.who.includes("COMPOSER.forgetPastes"))).toBe(true);
-    const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
-    expect(cm).toContain("c.setPastes(id, pastesOf(null)); c.setPastes(null, {});"); // (park: typed with no session open)
-    expect(cm).toContain("c.setPastes(null, pastesOf(id)); c.setPastes(id, {});"); // (missing)
-    expect(html).not.toContain('id="paste-hint"'); // (drawn by web/features/composer)
+    // (park: typed with no session open, its pastes move in; missing: back to no session — Stage 11.7f:
+    // tests/web-composer.test.tsx "(Stage 11.7f) a no-session paste moves into …"; no #paste-hint in the page, drawn by
+    // web/features/composer: tests/web-ui-css.test.tsx "ui-paste")
   });
   // (Stage 8.6e / 8.6l) every user row is React (web/features/transcript/items.tsx UserBubble; its behaviour:
   // tests/web-items.test.tsx "a long message folds with Show more")
   test("a long user message: folded bubble + Show more, find unfolds it, the text stays whole", () => {
-    const items = itemsSource();
-    expect(items).toContain("const long = longMessage(text);");
-    expect(items).toContain('className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}');
-    expect(items).toContain("const check = () => { if (b.clientHeight) setFits(b.scrollHeight <= b.clientHeight + 2); };"); // hidden (0 high): not decided
-    expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');
+    // (Stage 11.7f, D585) folded + Show more, "fits" once measured (a hidden one not decided), the node's whole text:
+    // tests/web-items.test.tsx "a long message folds with Show more; …" and "a stored user message: … __text"
     // (find unfolds through page.setUserFold: tests/web-find.test.tsx "userFold 5 true"; the row's fold by key: web-items)
     expect(callsOf(code(pageFiles()), "closest", ".msg-more")).toEqual([]); // (its button's own click; AST)
     // (find unfolds a user row: tests/web-find.test.tsx "typing searches the server once it rests; …" — "userFold 5 true")
-    const css = cssSource();
-    expect(css).toContain(".bubble.long.folded{ max-height:");
-    // a folded one that fits after all: no fade, no Show more (measured as its size changes)
-    expect(css).toContain(".bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }");
+    // (its height and a fitting one's fade gone: tests/web-ui-css.test.tsx "ui-paste")
   });
 });

@@ -7,16 +7,14 @@
 // is React since Stage 8.4b (web/features/running): tests/web-running.test.tsx.
 // Browser-less (tests/e2e.d/running-now.ts opens it in Chrome). Run: bun test tests/ui-running.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, spriteSource } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { loadLib } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4b) Running now is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
-const frag = ["index.ts", "store.ts", "Host.tsx", "Body.tsx", "Sessions.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");
+const FILES = ["index.ts", "store.ts", "Host.tsx", "Body.tsx", "Sessions.tsx"].map((f) => `web/features/running/${f}`);
 const H = 3_600_000;
 const NOW = Date.UTC(2026, 10, 2, 10, 0); // a Monday, 10:00 UTC (05:00 in New York, EST)
 
@@ -51,10 +49,8 @@ describe("lib.d/running.js", () => {
     ] });
     const [a, b, c] = v.sessions;
     expect([a.agents, a.progress, b.agents, b.progress, "agents" in c, "progress" in c]).toEqual([[{ status: "working", count: 1 }, { status: "done", count: 2 }], { turns: 2, tools: 3, more: false, since: 50, now: { tool: "bash" } }, [{ status: "queued", count: 2 }, { status: "stopped", count: 1 }], undefined, false, false]);
-    expect(frag).toContain(': r.linked && !r.agents ? <p className="rn-note" key="p">{t("rn.linkedNote")}</p> : null,');
-    expect(frag).toContain("subagentProgressText(r.progress, now, { coarse: true })");
-    expect(frag).toContain('<span className="rn-agents-text">{subagentGroupText(r.agents)}</span>');
-    expect(cssSource()).toMatch(/\.rn-progress-now\{[^}]*text-overflow:ellipsis/);
+    // (Stage 11.7f, D585) the row draws them, the linked note only without agents: tests/web-running.test.tsx "(Stage
+    // 11.7f) a row's run so far, …"; .rn-progress-now clipped: tests/web-ui-css.test.tsx "ui-running"
   });
 
   test("runningRows and runningCounts: at work first (a run before only linked ones), then idle by the soonest; at work counts no schedule-only row", () => {
@@ -136,16 +132,15 @@ describe("web/features/running (texts, CSS)", () => {
     const en = keys("en");
     expect(en.length).toBeGreaterThan(30);
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
-    const used = [...frag.matchAll(/t\("(rn\.[\w.]+)"/g)].map((m) => m[1]);
+    // every rn.* key the feature calls t() with is in the dictionary (the calls, parsed)
+    const used = callsOf(code(FILES), "t").map((c) => c.args[0]).filter((k): k is string => !!k && k.startsWith("rn."));
+    expect(used.length).toBeGreaterThan(20);
     expect(used.filter((k) => !en.includes(k))).toEqual([]);
-    // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words of its own
-    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), priorityStalledText(r)]);');
-    expect((spriteSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
+    // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words
+    // of its own: tests/web-running.test.tsx "(Stage 11.7f) a row's run so far, …" (its title is priorityStalledText's)
+    // (the activity icon once in the sprite: tests/icons.test.ts "each id once")
     expect([en.includes("rn.stalledSince"), en.includes("rn.stalledAgents")]).toEqual([false, false]);
-    const css = cssSource();
-    for (const n of [0, 37, 100]) expect(css).toContain(`.rn-tl [data-x="${n}"]{ left:${n}%; }`);
-    expect(css.match(/\.rn-tl \[data-x="\d+"\]\{ left:\d+%; \}/g)?.length).toBe(101);
-    expect(css).toMatch(/@media \(max-width: 699px\)\{[^]*\.rn-row\{ grid-template-columns:minmax\(0, 1fr\);/);
+    // (the 101 data-x steps, one column on a phone: tests/web-ui-css.test.tsx "ui-running")
     // (Stage 11.1f) Stop's touch target: the e2e running-now 390 px step measures it (no CSS text pinned, D439)
   });
 });

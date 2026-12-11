@@ -7,7 +7,8 @@
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { headSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { declaredHooks } from "./helpers/orders.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -89,11 +90,9 @@ describe("lib.d/memory.js (Stage 3.2f)", () => {
 
 describe("the toolCard hook and the part under the call", () => {
   test("app.js: toolCard is declared and fillTool emits it last (after the output and the full-output button)", () => {
-    const names = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
-    expect(names).toContain("toolCard");
+    expect(declaredHooks()).toContain("toolCard"); // (the page head's list, Stage 8.8e)
     // (Stage 8.6e) the tool card is React: its parts run after each draw of the card, on the card and its body
-    // (web/features/transcript/items.tsx; tests/web-items.test.tsx "toolCard")
-    expect(itemsSource()).toContain('useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);');
+    // (web/features/transcript/items.tsx): tests/web-items.test.tsx "a clipped output loads in full …; toolCard parts after each draw"
   });
   // (Stage 8.2e) the part under the call and its hooks: tests/web-memory.test.tsx (React)
 });

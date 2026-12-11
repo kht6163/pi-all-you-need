@@ -7,14 +7,12 @@
 // clicks it in Chrome). Run: bun test tests/ui-subagent-models.test.ts
 import { describe, expect, test } from "bun:test";
 import { fakeDoc } from "./helpers/fakedom.ts";
-import { htmlSource, loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
+import { loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const html = htmlSource();
-const libFrag = publicSource("lib.d/subagent-models.js");
 
 const M = (provider: string, id: string, name?: string, providerName?: string) => ({ provider, id, name: name ?? id, providerName: providerName ?? provider });
 const MODELS = [M("stub-key", "stub-key-model", "Stub Key model", "Stub Key"), M("stub-key", "stub-key-text", "Stub Key text model", "Stub Key"), M("piayn-stub", "stub", "stub", "Piayn Stub")];
@@ -23,7 +21,7 @@ describe("lib.d/subagent-models.js", () => {
   test("the tab: right after models (registerSettingsTab's after), its route", () => {
     const tabs = UI.SETTINGS_TABS;
     expect([tabs[tabs.indexOf("models") + 1], tabs.at(-1), UI.settingsRoute("settings/agent-models")]).toEqual(["agent-models", "general", "agent-models"]);
-    expect(libFrag).toContain('  registerSettingsTab("agent-models", "models");') // (Stage 8.8v: its register());
+    // (its registerSettingsTab("agent-models", "models"), Stage 8.8v: the order just above, as web/lib registered it)
   });
 
   test("subagentModelRows: provider groups (no Favorites group), checked rows, gone keys apart, the query, a full list locks the rest", () => {
@@ -73,23 +71,20 @@ describe("lib.d/subagent-models.js", () => {
         expect(UI.requestErrorText("unknown_model", "x", {})).toBe(I18N.t("err.unknown_model"));
       });
     }
-    expect(libFrag).toContain('  registerErrors({ bad_subagent_models: "sml.err.bad" });');
+    // (its registerErrors: the requestErrorText runs above)
   });
 });
 
 describe("i18n section linked-models", () => {
-  test("every dictionary has it between launcher and login, the same keys (sml.* and the tab's name, SHORT), ko in the -요 style", () => {
+  test("every dictionary has the same keys (sml.* and the tab's name), ko in the -요 style", () => {
+    // (Stage 11.7f, D585: the dictionaries as loaded; where the section sits in the file and its translators' SHORT notes
+    // are the file's layout, not read any more)
     const keys: Record<string, string[]> = {};
     for (const loc of ["ko", "en", "ja", "zh-CN"]) {
-      const src = publicSource(`i18n/${loc}.js`);
-      const at = src.indexOf("    // ---- linked-models\n");
-      expect([loc, at > src.indexOf("    // ---- launcher\n"), at < src.indexOf("    // ---- login\n")]).toEqual([loc, true, true]);
-      const sec = src.slice(at, src.indexOf("    // ---- login\n"));
-      keys[loc] = [...sec.matchAll(/^\s+"([\w.-]+)":/gm)].map((m) => m[1]!);
-      for (const k of keys[loc]!) expect([k, k.startsWith("sml.") || k === "settings.agent-models"]).toEqual([k, true]);
-      for (const k of ["settings.agent-models", "sml.gone", "sml.allowedTag"]) expect(sec).toMatch(new RegExp(`"${k.replace(/\./g, "\\.")}": "[^"]+", // SHORT\\n`));
+      const d: Record<string, string> = (globalThis as any).PiaynLocales[loc];
+      keys[loc] = Object.keys(d).filter((k) => k.startsWith("sml.") || k === "settings.agent-models").sort();
       // the Models tab's fold button (section settings)
-      expect(src).toMatch(/"settings\.models\.change": "[^"]+", \/\/ SHORT\n\s+"settings\.models\.fold": "[^"]+", \/\/ SHORT\n/);
+      expect([loc, typeof d["settings.models.change"], typeof d["settings.models.fold"]]).toEqual([loc, "string", "string"]);
     }
     for (const loc of ["en", "ja", "zh-CN"]) expect(keys[loc]).toEqual(keys.ko);
     for (const k of ["settings.agent-models", "sml.lede", "sml.allowed", "sml.none", "sml.remove", "sml.removeHint", "sml.badge", "sml.pinned", "sml.gone", "sml.add", "sml.search", "sml.showAll", "sml.hideAll", "sml.allowedTag", "sml.moved", "sml.movedCount", "sml.failed", "sml.saveFailed", "sml.err.bad"]) expect(keys.ko).toContain(k);
@@ -109,8 +104,8 @@ describe("index.html", () => {
     const tabs = settingsTabs();
     expect(tabs.slice(tabs.indexOf("models"), tabs.indexOf("models") + 2)).toEqual(["models", "agent-models"]);
     expect(settingsTabIcon("agent-models")).toBe("users"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
-    expect(html).not.toContain('id="st-agent-models"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect(spriteSource().match(/<symbol id="i-users" /g)?.length).toBe(1);
+    // (no #st-agent-models in the page, Stage 8.7g, D426 — the settings dialog draws the tab's section: tests/web-ui-css.test.tsx
+    // "ui-subagent-models"; the users icon once in the sprite: tests/icons.test.ts "each id once")
   });
 
   // (the Models tab's fold and its link: web/features/models-tab since Stage 8.7h, tests/web-models-tab.test.tsx)

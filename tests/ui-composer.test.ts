@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { loadLib, pageSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -132,10 +132,5 @@ describe("lib.js sent history", () => {
 // by the button only: tests/web-composer.test.tsx "Enter is a new line, …"; a missing #id's composer text, the new
 // draft and the prune with complete lists: tests/web-page-sessions.test.ts "(was app.d/…)" and "pruneStaleDrafts prunes
 // only when …"; no storage written by the page itself: tests/ui-attached.test.ts "the page writes no storage of its own".
-describe("composer drafts in the page (the drafts, the history and the keys themselves: tests/web-composer.test.tsx since Stage 8.7a)", () => {
-  test("the page's part: flushed on pagehide and a hidden tab", () => {
-    // (the composer's page listeners: web/core/page/composer.ts since Stage 8.8i)
-    expect(pageSource()).toContain('addEventListener("pagehide", flushDraft);');
-    expect(pageSource()).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
-  });
-});
+// (Stage 11.7f, D585) the page's part flushing the draft on pagehide and a hidden tab (web/core/page/composer.ts):
+// tests/web-page-me.test.ts "(Stage 11.7f) made: … a draft written at once on pagehide and a hidden tab".

@@ -7,7 +7,8 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import ts from "typescript";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -79,16 +80,26 @@ describe("ctxView / ctxUsage (lib.d/context-panel.js)", () => {
 
 describe("the panel (web/features/ctx, Stage 8.7e; was app.d/context-panel.js)", () => {
   // (the meter's click, its buttons, the reads, the hooks and the overlay: tests/web-ctx.test.tsx)
-  const panel = ["Panel.tsx", "Meter.tsx"].map((f) => readFileSync(join(ROOT, "web", "features", "ctx", f), "utf8")).join("\n");
+  const FILES = ["Panel.tsx", "Meter.tsx"].map((f) => join(ROOT, "web", "features", "ctx", f));
 
   test("CSP: the bars are SVG attributes, no style writes; server strings go in as text", () => {
     // (the meter's fill: its width through CSSOM in a layout effect, as app.js's renderMeter did)
-    expect(panel.replace("fill.current.style.width = `${pct}%`", "")).not.toMatch(/\.style\b|style=\{|setAttribute\("style"|innerHTML|dangerouslySetInnerHTML/);
-    expect(panel).toContain('<svg className={cls} viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">');
-    const css = cssSource();
-    for (const k of ["system", "tools", "summary", "messages", "results", "images"]) expect(css).toContain(`.cxp-c-${k}{ fill:`);
-    // (Stage 10.4k, D501) no panel of its own: no #cxp wrap, scrim or popover rules
-    expect(css).not.toMatch(/\.cxp-(wrap|scrim|foot|close)\b/);
+    // (parsed: a .style, a style= attribute, a style attribute set, an HTML write)
+    const writes: string[] = [];
+    for (const f of FILES) {
+      const sf = ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (n: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(n) && /^(style|innerHTML)$/.test(n.name.text)) writes.push(n.getText(sf));
+        else if (ts.isJsxAttribute(n) && /^(style|dangerouslySetInnerHTML)$/.test(n.name.getText(sf))) writes.push(n.name.getText(sf));
+        else if (ts.isCallExpression(n) && n.expression.getText(sf).endsWith("setAttribute") && ts.isStringLiteral(n.arguments[0]!) && n.arguments[0].text === "style") writes.push("setAttribute style");
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(writes).toEqual([]);
+    // (Stage 11.7f, D585) the bar's SVG (viewBox 0 0 1000 10, no aspect kept, hidden from screen readers): tests/web-ctx.test.tsx
+    // "(D501) the breakdown: …"; a fill per kind: its .cxp-c-* rules there; no panel of its own (Stage 10.4k, D501): no
+    // #cxp wrap, scrim or popover rules: tests/web-ui-css.test.tsx "ui-context-panel"
   });
 
   test("its keys in every locale (real translations)", () => {

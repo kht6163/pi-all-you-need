@@ -56,6 +56,16 @@ describe("messages, notes and answers", () => {
     d.done();
   });
 
+  test("(Stage 11.7f) a sent template shows what was typed, the expanded text folded under it; the node's __text is the typed one (was ui-commands' source checks)", () => {
+    act(() => { stores().session.setState({ sid: "1" }); });
+    const d = draw([["u", { type: "user", text: "the whole review prompt", entryId: 4, command: { kind: "template", name: "review", typed: "/review x" } }]]);
+    const u = d.col.firstElementChild as HTMLElement & Record<string, unknown>;
+    const b = u.querySelector(".bubble.cmd-msg")!, det = b.querySelector("details.cmd-expanded") as HTMLDetailsElement;
+    expect([b.querySelector(".cmd-typed")!.textContent, det.open, det.querySelector("summary")!.textContent, det.querySelector(".cmd-expanded-text")!.textContent, u.__text])
+      .toEqual(["/review x", false, W.I18N.t("cmd.expandedTemplate", { name: "review" }), "the whole review prompt", "/review x"]);
+    d.done();
+  });
+
   test("a long message folds with Show more; opened, it stays open while its text is the same", () => {
     const text = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
     const d = draw([["u", { type: "user", text, entryId: 1 }]]);
@@ -66,6 +76,16 @@ describe("messages, notes and answers", () => {
     d.again([["u", { type: "user", text, entryId: 1, at }]]);
     expect(d.col.querySelector(".bubble")!.className).toBe("bubble long");
     d.done();
+    // (Stage 11.7f, was ui-paste's source checks) folded, one that fits after all (its scroll height within its box) is
+    // "fits": no fade, no Show more; a hidden one (0 high, above) is not decided
+    const P = HTMLElement.prototype, was = ["clientHeight", "scrollHeight"].map((k) => [k, Object.getOwnPropertyDescriptor(P, k)] as const);
+    Object.defineProperty(P, "clientHeight", { configurable: true, get: () => 100 });
+    Object.defineProperty(P, "scrollHeight", { configurable: true, get: () => 101 });
+    try {
+      const f = draw([["u2", { type: "user", text, entryId: 2 }]]);
+      expect(f.col.querySelector(".bubble")!.className).toBe("bubble long folded fits");
+      f.done();
+    } finally { for (const [k, dsc] of was) if (dsc) Object.defineProperty(P, k, dsc); else delete (P as any)[k]; }
   });
 
   test("notes: a server code in the UI language, the handoff, a folded summary in a focusable region, a Retry; the time as its title; an unknown type as a note", () => {
@@ -239,6 +259,18 @@ describe("folding cards", () => {
     d.done();
   });
 
+  test("(Stage 11.7f) an edit's card: its arguments' hunk, drawn again with the real diff (its line numbers) once it comes (was ui-diff's source checks)", async () => {
+    const { generateDiffString } = await import("../node_modules/@earendil-works/pi-durable/dist/tools/edit-diff.js");
+    const old = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n"), neu = old.replace("line 20\n", "line twenty\n");
+    const item = { type: "tool", id: "e", name: "edit", args: { path: "a.ts", oldText: "line 20", newText: "line twenty" }, status: "done", output: "ok" };
+    const d = draw([["t:e", item]]);
+    const rows = () => [...d.col.querySelectorAll(".diff .ln")].map((n) => [n.className, [...n.querySelectorAll(".no")].map((x) => x.textContent).join("|")]);
+    const before = rows();
+    d.again([["t:e", { ...item, diff: generateDiffString(old, neu).diff }]]);
+    expect([before, rows().filter(([c]) => c !== "ln ctx"), rows().length]).toEqual([[["ln del", ""], ["ln add", ""]], [["ln del", "20|"], ["ln add", "|20"]], 10]);
+    d.done();
+  });
+
   test("(RV6 #2) cut arguments: no hunk and no count from them, the cut text and Show full; loaded whole, the write's hunk", async () => {
     act(() => { stores().session.setState({ sid: "2" }); });
     const was = legacy.api;
@@ -272,9 +304,10 @@ describe("folding cards", () => {
   test("a group: its line with the failed count, open in the newest turn, a click keeps the choice; a long one draws its newest 24 with Show earlier", () => {
     act(() => { stores().session.setState({ sid: "3" }); });
     const member = (i: number, status = "done") => ({ type: "tool", id: `m${i}`, name: "bash", args: { command: `c${i}` }, status });
-    const group = (n: number, recent: boolean) => ({ type: "group", members: Array.from({ length: n }, (_, i) => member(i, i === 0 ? "error" : "done")), memberKeys: Array.from({ length: n }, (_, i) => `t:m${i}`), live: false, recent });
+    const group = (n: number, recent: boolean) => ({ type: "group", members: Array.from({ length: n }, (_, i) => member(i, i === 0 ? "error" : i === 1 ? "interrupted" : "done")), memberKeys: Array.from({ length: n }, (_, i) => `t:m${i}`), live: false, recent });
     const d = draw([["g:t:m0", group(3, true)]]);
     const gEl = () => d.col.firstElementChild as HTMLElement & { __item?: unknown };
+    expect(gEl().querySelector(".badge.st-q")!.textContent).toBe(W.I18N.t("toolGroup.interrupted", { count: 1 })); // (Stage 11.7f: was ui-groups' source check)
     expect([gEl().className, gEl().querySelector(".badge.st-fail")!.textContent, [...gEl().querySelectorAll(".tool-group-body > details.tool")].map((c) => (c as HTMLElement).dataset.key), !!gEl().__item]).toEqual(["tool-group open", W.I18N.t("toolGroup.failed", { count: 1 }), ["t:m0", "t:m1", "t:m2"], true]);
     act(() => { (gEl().querySelector(".tool-group-head") as HTMLButtonElement).click(); });
     expect([gEl().className, gEl().querySelector(".tool-group-head")!.getAttribute("aria-expanded"), (gEl().querySelector(".tool-group-body") as HTMLElement).hidden]).toEqual(["tool-group", "false", true]);

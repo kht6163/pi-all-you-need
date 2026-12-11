@@ -11,17 +11,24 @@ import { join } from "node:path";
 import { I18N_LOCALES, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
-import { htmlSource, pageScripts, uiCode, uiScripts, uiSources, unservedPublicFiles } from "./helpers/source.ts";
+import { libText, pageScripts, uiCode, uiScripts, uiSources, unservedPublicFiles } from "./helpers/source.ts";
 
 const PUBLIC = join(ROOT, "public");
 const tmp = tmpHome("piayn-uisrc-");
+/** The lists' names (what the lints call each source; not its text): uiSources, uiCode, uiScripts. */
+function listNames(): string[][] {
+  const out: string[][] = [];
+  for (const list of [uiSources(), uiCode(), uiScripts()]) { const n: string[] = []; for (const { name } of list) n.push(name); out.push(n); }
+  return out;
+}
 
 describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
   test("every JS / CSS / HTML file under public/ is served: an asset, a fragment of one, or index.html", () => {
     expect(unservedPublicFiles()).toEqual([]);
     for (const n of STATIC_ASSETS) expect([n, readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
     // (Stage 8.8o, D433) web/lib is in the module bundle (no lib.js asset); its sources stay the lints' first source
-    expect([STATIC_ASSETS.includes("lib.js"), uiSources()[0]!.name, uiSources()[0]!.src.includes("export function lateLib(")]).toEqual([false, "lib.js", true]);
+    expect([STATIC_ASSETS.includes("lib.js"), listNames()[0]![0]]).toEqual([false, "lib.js"]);
+    expect(uiSources()[0]!.src.length).toBe(libText().length); // (its text: web/lib's)
   });
 
   test("(Stage 8.8l, D432) every .css under web/ is a stylesheet source (src/web-build.ts cssFiles: web/styles/'s five (parts.css: Stage 9.8b, glass.css: Stage 9.8d), then a feature folder's own <f>.css): none built in silently left out", () => {
@@ -45,16 +52,14 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     expect([...scripts].sort()).toEqual([...js].sort()); // each once (a repeated or missing one differs)
     expect(scripts[0]).toBe("theme.js");
     expect(scripts).toEqual(["theme.js"]);
-    // the dictionary registers before the module bundle's runtime (web/core/i18n.ts, its first import) reads it
-    const html = htmlSource();
-    expect([html.indexOf("{{I18N_DICT}}\n") > 0, html.indexOf("{{I18N_DICT}}") < html.indexOf("{{WEB_MODULES}}") && !html.includes("{{LIB_JS}}"), html.indexOf("{{I18N_META}}\n") > 0 && html.indexOf("{{I18N_META}}") < html.indexOf("</head>")]).toEqual([true, true, true]);
-    expect([html.includes('rel="stylesheet"'), html.indexOf("{{WEB_CSS}}") > 0, html.indexOf("{{WEB_CSS}}") < html.indexOf("</head>")]).toEqual([false, true, true]);
+    // (Stage 11.7f, D585) the page as served: the dictionary registers before the module bundle's runtime (web/core/i18n.ts,
+    // its first import) reads it — tests/web-build.test.ts "the page names the entry as a module after the dictionary …";
+    // the build's first stylesheet in the head, the page's only one — web-build's "(Stage 8.8l) the stylesheet: …"; the
+    // dictionaries' meta in the head, no link of its own, no placeholder left: tests/web-ui-css.test.tsx "ui-sources"
     expect(STATIC_ASSETS.filter((n) => !n.endsWith(".js"))).toEqual([]);
     // the lists the lints use: every asset, the stylesheet (web.css: tests/helpers/source.ts cssSource) and index.html;
     // uiCode leaves only the dictionaries out
-    expect(uiSources().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS, "web.css", "index.html"]);
-    expect(uiCode().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS.filter((n) => !n.startsWith("i18n/")), "web.css", "index.html"]);
-    expect(uiScripts().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS.filter((n) => n.endsWith(".js"))]);
+    expect(listNames()).toEqual([["lib.js", ...STATIC_ASSETS, "web.css", "index.html"], ["lib.js", ...STATIC_ASSETS.filter((n) => !n.startsWith("i18n/")), "web.css", "index.html"], ["lib.js", ...STATIC_ASSETS.filter((n) => n.endsWith(".js"))]]);
   });
 
   test("a stray script (an old app.js or app.d fragment too: Stage 8.8m) and an unknown <script> are caught", () => {

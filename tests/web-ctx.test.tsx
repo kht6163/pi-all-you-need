@@ -299,6 +299,8 @@ describe("web/features/ctx", () => {
     await within(() => gate(B));
     expect([...$("ov-cx").querySelectorAll(".cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "tools", "messages", "results"]);
     expect($("ov-cx").querySelectorAll("svg.cxp-bar .cxp-mark").length).toBe(2);
+    const svg = $("ov-cx").querySelector("svg.cxp-bar")!; // (Stage 11.7f: was ui-context-panel's source check)
+    expect([svg.getAttribute("viewBox"), svg.getAttribute("preserveAspectRatio"), svg.getAttribute("aria-hidden")]).toEqual(["0 0 1000 10", "none", "true"]);
     // (Stage 10.4y, D509) the kinds are grey steps (no project colours: the shell is neutral, colour is a state's), a
     // hairline gap between two kinds' rects so neighbours part; the biggest results' bar the results' grey
     const rects = [...$("ov-cx").querySelectorAll("svg.cxp-bar rect:not(.cxp-mark)")].map((n) => [Number(n.getAttribute("x")), Number(n.getAttribute("width"))]);

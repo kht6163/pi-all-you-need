@@ -45,10 +45,12 @@ describe("the page", () => {
     // (Stage 8.9c: the page's names, parsed - comments and strings do not count)
     const page = names(pageFiles());
     for (const name of ["itemTypeRegistry", "itemType", "makeItem", "fillItem", "makeFoldCard", "timeNode", "itemView"]) expect([name, page.ids.has(name)]).toEqual([name, false]);
-    for (const name of ["makeItem", "fillItem", "makeFoldCard", "itemTypeKnown", "itemType:"]) expect([name, bridge.includes(name)]).toEqual([name, false]);
+    const bad: string[] = [];
+    for (const name of ["makeItem", "fillItem", "makeFoldCard", "itemTypeKnown", "itemType:"]) if (bridge.includes(name)) bad.push(`lent.ts: ${name}`);
     expect(existsSync(join(ROOT, "web/core/item-views.ts"))).toBe(false);
     const web = readFileSync(join(ROOT, "web/features/transcript/rows.tsx"), "utf8") + readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8") + readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
-    for (const name of ["IslandRow", "type Island", "island:", "itemTypeKnown", "makeItem", "itemView:"]) expect([name, web.includes(name)]).toEqual([name, false]);
+    for (const name of ["IslandRow", "type Island", "island:", "itemTypeKnown", "makeItem", "itemView:"]) if (web.includes(name)) bad.push(`transcript, boot: ${name}`);
+    expect(bad).toEqual([]);
   });
 });
 

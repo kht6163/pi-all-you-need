@@ -5,14 +5,11 @@
 // pinned as an ordered subsequence of it, and the ranking cases run on those only, so a feature that adds a command
 // (say /clear) edits none of these lines; its own test checks its entry. Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { pageSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { loadLib, missingFrom } from "./helpers/source.ts";
 import { code } from "./helpers/code-ast.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -162,23 +159,21 @@ describe("slash command texts", () => {
 
 describe("slash command wiring (source checks; the popup, its keys, the run and the submit: tests/web-commands.test.tsx since Stage 8.7c)", () => {
   // (Stage 8.7a, D427) the composer's keys and submit: web/core/composer.ts (their order: tests/web-composer.test.tsx)
-  const comp = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
   // (Stage 11.7c, D585) the / popup's host after the @ popup's: tests/web-app-shell.test.tsx "drawn at once …" (every [id] in
   // order, the hosts empty); .cmd-desc, .cmd-off and .cmd-expanded-text have rules: tests/web-ui-css.test.tsx "ui-commands"
   test("a sent template shows folded; ↑ and Edit start from what was typed; the composer's keys: the / popup first", () => {
-    expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
-    // (↑ takes the sent rows' typed text: tests/web-composer.test.tsx's sessionSent; Edit resends it: tests/web-fork.test.tsx editResend)
-    expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
-    // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
-    const submit = comp.slice(comp.indexOf("async submit() {"));
-    expect(submit.indexOf("env.closeCommands?.();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
-    expect(submit.indexOf("env.closeCommands?.();")).toBeLessThan(submit.indexOf("if (get().sending) { c.notice(stillSending, \"info\"); return; }"));
+    // (Stage 11.7f, D585) the log's user row shows the typed text, the expanded one folded, its __text the typed one:
+    // tests/web-items.test.tsx "(Stage 11.7f) a sent template shows what was typed, …"; ↑ takes the sent rows' typed text:
+    // tests/web-composer.test.tsx's sessionSent; Edit resends it: tests/web-fork.test.tsx editResend
+    // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event), not
+    // when a submit hook took it: tests/web-composer.test.tsx "a submit a 'submit' handler took closes no popup; …"
     // (the composer's keys, the / popup's before the @ popup's: tests/web-composer.test.tsx's order record; the page hands
     // the composer its commandKey, mentionKey and popupShown: tests/web-page-me.test.ts "pageComposerPart: … its names call
     // the composer's")
     // the dialogs and the commands share one request each (the dialogs' runCompact / runReset: tests/web-ctx.test.tsx)
     // (Stage 8.8i: the runners are web/core/page/commands.ts's, the same requests by name)
-    for (const s of ['command("compact", (arg, sid) => orThrow(callPort("runCompact", sid, arg)));', 'command("reset", (arg, sid) => orThrow(callPort("runReset", sid, arg)));', 'command("instructions", (arg, sid) => callPort("editInstructions", sid));']) expect(pageSource()).toContain(s);
+    // (Stage 11.7f, D585) the runners run them, a refusal thrown with its words: tests/web-page-me.test.ts "the runners are on
+    // the page's registry once; …"
     // a command is not kept in the sent-message ring (AST)
     expect(code(["web/features/composer/commands.ts"]).names.has("rememberSent")).toBe(false);
   });

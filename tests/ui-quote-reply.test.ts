@@ -4,10 +4,8 @@
 // strip and the send run in the browser: tests/e2e.d/quote-reply.ts.
 // Run: bun test tests/ui-quote-reply.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib } from "./helpers/source.ts";
+import { code } from "./helpers/code-ast.ts";
+import { loadLib } from "./helpers/source.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 
 const L = loadLib();
@@ -118,20 +116,12 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
 });
 
 describe("the composer's seams (app.js; the feature: web/features/quote-reply since Stage 8.6j, tests/web-quote-reply.test.tsx)", () => {
-  test("the hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
-    // (Stage 8.7a, D427: the send and the put are web/core/composer.ts's - the hook's calls in tests/web-composer.test.tsx)
-    const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
-    expect(cm).toContain('const cx: CX = { phase: "send", sid: sid(), text: expandPastes(v, pastesOf(sid())), sent: [] };');
-    expect(cm.indexOf('env.emit("composeText", cx);')).toBeLessThan(cm.indexOf("const body: Record<string, unknown> = { text: full,"));
-    expect(cm).toContain("for (const f of cx.sent || []) f(id);");
-    expect(cm).toContain('env.emit("composeText", x);');
-    // (Stage 5.0t) the quotes are in what is sent, so in the request id's fingerprint (4.9d, D248): a retry with them is one message
-    expect(cm).toContain("const full = cx.text;");
-    expect(cm).toContain('const fp = sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);');
-  });
-  test("touch 44 px; no px placement (CSP: the pill sits in the composer)", () => {
-    expect(cssSource()).toContain("@media (hover: none), (pointer: coarse){ .qr-offer{ min-height:44px; padding:6px 16px; } .qr-remove{ width:44px; height:44px; } .qr-clear{ min-height:44px; padding:6px 12px; } }");
-    const src = ["index.ts", "QuoteBox.tsx", "store.ts"].map((f) => readFileSync(join(ROOT, "web/features/quote-reply", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/\.style\b|style=|innerHTML|insertAdjacentHTML/);
+  // (Stage 11.7f, D585) the hook composeText: send (the form's submit, before the body is made — a handler's text is what
+  // goes; x.sent after the server took it): tests/web-composer.test.tsx "composeText's send: …"; put (putInComposer):
+  // "while its message is on its way …" (the emits [send, put]). (Stage 5.0t) the quotes are in what is sent, so in the
+  // request id's fingerprint (4.9d, D248): the fingerprint is made of the body sent (web/core/composer.ts; not run here)
+  test("touch 44 px (tests/web-ui-css.test.tsx \"ui-quote-reply\"); no px placement (CSP: the pill sits in the composer)", () => {
+    const c = code(["index.ts", "QuoteBox.tsx", "store.ts"].map((f) => `web/features/quote-reply/${f}`));
+    expect(["style", "innerHTML", "insertAdjacentHTML", "setProperty"].filter((n) => c.names.has(n))).toEqual([]); // (AST: a .style, a style= attribute, an HTML write)
   });
 });

@@ -10,7 +10,7 @@ import { generateDiffString } from "../node_modules/@earendil-works/pi-durable/d
 import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -185,14 +185,11 @@ describe("summarize: an edit's diff on its tool item", () => {
 });
 
 describe("app.js / app.css wiring", () => {
-  const css = cssSource();
   test("the card rebuilds when the diff arrives; copy takes a diff fence's source; numbers and fold styled", () => {
-    const items = itemsSource(); // (Stage 8.6e: the tool card is React, web/features/transcript/items.tsx)
-    expect(items).toContain("toolHunks(item.name, cutArgs ? {} : args, item.diff, item.diffMore)"); // (RV6 #2: cut arguments make no hunk)
-    expect(items).toMatch(/const argsSig = [^\n]*item\.diff/);
-    expect(sessionsSource()).toContain("wrap.__code"); // (#log's copy: web/core/page/sessions.ts onLogClick, Stage 8.8j)
-    expect(items).toContain("diffDom(document, hunks)");
-    expect(css).toContain(".ln .no{");
-    expect(css).toContain(".codeblock[data-fold=closed] .cb-diff{");
+    // (Stage 11.7f, D585) the card drawn again with the real diff and its line numbers: tests/web-items.test.tsx "(Stage
+    // 11.7f) an edit's card: …"; cut arguments make no hunk (RV6 #2): "(RV6 #2) cut arguments: …"; #log's copy takes a diff
+    // fence's source (onLogClick, Stage 8.8j): tests/web-page-sessions.test.ts "#log's copy button: …"; the numbers and the
+    // fold have their rules: tests/web-ui-css.test.tsx "ui-diff"
+    expect(UI.diffDom).toBeTypeOf("function"); // (the hunks' drawing, lib; run above)
   });
 });

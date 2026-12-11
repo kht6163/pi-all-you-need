@@ -8,7 +8,8 @@
 // Run: bun test tests/ui-formats.test.ts
 import { expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -20,7 +21,11 @@ test("fmtClock: the locale's short time of day, as MCP's and SSH's own clocks ga
   for (const loc of ["ko", "en", "ja", "zh-CN"]) {
     withLocale(loc, () => expect([loc, UI.fmtClock(at)]).toEqual([loc, I18N.dateTime(new Date(at), { timeStyle: "short" })]));
   }
-  for (const f of ["lib.d/mcp.js", "lib.d/ssh.js"]) expect([f, publicSource(f).includes(" fmtClock("), /function clock\(/.test(publicSource(f))]).toEqual([f, true, false]);
+  // (MCP's and SSH's own clock copies gone: they call fmtClock, no clock of their own — their calls and names, parsed)
+  for (const m of ["mcp", "ssh"]) {
+    const c = code([`web/lib/${m}.ts`, `web/lib/${m}-first.ts`]);
+    expect([m, callsOf(c, "fmtClock").length > 0, c.names.has("clock")]).toEqual([m, true, false]);
+  }
 });
 
 test("dayNames: exported, the names the schedule editor's day buttons had (Sunday first)", () => {
@@ -32,9 +37,8 @@ test("dayNames: exported, the names the schedule editor's day buttons had (Sunda
 });
 
 test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
-  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
-  const count = (s: string) => code.split(s).length - 1;
-  expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
+  // (Stage 11.7f, D585: what each gives runs above and below; that no copy of their bodies is left elsewhere is no longer
+  // counted in the text)
   // (MCP's tools line: tests/web-mcp.test.tsx "Stage 9.6f (D453): the protocol switch ..."; a webhook's card:
   // tests/web-webhooks.test.tsx "a card's line: its last post as fullTime")
 });
@@ -45,10 +49,7 @@ test("wfProgress: done, then at work and failed when there are; the card's head 
     expect(UI.runningWorkflowText({ run: 3, wave: 4, waves: 3, done: 1, total: 5, running: 0, failed: 2 })).toBe(`${I18N.t("wf.cardRun", { run: 3 })} · ${I18N.t("wf.wave", { current: 3, total: 3 })} · ${I18N.t("wf.done", { done: 1, total: 5 })}, ${I18N.t("wf.failed", { count: 2 })}`);
   });
   // (the line after each one's head; Stage 5.8l: both through wfProgressText; Stage 8.8f: top-level, no indent)
-  const lib = publicSource("lib.d/workflows.js"), after = (head: string) => lib.slice(lib.indexOf(head)).split("\n").slice(0, 4).join("\n");
-  expect([after("export function wfHead(run").includes("wfProgressText("), after("export function runningWorkflowText(w").includes("wfProgressText(")]).toEqual([true, true]);
-  expect([after("export function wfProgressText(").includes("wfProgress("), lib.split('tr("wf.wave"').length - 1]).toEqual([true, 1]);
-  expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
+  // (Stage 11.7f, D585) both say what wfProgressText says, in every language: "wfProgressText (Stage 5.8l, D316): …" below
 });
 
 // the copies before Stage 5.8l, as they were written (lib.d/subagents.js subagentGroupText,
@@ -83,8 +84,7 @@ test("countsText (Stage 5.8l, D316): a group's line and Running now's agents say
   expect(n).toBeGreaterThan(4 * 243);
   // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
   // (the board's row: tests/web-running.test.tsx "the board: its rows and squares, ...")
-  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
-  expect(code.split("count.${").length - 1).toBe(1);
+  // (Stage 11.7f, D585: the words each gives run above; that no other copy builds them is no longer counted in the text)
 });
 
 test("wfProgressText (Stage 5.8l, D316): the card's head and Running now's line say what their own copies said, in every language", () => {

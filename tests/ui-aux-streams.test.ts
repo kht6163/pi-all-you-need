@@ -6,7 +6,7 @@
 // lines to the SSE hub's registry (Stage 8.5c, web/core/sse.ts; they touch nothing of the main view). Browser-less; tests/e2e.d/aux-streams.ts
 // streams a second session in Chrome.
 import { describe, expect, spyOn, test } from "bun:test";
-import { headSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
 
 const lib = loadLib();
@@ -437,22 +437,10 @@ describe("auxStreamRegistry: a stream gone quiet (Stage 6.0f)", () => {
 });
 
 describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the registry)", () => {
-  const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
-  // (Stage 8.8e, D429) the page head (web/core/page-head.ts) wires them; app.js keeps the login form's overlay line
-  const head = headSource(), hs = head.indexOf("\n  App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);\n"), he = head.indexOf("\n  const api = pageApi(");
-
-  test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
-    expect(hs).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
-    expect(he).toBeGreaterThan(hs);
-    // (Stage 8.9c) the probe the page gives the hub (a session's GET /state): tests/e2e.d/aux-streams.ts "deleted, it ends with gone"
-    const block = code(head.slice(hs, he));
-    expect(block).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
-    expect(block).toContain("App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);");
-    expect(block).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
-    expect(block).toContain('addEventListener("online", () => hub.online());');
-    // it never touches the main view: no drawing, no hooks, no main stream or list feed
-    for (const no of ["render(", "App.emit(", "events", "listEvents", "current", "lastState"]) expect([no, block.includes(no)]).toEqual([no, false]);
-  });
+  // (Stage 8.8e, D429) the page head (web/core/page-head.ts) wires them: App.auxStream / openAux / closeAux to the hub's
+  // registry, a tab shown again and the network back to the hub, nothing of the main view — run (Stage 11.7f, D585):
+  // tests/web-page-head.test.ts "(Stage 11.7f) aux streams: App's three go to the hub's registry; …"; the probe the page
+  // gives the hub (a session's GET /state, Stage 8.9c): tests/e2e.d/aux-streams.ts "deleted, it ends with gone"
 
   // (Stage 8.9c, D439) the login form closing every aux stream: tests/web-page-app.test.ts "login closes every aux
   // stream" (the page's overlay, run); its number (login 67): tests/orders.test.ts

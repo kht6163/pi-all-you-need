@@ -3,14 +3,11 @@
 // language, and source checks of app.js / app.css (the group's line, its body reconciled with the members' keys, #col
 // and #hist both grouped). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
 import { FakeEl } from "./helpers/fakedom.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -162,20 +159,11 @@ describe("tool-call group texts and wiring", () => {
     for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("toolGroup.earlier", { count: 7 }))).toContain("7");
   });
 
-  test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
-    // (Stage 8.6d) the live and earlier lists grouped: web/features/transcript (tests/web-transcript.test.tsx "live rows")
-    const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
-    // (the live rows grouped: tests/web-transcript.test.tsx "live rows: … tool calls in a row grouped")
-    expect(tr).toContain("groupItems(items, v.keys, { recent: false })");
-    // (Stage 8.6e) the group is a React view: its members keyed in its body, the reader's choice by key (folds.ts) — a
-    // card that joins a group is drawn again there with its fold kept (tests/web-items.test.tsx)
-    const items = itemsSource();
-    expect(items).toContain("const open = groupOpen(item, groupChoice(rowKey), foldActivity());");
-    expect(items).toContain("<MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />");
-    expect(items).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
-    const css = cssSource();
-    for (const s of [".tool-group{", ".tool-group-head{", ".tool-group-body{", ".tool-group.open > .tool-group-head .chev{"]) expect(css).toContain(s);
-  });
+  // (Stage 11.7f, D585) both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept:
+  // the live rows grouped: tests/web-transcript.test.tsx "live rows: … tool calls in a row grouped"; the group is a React
+  // view (Stage 8.6e): its members keyed in its body, open in the newest turn, the reader's choice by key (folds.ts), its
+  // failed and interrupted counts: tests/web-items.test.tsx "a group: its line with the failed count, …"; its rules:
+  // tests/web-ui-css.test.tsx "ui-groups"
 });
 
 describe("a group adopts the log's cards (the same nodes)", () => {
@@ -318,13 +306,9 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
   });
 
   test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
-    const items = itemsSource(); // (Stage 8.6e: React, web/features/transcript)
-    expect(items).toContain("const cut = groupCut(item, isWhole(rowKey));");
-    expect(items).toContain('t("toolGroup.earlier", { count: cut.hidden })');
-    // (Stage 8.9c, D439) Find's jump showing a folded group whole: tests/e2e.d/group-fold.ts "… the button and Find show it whole"
-    expect(items).toContain('<button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>');
+    // (the cut, the button's text, hidden once whole: tests/web-items.test.tsx "a group: … a long one draws its newest 24
+    // with Show earlier"; Stage 8.9c, D439: Find's jump showing a folded group whole: tests/e2e.d/group-fold.ts "… the
+    // button and Find show it whole"; hidden while [hidden] or folded: tests/web-ui-css.test.tsx "ui-groups")
     expect(names(pageFiles()).strings.has("tool-group-earlier")).toBe(false); // (the page never styles the button: React's hidden)
-    const css = cssSource();
-    expect(css).toContain(".tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier{ display:none; }");
   });
 });

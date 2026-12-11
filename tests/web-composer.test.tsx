@@ -399,6 +399,57 @@ describe("long pastes", () => {
   });
 });
 
+describe("(Stage 11.7f, D585) what ui-paste, ui-quote-reply and ui-commands read as source", () => {
+  test("a no-session paste moves into the first session opened; a missing #id's go back to no session", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: null }); });
+    await p.type("see ");
+    p.text().setSelectionRange(4, 4);
+    const long = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
+    await act(async () => { p.c.paste({ clipboardData: { files: [], getData: () => long }, preventDefault() {} } as unknown as ClipboardEvent); });
+    expect(p.c.pastesOf(null)).toEqual({ 1: long });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    expect([p.c.pastesOf("s1"), p.c.pastesOf(null)]).toEqual([{ 1: long }, {}]);
+    act(() => { p.c.missing("s1"); });
+    expect([p.c.pastesOf(null), p.c.pastesOf("s1")]).toEqual([{ 1: long }, {}]);
+  });
+
+  test("composeText's send: before the body is made (a handler's text is what goes), its sent callbacks hear the session once the server took it", async () => {
+    const heard: string[] = [];
+    const p = page({ emit: (name, x: any) => { rec.emits.push([name, { ...x }]); if (name === "composeText" && x.phase === "send") { x.text = `> q\n\n${x.text}`; x.sent.push((id: string) => heard.push(id)); } } });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    let take!: (v: unknown) => void;
+    answer = (path) => (path.endsWith("/messages") ? new Promise((r) => { take = r; }) : {});
+    await p.type("reply");
+    await act(async () => { p.form.requestSubmit(); });
+    expect([sent().map(([, b]) => b.text), heard]).toEqual([["> q\n\nreply"], []]);
+    await act(async () => { take({}); });
+    await p.settle();
+    expect(heard).toEqual(["s1"]);
+  });
+
+  test("a submit a 'submit' handler took closes no popup; any other closes the / popup first, one that only says it is still sending too", async () => {
+    let closed = 0;
+    const p = page({ closeCommands: () => { closed++; } });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    rec.took = Promise.resolve();
+    await p.type("/stop");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([closed, sent().length]).toEqual([0, 0]);
+    rec.took = false;
+    let take!: (v: unknown) => void;
+    answer = (path) => (path.endsWith("/messages") ? new Promise((r) => { take = r; }) : {});
+    await p.type("/review x");
+    await act(async () => { p.form.requestSubmit(); });
+    expect([closed, sent().map(([, b]) => b.text)]).toEqual([1, ["/review x"]]);
+    await act(async () => { p.form.requestSubmit(); });
+    expect([closed, p.q("#notice").textContent]).toEqual([2, T("send.stillSending")]);
+    await act(async () => { take({}); });
+    await p.settle();
+  });
+});
+
 describe("the notice line", () => {
   test("an error by default, info neutral; a text function drawn again in another language; an action's link runs and clears it; clearNotice keeps one the page keeps", async () => {
     let kept = false;
