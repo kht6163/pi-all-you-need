@@ -178,7 +178,7 @@ describe("the win32 path flavor", () => {
     const { b: old } = winBackend({ dirs: [`${ROOT}\\.git`], run: () => ({ code: 0, stdout: looks[0]!.r!.stdout }) });
     old.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => undefined };
     const c = await checkWorktreeSupport(old, ROOT);
-    expect([c.top, c.stats.calls.map((x) => x.what).sort()]).toEqual(["C:/Users/u/proj", ["git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]]);
+    expect([c.top, c.stats.calls.map((x) => x.what).sort()]).toEqual(["C:/Users/u/proj", ["git rev-parse --show-toplevel --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]]);
   });
 
   // (Stage 6.9c) the helper's side on a Windows host: worktreeCheck looks at the root's .git by its Windows path and runs

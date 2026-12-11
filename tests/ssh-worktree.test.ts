@@ -143,7 +143,7 @@ describe("worktreeAdd on the host's helper", () => {
     try {
       const env = loginEnv(a.home);
       const head = hostGit(root, ["rev-parse", "HEAD"]);
-      expect(await fs.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [root])).toEqual({ ok: true, value: { dotGit: "dir", above: false, r: { code: 0, stdout: `${root}\n${join(root, ".git")}\n${head}`, stderr: "", truncated: false, timedOut: false } } });
+      expect(await fs.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [root])).toEqual({ ok: true, value: { dotGit: "dir", above: false, r: { code: 0, stdout: `${root}\n.git\n${head}`, stderr: "", truncated: false, timedOut: false } } });
       expect(await fp.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [plain])).toMatchObject({ ok: true, value: { dotGit: "missing", above: false, r: { code: 128, stdout: "" } } });
       expect((await fs.call("worktreeCheck", [{ env: { "A-B": "x" }, serverId: "srv-wt" }], [root]))?.error?.code).toBe("invalid");
       // a fork: the top level of the folder it is made from is the source

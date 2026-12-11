@@ -238,7 +238,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     const ctx = context(o);
     const [dotGit, rp, above] = await Promise.all([
       t.kind({ path: P.join(t.root, ".git") }),
-      git(ctx, t.root, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+      git(ctx, t.root, ["rev-parse", "--show-toplevel", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
       t.repoAbove(),
     ]);
     const m = "refused" in rp ? rp.refused.message : "";

@@ -222,12 +222,15 @@ async function dropClaimNow(runner: WtBackend, root: string, sessionId: string, 
   // the folder: git's own answer in it (a folder without its .git file answers the root's repository: not it)
   const kind = await runner.pathKind(c.path);
   if (kind === "dir") {
-    const id = await git(runner, c.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"]);
+    // (Stage 11.6f) no --path-format=absolute (git 2.31; an older one prints it back): the top level (as many lines as
+    // the folder), the common folder as git says it (relative to the folder or absolute: resolved here), HEAD's ref last
+    const id = await git(runner, c.path, ["rev-parse", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"]);
     const n = c.path.split("\n").length;
     const lines = id.code === 0 && !id.timedOut ? id.stdout.split("\n") : [];
     if (lines.at(-1) === "") lines.pop();
-    const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
-    if (lines.length === 2 * n + 1 && same(part(0), c.path) && same(part(1), P.join(root, ".git")) && lines[2 * n]!.trim() === `refs/heads/${c.branch}`) {
+    const head = lines.length > n + 1 ? lines.pop()!.trim() : "";
+    const text = (l: string[]) => { const s = l.join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
+    if (head === `refs/heads/${c.branch}` && same(text(lines.slice(0, n)), c.path) && same(P.resolve(c.path, text(lines.slice(n))), P.join(root, ".git"))) {
       const rm = await git(runner, root, ["worktree", "remove", "--force", "--force", c.path], { timeoutMs: SLOW_MS });
       if (rm.code !== 0) throw new Error(`git worktree remove failed: ${why(rm)}`);
       removed.push("the folder");
@@ -321,8 +324,9 @@ async function checkSupport(runner: WtBackend, root: string): Promise<string> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
   const P = runner.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
   // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
-  // level, the common git folder (each as many lines as the root has: a newline in a path), HEAD's id. Without a HEAD
-  // (--quiet) it ends 1 after the first two; outside a repository it prints nothing. (Stage 6.8e) An SSH host's helper
+  // level (as many lines as the root has: a newline in a path), the common git folder, HEAD's id last. (Stage 11.6f)
+  // The common folder as git says it, relative to the root (its cwd) or absolute, resolved here: --path-format=absolute
+  // is git 2.31's (an older one prints it back). Without a HEAD (--quiet) it ends 1 after the first two; outside a repository it prints nothing. (Stage 6.8e) An SSH host's helper
   // looks at both, and above the root, in one call (a Windows host's too, Stage 6.9c, D369: read below as its calls one
   // by one are; undefined: it cannot, the calls one by one).
   const one = runner.batch?.worktreeCheck ? await runner.batch.worktreeCheck() : undefined;
@@ -330,7 +334,7 @@ async function checkSupport(runner: WtBackend, root: string): Promise<string> {
     ? [{ status: "fulfilled", value: one.dotGit } as const, one.error ? { status: "rejected", reason: one.error } as const : { status: "fulfilled", value: one.r! } as const]
     : await Promise.allSettled([
       runner.pathKind(P.join(root, ".git")),
-      git(runner, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+      git(runner, undefined, ["rev-parse", "--show-toplevel", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
     ]);
   const repoAbove = one ? async () => one.above : () => runner.repoAbove();
   if (kind.status === "rejected") throw kind.reason;
@@ -340,15 +344,16 @@ async function checkSupport(runner: WtBackend, root: string): Promise<string> {
   const r = rp.value, n = root.split("\n").length;
   const lines = r.timedOut ? [] : r.stdout.split("\n");
   if (lines.at(-1) === "") lines.pop();
-  const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
+  const text = (l: string[]) => { const s = l.join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
   // (until Stage 6.4 the sandbox saw only the root: a repository above showed as none there; told apart by the backend)
   if (lines.length < n && await repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
   if (lines.length < n) refuse("not_git", "the project folder is not a git repository");
-  const top = part(0), common = part(1);
+  const head = r.code === 0 && lines.length > n + 1 ? lines.pop()! : "";
+  const top = text(lines.slice(0, n)), common = P.resolve(root, text(lines.slice(n)));
   if (P === POSIX_PATHS ? top !== root : !P.same(top, root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
   if (dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
-  if (lines.length < 2 * n || (P === POSIX_PATHS ? common !== join(root, ".git") : !P.same(common, P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
-  if (r.code !== 0 || lines.length !== 2 * n + 1 || !lines[2 * n]) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
+  if (lines.length <= n || (P === POSIX_PATHS ? common !== join(root, ".git") : !P.same(common, P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
+  if (!head.trim()) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
   return top;
 }
 
@@ -670,7 +675,7 @@ export async function planWorktree(runner: WtBackend, root: string, want: { base
     if (!r || !branch || !refNameOk(branch) || /^-|[:*+]/.test(branch)) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
     fetch = { remote: r, branch };
   } else {
-    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]); // (refs/…: no option; no --end-of-options, git 2.24's)
     if (v.code !== 0 || !SHA.test(v.stdout.trim())) throw none();
   }
   return { base: { kind: "ref", ref, name: shortRef(ref) }, ...(fetch ? { fetch } : {}), carry: false };
@@ -685,7 +690,7 @@ export async function baseByName(runner: WtBackend, root: string, name: string):
   if (name === "HEAD") return { kind: "head" };
   for (const ref of [`refs/heads/${name}`, `refs/remotes/${name}`]) {
     if (!refShape(ref)) continue;
-    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (v.code === 0 && SHA.test(v.stdout.trim())) return { kind: "ref", ref };
   }
   throw new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
@@ -719,8 +724,21 @@ export function fetchArgv(flavor: "posix" | "win32", f: { remote: string; branch
  * and git's last line (masked, URLs left out: one may hold a token) for the log.
  */
 async function fetchBranch(runner: WtBackend, root: string, f: { remote: string; branch: string }): Promise<{ failed: FetchFailure; line: string } | undefined> {
-  const res = await runner.run(fetchArgv(runner.path?.flavor ?? "posix", f), { cwd: root, env: FETCH_ENV, net: true, userCommand: true, timeoutMs: WORKTREE_FETCH_MS, maxBytes: FETCH_MAX_BYTES });
-  return fetchFailure(res);
+  return fetchFailure(await runFetch(runner, fetchArgv(runner.path?.flavor ?? "posix", f), fetchRunOptions(root, WORKTREE_FETCH_MS)));
+}
+
+/**
+ * (Stage 11.6f) A fetch argv run; a git that refuses an option it does not know (exit 129: --no-write-fetch-head and
+ * --no-auto-maintenance are git 2.29's, --end-of-options 2.24's) runs it again without them, its auto gc off by
+ * config instead — it writes FETCH_HEAD, as the owner's own fetch does. (The remote is a listed name, REMOTE_NAME: no
+ * "-" first; the refspec starts with "+".)
+ */
+export async function runFetch(runner: Pick<WtBackend, "run">, argv: string[], opts: ReturnType<typeof fetchRunOptions>) {
+  const r = await runner.run(argv, opts);
+  if (r.code !== 129) return r;
+  const at = argv.indexOf("fetch");
+  const old = new Set(["--no-write-fetch-head", "--no-auto-maintenance", "--end-of-options"]);
+  return runner.run([...argv.slice(0, at), "-c", "gc.auto=0", ...argv.slice(at).filter((a) => !old.has(a))], opts);
 }
 
 /**

@@ -325,7 +325,8 @@ export async function revertFile(o: ChangesTarget, pathIn: unknown): Promise<Rev
     await clean();
     return "deleted";
   }
-  await step("restore", ["restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
+  // (Stage 11.6f) checkout, not restore (git 2.23's): one file in HEAD, its index entry and file as HEAD has them
+  await step("restore", ["checkout", "HEAD", "--", path]);
   return "restored";
 }
 

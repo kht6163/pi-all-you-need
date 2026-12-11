@@ -237,7 +237,7 @@ describe("an SSH project (the fake ssh)", () => {
     const src = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     expect((await c.post(`/api/sessions/${src}/messages`, { text: "hello" })).status).toBe(202);
     const st = await pollState(c, src, (x) => !x.busy && x.items?.find((i: any) => i.type === "assistant" && i.forkable), { ms: 20_000, what: "the answer" });
-    const looks = () => recorded().filter((l) => l.includes("rev-parse --show-toplevel --path-format=absolute --git-common-dir")).length;
+    const looks = () => recorded().filter((l) => l.includes("rev-parse --show-toplevel --git-common-dir --verify")).length;
     const before = looks();
     const r = await c.post(`/api/sessions/${src}/fork`, { entryId: st.entryId, worktree: true });
     expect([r.status, r.j.worktree, r.j.forkedFrom]).toEqual([201, { branch: `piayn/${r.j.id}` }, { sessionId: src, entryId: st.entryId }]);

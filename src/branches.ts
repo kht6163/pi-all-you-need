@@ -13,7 +13,7 @@ import { parseStatus } from "./changes.ts";
 import { maskClip } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git } from "./project-runner.ts";
-import { fetchAllArgv, fetchFailure, fetchRunOptions, worktreeRootOf } from "./worktrees.ts";
+import { fetchAllArgv, fetchFailure, fetchRunOptions, runFetch, worktreeRootOf } from "./worktrees.ts";
 import { REMOTE_NAME } from "./worktree-settings.ts";
 import type { Head } from "./branch.ts";
 import { Refusal } from "./refusal.ts";
@@ -113,7 +113,16 @@ export function elsewhereOf(root: string, path: string): Elsewhere {
  */
 export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs/heads"): Promise<{ name: string; ref: string; at: number; subject: string; worktree: string }[]> {
   const fields = ["%(refname)", "%(committerdate:unix)", "%(subject)", "%(worktreepath)"];
-  const r = await run(runner, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
+  let r = await run(runner, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
+  let held: Map<string, string> | undefined;
+  if (r.code !== 0) {
+    // (Stage 11.6f) a git before 2.23 has no %(worktreepath): the branches checked out, from git worktree list
+    const wl = await run(runner, cwd, ["worktree", "list", "--porcelain"]);
+    r = await run(runner, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.slice(0, 3).join("%00")}%00%00`, ref]);
+    held = new Map();
+    let at = "";
+    if (wl.code === 0) for (const l of wl.stdout.split("\n")) { if (l.startsWith("worktree ")) at = l.slice(9); else if (l.startsWith("branch ")) held.set(l.slice(7), at); }
+  }
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git for-each-ref failed: ${why(r)}`);
   const values = r.stdout.split("\0"), out = [];
   for (let i = 0; i + fields.length <= values.length; i += fields.length) {
@@ -122,7 +131,7 @@ export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs
     const full = first.replace(/^\n/, "");
     const pre = full.startsWith("refs/heads/") ? "refs/heads/" : full.startsWith("refs/remotes/") ? "refs/remotes/" : "";
     if (!pre || (pre === "refs/remotes/" && full.endsWith("/HEAD"))) continue;
-    out.push({ name: full.slice(pre.length), ref: full, at: Number(at) * 1000, subject, worktree });
+    out.push({ name: full.slice(pre.length), ref: full, at: Number(at) * 1000, subject, worktree: held?.get(full) ?? worktree });
   }
   return out;
 }
@@ -166,7 +175,7 @@ export async function fetchFolder(key: string, runner: ProjectBackend, cwd: stri
     let first: { remote: string; failed: string; line: string } | undefined;
     for (const r of remotes) {
       const left = Math.min(BRANCH_FETCH_MS, end - Date.now());
-      const res = left > 0 ? await runner.run(fetchAllArgv(runner.path?.flavor ?? "posix", r), fetchRunOptions(cwd, left)) : { code: null, stdout: "", stderr: "", timedOut: true };
+      const res = left > 0 ? await runFetch(runner, fetchAllArgv(runner.path?.flavor ?? "posix", r), fetchRunOptions(cwd, left)) : { code: null, stdout: "", stderr: "", timedOut: true };
       const f = fetchFailure(res);
       if (!f) done.push(r);
       else first ??= { remote: r, ...f };
@@ -265,8 +274,9 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
   const fromField = from ? { from } : {};
   if (o.create) {
     if (exists || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
-    const r = await run(runner, cwd, ["switch", "-q", "-c", name]);
-    if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+    // (Stage 11.6f) checkout, not switch (git 2.23's): the same here — a checked name, a local branch, "--" after it
+    const r = await run(runner, cwd, ["checkout", "-q", "-b", name, "--"]);
+    if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
     return { ...fromField, to: name, created: true, changed: true };
   }
   if (from && "branch" in from && from.branch === name) return { ...fromField, to: name, created: false, changed: false };
@@ -275,8 +285,8 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
   if (ref?.worktree && ref.worktree !== cwd) throw new BranchError(409, "branch_in_use", "that branch is checked out in another worktree", { ...elsewhereOf(root, ref.worktree) });
   const changed = await changedCount(runner, cwd);
   if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
-  const r = await run(runner, cwd, ["switch", "-q", "--no-guess", name]);
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+  const r = await run(runner, cwd, ["checkout", "-q", name, "--"]); // (refs/heads/<name> exists: no guess from a remote)
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
   return { ...fromField, to: name, created: false, changed: true };
 }
 
@@ -299,7 +309,7 @@ async function trackBranch(runner: ProjectBackend, cwd: string, track: unknown):
   if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0 || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
   const changed = await changedCount(runner, cwd);
   if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
-  const r = await run(runner, cwd, ["switch", "-q", "--no-guess", "--track", "-c", name, ref]);
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+  const r = await run(runner, cwd, ["checkout", "-q", "--track", "-b", name, ref, "--"]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
   return { ...(from ? { from } : {}), to: name, created: true, changed: true, track };
 }

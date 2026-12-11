@@ -149,7 +149,7 @@ describe("the modules go through the backend only (a fake one whose root is not 
     const link = fakeBackend({ kinds: { [`${FAKE_ROOT}/.git`]: "link" } });
     await expect(checkWorktreeSupport(link.b, FAKE_ROOT)).rejects.toMatchObject({ code: "worktree_unavailable", params: { reason: "not_main" } });
     // (Stage 6.8c) git's one rev-parse runs beside the .git check; refused by the check before git's answer is read
-    expect(link.runs.map((r) => r.argv.slice(-7).join(" "))).toEqual(["rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD"]);
+    expect(link.runs.map((r) => r.argv.slice(-6).join(" "))).toEqual(["rev-parse --show-toplevel --git-common-dir --verify --quiet HEAD"]);
     const none = fakeBackend();
     const e = await checkWorktreeSupport(none.b, FAKE_ROOT).catch((x) => x);
     expect([e instanceof WorktreeError, e.params]).toEqual([true, { reason: "not_git" }]);
@@ -254,7 +254,7 @@ describe("the modules go through the backend only (a fake one whose root is not 
     // none (a host that cannot): the .git's pathKind and git's rev-parse through run()
     const none = fakeBackend({ dirs: [`${FAKE_ROOT}/.git`], run: () => ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n${HEAD}\n`) });
     none.b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => undefined };
-    expect((await checkWorktreeSupport(none.b, FAKE_ROOT)).stats.calls.map((x) => x.what).sort()).toEqual(["git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]);
+    expect((await checkWorktreeSupport(none.b, FAKE_ROOT)).stats.calls.map((x) => x.what).sort()).toEqual(["git rev-parse --show-toplevel --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]);
   });
 
   test("uploads take the backend's confiner and existence check (the host's only by default)", async () => {

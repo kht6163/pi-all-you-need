@@ -104,9 +104,9 @@ function checkTable(T: string): [string, string | undefined][] {
 /** A check's answer in the table's words: undefined (supported, its top the folder), the reason, or what else happened. */
 const answer = (c: Promise<{ top: string }>, dir: string) => c.then((x) => (x.top === dir ? undefined : `top ${x.top}`), (e) => (e instanceof WorktreeError ? String(e.params?.reason) : `threw ${e}`));
 
-// (Stage 6.8c) one rev-parse for what three answered (--show-toplevel; --path-format=absolute --git-common-dir;
+// (Stage 6.8c) one rev-parse for what three answered (--show-toplevel; --git-common-dir;
 // --verify --quiet HEAD), beside the .git check
-const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD"];
+const CHECK = ["pathKind", "git rev-parse --show-toplevel --git-common-dir --verify --quiet HEAD"];
 // (Stage 6.8b) the caller's check is not made again, and its top level is the source's: before, a second CHECK and a
 // git rev-parse --show-toplevel of the root
 const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];

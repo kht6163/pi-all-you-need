@@ -138,25 +138,36 @@ const truthy = (v: string) => { const s = v.trim().toLowerCase(); return s === "
 type Row = { scope: string; key: string; value: string };
 /** Each key's value and whether the repository's own config (local, worktree) gave it. */
 type Conf = Map<string, { value: string; repo: boolean }>;
+const kvRow = (scope: string, kv: string): Row => { const nl = kv.indexOf("\n"); return { scope, key: (nl < 0 ? kv : kv.slice(0, nl)).toLowerCase(), value: nl < 0 ? "" : kv.slice(nl + 1) }; };
 const parseConfig = (out: string): Row[] => {
   const f = out.split("\0"), rows: Row[] = [];
-  for (let i = 0; i + 1 < f.length; i += 2) {
-    const scope = f[i]!, kv = f[i + 1]!;
-    if (!kv) continue;
-    const nl = kv.indexOf("\n");
-    rows.push({ scope, key: (nl < 0 ? kv : kv.slice(0, nl)).toLowerCase(), value: nl < 0 ? "" : kv.slice(nl + 1) });
-  }
+  for (let i = 0; i + 1 < f.length; i += 2) if (f[i + 1]) rows.push(kvRow(f[i]!, f[i + 1]!));
   return rows;
 };
 const READ_CONFIG = ["config", "-z", "--show-scope", "--includes", "--get-regexp", CONFIG_KEYS];
+const SCOPES = ["system", "global", "local", "worktree"];
+/**
+ * The config's rows with their scopes. (Stage 11.6f) A git before 2.26 refuses --show-scope (exit 129): each scope
+ * read on its own then (--worktree, git 2.20's, skipped where it is refused too).
+ */
+async function scopedConfig(o: CommitTarget, env: Record<string, string>): Promise<{ code: number | null; rows: Row[]; r: Awaited<ReturnType<typeof gitIn>> }> {
+  const r = await gitIn(o, READ_CONFIG, { env, max: 64 * 1024 });
+  if (r.code !== 129) return { code: r.code, rows: r.code === 0 ? parseConfig(r.stdout) : [], r };
+  const rows: Row[] = [];
+  for (const scope of SCOPES) {
+    const s = await gitIn(o, ["config", "-z", `--${scope}`, "--includes", "--get-regexp", CONFIG_KEYS], { env, max: 64 * 1024 });
+    if (s.code === 0) for (const kv of s.stdout.split("\0")) if (kv) rows.push(kvRow(scope, kv));
+  }
+  return { code: 0, rows, r };
+}
 async function readConfig(o: CommitTarget): Promise<Conf> {
   const system = { GIT_CONFIG_NOSYSTEM: "0", ...(o.systemFile ? { GIT_CONFIG_SYSTEM: o.systemFile } : {}) };
-  const r = await gitIn(o, READ_CONFIG, { env: system, max: 64 * 1024 });
-  if (r.code !== 0 && r.code !== 1) throw failed("config", r);
-  const rows = parseConfig(r.stdout), globals: Row[] = [];
+  const { code, rows, r } = await scopedConfig(o, system);
+  if (code !== 0 && code !== 1) throw failed("config", r);
+  const globals: Row[] = [];
   if (!ssh(o)) for (const file of o.globalFiles ?? []) {
-    const g = await gitIn(o, READ_CONFIG, { env: { GIT_CONFIG_GLOBAL: file }, max: 64 * 1024 });
-    if (g.code === 0) globals.push(...parseConfig(g.stdout).filter((x) => x.scope === "global"));
+    const g = await scopedConfig(o, { GIT_CONFIG_GLOBAL: file });
+    if (g.code === 0) globals.push(...g.rows.filter((x) => x.scope === "global"));
   }
   const conf: Conf = new Map();
   const put = (xs: Row[]) => { for (const x of xs) conf.set(x.key, { value: x.value, repo: x.scope === "local" || x.scope === "worktree" }); };
