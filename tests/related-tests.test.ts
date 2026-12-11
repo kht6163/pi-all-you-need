@@ -312,11 +312,13 @@ describe("scripts/test-run.ts (bun run test)", () => {
   });
 
   test("(Stage 10.8b) webBuilds: the e2e fragment server's build beside the test servers' when the run has the browser e2e — E2E_FEATURE_ENV's folder and cache; CI's web build step makes them by its matrix part", () => {
-    const e2e = { cacheRoot: "/w-e2e", extra: join(ROOT, "tests", "fixtures", "web-feature") };
+    // (Stage 11.8c) br at quality 5 (the run waits for it; the server's own build: 11)
+    const e2e = { cacheRoot: "/w-e2e", extra: join(ROOT, "tests", "fixtures", "web-feature"), brQuality: 5 };
+    const own = { cacheRoot: "/w", brQuality: 5 };
     expect([webBuilds({}, "/w"), webBuilds({ PIAYN_TEST_PART: "e2e" }, "/w"), webBuilds({ PIAYN_TEST_PART: "main" }, "/w"), webBuilds({ PIAYN_TEST_E2E_APART: "1" }, "/w")])
-      .toEqual([[{ cacheRoot: "/w" }, e2e], [{ cacheRoot: "/w" }, e2e], [{ cacheRoot: "/w" }], [{ cacheRoot: "/w" }, e2e]]);
+      .toEqual([[own, e2e], [own, e2e], [own], [own, e2e]]);
     expect(E2E_WEB_EXTRA).toBe(E2E_FEATURE);
-    expect(webBuilds({}, HELPER_WEB_CACHE.PIAYN_WEB_CACHE)[1]).toEqual({ cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE_ENV.PIAYN_WEB_EXTRA });
+    expect(webBuilds({}, HELPER_WEB_CACHE.PIAYN_WEB_CACHE)[1]).toEqual({ cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE_ENV.PIAYN_WEB_EXTRA, brQuality: 5 });
     const ci = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8")) as any;
     const build = ci.jobs.suite.steps.find((s: any) => s.name === "the web build");
     expect([build.env, build.run.includes("webBuilds(process.env, TEST_WEB_CACHE)")]).toEqual([{ PIAYN_TEST_PART: "${{ matrix.part }}" }, true]);

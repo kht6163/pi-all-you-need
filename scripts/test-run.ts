@@ -56,9 +56,10 @@ export const E2E_WEB_EXTRA = join(ROOT, "tests", "fixtures", "web-feature");
 /**
  * (Stage 10.8b) The web builds to make before a run with `env` (and CI's web build step): the test servers' in `base`,
  * and when the run has the browser e2e (PIAYN_TEST_PART not main) the fragment server's in `<base>-e2e` with the feature.
+ * (Stage 11.8c, RV5 #5) Their br at quality 5, not the server's 11: the run waits for it (3.3 s of CPU at 11, 0.07 s at 5).
  */
-export function webBuilds(env: Record<string, string | undefined>, base: string): { cacheRoot: string; extra?: string }[] {
-  return [{ cacheRoot: base }, ...((env.PIAYN_TEST_PART || "") === "main" ? [] : [{ cacheRoot: `${base}-e2e`, extra: E2E_WEB_EXTRA }])];
+export function webBuilds(env: Record<string, string | undefined>, base: string): { cacheRoot: string; extra?: string; brQuality: number }[] {
+  return [{ cacheRoot: base, brQuality: 5 }, ...((env.PIAYN_TEST_PART || "") === "main" ? [] : [{ cacheRoot: `${base}-e2e`, extra: E2E_WEB_EXTRA, brQuality: 5 }])];
 }
 
 /** (Stage 10.6u) The browser e2e files: the glob the first step leaves out with PIAYN_TEST_E2E_APART, and their own step's path filter. */

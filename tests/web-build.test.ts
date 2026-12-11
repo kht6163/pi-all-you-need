@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { brotliCompressSync, constants as zc, gunzipSync } from "node:zlib";
 import ts from "typescript";
 import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
@@ -169,6 +169,13 @@ describe("webBundle: the cache", () => {
       expect(existsSync(join(dir, `${f.name}.br`))).toBe(true);
     }
     expect(readFileSync(join(cache, "last"), "utf8")).toBe(r1.bundle!.hash);
+    // (Stage 11.8c) br at quality 11 when not given (the server's, src/server.ts); the test run's (brQuality 5) its own
+    const main = r1.bundle!.files.find((f) => f.name === r1.bundle!.main)!;
+    const br = (q: number) => new Uint8Array(brotliCompressSync(main.body, { params: { [zc.BROTLI_PARAM_QUALITY]: q } }));
+    expect(new Uint8Array(readFileSync(join(dir, `${main.name}.br`)))).toEqual(br(11));
+    const low = await webBundle({ root: fx, cacheRoot: join(base, "cache-q5"), brQuality: 5, build: async () => ({ ...r1.bundle!, files: r1.bundle!.files.map((f) => ({ name: f.name, body: f.body })), icons: undefined }) });
+    await low.compressed;
+    expect(new Uint8Array(readFileSync(join(base, "cache-q5", r1.bundle!.hash, `${main.name}.br`)))).toEqual(br(5));
     const r2 = await webBundle({ root: fx, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
     expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.files[0]!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);

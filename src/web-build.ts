@@ -652,7 +652,7 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
 const extras = (b: WebBundle): WebFile[] => [...b.files, ...(b.icons ? [b.icons] : [])];
 
 /** The bundle's files without a compressed form get them (zlib's thread pool), each written next to its file. */
-async function compressMissing(dir: string, b: WebBundle): Promise<void> {
+async function compressMissing(dir: string, b: WebBundle, brQuality: number): Promise<void> {
   const z = (f: (cb: (e: Error | null, out: Buffer) => void) => void) => new Promise<Uint8Array | undefined>((done) => f((e, out) => done(e ? undefined : new Uint8Array(out))));
   const put = (name: string, bytes: Uint8Array) => {
     const tmp = join(dir, `.${name}.${process.pid}.tmp`);
@@ -660,7 +660,7 @@ async function compressMissing(dir: string, b: WebBundle): Promise<void> {
   };
   for (const f of extras(b)) {
     if (!f.gz) { const g = await z((cb) => gzip(f.body, { level: 9 }, cb)); if (g && !f.gz) { f.gz = g; put(`${f.name}.gz`, g); } }
-    if (!f.br) { const r = await z((cb) => brotliCompress(f.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, cb)); if (r && !f.br) { f.br = r; put(`${f.name}.br`, r); } }
+    if (!f.br) { const r = await z((cb) => brotliCompress(f.body, { params: { [zc.BROTLI_PARAM_QUALITY]: brQuality } }, cb)); if (r && !f.br) { f.br = r; put(`${f.name}.br`, r); } }
   }
 }
 
@@ -716,6 +716,8 @@ export type WebBundleOptions = {
   /** (Stage 8.8b, D431; tests only) One more feature folder (absolute, with an index.ts): PIAYN_WEB_EXTRA. */
   extra?: string;
   log?: (line: string) => void;
+  /** (Stage 11.8c; the test run's cache) The brotli quality of the compressed forms it makes: 11 when not given. */
+  brQuality?: number;
   /** (tests) The build in place of buildWeb. */
   build?: (root: string, hash: string, extra?: string) => Promise<WebBundle>;
 };
@@ -730,7 +732,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   const log = o.log ?? (() => {});
   const done = (r: Omit<WebBuild, "ms" | "compressed">, dir?: string): WebBuild => {
     const ms = Math.round(performance.now() - t0);
-    const compressed = r.bundle && dir ? compressMissing(dir, r.bundle).catch(() => {}) : Promise.resolve();
+    const compressed = r.bundle && dir ? compressMissing(dir, r.bundle, o.brQuality ?? 11).catch(() => {}) : Promise.resolve();
     return { ...r, ms, compressed, ...(r.bundle ? { older: olderWebFiles(o.cacheRoot, r.bundle) } : {}) };
   };
   if (!existsSync(join(o.root, "web", "main.tsx"))) return done({ ok: true, from: "none" });
