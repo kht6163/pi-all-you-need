@@ -8,7 +8,7 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes, type ChangesTarget } from "../changes.ts";
 import { maskAll, maskAllClipped } from "../mask.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
-import { refusalBody } from "../refusal.ts";
+import { refusalReply, refuse } from "../refusal.ts";
 import type { EditsSeen } from "../session-folder.ts";
 import type { BranchFolder } from "./branches.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -152,12 +152,12 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
       if (error) return error;
       const path = (body as any)?.path;
       const kind = await withSessionLock(String(conv.id), async () => {
-        if (await sessionOccupied(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+        if (await sessionOccupied(conv)) throw refuse(ChangesError, "session_busy", "the session is working: stop it first", { status: 409 });
         // One look at the folder for the check and the revert (a Remove worktree before the lock changes it).
         const f = await folderOf(conv);
         let busy = 0;
         for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
-        if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
+        if (busy) throw refuse(ChangesError, "sessions_busy", "another session working in this folder is busy: stop it first", { status: 409, params: { busy } });
         const kind = await revertFile({ runner: f.runner, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
         await noteRevert(conv, path, kind);
         return kind;
@@ -169,7 +169,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
       if (gitMayHaveDied(e)) { const meanwhile = await goneMeanwhile({ agent, projects, codedError }, conv, id, gone); if (meanwhile) return meanwhile; }
       if (e instanceof ChangesError) {
         if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
-        return json(e.status, refusalBody(e, "message"));
+        return json(...refusalReply(e, "message"));
       }
       if (e instanceof SessionGone) return gone();
       return codedError(e);

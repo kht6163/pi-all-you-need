@@ -16,6 +16,7 @@ import type { FullWorktreeSettings } from "../worktree-settings.ts";
 import { createWorktree, discardWorktree, dropClaim, dropText, releaseClaim, removeWorktree, WorktreeError, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import { runSetupCommand } from "./shell.ts";
+import { refuse } from "../refusal.ts";
 
 export type Made = Awaited<ReturnType<typeof createWorktree>>;
 
@@ -58,7 +59,7 @@ export async function makeSessionWorktree(o: {
     if (dropped) await clearWorktreeClaim(conv, o.claim).catch(() => {});
     log(`session ${o.who}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
     if (e instanceof WorktreeError) throw e;
-    throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+    throw refuse(WorktreeError, "worktree_failed", String(e?.message ?? e), { status: 500 });
   }
 }
 
@@ -76,16 +77,16 @@ export type WorktreeRouteDeps = {
 export async function removeSessionWorktree({ log, agent, projects, backends }: Pick<WorktreeRouteDeps, "log" | "agent" | "projects" | "backends">, conv: any, id: string): Promise<{ path: string; branch: string }> {
   const wt = await withSessionLock(String(conv.id), async () => {
     const wt = await sessionWorktree(agent, conv);
-    if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: a linked session in its parent's, Stage 3.2h)
-    if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
+    if (!wt || wt.shared) throw refuse(WorktreeError, "no_worktree", "this session has no worktree", { status: 404 }); // (shared: a linked session in its parent's, Stage 3.2h)
+    if (await sessionOccupied(conv)) throw refuse(WorktreeError, "session_busy", "the session is working: stop it first", { status: 409 });
     // its linked sessions (subagents, Stage 3.2h; team members, 3.3g) working in it: their folder would go under them; moving them out would
     // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
     const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
-    if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
+    if (kids) throw refuse(WorktreeError, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { status: 409, params: { count: kids } });
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
       log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
-      throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
+      throw refuse(WorktreeError, "worktree_remove_failed", String(e?.message ?? e), { status: 500 });
     }
     await detachWorktree(conv, p.path, wt);
     return wt;
@@ -176,7 +177,7 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
     if (req.method === "GET") {
       try {
         const wt = await sessionWorktree(agent, conv);
-        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
+        if (!wt || wt.shared) throw refuse(WorktreeError, "no_worktree", "this session has no worktree", { status: 404 });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
         return json(200, { branch: maskAll(wt.branch), loss: await worktreeLoss(backends.get(p), wt.path, { copied: wt.copied, source: wt.source }) });
       } catch (e) {

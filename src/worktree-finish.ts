@@ -10,6 +10,7 @@ import { git } from "./project-runner.ts";
 import { setWorktreeBranch } from "./session-folder.ts";
 import { ownNamespace, type FullWorktreeSettings } from "./worktree-settings.ts";
 import { renameWorktreeBranch, WorktreeError, type WorktreeCopyPlan, type WorktreeMade } from "./worktrees.ts";
+import { refuse } from "./refusal.ts";
 
 /** The copy a make does: the project's (off unless set), `asked` true (auto when the project's is off) or false (none). */
 export function copyPlan(set: FullWorktreeSettings, asked?: boolean): WorktreeCopyPlan | undefined {
@@ -24,8 +25,8 @@ export function copyPlan(set: FullWorktreeSettings, asked?: boolean): WorktreeCo
  * never carries a command's text).
  */
 export function setupChoice(set: FullWorktreeSettings, asked: unknown): { command: string; timeoutS: number } | undefined {
-  if (asked !== undefined && typeof asked !== "boolean") throw new WorktreeError(400, "bad_worktree", "setup must be true or false", { reason: "bad_setup" });
-  if (asked === true && !set.setup) throw new WorktreeError(400, "bad_worktree", "the project has no setup command", { reason: "no_setup" });
+  if (asked !== undefined && typeof asked !== "boolean") throw refuse(WorktreeError, "bad_worktree", "setup must be true or false", { status: 400, params: { reason: "bad_setup" } });
+  if (asked === true && !set.setup) throw refuse(WorktreeError, "bad_worktree", "the project has no setup command", { status: 400, params: { reason: "no_setup" } });
   return asked !== false && set.setup ? set.setup : undefined;
 }
 
@@ -47,12 +48,12 @@ export function setupEnv(root: string, made: WorktreeMade, sessionId: string): R
  */
 export async function checkNewBranch(b: ProjectBackend, root: string, name: unknown): Promise<string> {
   // (as WorktreeError: the new session's refusals, codedError answers them)
-  const ok = await checkBranchName(b, root, name).catch((e) => { throw e instanceof BranchError ? new WorktreeError(e.status, e.code, e.message) : e; });
+  const ok = await checkBranchName(b, root, name).catch((e) => { throw e instanceof BranchError ? refuse(WorktreeError, e.code, e.message, { status: e.status }) : e; });
   // (Stage 10.3s, SR3 O6) piayn/<id> are the sessions' own: one asked for would take a later session's name
-  if (ownNamespace(ok)) throw new WorktreeError(400, "bad_branch", "piayn/ names are the sessions' own: choose another name");
+  if (ownNamespace(ok)) throw refuse(WorktreeError, "bad_branch", "piayn/ names are the sessions' own: choose another name", { status: 400 });
   const r = await git(b, root, ["show-ref", "--verify", "--quiet", `refs/heads/${ok}`]);
-  if (r.code === 0) throw new WorktreeError(409, "branch_exists", "a branch with that name exists already");
-  if (r.code !== 1) throw new WorktreeError(400, "bad_branch", "could not look up that branch name");
+  if (r.code === 0) throw refuse(WorktreeError, "branch_exists", "a branch with that name exists already", { status: 409 });
+  if (r.code !== 1) throw refuse(WorktreeError, "bad_branch", "could not look up that branch name", { status: 400 });
   return ok;
 }
 

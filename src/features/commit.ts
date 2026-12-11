@@ -23,7 +23,7 @@ import { ChangesError } from "../changes.ts";
 import { COMMIT_BODY_MAX, COMMIT_ENTRY_KIND, commitInfo, CommitError, commitNoteText, LastCommitDoc, makeCommit, previewCommit, undoCommit, undoNoteText, type CommitTarget, type LastCommit } from "../commit.ts";
 import { errLine, maskAll, maskDeep } from "../mask.ts";
 import type { ProjectStore } from "../projects.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import { gitMayHaveDied, goneMeanwhile } from "./changes.ts";
@@ -90,16 +90,16 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
       if (len > COMMIT_BODY_MAX) return json(413, { error: "request too large" });
       const { body, error } = await smallJson(COMMIT_BODY_MAX);
       if (error) return error;
-      if (!isJsonObject(body) || !["preview", "commit", "undo"].includes(body.action)) return json(400, { error: "bad commit request", code: "bad_commit" });
-      if (await isSub(conv)) throw new CommitError(409, "commit_unavailable", "a session that works for another cannot commit", { reason: "subagent" });
+      if (!isJsonObject(body) || !["preview", "commit", "undo"].includes(body.action)) return json(...refusalReply(refuse(Refusal, "bad_commit", "bad commit request", { status: 400 }), "none"));
+      if (await isSub(conv)) throw refuse(CommitError, "commit_unavailable", "a session that works for another cannot commit", { status: 409, params: { reason: "subagent" } });
       if (body.action === "preview") return json(200, maskDeep({ preview: await previewCommit(targetOf(await folderOf(conv)), body) }));
       const peer = srv.requestIP(req)?.address ?? "?";
       const done = await withSessionLock(cid, async () => {
-        if (await sessionOccupied(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+        if (await sessionOccupied(conv)) throw refuse(ChangesError, "session_busy", "the session is working: stop it first", { status: 409 });
         const f = await folderOf(conv);
         let busy = 0;
         for (const c of (await folderSessions(f, cid)).sessions) if (await sessionOccupied(c)) busy++;
-        if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
+        if (busy) throw refuse(ChangesError, "sessions_busy", "another session working in this folder is busy: stop it first", { status: 409, params: { busy } });
         if (body.action === "commit") {
           const c = await makeCommit(targetOf(f), body);
           await setLast(conv, { sha: c.sha, parent: c.parent, ref: c.ref, at: Date.now() });
@@ -117,17 +117,17 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
       return json(200, maskDeep(done));
     } catch (e) {
       if (gitMayHaveDied(e)) { const meanwhile = await goneMeanwhile({ agent, projects, codedError }, conv, id, gone); if (meanwhile) return meanwhile; }
-      if (e instanceof CommitError) return json(e.status, refusalBody(e, "all"));
+      if (e instanceof CommitError) return json(...refusalReply(e, "all"));
       if (e instanceof ChangesError) {
         // git's own words (paths, config values) only in the log (SR1 S1; design 06a §6.1f)
-        if (e.code === "git_failed") { log(`session ${id}: commit: ${maskAll(e.message)}`); return json(500, { error: "git failed (see the server log)", code: "git_failed" }); }
-        return json(e.status, refusalBody(e, "all"));
+        if (e.code === "git_failed") { log(`session ${id}: commit: ${maskAll(e.message)}`); return json(...refusalReply(refuse(Refusal, "git_failed", "git failed (see the server log)", { status: 500 }), "none")); }
+        return json(...refusalReply(e, "all"));
       }
       if (e instanceof SessionGone) return gone();
       if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
       if ((e as any)?.status !== undefined) return codedError(e);
       log(`session ${id}: commit failed: ${errLine(e)}`);
-      return json(500, { error: "the commit failed (see the server log)", code: "git_failed" });
+      return json(...refusalReply(refuse(Refusal, "git_failed", "the commit failed (see the server log)", { status: 500 }), "none"));
     }
   });
 }

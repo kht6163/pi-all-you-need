@@ -43,9 +43,9 @@ describe("refusals", () => {
       // message, code, status, params
       ["ScheduleRefused", new ScheduleRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
       ["WebhookRefused", new WebhookRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
-      ["PrWatchRefused", new PrWatchRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
+      ["PrWatchRefused", refuse(PrWatchRefused, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
       ["MemoryRefused", new MemoryRefused("m", "c", 404, P), { code: "c", status: 404, message: "m", params: P }],
-      ["PrCommentRefused", new PrCommentRefused("m", "c", 502, P), { code: "c", status: 502, message: "m", params: P }],
+      ["PrCommentRefused", refuse(PrCommentRefused, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
       ["ShellRefused", new ShellRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
       ["GoalRefused", new GoalRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
       ["ContextRefused", new ContextRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
@@ -57,16 +57,16 @@ describe("refusals", () => {
       ["ExtensionRefused", refuse(ExtensionRefused, "c", "m", { status: 400 }), { code: "c", status: 400, message: "m", params: undefined }],
       ["ContinueRefused", new ContinueRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
       // status, code, message, params
-      ["PushError", new PushError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
-      ["WorktreeError", new WorktreeError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
-      ["BranchError", new BranchError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
-      ["ChangesError", new ChangesError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
+      ["PushError", refuse(PushError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
+      ["WorktreeError", refuse(WorktreeError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
+      ["BranchError", refuse(BranchError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
+      ["ChangesError", refuse(ChangesError, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
       ["DesignError", new DesignError(400, "c", "m", P), { code: "c", status: 400, message: "m", params: P }],
       ["SystemEditError", new SystemEditError(400, "c", "m", P), { code: "c", status: 400, message: "m", params: P }],
-      ["ProjectError", new ProjectError(404, "c", "m", P), { code: "c", status: 404, message: "m", params: P }],
-      ["ViewError", new ViewError(404, "c", "m"), { code: "c", status: 404, message: "m", params: undefined }],
-      ["UploadError", new UploadError(413, "c", "m"), { code: "c", status: 413, message: "m", params: undefined }],
-      ["TreeError", new TreeError(403, "c", "m"), { code: "c", status: 403, message: "m", params: undefined }],
+      ["ProjectError", refuse(ProjectError, "c", "m", { status: 404, params: P }), { code: "c", status: 404, message: "m", params: P }],
+      ["ViewError", refuse(ViewError, "c", "m", { status: 404 }), { code: "c", status: 404, message: "m", params: undefined }],
+      ["UploadError", refuse(UploadError, "c", "m", { status: 413 }), { code: "c", status: 413, message: "m", params: undefined }],
+      ["TreeError", refuse(TreeError, "c", "m", { status: 403 }), { code: "c", status: 403, message: "m", params: undefined }],
       ["ProviderError", refuse(ProviderError, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
       ["EndpointError", refuse(EndpointError, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
       ["PriceError", refuse(PriceError, "c", "m", { status: 503 }), { code: "c", status: 503, message: "m", params: undefined }],
@@ -81,16 +81,19 @@ describe("refusals", () => {
     // SendRefused keeps its own field
     const until = Promise.resolve();
     expect(new SendRefused("m", "c", 409, until).until).toBe(until);
+    // (Stage 11.8l) the git / files / project markers answer with the mask their routes used
+    expect([BranchError, ChangesError, PrWatchRefused, TreeError, UploadError, ViewError, PushError, ProjectError, WorktreeError, PrCommentRefused].map((C) => C.mask))
+      .toEqual(["message", "message", "message", "none", "none", "none", "all", "all", "all", "all"]);
   });
 
   test("the bodies: all, message, none", () => {
     const secret = `piayn-refusal-secret-${"x".repeat(24)}`;
     registerSecret(secret);
-    const e = new ChangesError(409, "c", `a ${secret}`, { why: secret });
+    const e = refuse(ChangesError, "c", `a ${secret}`, { status: 409, params: { why: secret } });
     expect(refusalBody(e, "all")).toEqual({ error: "a [REDACTED]", code: "c", params: { why: "[REDACTED]" } });
     expect(refusalBody(e, "message")).toEqual({ error: "a [REDACTED]", code: "c", params: { why: secret } });
     expect(refusalBody(e, "none")).toEqual({ error: `a ${secret}`, code: "c", params: { why: secret } });
-    expect(JSON.stringify(refusalBody(new ViewError(404, "no_such_file", "gone"), "none"))).toBe('{"error":"gone","code":"no_such_file"}');
+    expect(JSON.stringify(refusalBody(refuse(ViewError, "no_such_file", "gone", { status: 404 }), "none"))).toBe('{"error":"gone","code":"no_such_file"}');
     expect(JSON.stringify(refusalBody(new GoalRefused("m", "c", 400, { a: 1 }), "all"))).toBe('{"error":"m","code":"c","params":{"a":1}}');
   });
 

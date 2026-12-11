@@ -151,7 +151,7 @@ export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildca
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
-import { badRequestId, isJsonObject, refusalBody } from "./refusal.ts";
+import { badRequestId, isJsonObject, refusalBody, refuse } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
@@ -831,13 +831,13 @@ export async function serve(opts: ServeOptions) {
     const all = await projectSessions(agent, pid);
     if (expect) {
       const archived = all.filter((x) => x.archived).length, active = all.length - archived;
-      if (active !== expect.active || archived !== expect.archived) throw new ProjectError(409, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { active, archived });
+      if (active !== expect.active || archived !== expect.archived) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived } });
     }
     const convs = [];
     for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
     let busy = 0;
     for (const c of convs) if (await sessionOccupied(c)) busy++;
-    if (busy) throw new ProjectError(409, "project_busy", "a session of the project is working; stop it first", { busy });
+    if (busy) throw refuse(ProjectError, "project_busy", "a session of the project is working; stop it first", { status: 409, params: { busy } });
     const deleted: string[] = [], mine: string[] = []; // (mine: deleted here, not gone meanwhile — another delete's)
     try {
       for (const c of convs) {
@@ -845,7 +845,7 @@ export async function serve(opts: ServeOptions) {
         try { await deleteSession(c, { trash: false, settle: false }); mine.push(sid); } catch (e) {
           if (!(e instanceof SessionGone)) {
             log(`project ${pid}: deleting session ${sid} failed: ${String((e as any)?.message ?? e)}; ${deleted.length} of ${convs.length} deleted, the project stays`);
-            throw new ProjectError(500, "project_delete_failed", "could not delete every session; the project was kept", { deleted: deleted.length, total: convs.length });
+            throw refuse(ProjectError, "project_delete_failed", "could not delete every session; the project was kept", { status: 500, params: { deleted: deleted.length, total: convs.length } });
           }
         }
         closeStreamsOf(sid);
@@ -878,7 +878,7 @@ export async function serve(opts: ServeOptions) {
   const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean; copy?: boolean; branch?: string; setup?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
     let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined, set: ReturnType<typeof fullWorktreeSettings> | undefined, branch: string | undefined, setup: { command: string; timeoutS: number } | undefined;
     const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined || o.copy !== undefined || o.branch !== undefined || o.setup !== undefined;
-    const notWorktree = () => new WorktreeError(400, "bad_worktree", "base, fetch, carry, copy and branch go with a worktree", { reason: "not_worktree" });
+    const notWorktree = () => refuse(WorktreeError, "bad_worktree", "base, fetch, carry, copy and branch go with a worktree", { status: 400, params: { reason: "not_worktree" } });
     if (o.worktree === false && asked) throw notWorktree();
     let worktree = o.worktree === true;
     if (o.worktree === undefined || worktree) {
@@ -890,14 +890,14 @@ export async function serve(opts: ServeOptions) {
         checked = await checkWorktreeSupport(backends.get(p), p.path);
         const base = o.baseName !== undefined ? await baseByName(backends.get(p), p.path, o.baseName) : o.base ?? set.base;
         const remote = base.kind === "default" || (base.kind === "ref" && base.ref.startsWith("refs/remotes/"));
-        if (o.fetch === true && !remote) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
-        if (o.carry === true && base.kind !== "head") throw new WorktreeError(400, "bad_worktree", "the source's changes go along only from its HEAD", { reason: "carry_needs_head" });
+        if (o.fetch === true && !remote) throw refuse(WorktreeError, "bad_worktree", "a fetch needs a remote-tracking base branch", { status: 400, params: { reason: "fetch_needs_remote" } });
+        if (o.carry === true && base.kind !== "head") throw refuse(WorktreeError, "bad_worktree", "the source's changes go along only from its HEAD", { status: 400, params: { reason: "carry_needs_head" } });
         plan = await planWorktree(backends.get(p), p.path, { base, fetch: o.fetch ?? (set.fetch && remote), carry: base.kind === "head" ? (o.carry ?? set.carry) : false });
         const copy = copyPlan(set, o.copy);
         if (copy) plan = { ...plan, copy };
         if (o.branch !== undefined) branch = await checkNewBranch(backends.get(p), p.path, o.branch);
         // (Stage 10.3b, D487) the project's setup command, on unless the request turns it off (on: one must be set)
-        if (o.setup === true && !set.setup) throw new WorktreeError(400, "bad_worktree", "the project has no setup command", { reason: "no_setup" });
+        if (o.setup === true && !set.setup) throw refuse(WorktreeError, "bad_worktree", "the project has no setup command", { status: 400, params: { reason: "no_setup" } });
         if (o.setup !== false && set.setup) setup = set.setup;
       }
     }

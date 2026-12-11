@@ -209,9 +209,9 @@ function toServerError(e: unknown): Error {
       const params = (e.params as any)?.params ?? e.params; // (none or empty: the body has none, as SshError.body() had)
       return refuse(SshError, "remote_unsupported", e.message, params && Object.keys(params).length ? { params } : {});
     }
-    if (e.code === "project_missing" || e.code === "project_replaced") return new ProjectError(409, "project_unavailable", `the project folder cannot be used (${e.code})`, { reason: e.code });
+    if (e.code === "project_missing" || e.code === "project_replaced") return refuse(ProjectError, "project_unavailable", `the project folder cannot be used (${e.code})`, { status: 409, params: { reason: e.code } });
     if (e.code === "bad_cwd") return new Error(e.message);
-    if (Number.isInteger(status) && status >= 400 && status < 600) return new ProjectError(status, e.code, e.message, (e.params as any)?.params);
+    if (Number.isInteger(status) && status >= 400 && status < 600) return refuse(ProjectError, e.code, e.message, { status, params: (e.params as any)?.params });
     return refuse(SshError, "ssh_helper_failed", `remote helper: ${e.code}: ${e.message}`);
   }
   return e instanceof Error ? e : new Error(String(e));

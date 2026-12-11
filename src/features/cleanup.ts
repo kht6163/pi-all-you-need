@@ -27,6 +27,7 @@ import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss }
 import { WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
 import { removeSessionWorktree } from "./worktree.ts";
+import { refuse } from "../refusal.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
 export const LOOK_PARALLEL = 3;
@@ -148,7 +149,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (!conv || !m?.createdAt || m.deletedAt) throw new SessionGone("no such session");
     if (!m.archivedAt || m.pip || hiddenLink(m.parent)) throw Object.assign(new Error("not archived"), { stays: "not_archived" });
     if (mode === "worktrees") { await removeSessionWorktree({ log, agent, projects, backends }, conv, id); return; }
-    if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working");
+    if (await sessionOccupied(conv)) throw refuse(WorktreeError, "session_busy", "the session is working", { status: 409 });
     await deleteWhole(conv, id);
   };
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
@@ -224,7 +225,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       if (url.pathname === "/api/cleanup/worktrees") {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
         const pid = url.searchParams.get("project") ?? "";
-        if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw new ProjectError(404, "no_such_project", "no such project");
+        if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
         const ids = (await projectSessions(agent, pid)).map((s) => s.id);
         return json(200, addLosses(await losses(ids)));
       }

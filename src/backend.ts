@@ -11,6 +11,7 @@ import type { LongProc, ProjectRunners, RunOptions, RunResult } from "./project-
 import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import type { SshWorktreeStep } from "./ssh/types.ts";
+import { refuse } from "./refusal.ts";
 
 /** What is at a path (lstat: a symbolic link is "link", whatever it points to, unless followed; "missing": nothing there). */
 export type PathKind = "file" | "dir" | "link" | "other" | "missing";
@@ -143,13 +144,13 @@ export class Backends {
   setRemote(r: RemoteBackends | undefined): void { this.remote = r; }
   get(p: Pick<Project, "id" | "path" | "host">): ProjectBackend {
     if (!p.host) return this.runners.get(p);
-    if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
+    if (!this.remote) throw refuse(ProjectError, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { status: 409, params: { reason: "ssh_off" } });
     return this.remote.get(p as Project);
   }
   /** A remote project's tools' environment (envFor); refused like get() without the SSH feature. */
   remoteEnv(p: Project, o: { cwd?: string; contextRoot?: string; session?: string }): unknown {
     if (!p.host) throw new Error("remoteEnv: a local project");
-    if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
+    if (!this.remote) throw refuse(ProjectError, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { status: 409, params: { reason: "ssh_off" } });
     return this.remote.env(p, o);
   }
   /** A removed project: its remote pool goes (a local one goes with ProjectRunners.release). */

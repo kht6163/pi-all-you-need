@@ -36,7 +36,7 @@ import { isPushBranch } from "./git-host.ts";
 import { ghArgs, GhError, isPrNumber, isRepo, parseRemote, prUrlParts, refHost, sameRepo, type Gh, type RepoRef } from "./github.ts";
 import { checkPrBody, checkPrTitle, ghWriteArgs, GhWriteError, type GhWrite } from "./github-write.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The switch (Settings > Extensions; orders: pr-watch 36, push 37, pr-comment 38, pr-create 34). Off until turned on. */
 export const PR_CREATE_EXTENSION = "pr-create";
@@ -53,10 +53,7 @@ export const PR_CREATE_BODY_MAX = 128 * 1024;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const TOKEN = /^[0-9a-f]{32}$/, HASH = /^[0-9a-f]{64}$/;
 
-export class PrCreateRefused extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
-const refuse = (status: number, code: string, message: string, params?: Record<string, unknown>): never => { throw new PrCreateRefused(status, code, message, params); };
+export class PrCreateRefused extends Refusal {}
 
 /** The session as the flow needs it (src/features/pr-create.ts makes it; throws its own coded errors, e.g. PiP's). */
 export type PrSession = {
@@ -122,14 +119,14 @@ const why = (e: unknown) => maskClip(errLine(e), 300);
 function ghRefusal(e: unknown): PrCreateRefused {
   if (e instanceof PrCreateRefused) return e;
   if (e instanceof GhError) {
-    if (e.kind === "missing") return new PrCreateRefused(503, "pr_gh_missing", "gh is not installed for the server");
-    if (e.kind === "signed_out") return new PrCreateRefused(503, "pr_gh_signed_out", "gh is signed out for the server process (gh auth login)");
-    if (e.kind === "budget" || e.kind === "rate_limited") return new PrCreateRefused(429, "pr_gh_busy", "GitHub is busy or the server's gh budget is used up: try again later", { retryAfter: 60 });
-    if (e.kind === "unsafe_config") return new PrCreateRefused(409, "gh_unsafe_config", "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked)");
-    if (e.kind === "changed") return new PrCreateRefused(409, "gh_changed", "gh is not run: gh's binary changed since the server started; check it, then restart the server");
-    if (e.kind === "not_found") return new PrCreateRefused(403, "pr_no_access", "gh's account cannot see this repository");
+    if (e.kind === "missing") return refuse(PrCreateRefused, "pr_gh_missing", "gh is not installed for the server", { status: 503 });
+    if (e.kind === "signed_out") return refuse(PrCreateRefused, "pr_gh_signed_out", "gh is signed out for the server process (gh auth login)", { status: 503 });
+    if (e.kind === "budget" || e.kind === "rate_limited") return refuse(PrCreateRefused, "pr_gh_busy", "GitHub is busy or the server's gh budget is used up: try again later", { status: 429, params: { retryAfter: 60 } });
+    if (e.kind === "unsafe_config") return refuse(PrCreateRefused, "gh_unsafe_config", "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked)", { status: 409 });
+    if (e.kind === "changed") return refuse(PrCreateRefused, "gh_changed", "gh is not run: gh's binary changed since the server started; check it, then restart the server", { status: 409 });
+    if (e.kind === "not_found") return refuse(PrCreateRefused, "pr_no_access", "gh's account cannot see this repository", { status: 403 });
   }
-  return new PrCreateRefused(502, "pr_gh_failed", "GitHub could not be asked (see the server log)");
+  return refuse(PrCreateRefused, "pr_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 });
 }
 
 export function createPrCreate(d: PrCreateDeps) {
@@ -140,8 +137,8 @@ export function createPrCreate(d: PrCreateDeps) {
 
   const sessionOf = async (sid: string): Promise<PrSession> => {
     const s = await d.session(sid);
-    if (s.sub) refuse(409, "pr_subagent", "this session works for another one: open the pull request from that session");
-    if (s.remote) refuse(409, "pr_remote_unsupported", "pull requests are not made for a project on an SSH host (push is not available there)");
+    if (s.sub) throw refuse(PrCreateRefused, "pr_subagent", "this session works for another one: open the pull request from that session", { status: 409 });
+    if (s.remote) throw refuse(PrCreateRefused, "pr_remote_unsupported", "pull requests are not made for a project on an SSH host (push is not available there)", { status: 409 });
     return s;
   };
   const line = async (s: PrSession, args: string[]): Promise<{ code: number | null; out: string }> => {
@@ -198,25 +195,25 @@ export function createPrCreate(d: PrCreateDeps) {
     let j: any;
     try { j = JSON.parse(await d.gh(ghArgs.branchHead(repo, head))); }
     catch (e) {
-      if (e instanceof GhError && e.kind === "not_found") refuse(409, "pr_not_pushed", "the branch is not on GitHub (deleted?): push it again", { branch: maskAll(head) });
+      if (e instanceof GhError && e.kind === "not_found") throw refuse(PrCreateRefused, "pr_not_pushed", "the branch is not on GitHub (deleted?): push it again", { status: 409, params: { branch: maskAll(head) } });
       if (e instanceof GhError) throw e;
       throw new GhError("failed", "gh did not answer JSON");
     }
     const tip = typeof j?.object?.sha === "string" ? j.object.sha : "";
     if (j?.ref !== `refs/heads/${head}` || !OID.test(tip)) throw new GhError("failed", "gh's answer about the branch names no commit of it");
-    if (tip !== sha) refuse(409, "pr_head_moved", "GitHub's branch has commits piayn did not push: push again, then look again", { branch: maskAll(head), sha7: tip.slice(0, 7) });
+    if (tip !== sha) throw refuse(PrCreateRefused, "pr_head_moved", "GitHub's branch has commits piayn did not push: push again, then look again", { status: 409, params: { branch: maskAll(head), sha7: tip.slice(0, 7) } });
   };
   /** GitHub's view of the base repository, checked as a preview needs it. */
   const viewOf = async (repo: string, head: string): Promise<RepoInfo> => {
     const info = await repoInfo(repo);
-    if (!sameRepo(info.name, repo)) refuse(409, "pr_moved", "GitHub names the pushed repository differently now (renamed or moved)", { what: "name" });
-    if (info.defaultBranch.toLowerCase() === head.toLowerCase()) refuse(409, "pr_default_branch", "a pull request is never made from the default branch: use another branch", { branch: info.defaultBranch });
-    if (info.archived) refuse(409, "pr_archived", "the repository is archived");
-    if (!info.push) refuse(403, "pr_no_access", "gh's account cannot push to this repository");
-    if (!isPushBranch(info.defaultBranch)) { d.log(`pull request: ${repo}'s default branch is not one a pull request is made into`); refuse(502, "pr_gh_failed", "GitHub's default branch could not be used"); }
+    if (!sameRepo(info.name, repo)) throw refuse(PrCreateRefused, "pr_moved", "GitHub names the pushed repository differently now (renamed or moved)", { status: 409, params: { what: "name" } });
+    if (info.defaultBranch.toLowerCase() === head.toLowerCase()) throw refuse(PrCreateRefused, "pr_default_branch", "a pull request is never made from the default branch: use another branch", { status: 409, params: { branch: info.defaultBranch } });
+    if (info.archived) throw refuse(PrCreateRefused, "pr_archived", "the repository is archived", { status: 409 });
+    if (!info.push) throw refuse(PrCreateRefused, "pr_no_access", "gh's account cannot push to this repository", { status: 403 });
+    if (!isPushBranch(info.defaultBranch)) { d.log(`pull request: ${repo}'s default branch is not one a pull request is made into`); throw refuse(PrCreateRefused, "pr_gh_failed", "GitHub's default branch could not be used", { status: 502 }); }
     return info;
   };
-  const textRefusal = (c: { code: string; message: string; params?: Record<string, unknown> }) => new PrCreateRefused(422, c.code, c.message, c.params);
+  const textRefusal = (c: { code: string; message: string; params?: Record<string, unknown> }) => refuse(PrCreateRefused, c.code, c.message, { status: 422, params: c.params });
 
   const info = async (sid: string): Promise<Record<string, unknown>> => {
     if (!d.enabled()) return { ok: true, enabled: false };
@@ -231,23 +228,23 @@ export function createPrCreate(d: PrCreateDeps) {
   };
 
   const preview = async (sid: string, body: Record<string, any>): Promise<Record<string, unknown>> => {
-    if (!d.enabled()) refuse(409, "pr_off", "PR create is turned off (Settings > Extensions)");
+    if (!d.enabled()) throw refuse(PrCreateRefused, "pr_off", "PR create is turned off (Settings > Extensions)", { status: 409 });
     if ((body.title !== undefined && typeof body.title !== "string") || (body.body !== undefined && typeof body.body !== "string") || (body.draft !== undefined && typeof body.draft !== "boolean")) {
-      refuse(400, "bad_pr", "send {action: \"preview\", title?, body?, draft?} (text, text, true or false)");
+      throw refuse(PrCreateRefused, "bad_pr", "send {action: \"preview\", title?, body?, draft?} (text, text, true or false)", { status: 400 });
     }
     const s = await sessionOf(sid);
     const b = await branchOf(s);
-    if ("why" in b) refuse(409, b.why === "detached" ? "pr_detached" : "pr_not_git", b.why === "detached" ? "the folder is not on a branch" : "the folder is not a git repository");
+    if ("why" in b) throw refuse(PrCreateRefused, b.why === "detached" ? "pr_detached" : "pr_not_git", b.why === "detached" ? "the folder is not on a branch" : "the folder is not a git repository", { status: 409 });
     const branch = (b as { branch: string }).branch;
     const rec = d.pushed(s.pid, branch);
-    if (!rec) refuse(409, "pr_not_pushed", "piayn has not pushed this branch: push it first", { branch: maskAll(branch) });
+    if (!rec) throw refuse(PrCreateRefused, "pr_not_pushed", "piayn has not pushed this branch: push it first", { status: 409, params: { branch: maskAll(branch) } });
     const sha = await headOf(s);
-    if (sha !== rec!.sha) refuse(409, "pr_push_first", "the folder has commits after the push: push them first", { sha7: rec!.sha.slice(0, 7) });
+    if (sha !== rec!.sha) throw refuse(PrCreateRefused, "pr_push_first", "the folder has commits after the push: push them first", { status: 409, params: { sha7: rec!.sha.slice(0, 7) } });
     const remotes = await remotesOf(s);
-    if (!remotes.length) refuse(404, "pr_no_remote", "the folder has no GitHub remote (origin or upstream)");
+    if (!remotes.length) throw refuse(PrCreateRefused, "pr_no_remote", "the folder has no GitHub remote (origin or upstream)", { status: 404 });
     const hit = remotes.find((r) => sameRepo(r.repo, rec!.repo)) ?? remotes.find((r) => refHost(r) !== undefined);
-    if (hit && refHost(hit) !== undefined) refuse(409, "pr_host", "pull requests are made on github.com only", { host: maskAll(refHost(hit)!) });
-    if (!hit) refuse(409, "pr_moved", "the folder's remotes no longer name the pushed repository", { what: "remote" });
+    if (hit && refHost(hit) !== undefined) throw refuse(PrCreateRefused, "pr_host", "pull requests are made on github.com only", { status: 409, params: { host: maskAll(refHost(hit)!) } });
+    if (!hit) throw refuse(PrCreateRefused, "pr_moved", "the folder's remotes no longer name the pushed repository", { status: 409, params: { what: "remote" } });
     let view: RepoInfo, existing: { number: number; url: string } | undefined;
     try {
       view = await viewOf(rec!.repo, branch);
@@ -283,16 +280,16 @@ export function createPrCreate(d: PrCreateDeps) {
   };
 
   const create = async (sid: string, body: Record<string, any>, ctx: { peer?: string } = {}): Promise<Record<string, unknown>> => {
-    if (!d.enabled()) refuse(409, "pr_off", "PR create is turned off (Settings > Extensions)");
-    if (typeof body.token !== "string" || !TOKEN.test(body.token) || typeof body.expect !== "string" || !HASH.test(body.expect)) refuse(400, "bad_pr", "send {action: \"create\", token, expect} (the preview's token and hash)");
+    if (!d.enabled()) throw refuse(PrCreateRefused, "pr_off", "PR create is turned off (Settings > Extensions)", { status: 409 });
+    if (typeof body.token !== "string" || !TOKEN.test(body.token) || typeof body.expect !== "string" || !HASH.test(body.expect)) throw refuse(PrCreateRefused, "bad_pr", "send {action: \"create\", token, expect} (the preview's token and hash)", { status: 400 });
     const peer = String(ctx.peer || "?").slice(0, 64);
     const s = await sessionOf(sid);
     // (no await from here to inflight.add: a second create of this session sees it)
-    if (inflight.has(sid)) refuse(429, "pr_busy", "a pull request is being made for this session");
+    if (inflight.has(sid)) throw refuse(PrCreateRefused, "pr_busy", "a pull request is being made for this session", { status: 429 });
     const p = previews.get(sid);
     if (p && now() > p.expires) previews.delete(sid);
-    if (!p || p.token !== body.token || now() > p.expires) refuse(409, "pr_expired", "the preview is gone: look again");
-    if (body.expect !== p!.hash) { d.log(`session ${sid}: pull request refused (pr_changed; peer ${peer})`); refuse(409, "pr_changed", "this is not the pull request you looked at: look again"); }
+    if (!p || p.token !== body.token || now() > p.expires) throw refuse(PrCreateRefused, "pr_expired", "the preview is gone: look again", { status: 409 });
+    if (body.expect !== p!.hash) { d.log(`session ${sid}: pull request refused (pr_changed; peer ${peer})`); throw refuse(PrCreateRefused, "pr_changed", "this is not the pull request you looked at: look again", { status: 409 }); }
     inflight.add(sid);
     const at = `${p!.repo} (${p!.head} → ${p!.base}`;
     try {
@@ -301,14 +298,14 @@ export function createPrCreate(d: PrCreateDeps) {
       if (!t.ok) throw textRefusal(t);
       if (!c.ok) throw textRefusal(c);
       const rec = d.pushed(p!.pid, p!.head);
-      if (!rec || rec.sha !== p!.sha || !sameRepo(rec.repo, p!.repo)) refuse(409, "pr_changed", "the branch was pushed again since you looked: look again");
+      if (!rec || rec.sha !== p!.sha || !sameRepo(rec.repo, p!.repo)) throw refuse(PrCreateRefused, "pr_changed", "the branch was pushed again since you looked: look again", { status: 409 });
       // GitHub's view again (the read runner): the repository approved, no open PR of that head meanwhile
       let existing: { number: number; url: string } | undefined;
       try {
         const info = await viewOf(p!.repo, p!.head);
-        if (info.id !== p!.repoId) refuse(409, "pr_moved", "the repository is not the one you approved (it was replaced)", { what: "id" });
-        if (info.private !== p!.private) refuse(409, "pr_moved", `the repository became ${info.private ? "private" : "public"} since you looked`, { what: "visibility" });
-        if (info.defaultBranch !== p!.base) refuse(409, "pr_changed", "the repository's default branch changed since you looked: look again");
+        if (info.id !== p!.repoId) throw refuse(PrCreateRefused, "pr_moved", "the repository is not the one you approved (it was replaced)", { status: 409, params: { what: "id" } });
+        if (info.private !== p!.private) throw refuse(PrCreateRefused, "pr_moved", `the repository became ${info.private ? "private" : "public"} since you looked`, { status: 409, params: { what: "visibility" } });
+        if (info.defaultBranch !== p!.base) throw refuse(PrCreateRefused, "pr_changed", "the repository's default branch changed since you looked: look again", { status: 409 });
         existing = await openPr(p!.repo, p!.head);
         // (SR2 S2) the last read before the write: GitHub's branch is still the commit approved
         if (!existing) await tipIs(p!.repo, p!.head, p!.sha);
@@ -331,7 +328,7 @@ export function createPrCreate(d: PrCreateDeps) {
         if (e instanceof GhWriteError && e.sent === "no") {
           if (e.http) {
             d.log(`session ${sid}: pull request on ${at}) refused by GitHub (${why(e)}; peer ${peer})`);
-            refuse(409, "pr_refused", "GitHub refused the pull request (it may exist already, or the branches have nothing to merge)");
+            throw refuse(PrCreateRefused, "pr_refused", "GitHub refused the pull request (it may exist already, or the branches have nothing to merge)", { status: 409 });
           }
           // not sent, GitHub not asked: the preview back (the owner may try again)
           if (!previews.has(sid)) {
@@ -362,7 +359,7 @@ export function createPrCreate(d: PrCreateDeps) {
   /** It may have been made: never again by itself; the owner looks on GitHub. */
   const unknown = (sid: string, p: Preview, peer: string, e: unknown): never => {
     d.log(`session ${sid}: pull request on ${p.repo} (${p.head} → ${p.base}) unknown (pr_unknown: ${typeof e === "string" ? e : why(e)}; peer ${peer})`);
-    return refuse(502, "pr_unknown", "the pull request may have been made: check GitHub (it will not be made again)", { compareUrl: compareUrl(p) });
+    throw refuse(PrCreateRefused, "pr_unknown", "the pull request may have been made: check GitHub (it will not be made again)", { status: 502, params: { compareUrl: compareUrl(p) } });
   };
 
   return { info, preview, create };

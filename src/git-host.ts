@@ -54,7 +54,7 @@ import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { hostSpawn, type HostProc } from "./host-launch.ts";
 import { Semaphore } from "./semaphore.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { hostOs, type Os } from "./platform/index.ts";
 import { darwinGitPin, nodePinFs, type PinFs } from "./platform/git-pin.ts";
@@ -91,9 +91,7 @@ export function ulimitPrefix(os: Os | undefined, fsize = PUSH_MIRROR_MAX, as = G
 }
 
 /** A push refusal: the HTTP status, the code the page shows, an English message, params (never a path or git's words). */
-export class PushError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
+export class PushError extends Refusal {}
 
 // ---- names
 export const HEX40 = /^[0-9a-f]{40}$/;
@@ -129,7 +127,7 @@ export function gitRemote(base?: string): GitRemote {
 }
 /** The address of `o/n` on the remote (`https://github.com/<o>/<n>.git`). */
 export function remoteUrl(remote: GitRemote, repo: string): string {
-  if (!isRepo(repo)) throw new PushError(502, "push_failed", "refused: not a repository");
+  if (!isRepo(repo)) throw refuse(PushError, "push_failed", "refused: not a repository", { status: 502 });
   return `${remote.base}${repo}.git`;
 }
 /** The repository of a URL remoteUrl made (undefined: not one). */
@@ -169,13 +167,13 @@ export const GIT_STEPS: Record<GitStep, { where: Where; proto: Proto; timeoutMs:
   dropRefs: { where: "host", proto: "none", timeoutMs: 30_000, max: 4 * KiB },
 };
 
-const refuse = (what: string): never => { throw new PushError(502, "push_failed", `refused: ${what}`); };
-const hex = (h: string) => (HEX40.test(h) ? h : refuse("not an object id"));
-const hexes = (hs: readonly string[]) => (hs.length <= 2 ? hs.map(hex) : refuse("too many excluded commits"));
-const sid = (s: string) => (SID.test(s) ? s : refuse("not a session id"));
-const branchRef = (b: string) => (isPushBranch(b) ? `refs/heads/${b}` : refuse("not a branch push takes"));
-const anyRef = (b: string) => (isRefName(b) ? `refs/heads/${b}` : refuse("not a branch"));
-const plainPath = (p: string) => (typeof p === "string" && isAbsolute(p) && !/[\0\n\r]/.test(p) && resolve(p) === p ? p : refuse("not a path"));
+const refused = (what: string): never => { throw refuse(PushError, "push_failed", `refused: ${what}`, { status: 502 }); };
+const hex = (h: string) => (HEX40.test(h) ? h : refused("not an object id"));
+const hexes = (hs: readonly string[]) => (hs.length <= 2 ? hs.map(hex) : refused("too many excluded commits"));
+const sid = (s: string) => (SID.test(s) ? s : refused("not a session id"));
+const branchRef = (b: string) => (isPushBranch(b) ? `refs/heads/${b}` : refused("not a branch push takes"));
+const anyRef = (b: string) => (isRefName(b) ? `refs/heads/${b}` : refused("not a branch"));
+const plainPath = (p: string) => (typeof p === "string" && isAbsolute(p) && !/[\0\n\r]/.test(p) && resolve(p) === p ? p : refused("not a path"));
 const urlOk = (remote: GitRemote, repo: string) => remoteUrl(remote, repo);
 /** ciPaths' pathspecs: what src/push.ts's CI_REFUSED and CI_WARNED look at (plain names: no glob, no magic). */
 export const CI_PATHSPECS: readonly string[] = [".github", ".husky", ".devcontainer", ".gitmodules", ".vscode/tasks.json"];
@@ -195,7 +193,7 @@ export const gitHostArgs = {
   /** The remote's branch and default branch into the mirror's own refs for this session (fsck off: review B5). */
   fetchRemote: (remote: GitRemote, repo: string, s: string, branch: string | undefined, def: string | undefined): string[] => {
     const specs = [...(branch !== undefined ? [`+${branchRef(branch)}:refs/piayn/s${sid(s)}/remote`] : []), ...(def !== undefined ? [`+${anyRef(def)}:refs/piayn/s${sid(s)}/base`] : [])];
-    if (!specs.length) refuse("nothing to fetch");
+    if (!specs.length) refused("nothing to fetch");
     return ["-c", "fetch.fsckObjects=false", "-c", "transfer.fsckObjects=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", urlOk(remote, repo), ...specs];
   },
   /**
@@ -353,7 +351,7 @@ export function gitHostPrefix(gitDir: string, proto: Proto, remote: GitRemote, g
   if (proto !== "none") out.push("-c", `protocol.${proto === "file" ? "file" : remote.protocol}.allow=always`);
   out.push("-c", "credential.helper=", "-c", "credential.useHttpPath=false");
   if (proto === "remote" && gh !== undefined) {
-    if (!GH_PATH.test(gh)) refuse("gh's path");
+    if (!GH_PATH.test(gh)) refused("gh's path");
     out.push("-c", `credential.${remote.credential}.helper=!'${gh}' auth git-credential`);
   }
   return out;
@@ -551,10 +549,10 @@ export type GitHost = {
 export function pushErrorOf(e: unknown): PushError {
   if (e instanceof PushError) return e;
   if (e instanceof GhError) {
-    if (e.kind === "unsafe_config") return new PushError(409, "gh_unsafe_config", e.message);
-    if (e.kind === "changed") return new PushError(409, "gh_changed", e.message);
+    if (e.kind === "unsafe_config") return refuse(PushError, "gh_unsafe_config", e.message, { status: 409 });
+    if (e.kind === "changed") return refuse(PushError, "gh_changed", e.message, { status: 409 });
   }
-  return new PushError(502, "push_failed", "git could not be run (see the server log)");
+  return refuse(PushError, "push_failed", "git could not be run (see the server log)", { status: 502 });
 }
 
 /** The server's host git for push (it makes one): the git found now, the checks, the allowlist, the limits. */
@@ -581,11 +579,11 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const gh = o.checks.path;
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (from[k]) registerSecret(from[k], `${k} (gh)`);
   const check = (needsGh: boolean) => {
-    if (!git) throw new PushError(503, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer of root's is not there for the server (Linux: under /usr; macOS: the Command Line Tools' or Xcode's, not /usr/bin/git's shim)`);
+    if (!git) throw refuse(PushError, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer of root's is not there for the server (Linux: under /usr; macOS: the Command Line Tools' or Xcode's, not /usr/bin/git's shim)`, { status: 503 });
     try { o.checks.check(); } catch (e) { throw pushErrorOf(e); }
-    if (fileIdentity(git.real) !== pinned || fileIdentity(git.path) !== pinnedPath) throw new PushError(409, "push_git_changed", "refused: git's file changed since the server started; restart the server");
-    if (needsGh && (!gh || !GH_PATH.test(gh))) throw new PushError(503, "push_gh_missing", "gh is not installed for the server (it signs push in to GitHub)");
-    if (needsGh && !o.checks.configDir) throw new PushError(503, "push_gh_missing", "gh's config folder is not known to the server");
+    if (fileIdentity(git.real) !== pinned || fileIdentity(git.path) !== pinnedPath) throw refuse(PushError, "push_git_changed", "refused: git's file changed since the server started; restart the server", { status: 409 });
+    if (needsGh && (!gh || !GH_PATH.test(gh))) throw refuse(PushError, "push_gh_missing", "gh is not installed for the server (it signs push in to GitHub)", { status: 503 });
+    if (needsGh && !o.checks.configDir) throw refuse(PushError, "push_gh_missing", "gh's config folder is not known to the server", { status: 503 });
   };
 
   // two at a time (host and jail together)
@@ -603,7 +601,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
     const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: limits, stdin };
     let h: HostProc;
     try { h = hostSpawn(launch); }
-    catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${errLine(e)}`); }
+    catch (e: any) { throw refuse(PushError, "push_git_missing", `git could not start: ${errLine(e)}`, { status: 503 }); }
     const p = h.proc;
     let why: "" | "timeout" | "abort" | "large" | "stop" = "";
     const stop = (w: typeof why) => { if (!why) why = w; h.kill(); };
@@ -627,9 +625,9 @@ export function createGitHost(o: GitHostOptions): GitHost {
 
   const host = async (step: GitStep, args: readonly string[], r: GitRun): Promise<GitResult> => {
     const s = GIT_STEPS[step];
-    if (!s || s.where !== "host" || !allowedGitHostArgs(step, args, { remote, pushDir })) throw new PushError(502, "push_failed", "refused: not an allowed git call");
-    if (step !== "init" && !(typeof r.gitDir === "string" && holds(pushDir, r.gitDir) && r.gitDir !== pushDir)) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
-    if (step === "dropRefs" && !(typeof r.stdin === "string" && DROP_INPUT.test(r.stdin))) throw new PushError(502, "push_failed", "refused: not an allowed git input");
+    if (!s || s.where !== "host" || !allowedGitHostArgs(step, args, { remote, pushDir })) throw refuse(PushError, "push_failed", "refused: not an allowed git call", { status: 502 });
+    if (step !== "init" && !(typeof r.gitDir === "string" && holds(pushDir, r.gitDir) && r.gitDir !== pushDir)) throw refuse(PushError, "push_failed", "refused: not a repository of the server's", { status: 502 });
+    if (step === "dropRefs" && !(typeof r.stdin === "string" && DROP_INPUT.test(r.stdin))) throw refuse(PushError, "push_failed", "refused: not an allowed git input", { status: 502 });
     check(s.proto === "remote");
     r.signal?.throwIfAborted();
     await take(r.signal);
@@ -648,9 +646,9 @@ export function createGitHost(o: GitHostOptions): GitHost {
 
   const jail = async (step: GitStep, args: readonly string[], r: GitJailRun): Promise<GitResult> => {
     const s = GIT_STEPS[step];
-    if (!s || s.where !== "jail" || !allowedGitHostArgs(step, args, { remote, pushDir })) throw new PushError(502, "push_failed", "refused: not an allowed git call");
+    if (!s || s.where !== "jail" || !allowedGitHostArgs(step, args, { remote, pushDir })) throw refuse(PushError, "push_failed", "refused: not an allowed git call", { status: 502 });
     const mine = (p: string | undefined) => typeof p === "string" && holds(pushDir, p) && p !== pushDir && resolve(p) === p;
-    if (!mine(r.q) || !mine(r.mirror) || (step === "fetchBundle" ? !mine(r.bundle) || args.at(-2) !== r.bundle : r.bundle !== undefined)) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
+    if (!mine(r.q) || !mine(r.mirror) || (step === "fetchBundle" ? !mine(r.bundle) || args.at(-2) !== r.bundle : r.bundle !== undefined)) throw refuse(PushError, "push_failed", "refused: not a repository of the server's", { status: 502 });
     check(false);
     r.signal?.throwIfAborted();
     await take(r.signal);
@@ -660,7 +658,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
       // which must be a folder already: init made it; never followed through a link)
       let isDir = false;
       try { const st = lstatSync(r.q); isDir = st.isDirectory() && !st.isSymbolicLink(); } catch {}
-      if (!isDir) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
+      if (!isDir) throw refuse(PushError, "push_failed", "refused: not a repository of the server's", { status: 502 });
       const prefix = gitHostPrefix(r.q, s.proto, remote), env = gitJailEnv(s.proto, r.q, r.mirror);
       const res = await spawnRead(step, [...prefix, ...args], r.q, env, r);
       const older = res.code === 129 ? olderGitArgs(step, args) : undefined;
@@ -676,7 +674,7 @@ export function ownFolder(dir: string): void {
   try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch {}
   let ok = false;
   try { const st = lstatSync(dir); ok = st.isDirectory() && !st.isSymbolicLink(); } catch {}
-  if (!ok) throw new PushError(502, "push_failed", "refused: a push folder is not a folder of the server's");
+  if (!ok) throw refuse(PushError, "push_failed", "refused: a push folder is not a folder of the server's", { status: 502 });
   try { chmodSync(dir, 0o700); } catch {}
 }
 const executable = (p: string) => { try { return statSync(p).isFile() && (statSync(p).mode & 0o111) !== 0; } catch { return false; } };

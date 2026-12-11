@@ -31,6 +31,8 @@ const result = (r: any) => (r && typeof r === "object" && "ok" in r)
 const ALLOWED = new Set(["absolutePath", "canonicalPath", "exists", "fileInfo", "readTextFile", "readTextLines", "readBinaryFile",
   "writeFile", "appendFile", "truncateFile", "flushFile", "flushDir", "createDir", "remove", "renameFile", "listDir"]);
 
+/** (Stage 11.8l, D590) The coded failures a file op answers ({ok: false, error: {code, message}}) besides a host's errno. */
+export const FS_OP_ERRORS = { file_too_large: {}, not_supported: {} } as const;
 const MIB = (n: number) => `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MiB`;
 // The edit tool reports only the error code ("Could not edit file: x. Error code: file_too_large."), so the code itself
 // says what happened; the message carries the details.

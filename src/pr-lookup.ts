@@ -8,11 +8,11 @@
 import { ONE_LINE } from "./fence.ts";
 import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, prUrlParts, refHost, refName, sameRef, type Gh, type RepoRef } from "./github.ts";
 import { maskAll, maskClip } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** A start or a stop the server refuses: {error, code, params?} with this status. */
 export class PrWatchRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "message" as const;
 }
 /**
  * Why gh is not run (src/github.ts createGhRunner's checks, Stage 3.4z): the refusal's message and a look's note, never
@@ -28,18 +28,18 @@ export const hostText = (host: string) => `gh is not signed in to ${host}`;
 export function refusalOf(e: unknown): PrWatchRefused {
   if (e instanceof PrWatchRefused) return e;
   if (e instanceof GhError) {
-    if (e.kind === "missing") return new PrWatchRefused("gh is not installed for the server", "prw_gh_missing", 503);
-    if (e.kind === "signed_out") return new PrWatchRefused("gh is signed out for the server process (gh auth login)", "prw_gh_signed_out", 503);
-    if (e.kind === "budget" || e.kind === "rate_limited") return new PrWatchRefused("GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", "prw_gh_busy", 503);
+    if (e.kind === "missing") return refuse(PrWatchRefused, "prw_gh_missing", "gh is not installed for the server", { status: 503 });
+    if (e.kind === "signed_out") return refuse(PrWatchRefused, "prw_gh_signed_out", "gh is signed out for the server process (gh auth login)", { status: 503 });
+    if (e.kind === "budget" || e.kind === "rate_limited") return refuse(PrWatchRefused, "prw_gh_busy", "GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", { status: 503 });
     // (the review of 3.4z: gh's config sending gh's requests to a socket, a gh replaced since the start)
-    if (e.kind === "unsafe_config") return new PrWatchRefused(unsafeText(e)!, "gh_unsafe_config", 409);
-    if (e.kind === "changed") return new PrWatchRefused(unsafeText(e)!, "gh_changed", 409);
+    if (e.kind === "unsafe_config") return refuse(PrWatchRefused, "gh_unsafe_config", unsafeText(e)!, { status: 409 });
+    if (e.kind === "changed") return refuse(PrWatchRefused, "gh_changed", unsafeText(e)!, { status: 409 });
     // (Stage 3.4j, D107: an Enterprise host gh has no stored login for. The host comes from a git remote the agent can
     // write, and isHost lets a secret-shaped label through: masked like every browser-bound text, in params too)
-    if (e.kind === "host" && isHost(e.host)) { const host = maskAll(e.host); return new PrWatchRefused(hostText(host), "prw_host_signed_out", 403, { host }); }
+    if (e.kind === "host" && isHost(e.host)) { const host = maskAll(e.host); return refuse(PrWatchRefused, "prw_host_signed_out", hostText(host), { status: 403, params: { host } }); }
   }
   // (what gh said is the server log's only: createPrWatch's refusal() logs it, masked)
-  return new PrWatchRefused("GitHub could not be asked (see the server log)", "prw_gh_failed", 502);
+  return refuse(PrWatchRefused, "prw_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 });
 }
 
 export const str = (x: unknown): string => (typeof x === "string" ? x : "");
@@ -70,7 +70,6 @@ export type PrAccess = { ok: boolean; basePush: boolean; headPush: boolean };
  * PR comment find -> access -> open (C5: no oracle of a PR it may not act on).
  */
 export function createPrLookup(o: { gh: Gh; login: (host?: string) => Promise<string> }) {
-  const refuse = (message: string, code: string, status: number, params?: Record<string, unknown>): never => { throw new PrWatchRefused(message, code, status, params); };
   const json = (args: string[]): Promise<any> => ghJson(o.gh, args);
   /** A remote on a host gh has no login for (Stage 3.4j review): skipped while another remote may answer. */
   const hostRefused = (e: unknown): e is GhError => e instanceof GhError && e.kind === "host";
@@ -113,7 +112,7 @@ export function createPrLookup(o: { gh: Gh; login: (host?: string) => Promise<st
    * and when no other has one that refusal is thrown.
    */
   const branchPr = async (found: SessionRemotes, refs: RepoRef[]): Promise<[RepoRef, number]> => {
-    if (!isBranch(found.branch)) refuse("this session's folder is on no branch: say which PR (/watch 12)", "prw_no_pr", 404);
+    if (!isBranch(found.branch)) throw refuse(PrWatchRefused, "prw_no_pr", "this session's folder is on no branch: say which PR (/watch 12)", { status: 404 });
     // the owners of the session's repositories, per host: a PR whose head is one of them is the branch's
     const owners = new Set(refs.map((r) => `${refHost(r) ?? GITHUB} ${r.repo.split("/")[0]!}`.toLowerCase()));
     const hits = new Map<string, [RepoRef, number]>();
@@ -130,8 +129,8 @@ export function createPrLookup(o: { gh: Gh; login: (host?: string) => Promise<st
       }
     }
     if (hits.size === 0 && skipped) throw skipped;
-    if (hits.size === 0) refuse("this branch has no open PR yet: open one first, or say which (/watch 12)", "prw_no_pr", 404);
-    if (hits.size > 1) refuse("this branch has more than one open PR: say which (/watch 12)", "prw_ambiguous", 409);
+    if (hits.size === 0) throw refuse(PrWatchRefused, "prw_no_pr", "this branch has no open PR yet: open one first, or say which (/watch 12)", { status: 404 });
+    if (hits.size > 1) throw refuse(PrWatchRefused, "prw_ambiguous", "this branch has more than one open PR: say which (/watch 12)", { status: 409 });
     return [...hits.values()][0]!;
   };
   /**
@@ -141,28 +140,28 @@ export function createPrLookup(o: { gh: Gh; login: (host?: string) => Promise<st
    */
   const find = async (found: SessionRemotes, parsed?: { host?: string; repo?: string; number: number }): Promise<PrFound> => {
     const refs = refsOf(found);
-    if (!refs.length) refuse("this session's folder has no GitHub remote (origin or upstream) on github.com or on a host the server's gh is signed in to", "prw_no_remote", 404);
+    if (!refs.length) throw refuse(PrWatchRefused, "prw_no_remote", "this session's folder has no GitHub remote (origin or upstream) on github.com or on a host the server's gh is signed in to", { status: 404 });
     let base: RepoRef = refs[0]!, pr: any;
     if (parsed?.repo) {
       const asked: RepoRef = parsed.host ? { host: parsed.host, repo: parsed.repo } : { repo: parsed.repo };
-      if (!refs.some((r) => sameRef(r, asked))) refuse("that PR is not in this session's repository", "prw_not_session_repo", 400);
+      if (!refs.some((r) => sameRef(r, asked))) throw refuse(PrWatchRefused, "prw_not_session_repo", "that PR is not in this session's repository", { status: 400 });
       const got = await viewIn([asked], parsed.number);
-      if (!got) refuse(`there is no PR #${parsed.number} in ${refName(asked)}`, "prw_no_pr", 404);
+      if (!got) throw refuse(PrWatchRefused, "prw_no_pr", `there is no PR #${parsed.number} in ${refName(asked)}`, { status: 404 });
       [base, pr] = got!;
     } else if (parsed) {
       const got = await viewIn(refs, parsed.number);
-      if (!got) refuse(`there is no PR #${parsed.number} in this session's repository`, "prw_no_pr", 404);
+      if (!got) throw refuse(PrWatchRefused, "prw_no_pr", `there is no PR #${parsed.number} in this session's repository`, { status: 404 });
       [base, pr] = got!;
     } else {
       const [r, n] = await branchPr(found, refs);
       const got = await viewIn([r], n);
-      if (!got) refuse(`there is no PR #${n} in ${refName(r)}`, "prw_no_pr", 404);
+      if (!got) throw refuse(PrWatchRefused, "prw_no_pr", `there is no PR #${n} in ${refName(r)}`, { status: 404 });
       [base, pr] = got!;
     }
     const n = Number(pr?.number);
     const u = prUrlParts(str(pr?.url));
     // gh's address of the PR names the host and repository asked about (Stage 3.4j: prUrlParts + sameRef)
-    if (!isPrNumber(n) || !u || !sameRef(u, base) || u.number !== n) refuse("gh answered about another pull request", "prw_gh_failed", 502);
+    if (!isPrNumber(n) || !u || !sameRef(u, base) || u.number !== n) throw refuse(PrWatchRefused, "prw_gh_failed", "gh answered about another pull request", { status: 502 });
     const host = refHost(base);
     base = host ? { host, repo: u!.repo } : { repo: u!.repo }; // as GitHub spells it
     // the head repository: on the same host (a PR never crosses hosts); a name that will not do is refused by access
@@ -180,7 +179,7 @@ export function createPrLookup(o: { gh: Gh; login: (host?: string) => Promise<st
    * account can push to, is not one). Refused prw_gh_failed when gh named the head oddly.
    */
   const access = async (base: RepoRef, head: RepoRef | undefined, pr: any): Promise<PrAccess> => {
-    if (!head) refuse("gh named the PR's head repository oddly", "prw_gh_failed", 502);
+    if (!head) throw refuse(PrWatchRefused, "prw_gh_failed", "gh named the PR's head repository oddly", { status: 502 });
     const basePush = await pushable(base);
     const headPush = sameRef(head, base) ? basePush : await pushable(head!);
     const me = !basePush && headPush ? await o.login(refHost(base)) : "";

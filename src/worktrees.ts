@@ -24,7 +24,7 @@ import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { anyPartKey, projectKeyOs, topIsKey } from "./platform/path-key.ts";
 import { errLine, maskAll, maskClip } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -48,9 +48,7 @@ const IDENTITY = GIT_STASH_IDENTITY;
  * root), not_toplevel (the root is a folder inside a repository), not_main (.git is a file: the root is itself a
  * worktree or a submodule), no_commits (HEAD does not exist yet).
  */
-export class WorktreeError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
+export class WorktreeError extends Refusal {}
 
 /**
  * What a new worktree cost (Stage 6.8a, D364): each phase's time and the backend calls made, in the order they ended.
@@ -322,7 +320,7 @@ export async function checkWorktreeSupport(runner: WtBackend, root: string): Pro
   return { root, top, stats };
 }
 async function checkSupport(runner: WtBackend, root: string): Promise<string> {
-  const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
+  const unavailable = (reason: string, message: string): never => { throw refuse(WorktreeError, "worktree_unavailable", message, { status: 400, params: { reason } }); };
   const P = runner.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
   // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
   // level (as many lines as the root has: a newline in a path), the common git folder, HEAD's id last. (Stage 11.6f)
@@ -340,21 +338,21 @@ async function checkSupport(runner: WtBackend, root: string): Promise<string> {
   const repoAbove = one ? async () => one.above : () => runner.repoAbove();
   if (kind.status === "rejected") throw kind.reason;
   const dotGit = kind.value;
-  if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
+  if (dotGit !== "missing" && dotGit !== "dir") unavailable("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   if (rp.status === "rejected") throw rp.reason;
   const r = rp.value, n = root.split("\n").length;
   const lines = r.timedOut ? [] : r.stdout.split("\n");
   if (lines.at(-1) === "") lines.pop();
   const text = (l: string[]) => { const s = l.join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
   // (until Stage 6.4 the sandbox saw only the root: a repository above showed as none there; told apart by the backend)
-  if (lines.length < n && await repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
-  if (lines.length < n) refuse("not_git", "the project folder is not a git repository");
+  if (lines.length < n && await repoAbove()) unavailable("not_toplevel", "the project folder is inside a git repository, not its top");
+  if (lines.length < n) unavailable("not_git", "the project folder is not a git repository");
   const head = r.code === 0 && lines.length > n + 1 ? lines.pop()! : "";
   const top = text(lines.slice(0, n)), common = P.resolve(root, text(lines.slice(n)));
-  if (P === POSIX_PATHS ? top !== root : !P.same(top, root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
-  if (dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
-  if (lines.length <= n || (P === POSIX_PATHS ? common !== join(root, ".git") : !P.same(common, P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
-  if (!head.trim()) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
+  if (P === POSIX_PATHS ? top !== root : !P.same(top, root)) unavailable("not_toplevel", "the project folder is not the top of its git repository");
+  if (dotGit !== "dir") unavailable("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
+  if (lines.length <= n || (P === POSIX_PATHS ? common !== join(root, ".git") : !P.same(common, P.join(root, ".git")))) unavailable("not_main", "the project's git folder is elsewhere");
+  if (!head.trim()) unavailable("no_commits", "the repository has no commits yet: commit once, then try again");
   return top;
 }
 
@@ -658,7 +656,7 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * no_such_base} and 400 bad_worktree {reason: fetch_needs_remote}.
  */
 export async function planWorktree(runner: WtBackend, root: string, want: { base: WorktreeBase; fetch: boolean; carry: boolean }): Promise<WorktreePlan> {
-  const none = () => new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
+  const none = () => refuse(WorktreeError, "worktree_unavailable", "there is no such base branch here", { status: 400, params: { reason: "no_such_base" } });
   if (want.base.kind === "head") return { base: { kind: "head" }, carry: want.carry };
   const rl = await git(runner, root, ["remote"]);
   const remotes = rl.code === 0 ? rl.stdout.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x)) : [];
@@ -673,7 +671,7 @@ export async function planWorktree(runner: WtBackend, root: string, want: { base
     // the remote: the longest listed name the ref starts with (a remote's name may hold "/"); the branch: the rest
     const r = ref.startsWith("refs/remotes/") ? remotes.filter((x) => ref.startsWith(`refs/remotes/${x}/`)).sort((a, b) => b.length - a.length)[0] : undefined;
     const branch = r ? ref.slice(`refs/remotes/${r}/`.length) : "";
-    if (!r || !branch || !refNameOk(branch) || /^-|[:*+]/.test(branch)) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
+    if (!r || !branch || !refNameOk(branch) || /^-|[:*+]/.test(branch)) throw refuse(WorktreeError, "bad_worktree", "a fetch needs a remote-tracking base branch", { status: 400, params: { reason: "fetch_needs_remote" } });
     fetch = { remote: r, branch };
   } else {
     const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]); // (refs/…: no option; no --end-of-options, git 2.24's)
@@ -694,7 +692,7 @@ export async function baseByName(runner: WtBackend, root: string, name: string):
     const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (v.code === 0 && SHA.test(v.stdout.trim())) return { kind: "ref", ref };
   }
-  throw new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
+  throw refuse(WorktreeError, "worktree_unavailable", "there is no such base branch here", { status: 400, params: { reason: "no_such_base" } });
 }
 
 /** fetchBranch's environment over the command's (a local one's is host-shell.ts hostToolEnv; an SSH host's the login's). */
@@ -827,7 +825,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     }
     const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${plan.base.ref}^{commit}`]);
     const sha = v.stdout.trim();
-    if (v.code !== 0 || !SHA.test(sha)) throw new WorktreeError(500, "worktree_failed", "there is no such base branch here", { reason: "no_such_base" });
+    if (v.code !== 0 || !SHA.test(sha)) throw refuse(WorktreeError, "worktree_failed", "there is no such base branch here", { status: 500, params: { reason: "no_such_base" } });
     at = sha;
   }
   const extra = { ...(plan.base.kind === "ref" ? { base: plan.base.name } : {}), ...(fetched ? { fetched } : {}) };
@@ -854,7 +852,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   let source = rootTop;
   if (fromCwd !== root) {
     const top = await git(runner, fromCwd, ["rev-parse", "--show-toplevel"]);
-    if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
+    if (top.code !== 0) throw refuse(WorktreeError, "worktree_unavailable", "the source folder is not in the repository", { status: 400, params: { reason: "not_git" } });
     source = top.stdout.trim();
   }
   stats.checksMs += lap();
@@ -870,7 +868,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     return { worktree, skipped, stats, ...extra, ...await copyIgnored() };
   } catch (e: any) {
     await discardWorktree(runner, root, worktree).catch(() => undefined);
-    throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+    throw refuse(WorktreeError, "worktree_failed", String(e?.message ?? e), { status: 500 });
   }
 }
 
@@ -891,7 +889,7 @@ async function addAndCarry(runner: WtBackend, root: string, sessionId: string, s
     claim ? excluded.then(() => claimedName(runner, root, sessionId, claim)) : freeBranch(runner, root, sessionId),
     claim ? Promise.resolve(undefined) : excluded.then(() => freeFolder(runner, root, sessionId)),
   ]);
-  if (ex.status === "rejected") throw new WorktreeError(500, "worktree_failed", String(ex.reason?.message ?? ex.reason));
+  if (ex.status === "rejected") throw refuse(WorktreeError, "worktree_failed", String(ex.reason?.message ?? ex.reason), { status: 500 });
   if (pr.status === "rejected") throw pr.reason; // (its exit code is not looked at: only a call that failed)
   if (br.status === "rejected") throw br.reason;
   if (fo.status === "rejected") throw fo.reason;
@@ -899,7 +897,7 @@ async function addAndCarry(runner: WtBackend, root: string, sessionId: string, s
   const branch = typeof named === "string" ? named : named.branch, path = typeof named === "string" ? fo.value! : named.path;
   // (git makes the branch first: a checkout that fails leaves it, which the claim's drop then takes, Stage 6.9a)
   const add = await git(runner, source, ["worktree", "add", "-q", "-b", branch, path, at], { timeoutMs: SLOW_MS });
-  if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
+  if (add.code !== 0) throw refuse(WorktreeError, "worktree_failed", `git worktree add failed: ${why(add)}`, { status: 500 });
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
   if (!plan.carry) return { worktree };
@@ -921,7 +919,7 @@ async function addAndCarry(runner: WtBackend, root: string, sessionId: string, s
     return { worktree, listed };
   } catch (e: any) {
     await discardNow(runner, root, worktree).catch(() => undefined);
-    throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+    throw refuse(WorktreeError, "worktree_failed", String(e?.message ?? e), { status: 500 });
   }
 }
 
@@ -936,7 +934,7 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
   stats.host = out.steps;
   stats.carryMs = Math.min(Math.max(0, Math.round(out.carryMs)), ms);
   stats.addMs = ms - stats.carryMs;
-  const fail = (message: string) => new WorktreeError(500, "worktree_failed", message);
+  const fail = (message: string) => refuse(WorktreeError, "worktree_failed", message, { status: 500 });
   if ("made" in out) {
     const { path, branch, skipped } = out.made;
     // (the source sent, or a fork's as git answered it there: a folder inside the root, fsAnswerCheck)
@@ -951,7 +949,7 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
   const { failed, r, error, message } = out;
   if (failed === "source") {
     // (a fork's: git found no repository there; a refusal as run() throws it)
-    if (r) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
+    if (r) throw refuse(WorktreeError, "worktree_unavailable", "the source folder is not in the repository", { status: 400, params: { reason: "not_git" } });
     throw error ?? new Error(String(message ?? "the source step failed"));
   }
   const said = String(error?.message ?? message ?? `the ${failed} step failed`);

@@ -42,6 +42,7 @@ import { stripAnsi } from "./shell.ts";
 import {
   arr, createPrLookup, ghJson, hostText, PrWatchRefused, refusalOf, safeLine, str, unsafeText, type PrAccess, type PrFound, type SessionRemotes,
 } from "./pr-lookup.ts";
+import { refuse } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
 
 /** A PR's address as gh gives it, in parts (src/github.ts; agent.ts's report card checks its url with it, Stage 3.4j). */
@@ -878,7 +879,6 @@ export function createPrWatch(deps: PrWatchDeps) {
     byAge(watchesOf(await harness()?.snapshot(PrWatchDoc, Number(cid) as any, ctx).catch(() => undefined)).filter((w) => w && typeof w === "object"));
   /** Its newest watch (one-watch callers and tests). */
   const get = async (cid: string): Promise<PrWatch | undefined> => (await list(cid)).at(-1);
-  const refuse = (message: string, code: string, status: number, params?: Record<string, unknown>): never => { throw new PrWatchRefused(message, code, status, params); };
   /**
    * The sessions whose watch task is live now (Stage 3.3n), from pi-durable's inspect: also the tasks a restart brought
    * back that have not looked at themselves yet (the `live` index learns those only then). A task asked to stop is not
@@ -902,18 +902,18 @@ export function createPrWatch(deps: PrWatchDeps) {
    * watch there). Refused with a PrWatchRefused (see src/features/pr-watch.ts for the codes).
    */
   async function start(cid: string, req: { pr?: string; by: "agent" | "user" }, commit: Commit): Promise<{ watch: PrWatch; created: boolean }> {
-    if (!deps.enabled()) refuse("PR watch is off in Settings > Extensions", "prw_off", 409);
+    if (!deps.enabled()) throw refuse(PrWatchRefused, "prw_off", "PR watch is off in Settings > Extensions", { status: 409 });
     const meta: any = await harness()?.snapshot(deps.meta, Number(cid) as any, ctx).catch(() => undefined);
-    if (!meta?.createdAt || meta.deletedAt) refuse("no such session", "prw_gone", 404);
+    if (!meta?.createdAt || meta.deletedAt) throw refuse(PrWatchRefused, "prw_gone", "no such session", { status: 404 });
     // PiP's conversation (Stage 3.3l, D102 log): no project, no folder, no repository; as its other project-bound verbs
     // (D98) it fails closed, before any gh or git is run
-    if (meta.pip) refuse("PiP belongs to no project: it has no repository whose PR it could watch", "project_unavailable", 409, { reason: "project_removed" });
+    if (meta.pip) throw refuse(PrWatchRefused, "project_unavailable", "PiP belongs to no project: it has no repository whose PR it could watch", { status: 409, params: { reason: "project_removed" } });
     // a session that works for another one (a subagent, a team member: meta.parent of any kind) watches nothing: the
     // session it works for can
-    if (meta.parent) refuse("this session works for another session (a subagent or a team member): that session can watch the PR", "prw_subagent", 409);
+    if (meta.parent) throw refuse(PrWatchRefused, "prw_subagent", "this session works for another session (a subagent or a team member): that session can watch the PR", { status: 409 });
     const asked = typeof req.pr === "string" ? req.pr.trim() : "";
     const parsed = asked ? parsePr(asked) : undefined;
-    if (asked && (!parsed || (req.by === "agent" && parsed.repo))) refuse(req.by === "agent" ? "give the PR's number in this session's repository" : "give the PR's number, o/n#12, or its address", "prw_bad_pr", 400);
+    if (asked && (!parsed || (req.by === "agent" && parsed.repo))) throw refuse(PrWatchRefused, "prw_bad_pr", req.by === "agent" ? "give the PR's number in this session's repository" : "give the PR's number, o/n#12, or its address", { status: 400 });
     // a PR the session watches already (Stage 3.4k: by number, or number and repository; one match only): that watch,
     // without asking GitHub. Otherwise the commit decides by key (the branch's PR is known only after gh)
     const watching = (await list(cid)).filter((w) => w.status === "watching");
@@ -950,11 +950,11 @@ export function createPrWatch(deps: PrWatchDeps) {
       } catch (e) { if ((e as any)?.name === "AbortError") throw e; }
       if (mine) return { watch: mine, created: false };
     }
-    if (full === "session") refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
-    return refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
+    if (full === "session") throw refuse(PrWatchRefused, "prw_session_full", `a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, { status: 409, params: { max: MAX_PER_SESSION } });
+    throw refuse(PrWatchRefused, "prw_too_many", `a server watches ${MAX_WATCHES} PRs at most`, { status: 409, params: { max: MAX_WATCHES } });
   }
   async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { host?: string; repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
-    if (!remotesOf) refuse("PR watch is not ready yet", "prw_unavailable", 503);
+    if (!remotesOf) throw refuse(PrWatchRefused, "prw_unavailable", "PR watch is not ready yet", { status: 503 });
     let found: SessionRemotes;
     try { found = await remotesOf!(cid); } catch { found = { remotes: [] }; }
     // the PR (Stage 3.5a: createPrLookup, shared with PR comment), then open, then who may write: as before
@@ -962,10 +962,10 @@ export function createPrWatch(deps: PrWatchDeps) {
     try { f = await lookup.find(found, parsed); } catch (e) { throw refusal(e, "start", cid); }
     const { base, pr, number: n } = f;
     const host = refHost(base);
-    if (pr.state !== "OPEN") refuse(`PR #${n} is ${str(pr.state).toLowerCase() || "not open"}`, "prw_not_open", 409, { state: str(pr.state).toLowerCase().slice(0, 20) });
+    if (pr.state !== "OPEN") throw refuse(PrWatchRefused, "prw_not_open", `PR #${n} is ${str(pr.state).toLowerCase() || "not open"}`, { status: 409, params: { state: str(pr.state).toLowerCase().slice(0, 20) } });
     let a: PrAccess;
     try { a = await lookup.access(base, f.head, pr); } catch (e) { throw refusal(e, "start", cid); }
-    if (!a.ok) refuse("gh's account cannot push to this PR's base repository and did not open it from a repository it can push to: PR watch works only there", "prw_no_access", 403);
+    if (!a.ok) throw refuse(PrWatchRefused, "prw_no_access", "gh's account cannot push to this PR's base repository and did not open it from a repository it can push to: PR watch works only there", { status: 403 });
     const head = f.head!, { basePush, headPush } = a;
     const now = deps.now();
     const key = watchKey({ ...(host ? { host } : {}), repo: base.repo, number: n });
@@ -997,10 +997,10 @@ export function createPrWatch(deps: PrWatchDeps) {
       await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "started", number: n, repo: base.repo, by: req.by, at: now } });
       made = { ...w };
     });
-    if (full === "server") refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
-    if (full === "session") refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
+    if (full === "server") throw refuse(PrWatchRefused, "prw_too_many", `a server watches ${MAX_WATCHES} PRs at most`, { status: 409, params: { max: MAX_WATCHES } });
+    if (full === "session") throw refuse(PrWatchRefused, "prw_session_full", `a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, { status: 409, params: { max: MAX_PER_SESSION } });
     if (existing) return { watch: existing, created: false };
-    if (!made) refuse("no such session", "prw_gone", 404);
+    if (!made) throw refuse(PrWatchRefused, "prw_gone", "no such session", { status: 404 });
     live.set(made!.taskId, cid);
     deps.log(`session ${cid}: PR watch ${refName(base)}#${n} started (by ${req.by}${made!.unchecked ? ", owner's remarks only" : ""}${made!.foreignHead ? ", no logs" : ""})`);
     changed(cid);
@@ -1016,10 +1016,10 @@ export function createPrWatch(deps: PrWatchDeps) {
     let found = ws;
     if (sel.pr !== undefined && sel.pr.trim()) {
       const p = parsePr(sel.pr.trim());
-      if (!p) refuse("give the PR's number", "prw_bad_pr", 400);
+      if (!p) throw refuse(PrWatchRefused, "prw_bad_pr", "give the PR's number", { status: 400 });
       found = ws.filter((w) => w.number === p!.number && (!p!.repo || sameRef(p as RepoRef, w)));
     }
-    if (found.length > 1) refuse(`this session watches several PRs (${numbersOf(found)}): say which`, "prw_which", 409, { numbers: numbersOf(found) });
+    if (found.length > 1) throw refuse(PrWatchRefused, "prw_which", `this session watches several PRs (${numbersOf(found)}): say which`, { status: 409, params: { numbers: numbersOf(found) } });
     return found[0];
   };
   /** Stop one of session `cid`'s watches (its task aborted: a note says so), or dismiss one that ended (`sel`: pick). */

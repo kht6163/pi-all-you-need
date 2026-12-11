@@ -16,7 +16,7 @@ import { git } from "./project-runner.ts";
 import { fetchAllArgv, fetchFailure, fetchRunOptions, runFetch, worktreeRootOf } from "./worktrees.ts";
 import { REMOTE_NAME } from "./worktree-settings.ts";
 import type { Head } from "./branch.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -26,7 +26,7 @@ import { stubEnv } from "./stub-env.ts";
  * sessionId?} (checked out in another worktree), uncommitted_changes {count}, switch_failed (git's words, masked).
  */
 export class BranchError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "message" as const;
 }
 
 /** Where a branch is checked out when it is not this folder: the project root, a session's worktree, another worktree. */
@@ -85,7 +85,7 @@ const run = (runner: ProjectBackend, cwd: string, args: string[]) => git(runner,
 /** The folder must be the top of its own repository (as the header reads it), else BranchError 400 branch_unavailable. */
 async function checkFolder(runner: ProjectBackend, cwd: string): Promise<void> {
   const top = await run(runner, cwd, ["rev-parse", "--show-toplevel"]);
-  if (top.code !== 0 || top.stdout.trim() !== cwd) throw new BranchError(400, "branch_unavailable", "this session's folder is not the top of a git repository", { reason: "not_git" });
+  if (top.code !== 0 || top.stdout.trim() !== cwd) throw refuse(BranchError, "branch_unavailable", "this session's folder is not the top of a git repository", { status: 400, params: { reason: "not_git" } });
 }
 
 /** What the folder has checked out: its branch (one with no commits yet too), else the commit (7 characters). */
@@ -124,7 +124,7 @@ export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs
     let at = "";
     if (wl.code === 0) for (const l of wl.stdout.split("\n")) { if (l.startsWith("worktree ")) at = l.slice(9); else if (l.startsWith("branch ")) held.set(l.slice(7), at); }
   }
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git for-each-ref failed: ${why(r)}`);
+  if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git for-each-ref failed: ${why(r)}`, { status: 409 });
   const values = r.stdout.split("\0"), out = [];
   for (let i = 0; i + fields.length <= values.length; i += fields.length) {
     // git ends each ref's line with a newline, which starts the next one's first field
@@ -140,7 +140,7 @@ export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs
 /** The folder's remotes as git lists them, those whose name can be a ref component (REMOTE_NAME) only. */
 async function remotesIn(runner: ProjectBackend, cwd: string): Promise<string[]> {
   const r = await run(runner, cwd, ["remote"]);
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git remote failed: ${why(r)}`);
+  if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git remote failed: ${why(r)}`, { status: 409 });
   return r.stdout.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x));
 }
 /** "<remote>/<branch>" split at the longest listed remote it starts with (a remote's name may hold "/"), or undefined. */
@@ -166,12 +166,12 @@ const fetching = new Set<string>();
  * no URL). The local branches, HEAD and files never change: nothing to lock, no note.
  */
 export async function fetchFolder(key: string, runner: ProjectBackend, cwd: string): Promise<{ remotes: string[]; skipped: number }> {
-  if (fetching.has(key)) throw new BranchError(409, "fetch_running", "a fetch of this repository is running already");
+  if (fetching.has(key)) throw refuse(BranchError, "fetch_running", "a fetch of this repository is running already", { status: 409 });
   fetching.add(key);
   try {
     await checkFolder(runner, cwd);
     const all = await remotesIn(runner, cwd);
-    if (!all.length) throw new BranchError(409, "fetch_no_remote", "this repository has no remote to fetch from");
+    if (!all.length) throw refuse(BranchError, "fetch_no_remote", "this repository has no remote to fetch from", { status: 409 });
     const remotes = all.slice(0, MAX_FETCH_REMOTES), end = Date.now() + BRANCH_FETCH_TOTAL_MS, done: string[] = [];
     let first: { remote: string; failed: string; line: string } | undefined;
     for (const r of remotes) {
@@ -181,7 +181,7 @@ export async function fetchFolder(key: string, runner: ProjectBackend, cwd: stri
       if (!f) done.push(r);
       else first ??= { remote: r, ...f };
     }
-    if (first) throw new BranchError(502, first.failed, `git fetch ${first.remote} failed: ${first.line}`, { remote: first.remote, line: first.line, fetched: done.length });
+    if (first) throw refuse(BranchError, first.failed, `git fetch ${first.remote} failed: ${first.line}`, { status: 502, params: { remote: first.remote, line: first.line, fetched: done.length } });
     return { remotes: done, skipped: all.length - remotes.length };
   } finally { fetching.delete(key); }
 }
@@ -189,7 +189,7 @@ export async function fetchFolder(key: string, runner: ProjectBackend, cwd: stri
 /** Tracked files with uncommitted changes (staged or not) in the folder. */
 async function changedCount(runner: ProjectBackend, cwd: string): Promise<number> {
   const r = await run(runner, cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git status failed: ${why(r)}`);
+  if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git status failed: ${why(r)}`, { status: 409 });
   return parseStatus(r.stdout).length;
 }
 
@@ -252,7 +252,7 @@ export async function listBranches(runner: ProjectBackend, root: string, cwd: st
  * never be switched back to).
  */
 export async function checkBranchName(runner: ProjectBackend, cwd: string, name: unknown): Promise<string> {
-  const bad = () => new BranchError(400, "bad_branch", "that is not a valid branch name");
+  const bad = () => refuse(BranchError, "bad_branch", "that is not a valid branch name", { status: 400 });
   if (typeof name !== "string" || name === "" || name.length > BRANCH_NAME_MAX || name.startsWith("-") || /[\x00-\x20\x7f]/.test(name) || name.includes("@{") || name === "@") throw bad();
   const r = await run(runner, cwd, ["check-ref-format", "--branch", name]);
   if (r.code !== 0 || r.stdout.trim() !== name) throw bad();
@@ -274,20 +274,20 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
   const exists = (await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0;
   const fromField = from ? { from } : {};
   if (o.create) {
-    if (exists || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
+    if (exists || (from && "branch" in from && from.branch === name)) throw refuse(BranchError, "branch_exists", "a branch with that name exists already", { status: 409 });
     // (Stage 11.6f) checkout, not switch (git 2.23's): the same here — a checked name, a local branch, "--" after it
     const r = await run(runner, cwd, ["checkout", "-q", "-b", name, "--"]);
-    if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
+    if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git checkout failed: ${why(r)}`, { status: 409 });
     return { ...fromField, to: name, created: true, changed: true };
   }
   if (from && "branch" in from && from.branch === name) return { ...fromField, to: name, created: false, changed: false };
-  if (!exists) throw new BranchError(404, "no_such_branch", "there is no such branch");
+  if (!exists) throw refuse(BranchError, "no_such_branch", "there is no such branch", { status: 404 });
   const [ref] = await localRefs(runner, cwd, `refs/heads/${name}`);
-  if (ref?.worktree && ref.worktree !== cwd) throw new BranchError(409, "branch_in_use", "that branch is checked out in another worktree", { ...elsewhereOf(root, ref.worktree) });
+  if (ref?.worktree && ref.worktree !== cwd) throw refuse(BranchError, "branch_in_use", "that branch is checked out in another worktree", { status: 409, params: { ...elsewhereOf(root, ref.worktree) } });
   const changed = await changedCount(runner, cwd);
-  if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
+  if (changed > 0) throw refuse(BranchError, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { status: 409, params: { count: changed } });
   const r = await run(runner, cwd, ["checkout", "-q", name, "--"]); // (refs/heads/<name> exists: no guess from a remote)
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
+  if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git checkout failed: ${why(r)}`, { status: 409 });
   return { ...fromField, to: name, created: false, changed: true };
 }
 
@@ -298,19 +298,19 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
  * no_such_branch (no such remote or remote-tracking ref), 409 branch_exists, uncommitted_changes, switch_failed.
  */
 async function trackBranch(runner: ProjectBackend, cwd: string, track: unknown): Promise<SwitchResult> {
-  const bad = () => new BranchError(400, "bad_branch", "that is not a valid branch name");
+  const bad = () => refuse(BranchError, "bad_branch", "that is not a valid branch name", { status: 400 });
   if (typeof track !== "string" || track === "" || track.length > BRANCH_NAME_MAX + 101 || track.startsWith("-") || /[\x00-\x20\x7f]/.test(track) || track.includes("@{")) throw bad();
   const sp = splitTrack(track, await remotesIn(runner, cwd));
-  if (!sp) throw new BranchError(404, "no_such_branch", "there is no such remote branch");
+  if (!sp) throw refuse(BranchError, "no_such_branch", "there is no such remote branch", { status: 404 });
   const name = await checkBranchName(runner, cwd, sp.branch);
   const ref = `refs/remotes/${track}`;
   if ((await run(runner, cwd, ["check-ref-format", ref])).code !== 0) throw bad();
-  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", ref])).code !== 0) throw new BranchError(404, "no_such_branch", "there is no such remote branch");
+  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", ref])).code !== 0) throw refuse(BranchError, "no_such_branch", "there is no such remote branch", { status: 404 });
   const from = await headIn(runner, cwd);
-  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0 || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
+  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0 || (from && "branch" in from && from.branch === name)) throw refuse(BranchError, "branch_exists", "a branch with that name exists already", { status: 409 });
   const changed = await changedCount(runner, cwd);
-  if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
+  if (changed > 0) throw refuse(BranchError, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { status: 409, params: { count: changed } });
   const r = await run(runner, cwd, ["checkout", "-q", "--track", "-b", name, ref, "--"]);
-  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git checkout failed: ${why(r)}`);
+  if (r.code !== 0) throw refuse(BranchError, "switch_failed", `git checkout failed: ${why(r)}`, { status: 409 });
   return { ...(from ? { from } : {}), to: name, created: true, changed: true, track };
 }

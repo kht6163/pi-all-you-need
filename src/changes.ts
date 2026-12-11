@@ -16,7 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { hostOs } from "./platform/index.ts";
 import { projectKeyOs, topIsKey, type KeyOs } from "./platform/path-key.ts";
 
@@ -59,7 +59,7 @@ export type ChangesTarget = { runner: ProjectBackend; root: string; cwd?: string
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
 export class ChangesError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "message" as const;
 }
 
 /** The most changed files listed (the rest: `more`). */
@@ -167,7 +167,7 @@ const ceiling = (o: ChangesTarget): Record<string, string> => {
 const gitIn = (o: ChangesTarget, args: readonly string[], maxBytes = LIST_BYTES): Promise<RunResult> =>
   git(o.runner, o.cwd ?? o.root, args, { timeoutMs: GIT_MS, maxBytes, env: ceiling(o) });
 const failed = (what: string, r: RunResult) =>
-  new ChangesError(500, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`);
+  refuse(ChangesError, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`, { status: 500 });
 /** Records of a -z output: a cut one at the end (the output was truncated) left out. */
 const records = (r: RunResult) => { const s = r.stdout; if (!r.truncated) return s; const i = s.lastIndexOf("\0"); return i < 0 ? "" : s.slice(0, i + 1); };
 
@@ -260,15 +260,15 @@ export async function changedPaths(o: ChangesTarget): Promise<{ git: boolean; ch
 
 /** A path from a request: a non-empty string without NUL, at most CHANGE_PATH_MAX characters. 400 bad_path otherwise. */
 function checkPath(path: unknown): string {
-  if (typeof path !== "string" || !path || path.length > CHANGE_PATH_MAX || path.includes("\0")) throw new ChangesError(400, "bad_path", "invalid path");
+  if (typeof path !== "string" || !path || path.length > CHANGE_PATH_MAX || path.includes("\0")) throw refuse(ChangesError, "bad_path", "invalid path", { status: 400 });
   return path;
 }
 /** The change git status lists for `path` (exactly), else 404 no_such_change. */
 async function changeOf(o: ChangesTarget, path: string) {
   const repo = await repoOf(o);
-  if (!repo) throw new ChangesError(404, "no_such_change", "the session's folder is not a git repository");
+  if (!repo) throw refuse(ChangesError, "no_such_change", "the session's folder is not a git repository", { status: 404 });
   const change = (await statusList(o)).find((c) => c.path === path);
-  if (!change) throw new ChangesError(404, "no_such_change", "that file has no uncommitted changes");
+  if (!change) throw refuse(ChangesError, "no_such_change", "that file has no uncommitted changes", { status: 404 });
   return { repo, change };
 }
 
@@ -302,10 +302,10 @@ export type RevertKind = "restored" | "deleted";
 export async function revertFile(o: ChangesTarget, pathIn: unknown): Promise<RevertKind> {
   const path = checkPath(pathIn);
   const { repo, change } = await changeOf(o, path);
-  const refuse = (reason: string) => new ChangesError(409, "not_revertible", `this file cannot be reverted here (${reason}): use git`, { reason });
-  if (conflicted(change.code)) throw refuse("conflict");
-  if (path.endsWith("/")) throw refuse("folder");
-  if (change.code.includes("R") || change.code.includes("C")) throw refuse("renamed");
+  const notRevertible = (reason: string) => refuse(ChangesError, "not_revertible", `this file cannot be reverted here (${reason}): use git`, { status: 409, params: { reason } });
+  if (conflicted(change.code)) throw notRevertible("conflict");
+  if (path.endsWith("/")) throw notRevertible("folder");
+  if (change.code.includes("R") || change.code.includes("C")) throw notRevertible("renamed");
   const step = async (what: string, args: string[]) => { const r = await gitIn(o, args, 64 * 1024); if (r.code !== 0) throw failed(what, r); };
   // -f once: the file only (no folders, never a nested repository); pathspecs are literal (GIT_SAFE_ENV). -x: a file
   // added with `git add -f` is ignored once out of the index, and clean without -x would keep it (the pathspec is

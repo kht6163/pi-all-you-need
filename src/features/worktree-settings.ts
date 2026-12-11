@@ -17,7 +17,7 @@
  */
 import type { ProjectBackend } from "../backend.ts";
 import { BranchError, fetchFolder, projectBranches } from "../branches.ts";
-import { refusalBody } from "../refusal.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project, type ProjectStore } from "../projects.ts";
 import { git } from "../project-runner.ts";
@@ -34,7 +34,7 @@ export function worktreeSettingsRoutes({ json, log, projects, backends }: Worktr
   return async ({ req, url, smallJson, peer }) => {
     const m = /^\/api\/projects\/([^/]+)\/(worktree|branches|branches\/fetch)$/.exec(url.pathname);
     if (!m) return undefined;
-    if (!PROJECT_ID.test(m[1])) return json(404, { error: "no such project", code: "no_such_project" });
+    if (!PROJECT_ID.test(m[1])) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
     const id = m[1], method = req.method;
     if (m[2] === "branches/fetch") {
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -44,7 +44,7 @@ export function worktreeSettingsRoutes({ json, log, projects, backends }: Worktr
         log(`project ${id}: fetched ${r.remotes.length} remote(s) from ${peer ?? "?"}${r.skipped ? ` (${r.skipped} more left out)` : ""}`);
         return json(200, { ok: true, remotes: r.remotes.map((x) => maskAll(x)), ...(r.skipped ? { skipped: r.skipped } : {}) });
       } catch (e) {
-        if (e instanceof BranchError) { log(`project ${id}: fetch refused: ${e.code}`); return json(e.status, refusalBody(e, "all")); }
+        if (e instanceof BranchError) { log(`project ${id}: fetch refused: ${e.code}`); return json(...refusalReply(e, "all")); }
         throw e;
       }
     }

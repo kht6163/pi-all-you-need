@@ -36,7 +36,7 @@ import { checkCommentBody, ghWriteArgs, GhWriteError, GH_WRITES_PER_HOUR, PRC_MA
 import { maskAll } from "./mask.ts";
 import { flat } from "./memory.ts";
 import { createPrLookup, PrWatchRefused, safeLine, type SessionRemotes } from "./pr-lookup.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { RollingWindow } from "./rate.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: pr-watch 36, pr-comment 38). Off until turned on. */
@@ -149,20 +149,18 @@ export async function notePrComment(conv: any, d: PrCommentNoteData): Promise<vo
 /** A refusal of the routes (or the tool's own words): {error, code, params?} with this status. */
 export class PrCommentRefused extends Refusal {
   declare readonly params?: Record<string, string | number>;
-  constructor(message: string, code: string, status: number, params?: Record<string, string | number>) { super(code, status, message, params); }
 }
-const refuse = (message: string, code: string, status: number, params?: Record<string, string | number>): never => { throw new PrCommentRefused(message, code, status, params); };
 /** Why gh did not answer, as the tool and the routes say it (gh's own words: the server log's only). */
 function ghRefusal(e: unknown): PrCommentRefused {
   if (e instanceof PrCommentRefused) return e;
   if (e instanceof GhError) {
-    if (e.kind === "missing") return new PrCommentRefused("gh is not installed for the server", "prc_gh_missing", 503);
-    if (e.kind === "signed_out") return new PrCommentRefused("gh is signed out for the server process (gh auth login)", "prc_gh_signed_out", 503);
-    if (e.kind === "budget" || e.kind === "rate_limited") return new PrCommentRefused("GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", "prc_gh_busy", 429);
-    if (e.kind === "unsafe_config") return new PrCommentRefused("gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked)", "gh_unsafe_config", 409);
-    if (e.kind === "changed") return new PrCommentRefused("gh is not run: gh's binary changed since the server started; check it, then restart the server", "gh_changed", 409);
+    if (e.kind === "missing") return refuse(PrCommentRefused, "prc_gh_missing", "gh is not installed for the server", { status: 503 });
+    if (e.kind === "signed_out") return refuse(PrCommentRefused, "prc_gh_signed_out", "gh is signed out for the server process (gh auth login)", { status: 503 });
+    if (e.kind === "budget" || e.kind === "rate_limited") return refuse(PrCommentRefused, "prc_gh_busy", "GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", { status: 429 });
+    if (e.kind === "unsafe_config") return refuse(PrCommentRefused, "gh_unsafe_config", "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked)", { status: 409 });
+    if (e.kind === "changed") return refuse(PrCommentRefused, "gh_changed", "gh is not run: gh's binary changed since the server started; check it, then restart the server", { status: 409 });
   }
-  return new PrCommentRefused("GitHub could not be asked (see the server log)", "prc_gh_failed", 502);
+  return refuse(PrCommentRefused, "prc_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 });
 }
 const why = (e: unknown) => safeLine(String((e as any)?.message ?? e), 300);
 
@@ -219,12 +217,12 @@ export function createPrComment(deps: PrCommentDeps) {
   /** The model's code for a lookup refusal (C5: no PR and no access are one; gh's own words never). */
   const lookupCode = (e: unknown): PrCommentRefused => {
     if (e instanceof PrWatchRefused) {
-      if (e.code === "prw_no_remote") return new PrCommentRefused("this session's folder has no GitHub remote (origin or upstream) on github.com", "prc_no_remote", 404);
-      if (e.code === "prw_ambiguous") return new PrCommentRefused("this branch has more than one open PR: say which (pr: its number)", "prc_ambiguous", 409);
-      if (e.code === "prw_gh_failed") return new PrCommentRefused("GitHub could not be asked (see the server log)", "prc_gh_failed", 502);
-      return new PrCommentRefused("there is no such open PR in this session's repository that gh's account may comment on", "prc_no_pr", 404);
+      if (e.code === "prw_no_remote") return refuse(PrCommentRefused, "prc_no_remote", "this session's folder has no GitHub remote (origin or upstream) on github.com", { status: 404 });
+      if (e.code === "prw_ambiguous") return refuse(PrCommentRefused, "prc_ambiguous", "this branch has more than one open PR: say which (pr: its number)", { status: 409 });
+      if (e.code === "prw_gh_failed") return refuse(PrCommentRefused, "prc_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 });
+      return refuse(PrCommentRefused, "prc_no_pr", "there is no such open PR in this session's repository that gh's account may comment on", { status: 404 });
     }
-    if (e instanceof GhError && e.kind === "not_found") return new PrCommentRefused("there is no such open PR in this session's repository that gh's account may comment on", "prc_no_pr", 404);
+    if (e instanceof GhError && e.kind === "not_found") return refuse(PrCommentRefused, "prc_no_pr", "there is no such open PR in this session's repository that gh's account may comment on", { status: 404 });
     return ghRefusal(e);
   };
 
@@ -266,10 +264,10 @@ export function createPrComment(deps: PrCommentDeps) {
       try {
         const f = await lookup.find({ ...found, remotes }, m ? { number: Number(m[1]) } : undefined);
         const a = await lookup.access(f.base, f.head, f.pr);
-        if (!a.ok) throw new PrWatchRefused("no access", "prw_no_access", 403);
-        if (f.pr?.state !== "OPEN") refuse(`PR #${f.number} is ${String(f.pr?.state ?? "").toLowerCase().slice(0, 20) || "not open"}`, "prc_not_open", 409);
+        if (!a.ok) throw refuse(PrWatchRefused, "prw_no_access", "no access", { status: 403 });
+        if (f.pr?.state !== "OPEN") throw refuse(PrCommentRefused, "prc_not_open", `PR #${f.number} is ${String(f.pr?.state ?? "").toLowerCase().slice(0, 20) || "not open"}`, { status: 409 });
         const info = await repoInfo(f.base.repo);
-        if (!sameRepo(info.name, f.base.repo)) refuse("GitHub named the PR's repository differently: try again", "prc_gh_failed", 502);
+        if (!sameRepo(info.name, f.base.repo)) throw refuse(PrCommentRefused, "prc_gh_failed", "GitHub named the PR's repository differently: try again", { status: 502 });
         const now = deps.now();
         await api.commit(async (tx: any) => {
           const m2 = await tx.doc(deps.meta, Number(cid));
@@ -320,11 +318,11 @@ export function createPrComment(deps: PrCommentDeps) {
   const findIn = (doc: any, id: number) => proposalsOf(doc).find((p) => p.id === id);
   /** Which checks a POST runs before its compare-and-set: the switch (a post only: a reject runs nothing on the host, so leftovers can be cleared while it is off), the session. */
   const sessionChecks = async (cid: string, needsSwitch: boolean) => {
-    if (needsSwitch && !deps.enabled()) refuse("PR comment is off in Settings > Extensions", "prc_off", 409);
+    if (needsSwitch && !deps.enabled()) throw refuse(PrCommentRefused, "prc_off", "PR comment is off in Settings > Extensions", { status: 409 });
     const meta: any = await harness()?.snapshot(deps.meta, Number(cid) as any, ctx).catch(() => undefined);
-    if (!meta?.createdAt || meta.deletedAt) refuse("no such session", "prc_gone", 404);
-    if (meta.pip) refuse("PiP belongs to no project", "project_unavailable", 409, { reason: "project_removed" });
-    if (meta.parent) refuse("this session works for another session (a subagent or a team member)", "prc_subagent", 409);
+    if (!meta?.createdAt || meta.deletedAt) throw refuse(PrCommentRefused, "prc_gone", "no such session", { status: 404 });
+    if (meta.pip) throw refuse(PrCommentRefused, "project_unavailable", "PiP belongs to no project", { status: 409, params: { reason: "project_removed" } });
+    if (meta.parent) throw refuse(PrCommentRefused, "prc_subagent", "this session works for another session (a subagent or a team member)", { status: 409 });
   };
   /**
    * Post proposal `id` of session `conv` (the owner's POST): `expect` its hash. Returns the posted proposal; refused
@@ -335,17 +333,17 @@ export function createPrComment(deps: PrCommentDeps) {
     const cid = String(conv.id);
     await sessionChecks(cid, true);
     const p0 = findIn(await docOf(cid), req.id);
-    if (!p0) refuse("no such proposed comment in this session", "prc_no_such", 404);
+    if (!p0) throw refuse(PrCommentRefused, "prc_no_such", "no such proposed comment in this session", { status: 404 });
     const prKey = `${p0!.repo}#${p0!.number}`.toLowerCase();
     // the budget's preview: one PR at most every 20 s (one post under way at a time), the write runner's hourly cap
     let took = false;
     if (statusOf(p0!) === "pending") {
       const now = deps.now();
       const full = posts.full(now);
-      if (inflight.has(prKey)) refuse("a comment is being posted to this PR: try again in a few seconds", "prc_gh_busy", 429, { retryAfter: Math.ceil(PRC_PR_GAP_MS / 1000) });
+      if (inflight.has(prKey)) throw refuse(PrCommentRefused, "prc_gh_busy", "a comment is being posted to this PR: try again in a few seconds", { status: 429, params: { retryAfter: Math.ceil(PRC_PR_GAP_MS / 1000) } });
       const last = lastPost.get(prKey);
-      if (last !== undefined && now >= last && now - last < PRC_PR_GAP_MS) refuse("this PR was commented on a moment ago: try again in a few seconds", "prc_gh_busy", 429, { retryAfter: Math.ceil((PRC_PR_GAP_MS - (now - last)) / 1000) });
-      if (full) refuse(`at most ${GH_WRITES_PER_HOUR} comments are posted an hour: try again later`, "prc_gh_busy", 429, { retryAfter: posts.retryAfterSec(now) });
+      if (last !== undefined && now >= last && now - last < PRC_PR_GAP_MS) throw refuse(PrCommentRefused, "prc_gh_busy", "this PR was commented on a moment ago: try again in a few seconds", { status: 429, params: { retryAfter: Math.ceil((PRC_PR_GAP_MS - (now - last)) / 1000) } });
+      if (full) throw refuse(PrCommentRefused, "prc_gh_busy", `at most ${GH_WRITES_PER_HOUR} comments are posted an hour: try again later`, { status: 429, params: { retryAfter: posts.retryAfterSec(now) } });
       // (in the preview's tick, before any await: a second post on this PR sees it)
       inflight.add(prKey);
       took = true;
@@ -361,14 +359,14 @@ export function createPrComment(deps: PrCommentDeps) {
     await conv.commit(async (tx: any) => {
       const doc = await tx.doc(PrCommentDoc, conv.id);
       const cur = findIn(doc, req.id);
-      if (!cur) { cas = new PrCommentRefused("no such proposed comment in this session", "prc_no_such", 404); return undefined; }
-      if (cur.status === "posting" && cur.boot === BOOT) { cas = new PrCommentRefused("this comment is being posted", "prc_busy", 409); return undefined; }
-      if (statusOf(cur) !== "pending") { cas = new PrCommentRefused("this proposed comment was decided already", "prc_decided", 409); return undefined; }
-      if (req.expect !== cur.hash) { cas = new PrCommentRefused("this is not the comment you looked at: look again", "prc_changed", 409); return undefined; }
+      if (!cur) { cas = refuse(PrCommentRefused, "prc_no_such", "no such proposed comment in this session", { status: 404 }); return undefined; }
+      if (cur.status === "posting" && cur.boot === BOOT) { cas = refuse(PrCommentRefused, "prc_busy", "this comment is being posted", { status: 409 }); return undefined; }
+      if (statusOf(cur) !== "pending") { cas = refuse(PrCommentRefused, "prc_decided", "this proposed comment was decided already", { status: 409 }); return undefined; }
+      if (req.expect !== cur.hash) { cas = refuse(PrCommentRefused, "prc_changed", "this is not the comment you looked at: look again", { status: 409 }); return undefined; }
       // (a secret registered since it was proposed: refused now)
       const c = checkCommentBody(cur.body);
-      if (!c.ok) { cas = new PrCommentRefused(c.message, c.code, 422, c.params); return undefined; }
-      if (c.body !== cur.body) { cas = new PrCommentRefused("this is not the comment you looked at: look again", "prc_changed", 409); return undefined; }
+      if (!c.ok) { cas = refuse(PrCommentRefused, c.code, c.message, { status: 422, params: c.params }); return undefined; }
+      if (c.body !== cur.body) { cas = refuse(PrCommentRefused, "prc_changed", "this is not the comment you looked at: look again", { status: 409 }); return undefined; }
       cur.status = "posting";
       cur.boot = BOOT;
       delete cur.error;
@@ -425,30 +423,30 @@ export function createPrComment(deps: PrCommentDeps) {
     const unknown = async (what: unknown): Promise<never> => {
       await settle({ status: "unknown", error: "prc_unknown" }, { event: "unknown", url: p!.url });
       deps.log(`session ${cid}: PR comment [${req.id}] to ${at} unknown (prc_unknown: ${why(what)}; peer ${peer})`);
-      throw new PrCommentRefused("the comment may have been posted: check the PR (it will not be posted again)", "prc_unknown", 502);
+      throw refuse(PrCommentRefused, "prc_unknown", "the comment may have been posted: check the PR (it will not be posted again)", { status: 502 });
     };
     try {
       // 1. again before posting (the read runner; no signal): the repository is the one approved (id, name,
       // visibility), the PR is still open and gh's account may still act on it
       try {
         const info = await repoInfo(p!.repo);
-        if (info.id !== p!.repoId) return await fail(new PrCommentRefused("the repository is not the one you approved (it was replaced)", "prc_moved", 409, { what: "id" }));
-        if (info.private !== p!.private) return await fail(new PrCommentRefused(`the repository became ${info.private ? "private" : "public"} since you looked`, "prc_moved", 409, { what: "visibility" }));
-        if (!sameRepo(info.name, p!.repo)) return await fail(new PrCommentRefused("the repository was renamed or moved since you looked", "prc_moved", 409, { what: "name" }));
+        if (info.id !== p!.repoId) return await fail(refuse(PrCommentRefused, "prc_moved", "the repository is not the one you approved (it was replaced)", { status: 409, params: { what: "id" } }));
+        if (info.private !== p!.private) return await fail(refuse(PrCommentRefused, "prc_moved", `the repository became ${info.private ? "private" : "public"} since you looked`, { status: 409, params: { what: "visibility" } }));
+        if (!sameRepo(info.name, p!.repo)) return await fail(refuse(PrCommentRefused, "prc_moved", "the repository was renamed or moved since you looked", { status: 409, params: { what: "name" } }));
         const f = await lookup.find({ remotes: [{ name: "origin", repo: p!.repo }] }, { repo: p!.repo, number: p!.number });
         const a = await lookup.access(f.base, f.head, f.pr);
-        if (!a.ok) return await fail(new PrCommentRefused("gh's account may no longer comment on this PR", "prc_no_access", 403));
+        if (!a.ok) return await fail(refuse(PrCommentRefused, "prc_no_access", "gh's account may no longer comment on this PR", { status: 403 }));
         if (f.pr?.state !== "OPEN") {
           const state = String(f.pr?.state ?? "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 20) || "closed";
-          return await fail(new PrCommentRefused(`PR #${p!.number} is ${state}`, "prc_not_open", 409, { state }));
+          return await fail(refuse(PrCommentRefused, "prc_not_open", `PR #${p!.number} is ${state}`, { status: 409, params: { state } }));
         }
       } catch (e) {
         if (e instanceof PrCommentRefused) throw e;
         // the PR or the repository gone (or no longer visible to gh): failed; anything else: not posted, try again
         if ((e instanceof PrWatchRefused && (e.code === "prw_no_pr" || e.code === "prw_no_access")) || (e instanceof GhError && e.kind === "not_found")) {
-          return await fail(new PrCommentRefused("gh's account may no longer comment on this PR", "prc_no_access", 403));
+          return await fail(refuse(PrCommentRefused, "prc_no_access", "gh's account may no longer comment on this PR", { status: 403 }));
         }
-        return await again(e instanceof PrWatchRefused ? new PrCommentRefused("GitHub could not be asked (see the server log)", "prc_gh_failed", 502) : ghRefusal(e), e);
+        return await again(e instanceof PrWatchRefused ? refuse(PrCommentRefused, "prc_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 }) : ghRefusal(e), e);
       }
       // 2. the write (one argv, the body on stdin as it was approved)
       // (the preview's count: every write tried; the PR's gap: only a write that may have reached GitHub)
@@ -461,9 +459,9 @@ export function createPrComment(deps: PrCommentDeps) {
         if (e instanceof GhWriteError && e.sent === "no") {
           if (["budget", "rate_limited", "signed_out", "missing", "unsafe_config", "changed"].includes(e.kind)) return await again(ghRefusal(e), e);
           // GitHub answered 4xx: it refused this comment (403, 404, 410, 422)
-          if (e.http) return await fail(new PrCommentRefused("GitHub refused the comment", "prc_gh_refused", 502), e);
+          if (e.http) return await fail(refuse(PrCommentRefused, "prc_gh_refused", "GitHub refused the comment", { status: 502 }), e);
           // refused before GitHub was asked (the server's side: its working folder, the payload's re-check, a spawn error)
-          return await again(new PrCommentRefused("GitHub could not be asked (see the server log)", "prc_gh_failed", 502), e);
+          return await again(refuse(PrCommentRefused, "prc_gh_failed", "GitHub could not be asked (see the server log)", { status: 502 }), e);
         }
         return await unknown(e);
       }
@@ -492,9 +490,9 @@ export function createPrComment(deps: PrCommentDeps) {
     await conv.commit(async (tx: any) => {
       const doc = await tx.doc(PrCommentDoc, conv.id);
       const cur = findIn(doc, req.id);
-      if (!cur) { r = new PrCommentRefused("no such proposed comment in this session", "prc_no_such", 404); return undefined; }
-      if (cur.status === "posting" && cur.boot === BOOT) { r = new PrCommentRefused("this comment is being posted", "prc_busy", 409); return undefined; }
-      if (statusOf(cur) !== "pending") { r = new PrCommentRefused("this proposed comment was decided already", "prc_decided", 409); return undefined; }
+      if (!cur) { r = refuse(PrCommentRefused, "prc_no_such", "no such proposed comment in this session", { status: 404 }); return undefined; }
+      if (cur.status === "posting" && cur.boot === BOOT) { r = refuse(PrCommentRefused, "prc_busy", "this comment is being posted", { status: 409 }); return undefined; }
+      if (statusOf(cur) !== "pending") { r = refuse(PrCommentRefused, "prc_decided", "this proposed comment was decided already", { status: 409 }); return undefined; }
       cur.status = "rejected";
       cur.decidedAt = now;
       delete cur.error;

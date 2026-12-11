@@ -30,7 +30,7 @@ import { PR_WATCH_EXTENSION } from "../pr-watch.ts";
 import { git } from "../project-runner.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { Push } from "../push.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -90,16 +90,16 @@ export function registerPrCreateRoutes({ sessionRoute, json, log, agent, codedEr
       if (len > PR_CREATE_BODY_MAX) return json(413, { error: "request too large" });
       const { body, error } = await smallJson(PR_CREATE_BODY_MAX);
       if (error) return error;
-      if (!isJsonObject(body) || (body.action !== "preview" && body.action !== "create")) return json(400, { error: "send {action: \"preview\", title?, body?, draft?} or {action: \"create\", token, expect}", code: "bad_pr" });
+      if (!isJsonObject(body) || (body.action !== "preview" && body.action !== "create")) return json(...refusalReply(refuse(Refusal, "bad_pr", "send {action: \"preview\", title?, body?, draft?} or {action: \"create\", token, expect}", { status: 400 }), "none"));
       const peer = srv.requestIP(req)?.address ?? "?";
       return json(200, maskDeep(body.action === "preview" ? await pc.preview(cid, body) : await pc.create(cid, body, { peer })));
     } catch (e) {
       if (e instanceof SessionGone) return gone();
-      if (e instanceof PrCreateRefused) return json(e.status, refusalBody(e, "all"));
+      if (e instanceof PrCreateRefused) return json(...refusalReply(e, "all"));
       if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
       if ((e as any)?.status !== undefined) return codedError(e);
       log(`session ${id}: pull request failed: ${errLine(e)}`);
-      return json(502, { error: "the pull request failed (see the server log)", code: "pr_gh_failed" });
+      return json(...refusalReply(refuse(Refusal, "pr_gh_failed", "the pull request failed (see the server log)", { status: 502 }), "none"));
     }
   });
 }

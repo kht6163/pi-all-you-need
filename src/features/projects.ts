@@ -12,6 +12,7 @@ import { SshError } from "../ssh/errors.ts";
 import { refuse } from "../refusal.ts";
 import type { SshRemote } from "../ssh/remote.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type ProjectRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError;
@@ -99,7 +100,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     // first message in the project): those of its root, as GET /api/sessions/:id/commands has them (display-masked).
     const cmds = /^\/api\/projects\/([^/]+)\/commands$/.exec(p);
     if (cmds) {
-      if (!PROJECT_ID.test(cmds[1])) return json(404, { error: "no such project", code: "no_such_project" });
+      if (!PROJECT_ID.test(cmds[1])) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
       if (method !== "GET") return json(405, { error: "method not allowed" });
       const proj = projects.resolveChecked(cmds[1]);
       // (an SSH remote project: its host's and the global ones, never this machine's folder of the same path; Stage 3.9e)
@@ -109,7 +110,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     // (Stage 6.5a, D353: POST .../sandbox, the host mode's setting since Stage 4.7c, is gone: 404 as any other path)
     const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {
-      if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
+      if (!PROJECT_ID.test(act[1])) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const id = act[1];
       if (act[2] === "rename") {
@@ -120,7 +121,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (act[2] === "recolor") {
         const { body: b, error } = await body(1024);
         if (error) return error;
-        if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
+        if (!("color" in b)) throw refuse(ProjectError, "bad_color", "color is required", { status: 400 });
         return json(200, maskDeep(rowOf(projects.recolor(id, b.color))));
       }
       // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick
@@ -130,12 +131,12 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (act[2] === "model") {
         const { body: b, error } = await body(1024);
         if (error) return error;
-        if (!projects.get(id)) throw new ProjectError(404, "no_such_project", "no such project");
+        if (!projects.get(id)) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
         let next: { provider: string; modelId: string; thinkingLevel?: string } | null = null;
         if (!("model" in b && b.model === null)) {
           const { ref, thinkingLevel } = await checkModelChoice(agent, { provider: b.provider, modelId: b.modelId, thinkingLevel: b.thinkingLevel }, directory);
           next = { ...ref, ...(typeof b.thinkingLevel === "string" ? { thinkingLevel } : {}) };
-        } else if (agent.pinnedRef()) throw new ProviderError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+        } else if (agent.pinnedRef()) throw refuse(ProviderError, "model_pinned", "the model is pinned with --model / PIAYN_MODEL", { status: 409 });
         const row = await withModelState(rowOf(projects.setDefaultModel(id, next)));
         log(`project ${id}: default model ${next ? `${next.provider}/${next.modelId}${next.thinkingLevel ? ` (thinking ${next.thinkingLevel})` : ""}` : "cleared (global default)"}`);
         return json(200, maskDeep(row));
@@ -144,10 +145,10 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       // + expect {active, archived} (optional): only when the project still has exactly those (409 project_changed)
       const { body: b, error } = await body(1024);
       if (error) return error;
-      if (b.sessions !== undefined && b.sessions !== "delete") throw new ProjectError(400, "bad_remove_mode", 'sessions must be "delete" or absent');
+      if (b.sessions !== undefined && b.sessions !== "delete") throw refuse(ProjectError, "bad_remove_mode", 'sessions must be "delete" or absent', { status: 400 });
       const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
       const ex = b.expect;
-      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw new ProjectError(400, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"');
+      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw refuse(ProjectError, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"', { status: 400 });
       const deleted = await projects.remove(id, async () => (await countByProject(agent)).get(id) ?? { active: 0, archived: 0 },
         b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);

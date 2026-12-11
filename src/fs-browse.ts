@@ -6,16 +6,14 @@
 import { accessSync, constants, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 export const MAX_INPUT_PATH = 4096;
 export const BROWSE_MAX = 1000;
 export const BROWSE_MS = 2000;
 
 /** A coded error for the HTTP layer: status, code (the UI's i18n key err.<code>), English message, optional params. */
-export class ProjectError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
+export class ProjectError extends Refusal {}
 
 /** `p` is `d` or inside it (both canonical, no trailing slash except "/"). */
 export const within = (p: string, d: string) => p === d || p.startsWith(d.endsWith(sep) ? d : d + sep);
@@ -34,15 +32,15 @@ export type BrowseHome = { home?: string };
  * required). Throws ProjectError with the picker's codes.
  */
 export function normalizeInputPath(raw: unknown, o: BrowseHome = {}): string {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INPUT_PATH || CONTROL.test(raw)) throw new ProjectError(400, "bad_path", "the path is not valid");
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INPUT_PATH || CONTROL.test(raw)) throw refuse(ProjectError, "bad_path", "the path is not valid", { status: 400 });
   const p = expandTilde(raw, o.home ?? homedir());
-  if (!isAbsolute(p)) throw new ProjectError(400, "path_not_absolute", "enter an absolute path");
+  if (!isAbsolute(p)) throw refuse(ProjectError, "path_not_absolute", "enter an absolute path", { status: 400 });
   let real: string;
   try { real = realpathSync(resolve(p)); } catch (e: any) { throw pathError(e); }
   let st;
   try { st = statSync(real); } catch (e: any) { throw pathError(e); }
-  if (!st.isDirectory()) throw new ProjectError(400, "not_directory", "that is not a folder");
-  if (!canOpen(real)) throw new ProjectError(403, "path_no_access", "permission denied");
+  if (!st.isDirectory()) throw refuse(ProjectError, "not_directory", "that is not a folder", { status: 400 });
+  if (!canOpen(real)) throw refuse(ProjectError, "path_no_access", "permission denied", { status: 403 });
   return real;
 }
 /** The server user can list and enter the folder (what a project needs; write access is optional). */
@@ -50,11 +48,11 @@ export const canOpen = (real: string) => { try { accessSync(real, constants.R_OK
 const canWrite = (real: string) => { try { accessSync(real, constants.W_OK); return true; } catch { return false; } };
 function pathError(e: any): ProjectError {
   switch (e?.code) {
-    case "ENOENT": return new ProjectError(404, "path_missing", "that folder does not exist");
-    case "ENOTDIR": return new ProjectError(400, "not_directory", "that is not a folder");
-    case "ELOOP": return new ProjectError(400, "path_loop", "symbolic link loop");
-    case "EACCES": case "EPERM": return new ProjectError(403, "path_no_access", "permission denied");
-    default: return new ProjectError(400, "bad_path", "the path is not valid");
+    case "ENOENT": return refuse(ProjectError, "path_missing", "that folder does not exist", { status: 404 });
+    case "ENOTDIR": return refuse(ProjectError, "not_directory", "that is not a folder", { status: 400 });
+    case "ELOOP": return refuse(ProjectError, "path_loop", "symbolic link loop", { status: 400 });
+    case "EACCES": case "EPERM": return refuse(ProjectError, "path_no_access", "permission denied", { status: 403 });
+    default: return refuse(ProjectError, "bad_path", "the path is not valid", { status: 400 });
   }
 }
 
@@ -113,21 +111,21 @@ export function browseDirs(raw: unknown, hidden: boolean, byPath: ReadonlyMap<st
  * path_no_access; folders already made above it stay). Returns the browse of the new folder.
  */
 export function makeDir(raw: unknown, byPath: ReadonlyMap<string, string> = new Map(), o: BrowseHome = {}): BrowseResult {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INPUT_PATH || CONTROL.test(raw)) throw new ProjectError(400, "bad_path", "the path is not valid");
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INPUT_PATH || CONTROL.test(raw)) throw refuse(ProjectError, "bad_path", "the path is not valid", { status: 400 });
   const abs = expandTilde(raw, o.home ?? homedir());
-  if (!isAbsolute(abs)) throw new ProjectError(400, "path_not_absolute", "enter an absolute path");
+  if (!isAbsolute(abs)) throw refuse(ProjectError, "path_not_absolute", "enter an absolute path", { status: 400 });
   const parts = abs.split("/").filter((x) => x !== "");
   const last = parts[parts.length - 1];
-  if (last === undefined || last === "." || last === "..") throw new ProjectError(400, "bad_path", "the folder name is not valid");
+  if (last === undefined || last === "." || last === "..") throw refuse(ProjectError, "bad_path", "the folder name is not valid", { status: 400 });
   // the deepest existing prefix (followed as the kernel would: "..", symlinks); the rest is created
   let k = parts.length;
   while (k > 0) {
     try { statSync(`/${parts.slice(0, k).join("/")}`); break; } catch { k--; }
   }
   const missing = parts.slice(k);
-  if (!missing.length) throw new ProjectError(409, "path_exists", "something with that name already exists");
+  if (!missing.length) throw refuse(ProjectError, "path_exists", "something with that name already exists", { status: 409 });
   for (const name of missing) { // every new name checked first, so a refusal never leaves a parent folder behind
-    if (name === "." || name === ".." || Buffer.byteLength(name) > 255) throw new ProjectError(400, "bad_path", "the folder name is not valid");
+    if (name === "." || name === ".." || Buffer.byteLength(name) > 255) throw refuse(ProjectError, "bad_path", "the folder name is not valid", { status: 400 });
   }
   const parent = normalizeInputPath(`/${parts.slice(0, k).join("/")}`, o);
   const target = join(parent, ...missing);
@@ -136,7 +134,7 @@ export function makeDir(raw: unknown, byPath: ReadonlyMap<string, string> = new 
     mkdirSync(join(parent, missing[0]!));
     if (missing.length > 1) mkdirSync(target, { recursive: true });
   } catch (e: any) {
-    if (e?.code === "EEXIST") throw new ProjectError(409, "path_exists", "something with that name already exists");
+    if (e?.code === "EEXIST") throw refuse(ProjectError, "path_exists", "something with that name already exists", { status: 409 });
     throw pathError(e);
   }
   return browseDirs(target, false, byPath, o);

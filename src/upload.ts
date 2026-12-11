@@ -17,7 +17,7 @@ import { checkSecrets, containsKnownSecret, longestKnownSecret, maskAll } from "
 import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
 import { workspaceConfiner } from "./confined-env.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** == fs-helper MAX_FILE_BYTES (the read/edit cap): the agent's read tool can read every upload. */
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
@@ -131,7 +131,7 @@ const safeDisplay = (raw: string, slug: string) => {
 };
 
 export class UploadError extends Refusal {
-  constructor(status: number, code: string, message: string) { super(code, status, message); }
+  static override mask = "none" as const;
 }
 export type AttachmentRef = { name: string; display: string; path: string; size: number; mime: string; image: boolean; sent: boolean };
 export type ImageContent = { type: "image"; data: string; mimeType: string };
@@ -214,8 +214,8 @@ export class Uploads {
   private async dir(id: string): Promise<string> {
     const want = this.join(this.conf.rootReal, this.prefix, id);
     let abs: string;
-    try { abs = await this.conf.safe(`${this.prefix}/${id}`); } catch { throw new UploadError(409, "not_plain", "uploads directory is not a plain directory"); }
-    if (!this.same(abs, want)) throw new UploadError(409, "not_plain", "uploads directory is not a plain directory");
+    try { abs = await this.conf.safe(`${this.prefix}/${id}`); } catch { throw refuse(UploadError, "not_plain", "uploads directory is not a plain directory", { status: 409 }); }
+    if (!this.same(abs, want)) throw refuse(UploadError, "not_plain", "uploads directory is not a plain directory", { status: 409 });
     return abs;
   }
   /** The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere). */
@@ -251,31 +251,31 @@ export class Uploads {
   /** Writes a new file (never overwrites); the reference without `sent`. Throws UploadError. */
   save(id: string, originalName: string, bytes: Uint8Array): Promise<Omit<AttachmentRef, "sent">> {
     return this.serial(id, async () => {
-      if (bytes.length > UPLOAD_MAX_BYTES) throw new UploadError(413, "too_large", "file too large (max 10 MiB)");
+      if (bytes.length > UPLOAD_MAX_BYTES) throw refuse(UploadError, "too_large", "file too large (max 10 MiB)", { status: 413 });
       // (PiP, Stage 3.5f: not an image is refused before 10 MiB of it are scanned; an image is scanned as always)
-      if (this.o.imagesOnly && !sniffImage(bytes)) throw new UploadError(415, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)");
+      if (this.o.imagesOnly && !sniffImage(bytes)) throw refuse(UploadError, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)", { status: 415 });
       // Every file (images and binaries too) is checked as lossy UTF-8: ASCII bytes survive the decoding, so an ASCII
       // secret inside a binary is found. A known secret is REFUSED, not masked: masking would silently corrupt the file,
       // and piayn never writes a known secret into the workspace (write/edit calls holding one are refused, agent.ts).
       // One scan pass (checkSecrets): the bounded sha256 token scan runs synchronously on the event loop, so it must
       // not run twice over the same 10 MiB.
       const verdict = checkSecrets(Buffer.from(bytes).toString("utf8"));
-      if (verdict === "unscannable") throw new UploadError(400, "unscannable", "file cannot be fully scanned for secrets");
+      if (verdict === "unscannable") throw refuse(UploadError, "unscannable", "file cannot be fully scanned for secrets", { status: 400 });
       if (verdict === "secret") {
         this.o.log?.(`upload refused in session ${id}: contains a known secret (${bytes.length} bytes)`);
-        throw new UploadError(400, "secret", "file contains a secret value of this server");
+        throw refuse(UploadError, "secret", "file contains a secret value of this server", { status: 400 });
       }
       const mime = sniffImage(bytes);
       const slug = safeSlug(originalName, mime && IMAGE_EXT[mime]);
       const display = safeDisplay(originalName, slug);
       const absDir = await this.dir(id);
       const made = await this.o.fs.call("createDir", [absDir, { recursive: true }]);
-      if (!made?.ok) throw new UploadError(500, "fs", maskAll(`cannot create the uploads directory: ${made?.error?.message ?? "unknown"}`));
+      if (!made?.ok) throw refuse(UploadError, "fs", maskAll(`cannot create the uploads directory: ${made?.error?.message ?? "unknown"}`), { status: 500 });
       const list = await this.o.fs.call("listDir", [absDir]);
       let count = list?.ok && Array.isArray(list.value) ? list.value.length : 0;
       if (this.o.keep !== undefined && count >= this.o.keep) count = await this.rotate(absDir, list.value, count, this.o.keep);
       if (count >= (this.o.perSession ?? UPLOADS_PER_SESSION)) {
-        throw new UploadError(409, "too_many", `too many files in ${this.prefix}/${id} (max ${this.o.perSession ?? UPLOADS_PER_SESSION})`);
+        throw refuse(UploadError, "too_many", `too many files in ${this.prefix}/${id} (max ${this.o.perSession ?? UPLOADS_PER_SESSION})`, { status: 409 });
       }
       for (let i = 1; i <= 50; i++) {
         const name = candidateName(slug, i);
@@ -285,9 +285,9 @@ export class Uploads {
         if (r?.ok) {
           return { name, display, path: `${this.prefix}/${id}/${name}`, size: bytes.length, mime: mime ?? (isText(bytes) ? "text/plain" : "application/octet-stream"), image: !!mime };
         }
-        if (r?.error?.code !== "already_exists") throw new UploadError(500, "fs", maskAll(`cannot write the file: ${r?.error?.message ?? "unknown"}`));
+        if (r?.error?.code !== "already_exists") throw refuse(UploadError, "fs", maskAll(`cannot write the file: ${r?.error?.message ?? "unknown"}`), { status: 500 });
       }
-      throw new UploadError(409, "exists", "too many files with this name");
+      throw refuse(UploadError, "exists", "too many files with this name", { status: 409 });
     });
   }
 
@@ -360,15 +360,15 @@ export class Uploads {
    * root would resolve elsewhere); the refs keep the root-relative path either way.
    */
   async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput, absolute = false): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
-    if (!Array.isArray(atts)) throw new UploadError(400, "bad_attachment", "attachments must be an array");
+    if (!Array.isArray(atts)) throw refuse(UploadError, "bad_attachment", "attachments must be an array", { status: 400 });
     const most = this.o.maxAttachments ?? MAX_ATTACHMENTS;
-    if (atts.length > most) throw new UploadError(400, "too_many_attachments", `at most ${most} attachments per message`);
+    if (atts.length > most) throw refuse(UploadError, "too_many_attachments", `at most ${most} attachments per message`, { status: 400 });
     const seen = new Set<string>();
     for (const a of atts) {
-      if (typeof a?.name !== "string" || !STORED_NAME.test(a.name) || seen.has(a.name)) throw new UploadError(400, "bad_attachment", "invalid attachment");
+      if (typeof a?.name !== "string" || !STORED_NAME.test(a.name) || seen.has(a.name)) throw refuse(UploadError, "bad_attachment", "invalid attachment", { status: 400 });
       // save() never stores such a name; a file created another way (the agent's tools) is not sent to the model by name
-      if (unsafeName(a.name)) throw new UploadError(400, "secret", "attachment name contains a secret value of this server");
-      if (this.o.imagesOnly && !IMAGE_EXTS.has(a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase() : "")) throw new UploadError(400, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)");
+      if (unsafeName(a.name)) throw refuse(UploadError, "secret", "attachment name contains a secret value of this server", { status: 400 });
+      if (this.o.imagesOnly && !IMAGE_EXTS.has(a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase() : "")) throw refuse(UploadError, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)", { status: 400 });
       seen.add(a.name);
     }
     const refs: AttachmentRef[] = [], whys: string[] = [], abss: string[] = [];
@@ -378,7 +378,7 @@ export class Uploads {
     for (const a of atts) {
       const abs = await this.file(id, a.name);
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
-      if (!abs || !info?.ok || info.value?.kind !== "file") throw new UploadError(400, "not_found", `attachment not found: ${a.name}`);
+      if (!abs || !info?.ok || info.value?.kind !== "file") throw refuse(UploadError, "not_found", `attachment not found: ${a.name}`, { status: 400 });
       const display = safeDisplay(typeof a.display === "string" ? a.display : a.name, a.name);
       const path = abs.slice(this.conf.rootReal.length + (this.conf.rootReal.endsWith("/") || this.conf.rootReal.endsWith("\\") ? 0 : 1)); // <prefix>/<id>/<name>, either prefix
       const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false };
@@ -389,7 +389,7 @@ export class Uploads {
         const mime = bytes && sniffImage(bytes);
         if (!bytes || !mime) why = "no longer a valid image";
         else {
-          if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw new UploadError(400, "secret", `attachment contains a secret value of this server: ${a.name}`);
+          if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw refuse(UploadError, "secret", `attachment contains a secret value of this server: ${a.name}`, { status: 400 });
           Object.assign(ref, { image: true, mime, size: bytes.length });
           if (!model.vision) why = "not shown: the current model does not take images";
           else want.push({ i: refs.length, abs, stamp: fileStamp(info.value), mime, ...(want.length < model.maxImages ? { bytes } : {}) });
@@ -436,7 +436,7 @@ export class Uploads {
     const bytes = info?.ok && info.value?.kind === "file" ? await this.readBytes(abs) : undefined;
     const mime = bytes && sniffImage(bytes);
     if (!bytes || !mime) return undefined;
-    if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw new UploadError(400, "secret", `attachment contains a secret value of this server: ${name}`);
+    if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw refuse(UploadError, "secret", `attachment contains a secret value of this server: ${name}`, { status: 400 });
     return { bytes, mime, stamp: fileStamp(info.value) };
   }
 
@@ -471,7 +471,7 @@ export class Uploads {
    * GET /api/sessions/:id/uploads?names=a.png,b.txt. Throws UploadError 400 bad_attachment for a bad list.
    */
   async present(id: string, names: string[]): Promise<{ name: string; size: number }[]> {
-    if (!Array.isArray(names) || names.length > MAX_ATTACHMENTS) throw new UploadError(400, "bad_attachment", `at most ${MAX_ATTACHMENTS} names`);
+    if (!Array.isArray(names) || names.length > MAX_ATTACHMENTS) throw refuse(UploadError, "bad_attachment", `at most ${MAX_ATTACHMENTS} names`, { status: 400 });
     const out: { name: string; size: number }[] = [];
     for (const name of new Set(names)) {
       if (typeof name !== "string" || !STORED_NAME.test(name) || unsafeName(name)) continue;

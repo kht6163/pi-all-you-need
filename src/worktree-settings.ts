@@ -9,6 +9,7 @@
 import { ProjectError } from "./fs-browse.ts";
 import { checkSecrets } from "./mask.ts";
 import { MAX_SHELL_COMMAND } from "./shell.ts";
+import { refuse } from "./refusal.ts";
 
 export type WorktreeEnv = "here" | "worktree" | "ask";
 export type WorktreeBase = { kind: "head" } | { kind: "default" } | { kind: "ref"; ref: string };
@@ -60,7 +61,7 @@ export const REMOTE_NAME = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/; // (S
  */
 export const ownNamespace = (name: string) => name.startsWith("piayn/");
 
-const bad = (field: string) => new ProjectError(400, "bad_worktree_settings", `the worktree setting ${field} is not valid`, { field });
+const bad = (field: string) => refuse(ProjectError, "bad_worktree_settings", `the worktree setting ${field} is not valid`, { status: 400, params: { field } });
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /**

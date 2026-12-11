@@ -34,7 +34,7 @@ import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
-import { isJsonObject, refusalBody, refuse } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 /** The switch (Settings > Extensions; off by default, user decision 1 A). */
 export const PUSH_EXTENSION = "push";
@@ -99,7 +99,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
   try { push.sweep(new Set(projects.knownIds()), projects.unreadable); } catch (e) { log(`push: the start sweep failed: ${errLine(e)}`); }
   projects.onRemoved((pid) => { try { push.projectRemoved(pid); } catch {} });
 
-  const refusal = (e: PushError) => json(e.status, refusalBody(e, "all"));
+  const refusal = (e: PushError) => json(...refusalReply(e, "all"));
 
   // Push (Stage 3.5e): see the header.
   sessionRoute("push", {}, async ({ req, srv, len, smallJson, conv, id, gone }) => {
@@ -112,7 +112,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     if (len > BODY_MAX) return json(413, { error: "request too large" });
     const { body, error } = await smallJson(BODY_MAX);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, { error: "bad push request", code: "bad_push" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_push", "bad push request", { status: 400 }), "none"));
     // a preview's first fetch or a push may take minutes: no idle timeout; a dropped request stops what it runs (B3)
     if (body.action === "preview" || body.action === "push") srv.timeout(req, 0);
     const peer = srv.requestIP(req)?.address ?? "?";
@@ -122,9 +122,9 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
       if (e instanceof SessionGone) return gone();
       if (e instanceof PushError) return refusal(e);
       if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
-      if (req.signal.aborted) return json(409, { error: "cancelled", code: "push_expired" }); // (nobody reads it)
+      if (req.signal.aborted) return json(...refusalReply(refuse(Refusal, "push_expired", "cancelled", { status: 409 }), "none")); // (nobody reads it)
       log(`session ${id}: push failed: ${errLine(e)}`);
-      return json(502, { error: "push failed (see the server log)", code: "push_failed" });
+      return json(...refusalReply(refuse(Refusal, "push_failed", "push failed (see the server log)", { status: 502 }), "none"));
     }
   });
   return push;

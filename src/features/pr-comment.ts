@@ -33,7 +33,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import { sessionRemotes } from "./pr-watch.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { HEX64 } from "../ids.ts";
 
 /** Repositories remembered per project (the newest). */
@@ -129,7 +129,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
     if (len > 1024) return json(413, { error: "request too large" });
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    const bad = () => json(400, { error: 'send {action: "post", id, expect} (expect: the proposal\'s hash) or {action: "reject", id}', code: "bad_pr_comment" });
+    const bad = () => json(...refusalReply(refuse(Refusal, "bad_pr_comment", 'send {action: "post", id, expect} (expect: the proposal\'s hash) or {action: "reject", id}', { status: 400 }), "none"));
     if (!isJsonObject(body) || !Number.isSafeInteger(body.id) || body.id < 1) return bad();
     if (body.action === "post" && !(typeof body.expect === "string" && HEX64.test(body.expect))) return bad();
     if (body.action !== "post" && body.action !== "reject") return bad();
@@ -147,7 +147,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
     } catch (e) {
       if (e instanceof SessionGone || (e instanceof PrCommentRefused && e.code === "prc_gone")) return gone();
       if (!(e instanceof PrCommentRefused)) throw e;
-      return json(e.status, refusalBody(e, "all"));
+      return json(...refusalReply(e, "all"));
     }
   });
 }

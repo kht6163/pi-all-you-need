@@ -14,7 +14,7 @@ import type { ProjectBackend } from "./backend.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { containsKnownSecret, maskAll } from "./mask.ts";
 import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The most of a file the viewer shows as text; a bigger one is `too_large` (bash can show parts of it). */
 export const VIEW_BYTES = 512 * 1024;
@@ -57,7 +57,7 @@ export type FileView =
   | { kind: "dir"; path: string; display: string; size: number; lang: string; entries: FileEntry[]; truncated: boolean; parent: string | null };
 
 export class ViewError extends Refusal {
-  constructor(status: number, code: string, message: string) { super(code, status, message); }
+  static override mask = "none" as const;
 }
 /**
  * runner: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
@@ -69,12 +69,12 @@ const extOf = (p: string) => { const b = p.slice(Math.max(p.lastIndexOf("/"), p.
 
 /** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
 async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
-  if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw new ViewError(400, "bad_path", "invalid path");
+  if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw refuse(ViewError, "bad_path", "invalid path", { status: 400 });
   const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, path, (why) =>
-    why === "gone" ? new ViewError(404, "no_such_file", "the project folder is gone")
-    : why === "outside" ? new ViewError(403, "outside_project", "path outside the project")
-    : why === "denied" ? new ViewError(403, "folder_no_access", "the server cannot read this folder")
-    : new ViewError(404, "no_such_file", "no such file or folder"));
+    why === "gone" ? refuse(ViewError, "no_such_file", "the project folder is gone", { status: 404 })
+    : why === "outside" ? refuse(ViewError, "outside_project", "path outside the project", { status: 403 })
+    : why === "denied" ? refuse(ViewError, "folder_no_access", "the server cannot read this folder", { status: 403 })
+    : refuse(ViewError, "no_such_file", "no such file or folder", { status: 404 }));
   // the root as stored (the same as the real one unless that path has a symlink)
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
   return { real, rootReal, cwdReal, shown: mapInto(o.runner.path ?? POSIX_PATHS, rootReal, o.root) };
@@ -132,7 +132,7 @@ async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: 
  */
 async function readBytes(o: ViewTarget, real: string): Promise<Uint8Array | undefined> {
   const r = await o.runner.fs.call("readBinaryFile", [real]);
-  if (r?.error?.code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
+  if (r?.error?.code === "permission_denied") throw refuse(ViewError, "file_no_access", "the server cannot read this file", { status: 403 });
   return r?.ok ? b64Bytes(r.value) : undefined;
 }
 
@@ -142,13 +142,13 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   const P = o.runner.path ?? POSIX_PATHS;
   const display = P.rel(cwdReal, real) || ".";
   const st = await info(o, real);
-  if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
+  if (!st) throw refuse(ViewError, "no_such_file", "no such file or folder", { status: 404 });
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
   if (st.kind === "directory") {
     const r = await o.runner.fs.call("listDir", [real]);
     // a folder the server may not read: 403 folder_no_access, not "no such folder" (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
-    if (r?.error?.code === "permission_denied") throw new ViewError(403, "folder_no_access", "the server cannot read this folder");
-    if (!r?.ok || !Array.isArray(r.value)) throw new ViewError(404, "no_such_file", "cannot list the folder");
+    if (r?.error?.code === "permission_denied") throw refuse(ViewError, "folder_no_access", "the server cannot read this folder", { status: 403 });
+    if (!r?.ok || !Array.isArray(r.value)) throw refuse(ViewError, "no_such_file", "cannot list the folder", { status: 404 });
     const all: FileEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" })).filter((e: FileEntry) => e.name && e.name !== "." && e.name !== "..");
     all.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     // masked here, not only by the route's maskDeep: the browser must know the name it got is not the real one
@@ -165,7 +165,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
   if (st.size > VIEW_BYTES) return { ...base, ...preview, ...dl, kind: "too_large" };
   const bytes = await readBytes(o, real);
-  if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
+  if (!bytes) throw refuse(ViewError, "no_such_file", "cannot read the file", { status: 404 });
   if (bytes.length > VIEW_BYTES) return { ...base, ...preview, ...dl, size: bytes.length, kind: "too_large" }; // grew since fileInfo
   if (!isText(bytes)) return { ...base, ...dl, size: bytes.length, kind: "binary" };
   return { ...base, ...preview, ...dl, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
@@ -221,26 +221,26 @@ export async function openDownload(o: ViewTarget, path: unknown, check = false):
   const { real } = await locate(o, path);
   const name = real.slice(Math.max(real.lastIndexOf("/"), real.lastIndexOf("\\")) + 1) || "download";
   const st = await info(o, real);
-  if (!st) throw new ViewError(404, "no_such_file", "no such file");
-  if (st.kind !== "file") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
-  if (st.size > DOWNLOAD_MAX_BYTES) throw new ViewError(413, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`);
+  if (!st) throw refuse(ViewError, "no_such_file", "no such file", { status: 404 });
+  if (st.kind !== "file") throw refuse(ViewError, "not_a_file", "only a regular file can be downloaded", { status: 404 });
+  if (st.size > DOWNLOAD_MAX_BYTES) throw refuse(ViewError, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`, { status: 413 });
   const r = await o.runner.fs.openReader(real, { noFollow: true });
   if (!r?.ok) {
     const code = r?.error?.code;
-    if (code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
-    if (code === "invalid" || code === "is_directory") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
-    throw new ViewError(404, "no_such_file", "cannot read the file");
+    if (code === "permission_denied") throw refuse(ViewError, "file_no_access", "the server cannot read this file", { status: 403 });
+    if (code === "invalid" || code === "is_directory") throw refuse(ViewError, "not_a_file", "only a regular file can be downloaded", { status: 404 });
+    throw refuse(ViewError, "no_such_file", "cannot read the file", { status: 404 });
   }
   const lease = r.lease;
   let closed = false;
   const done = async () => { if (closed) return; closed = true; await lease.close().catch(() => {}); };
   try {
     const i = await lease.call("r.info", [lease.handle]);
-    if (!i?.ok) throw new ViewError(404, "no_such_file", "cannot read the file");
-    if (i.value?.kind !== undefined && i.value.kind !== "file") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
+    if (!i?.ok) throw refuse(ViewError, "no_such_file", "cannot read the file", { status: 404 });
+    if (i.value?.kind !== undefined && i.value.kind !== "file") throw refuse(ViewError, "not_a_file", "only a regular file can be downloaded", { status: 404 });
     const size = Number(i.value?.size);
-    if (!Number.isSafeInteger(size) || size < 0) throw new ViewError(404, "no_such_file", "cannot read the file");
-    if (size > DOWNLOAD_MAX_BYTES) throw new ViewError(413, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`);
+    if (!Number.isSafeInteger(size) || size < 0) throw refuse(ViewError, "no_such_file", "cannot read the file", { status: 404 });
+    if (size > DOWNLOAD_MAX_BYTES) throw refuse(ViewError, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`, { status: 413 });
     if (check) { await done(); return { name, size }; }
     let offset = 0;
     const body = new ReadableStream<Uint8Array>({

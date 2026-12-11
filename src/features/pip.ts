@@ -40,6 +40,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID } from "../ids.ts";
+import { refuse } from "../refusal.ts";
 
 export type PipRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -164,7 +165,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
       mkdirSync(uploadsDir, { recursive: true, mode: 0o700 });
       plain = realpathSync(uploadsDir) === join(realpathSync(dirname(uploadsDir)), basename(uploadsDir));
     } catch {}
-    if (!plain) throw new ProjectError(409, "project_unavailable", "PiP's uploads folder is not a plain folder", { reason: "project_replaced" });
+    if (!plain) throw refuse(ProjectError, "project_unavailable", "PiP's uploads folder is not a plain folder", { status: 409, params: { reason: "project_replaced" } });
     const fs = runners.fs;
     if (uploadsHit && uploadsHit.fs === fs) return uploadsHit.up;
     const up = new Uploads({ fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, prep: agent.modelImages, log: (l) => log(l) });

@@ -47,6 +47,7 @@ import { checkSecrets, maskAll, maskExec, maskSecrets } from "./mask.ts";
 import { git as projectGit, type RunResult } from "./project-runner.ts";
 import { LEGACY_DEFAULT_ID, PROJECT_ID } from "./projects.ts";
 import { RollingWindow } from "./rate.ts";
+import { refuse } from "./refusal.ts";
 
 export { PushError } from "./git-host.ts";
 
@@ -280,16 +281,16 @@ export async function notePush(conv: any, d: { repo: string; branch: string; sha
 function asPushError(e: unknown): unknown {
   if (e instanceof PushError) return e;
   if (e instanceof GhError) {
-    if (e.kind === "missing") return new PushError(503, "push_gh_missing", "gh is not installed for the server");
-    if (e.kind === "signed_out") return new PushError(503, "push_gh_signed_out", "gh is signed out for the server process (gh auth login)");
-    if (e.kind === "budget" || e.kind === "rate_limited") return new PushError(429, "push_gh_busy", "GitHub is busy or the server's gh call budget is used up: try again later", { retryAfter: 60 });
-    if (e.kind === "not_found") return new PushError(403, "push_no_access", "gh's account cannot see this repository");
-    if (e.kind === "unsafe_config") return new PushError(409, "gh_unsafe_config", e.message);
-    if (e.kind === "changed") return new PushError(409, "gh_changed", e.message);
-    return new PushError(502, "push_failed", "GitHub could not be asked (see the server log)");
+    if (e.kind === "missing") return refuse(PushError, "push_gh_missing", "gh is not installed for the server", { status: 503 });
+    if (e.kind === "signed_out") return refuse(PushError, "push_gh_signed_out", "gh is signed out for the server process (gh auth login)", { status: 503 });
+    if (e.kind === "budget" || e.kind === "rate_limited") return refuse(PushError, "push_gh_busy", "GitHub is busy or the server's gh call budget is used up: try again later", { status: 429, params: { retryAfter: 60 } });
+    if (e.kind === "not_found") return refuse(PushError, "push_no_access", "gh's account cannot see this repository", { status: 403 });
+    if (e.kind === "unsafe_config") return refuse(PushError, "gh_unsafe_config", e.message, { status: 409 });
+    if (e.kind === "changed") return refuse(PushError, "gh_changed", e.message, { status: 409 });
+    return refuse(PushError, "push_failed", "GitHub could not be asked (see the server log)", { status: 502 });
   }
   const x = e as any;
-  if (x && typeof x.status === "number" && typeof x.code === "string" && typeof x.message === "string") return new PushError(x.status, x.code, x.message, x.params);
+  if (x && typeof x.status === "number" && typeof x.code === "string" && typeof x.message === "string") return refuse(PushError, x.code, x.message, { status: x.status, params: x.params });
   return e;
 }
 
@@ -326,13 +327,13 @@ export function createPush(d: PushDeps): Push {
   // ---- limits
   const peek = () => {
     const t = now();
-    if (calls.full(t)) throw new PushError(429, "push_gh_busy", `at most ${perHour} pushes and previews an hour: try again later`, { retryAfter: calls.retryAfterSec(t) });
+    if (calls.full(t)) throw refuse(PushError, "push_gh_busy", `at most ${perHour} pushes and previews an hour: try again later`, { status: 429, params: { retryAfter: calls.retryAfterSec(t) } });
   };
   const spend = () => { peek(); calls.add(now()); };
   const lock = async <T>(pid: string, f: () => Promise<T>): Promise<T> => {
     // (a preview just replaced or cancelled lets go within moments: wait for that, not for a real one)
     for (let i = 0; locked.has(pid) && i < 40; i++) await Bun.sleep(50);
-    if (locked.has(pid)) throw new PushError(409, "push_running", "a push or preview of this project is running");
+    if (locked.has(pid)) throw refuse(PushError, "push_running", "a push or preview of this project is running", { status: 409 });
     locked.add(pid);
     try { return await f(); } finally { locked.delete(pid); payOwed(pid); }
   };
@@ -345,7 +346,7 @@ export function createPush(d: PushDeps): Push {
 
   // ---- folders
   const pushDir = gh.pushDir;
-  const projectDir = (pid: string) => { if (!isPid(pid)) throw new PushError(409, "project_unavailable", "this session has no project", { reason: "project_removed" }); return join(pushDir, pid); };
+  const projectDir = (pid: string) => { if (!isPid(pid)) throw refuse(PushError, "project_unavailable", "this session has no project", { status: 409, params: { reason: "project_removed" } }); return join(pushDir, pid); };
   const mirrorOf = (pid: string, repo: string) => join(projectDir(pid), mirrorName(repo));
   const rand = () => randomBytes(16).toString("hex");
   /** A mirror ready for a host step: checked (lstat allowlist, config, size), else removed and made again. */
@@ -369,17 +370,17 @@ export function createPush(d: PushDeps): Push {
   /** Before a host step on a mirror that exists: the allowlist again (a problem now is never repaired mid-preview). */
   const checkMirror = (mirror: string) => {
     const st = mirrorState(mirror);
-    if (st.problem) { log(`push: mirror ${mirror.slice(pushDir.length + 1)} refused (${st.problem}); it is made again at the next preview`); rmSync(mirror, { recursive: true, force: true }); throw new PushError(409, "push_expired", "the preview is gone: preview again"); }
-    if (st.size > PUSH_MIRROR_MAX) { rmSync(mirror, { recursive: true, force: true }); throw new PushError(413, "push_too_large", "the repository is too large to push from here"); }
+    if (st.problem) { log(`push: mirror ${mirror.slice(pushDir.length + 1)} refused (${st.problem}); it is made again at the next preview`); rmSync(mirror, { recursive: true, force: true }); throw refuse(PushError, "push_expired", "the preview is gone: preview again", { status: 409 }); }
+    if (st.size > PUSH_MIRROR_MAX) { rmSync(mirror, { recursive: true, force: true }); throw refuse(PushError, "push_too_large", "the repository is too large to push from here", { status: 413 }); }
     return st;
   };
-  const failed = () => new PushError(502, "push_failed", "git failed (see the server log)");
+  const failed = () => refuse(PushError, "push_failed", "git failed (see the server log)", { status: 502 });
   const logFail = (what: string, r: GitResult | RunResult) => log(`push: ${what} failed (${r.code ?? ("timedOut" in r && r.timedOut ? "timeout" : "killed")}): ${said(r.stderr) || "no message"}`);
   /** A jail step that ran out of time or was killed (its address space, a signal): git failed, not the agent's objects (review fix). */
   const jailFailure = (what: string, r: GitResult): PushError | undefined => {
     if (r.code !== null || r.large || r.stopped) return undefined;
     logFail(what, r);
-    return new PushError(502, "push_failed", r.timedOut ? "git took too long: try again" : "git failed (see the server log)");
+    return refuse(PushError, "push_failed", r.timedOut ? "git took too long: try again" : "git failed (see the server log)", { status: 502 });
   };
 
   // ---- the project's git (the agent's repository: only ever project-runner.ts git(), in the session's folder)
@@ -388,20 +389,20 @@ export function createPush(d: PushDeps): Push {
 
   // ---- stage 1
   const stage1 = async (sid: string, remoteWanted: "origin" | "upstream" | undefined, signal: AbortSignal | undefined, consume: boolean): Promise<Stage1> => {
-    if (!d.enabled()) throw new PushError(409, "push_off", "Push is turned off (Settings > Extensions)");
+    if (!d.enabled()) throw refuse(PushError, "push_off", "Push is turned off (Settings > Extensions)", { status: 409 });
     const session = await d.session(sid);
     const f = await d.folderOf(sid);
-    if (session.sub) throw new PushError(409, "push_subagent", "this session works for another one: push from that session");
+    if (session.sub) throw refuse(PushError, "push_subagent", "this session works for another one: push from that session", { status: 409 });
     gh.check(false);
-    if (await session.occupied()) throw new PushError(409, "push_busy", "the session is working: push when it is done");
+    if (await session.occupied()) throw refuse(PushError, "push_busy", "the session is working: push when it is done", { status: 409 });
     if (consume) spend(); else peek();
     projectDir(f.pid);
     // the branch, whole (review B8: --short says heads/<b> when a tag has the same name)
     const head = await sbGit(f, ["symbolic-ref", "--quiet", "HEAD"], signal);
     const full = head.code === 0 ? head.stdout.trim() : "";
-    if (!full.startsWith("refs/heads/")) throw new PushError(409, "push_detached", "the folder is not on a branch");
+    if (!full.startsWith("refs/heads/")) throw refuse(PushError, "push_detached", "the folder is not on a branch", { status: 409 });
     const branch = full.slice("refs/heads/".length);
-    if (!isPushBranch(branch)) throw new PushError(400, "push_branch_name", "push takes branch names of ASCII letters, digits and . _ / - (at most 100)");
+    if (!isPushBranch(branch)) throw refuse(PushError, "push_branch_name", "push takes branch names of ASCII letters, digits and . _ / - (at most 100)", { status: 400 });
     // the remotes: github.com only
     const urls: Record<string, string> = {};
     for (const name of ["origin", "upstream"] as const) {
@@ -412,19 +413,19 @@ export function createPush(d: PushDeps): Push {
     const remotes = (["origin", "upstream"] as const).filter((k) => refs[k] && refHost(refs[k]!) === undefined);
     const remote = remoteWanted ?? (urls.origin !== undefined ? "origin" : "upstream");
     const ref = refs[remote];
-    if (!ref) throw new PushError(404, "push_no_remote", `the folder has no GitHub remote "${remote}"`, { remote });
-    if (refHost(ref) !== undefined) throw new PushError(409, "push_host_unsupported", "push goes to github.com only", { host: maskAll(refHost(ref)!) });
+    if (!ref) throw refuse(PushError, "push_no_remote", `the folder has no GitHub remote "${remote}"`, { status: 404, params: { remote } });
+    if (refHost(ref) !== undefined) throw refuse(PushError, "push_host_unsupported", "push goes to github.com only", { status: 409, params: { host: maskAll(refHost(ref)!) } });
     // GitHub's view (gh, the shared read runner)
     let info: any;
-    try { info = JSON.parse(await d.gh(ghArgs.repo(ref.repo), signal)); } catch (e) { if (signal?.aborted) throw signal.reason; if (e instanceof SyntaxError) throw new PushError(502, "push_failed", "GitHub's answer could not be read"); throw asPushError(e); }
+    try { info = JSON.parse(await d.gh(ghArgs.repo(ref.repo), signal)); } catch (e) { if (signal?.aborted) throw signal.reason; if (e instanceof SyntaxError) throw refuse(PushError, "push_failed", "GitHub's answer could not be read", { status: 502 }); throw asPushError(e); }
     const repo = typeof info?.full_name === "string" ? info.full_name : "";
-    if (!sameRepo(repo, ref.repo)) throw new PushError(409, "push_moved", "GitHub names this repository differently now (renamed or moved): update the remote", { repo: maskAll(ref.repo) });
-    if (!(info?.permissions?.push === true || info?.permissions?.admin === true)) throw new PushError(403, "push_no_access", "gh's account cannot push to this repository");
-    if (info?.archived === true) throw new PushError(409, "push_archived", "the repository is archived");
-    if (Number(info?.size) * 1024 > PUSH_MIRROR_MAX) throw new PushError(413, "push_too_large", "the repository is too large to push from here");
+    if (!sameRepo(repo, ref.repo)) throw refuse(PushError, "push_moved", "GitHub names this repository differently now (renamed or moved): update the remote", { status: 409, params: { repo: maskAll(ref.repo) } });
+    if (!(info?.permissions?.push === true || info?.permissions?.admin === true)) throw refuse(PushError, "push_no_access", "gh's account cannot push to this repository", { status: 403 });
+    if (info?.archived === true) throw refuse(PushError, "push_archived", "the repository is archived", { status: 409 });
+    if (Number(info?.size) * 1024 > PUSH_MIRROR_MAX) throw refuse(PushError, "push_too_large", "the repository is too large to push from here", { status: 413 });
     const defaultBranch = typeof info?.default_branch === "string" ? info.default_branch : "";
-    if (!defaultBranch || defaultBranch.length > 100 || !/^[A-Za-z0-9._/-]+$/.test(defaultBranch)) throw new PushError(502, "push_failed", "GitHub's default branch could not be read");
-    if (branch.toLowerCase() === defaultBranch.toLowerCase()) throw new PushError(409, "push_default_branch", "push never goes to the default branch: use another branch and a pull request", { branch: defaultBranch });
+    if (!defaultBranch || defaultBranch.length > 100 || !/^[A-Za-z0-9._/-]+$/.test(defaultBranch)) throw refuse(PushError, "push_failed", "GitHub's default branch could not be read", { status: 502 });
+    if (branch.toLowerCase() === defaultBranch.toLowerCase()) throw refuse(PushError, "push_default_branch", "push never goes to the default branch: use another branch and a pull request", { status: 409, params: { branch: defaultBranch } });
     const rec = readStore(storeFile).projects[f.pid];
     const target = !rec ? "first" : sameRepo(rec.repo, ref.repo) ? "same" : "changed";
     return { session, f, branch, remote, remotes, repo: ref.repo, private: info?.private === true, defaultBranch, target, previousRepo: target === "changed" ? rec!.repo : undefined, rec };
@@ -432,10 +433,10 @@ export function createPush(d: PushDeps): Push {
 
   const keep = (p: Preview) => {
     const old = previews.get(p.sid);
-    if (old && old !== p) { old.ac.abort(new PushError(409, "push_expired", "replaced by a newer preview")); }
+    if (old && old !== p) { old.ac.abort(refuse(PushError, "push_expired", "replaced by a newer preview", { status: 409 })); }
     previews.delete(p.sid);
     // at most PUSH_PREVIEWS_MAX: the oldest goes
-    while (previews.size >= PUSH_PREVIEWS_MAX) { const [k, v] = previews.entries().next().value!; v.ac.abort(new PushError(409, "push_expired", "replaced")); previews.delete(k); }
+    while (previews.size >= PUSH_PREVIEWS_MAX) { const [k, v] = previews.entries().next().value!; v.ac.abort(refuse(PushError, "push_expired", "replaced", { status: 409 })); previews.delete(k); }
     previews.set(p.sid, p);
   };
 
@@ -460,9 +461,9 @@ export function createPush(d: PushDeps): Push {
         const heads = lsRemoteHeads(ls.stdout, [s.branch, s.defaultBranch]);
         const remoteSha = heads.get(s.branch), baseSha = heads.get(s.defaultBranch);
         const ours = s.target === "same" && s.rec?.branches.some((b) => b.name === s.branch);
-        if (remoteSha && !ours) throw new PushError(409, "push_branch_exists", "the branch is on GitHub already and piayn did not push it from this project: push it from a terminal, or use a new branch", { branch: s.branch });
-        if (!baseSha) throw new PushError(409, "push_empty_remote", "the repository on GitHub has no default branch yet (an empty repository): push its first commit from a terminal");
-        if (m0.size > PUSH_MIRROR_MAX) throw new PushError(413, "push_too_large", "the repository is too large to push from here");
+        if (remoteSha && !ours) throw refuse(PushError, "push_branch_exists", "the branch is on GitHub already and piayn did not push it from this project: push it from a terminal, or use a new branch", { status: 409, params: { branch: s.branch } });
+        if (!baseSha) throw refuse(PushError, "push_empty_remote", "the repository on GitHub has no default branch yet (an empty repository): push its first commit from a terminal", { status: 409 });
+        if (m0.size > PUSH_MIRROR_MAX) throw refuse(PushError, "push_too_large", "the repository is too large to push from here", { status: 413 });
         checkMirror(mirror);
         fetched = true;
         const fr = await gh.host("fetchRemote", gitHostArgs.fetchRemote(gh.remote, s.repo, p.sid, remoteSha ? s.branch : undefined, s.defaultBranch), { gitDir: mirror, signal });
@@ -481,61 +482,61 @@ export function createPush(d: PushDeps): Push {
         // the folder's commit (only to choose the words: the mirror's checks below decide)
         const L = await sbGit(s.f, ["rev-parse", "--verify", "--quiet", `refs/heads/${s.branch}^{commit}`], signal);
         const local = L.code === 0 ? L.stdout.trim() : "";
-        if (!HEX40.test(local)) throw new PushError(409, "push_no_commits", "the folder's branch has no commit yet");
-        if (local === remoteSha) throw new PushError(409, "push_up_to_date", "GitHub has this commit already");
-        if (remoteSha && (await sbGit(s.f, ["merge-base", "--is-ancestor", local, remoteSha], signal)).code === 0) throw new PushError(409, "push_behind", "the folder's branch is behind GitHub's: pull first");
-        if (!remoteSha && (await sbGit(s.f, ["merge-base", "--is-ancestor", local, baseSha], signal)).code === 0) throw new PushError(409, "push_no_commits", "the branch has no commits beyond the default branch");
+        if (!HEX40.test(local)) throw refuse(PushError, "push_no_commits", "the folder's branch has no commit yet", { status: 409 });
+        if (local === remoteSha) throw refuse(PushError, "push_up_to_date", "GitHub has this commit already", { status: 409 });
+        if (remoteSha && (await sbGit(s.f, ["merge-base", "--is-ancestor", local, remoteSha], signal)).code === 0) throw refuse(PushError, "push_behind", "the folder's branch is behind GitHub's: pull first", { status: 409 });
+        if (!remoteSha && (await sbGit(s.f, ["merge-base", "--is-ancestor", local, baseSha], signal)).code === 0) throw refuse(PushError, "push_no_commits", "the branch has no commits beyond the default branch", { status: 409 });
         const excl: string[] = [];
         for (const x of [remoteSha, baseSha]) if (x && (await sbGit(s.f, ["cat-file", "-e", `${x}^{commit}`], signal)).code === 0) excl.push(x);
         // the bundle: written by the server from the project git's stdout (removed in finally, whatever happened)
         const b = await sbGit(s.f, ["bundle", "create", "--quiet", "-", `refs/heads/${s.branch}`, ...excl.map((x) => `^${x}`)], signal, { timeoutMs: 300_000, maxBytes: PUSH_BUNDLE_MAX, stdoutTo: bundle });
-        if (b.truncated) throw new PushError(413, "push_too_large", "the commits to push are too large to push from here");
+        if (b.truncated) throw refuse(PushError, "push_too_large", "the commits to push are too large to push from here", { status: 413 });
         if (b.code !== 0) {
-          if (/empty bundle/i.test(b.stderr)) throw new PushError(409, "push_up_to_date", "GitHub has this commit already");
+          if (/empty bundle/i.test(b.stderr)) throw refuse(PushError, "push_up_to_date", "GitHub has this commit already", { status: 409 });
           logFail("bundle create", b);
           throw failed();
         }
         let bst;
         try { bst = lstatSync(bundle); } catch {}
-        if (!bst || !bst.isFile() || bst.isSymbolicLink() || bst.nlink !== 1 || bst.uid !== process.getuid?.()) throw new PushError(422, "push_bad_objects", "the commits could not be read");
+        if (!bst || !bst.isFile() || bst.isSymbolicLink() || bst.nlink !== 1 || bst.uid !== process.getuid?.()) throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 });
         const cand = bundleHead(bundle, s.branch);
-        if (!cand) throw new PushError(422, "push_bad_objects", "the commits could not be read (not a bundle of the branch)");
+        if (!cand) throw refuse(PushError, "push_bad_objects", "the commits could not be read (not a bundle of the branch)", { status: 422 });
         // the jail: the bundle checked strictly into q (one pack), then q's files checked on the host
         const fb = await jail("fetchBundle", gitHostArgs.fetchBundle(bundle, s.branch), { bundle });
         if (fb.code !== 0) {
           const jf = jailFailure("bundle fetch", fb);
           if (jf) throw jf;
           logFail("bundle fetch", fb);
-          if (/lacks these prerequisite/i.test(fb.stderr)) throw new PushError(409, "push_not_ff", "GitHub's branch moved: pull and preview again");
-          throw new PushError(422, "push_bad_objects", "the commits did not pass git's checks");
+          if (/lacks these prerequisite/i.test(fb.stderr)) throw refuse(PushError, "push_not_ff", "GitHub's branch moved: pull and preview again", { status: 409 });
+          throw refuse(PushError, "push_bad_objects", "the commits did not pass git's checks", { status: 422 });
         }
         const qp = quarantinePack(q);
-        if (typeof qp === "string") { log(`push: quarantine refused (${qp})`); throw new PushError(422, "push_bad_objects", "the commits could not be read"); }
+        if (typeof qp === "string") { log(`push: quarantine refused (${qp})`); throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 }); }
         // the index's bytes now, before any other jail step runs with q writable (review fix: never a path the jail
         // could have made a link, a FIFO or a device by the time the host reads it)
         const idx = qp ? readPlainFile(qp.idx, PUSH_BUNDLE_MAX) : undefined;
-        if (qp && !idx) { log("push: quarantine refused (its index is not a plain file of the server's)"); throw new PushError(422, "push_bad_objects", "the commits could not be read"); }
-        if (m0.size + (qp?.size ?? 0) > PUSH_MIRROR_MAX) throw new PushError(413, "push_too_large", "the repository is too large to push from here");
+        if (qp && !idx) { log("push: quarantine refused (its index is not a plain file of the server's)"); throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 }); }
+        if (m0.size + (qp?.size ?? 0) > PUSH_MIRROR_MAX) throw refuse(PushError, "push_too_large", "the repository is too large to push from here", { status: 413 });
         const rp = await jail("revParse", gitHostArgs.revParse(cand));
         const rpf = jailFailure("rev-parse", rp);
         if (rpf) throw rpf;
         const sha = rp.code === 0 ? rp.stdout.trim() : "";
-        if (!HEX40.test(sha)) throw new PushError(422, "push_bad_objects", "the branch does not name a commit");
-        if (sha === remoteSha) throw new PushError(409, "push_up_to_date", "GitHub has this commit already");
+        if (!HEX40.test(sha)) throw refuse(PushError, "push_bad_objects", "the branch does not name a commit", { status: 422 });
+        if (sha === remoteSha) throw refuse(PushError, "push_up_to_date", "GitHub has this commit already", { status: 409 });
         const nots = [remoteSha, baseSha].filter((x): x is string => !!x);
         let base: string;
         if (remoteSha) {
           const a = await jail("isAncestor", gitHostArgs.isAncestor(remoteSha, sha));
-          if (a.code !== 0) throw new PushError(409, "push_not_ff", "the push would not be a fast-forward of GitHub's branch: pull (rebase or merge) and preview again");
+          if (a.code !== 0) throw refuse(PushError, "push_not_ff", "the push would not be a fast-forward of GitHub's branch: pull (rebase or merge) and preview again", { status: 409 });
           base = remoteSha;
         } else {
           const mb = await jail("mergeBase", gitHostArgs.mergeBase(sha, baseSha));
           base = mb.code === 0 ? mb.stdout.trim() : "";
-          if (!HEX40.test(base)) throw new PushError(409, "push_unrelated", "the branch shares no history with the repository on GitHub");
+          if (!HEX40.test(base)) throw refuse(PushError, "push_unrelated", "the branch shares no history with the repository on GitHub", { status: 409 });
         }
         const roots = await jail("roots", gitHostArgs.roots(sha, nots));
         if (roots.code !== 0) { logFail("rev-list", roots); throw failed(); }
-        if (lines(roots.stdout).length) throw new PushError(409, "push_unrelated", "the push would add a commit with no parent (a new history)");
+        if (lines(roots.stdout).length) throw refuse(PushError, "push_unrelated", "the push would add a commit with no parent (a new history)", { status: 409 });
         const cnt = await jail("count", gitHostArgs.count(sha, nots));
         const ahead = cnt.code === 0 && /^\d+\n?$/.test(cnt.stdout) ? Number(cnt.stdout) : NaN;
         if (!(ahead >= 1)) { logFail("rev-list --count", cnt); throw failed(); }
@@ -546,7 +547,7 @@ export function createPush(d: PushDeps): Push {
         const stat = ds.code === 0 && !ds.large ? parseDiffstat(ds.stdout) : undefined;
         if (!stat) { logFail("diff-tree", ds); throw failed(); }
         const ci = stat.paths.filter((x) => CI_REFUSED.test(x));
-        if (ci.length) throw new PushError(409, "push_ci_files", "the push changes GitHub Actions workflows or actions: push those from a terminal", { paths: ci.slice(0, 10).map((x) => shown(x, 300)) });
+        if (ci.length) throw refuse(PushError, "push_ci_files", "the push changes GitHub Actions workflows or actions: push those from a terminal", { status: 409, params: { paths: ci.slice(0, 10).map((x) => shown(x, 300)) } });
         // (Stage 3.7x) a new branch that starts from an older commit of the default branch: GitHub runs the PUSHED commit's
         // workflows, so they (and the actions) must be the default branch's as they are now — not what that older commit
         // had (since changed or removed on the default branch); the other config files there differ: warned. (A
@@ -557,7 +558,7 @@ export function createPush(d: PushDeps): Push {
           if (cp.code !== 0 || cp.large) { logFail("diff-tree of the CI paths", cp); throw failed(); }
           tip = cp.stdout.split("\0").filter(Boolean);
           const stale = tip.filter((x) => CI_REFUSED.test(x));
-          if (stale.length) throw new PushError(409, "push_ci_files", "the branch's GitHub Actions workflows or actions are not the default branch's (it starts from an older commit): rebase it onto the default branch, or push it from a terminal", { paths: stale.slice(0, 10).map((x) => shown(x, 300)), stale: 1 });
+          if (stale.length) throw refuse(PushError, "push_ci_files", "the branch's GitHub Actions workflows or actions are not the default branch's (it starts from an older commit): rebase it onto the default branch, or push it from a terminal", { status: 409, params: { paths: stale.slice(0, 10).map((x) => shown(x, 300)), stale: 1 } });
         }
         const warnings: PushWarning[] = [];
         for (const x of new Set([...stat.paths, ...tip])) if (CI_WARNED.test(x) && warnings.filter((w) => w.kind === "ci_config").length < 20) warnings.push({ kind: "ci_config", path: shown(x, 300) });
@@ -566,19 +567,19 @@ export function createPush(d: PushDeps): Push {
         // every object the push adds must be IN the bundle's pack (review B1 (b)), then each is scanned. (No pack at all:
         // git fetched nothing, the branch is whole in this target's mirror already: see quarantinePack)
         const ob = await jail("objects", gitHostArgs.objects(sha, nots));
-        if (ob.code !== 0 || ob.large) { if (ob.large) throw new PushError(413, "push_too_large", "the commits to push are too large to push from here"); logFail("rev-list --objects", ob); throw failed(); }
+        if (ob.code !== 0 || ob.large) { if (ob.large) throw refuse(PushError, "push_too_large", "the commits to push are too large to push from here", { status: 413 }); logFail("rev-list --objects", ob); throw failed(); }
         const ids = lines(ob.stdout).map((l) => l.split(" ", 1)[0]!); // (a git before 2.24 names each object after its id: never read)
         if (!ids.every((x) => HEX40.test(x))) throw failed();
         if (qp && idx) {
           const pi = await jail("packIndex", gitHostArgs.packIndex(), { stdin: idx });
           const pif = jailFailure("show-index", pi);
           if (pif) throw pif;
-          if (pi.code !== 0 || pi.large) { logFail("show-index", pi); throw new PushError(422, "push_bad_objects", "the commits could not be read"); }
+          if (pi.code !== 0 || pi.large) { logFail("show-index", pi); throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 }); }
           const inPack = new Set<string>();
-          for (const l of lines(pi.stdout)) { const m = /^\d+ ([0-9a-f]{40})(?: \([0-9a-f]{8}\))?$/.exec(l); if (!m) throw new PushError(422, "push_bad_objects", "the commits could not be read"); inPack.add(m[1]!); }
+          for (const l of lines(pi.stdout)) { const m = /^\d+ ([0-9a-f]{40})(?: \([0-9a-f]{8}\))?$/.exec(l); if (!m) throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 }); inPack.add(m[1]!); }
           if (!ids.every((x) => inPack.has(x))) {
             log(`push: session ${p.sid}: the bundle leans on objects it does not carry (refused)`);
-            throw new PushError(422, "push_bad_objects", "the commits need objects the bundle does not carry");
+            throw refuse(PushError, "push_bad_objects", "the commits need objects the bundle does not carry", { status: 422 });
           }
         }
         const scan = await scanObjects(ids, stat.blobs, (args, more) => jail("catBatch", args, more));
@@ -588,7 +589,7 @@ export function createPush(d: PushDeps): Push {
         const needs: Preview["needs"] = { ...(PUSH_GUARDED_BRANCHES.test(s.branch) ? { retype: "branch" as const } : {}), acks: [...new Set(warnings.map((w) => w.kind))] };
         // all passed: q's pack into the mirror (then q goes in finally); q checked again, the jail ran meanwhile
         const again = quarantinePack(q);
-        if (typeof again === "string" || (again?.name ?? null) !== (qp?.name ?? null)) throw new PushError(422, "push_bad_objects", "the commits could not be read");
+        if (typeof again === "string" || (again?.name ?? null) !== (qp?.name ?? null)) throw refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 });
         if (again) for (const [from, ext] of [[again.pack, "pack"], [again.idx, "idx"]] as const) {
           const to = join(mirror, "objects", "pack", `${again.name}.${ext}`);
           let there = false;
@@ -619,12 +620,12 @@ export function createPush(d: PushDeps): Push {
   /** What a GitHub step's failure means (git's words only in the log). */
   const remoteFailure = (what: string, r: GitResult): PushError => {
     logFail(what, r);
-    if (r.timedOut) return new PushError(502, "push_failed", "GitHub took too long");
-    if (/GH008/.test(r.stderr)) return new PushError(409, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs");
-    if (/Authentication failed|could not read Username|HTTP 401|terminal prompts disabled|invalid credentials/i.test(r.stderr)) return new PushError(503, "push_gh_signed_out", "GitHub refused gh's login (gh auth login, or check gh auth status)");
-    if (/HTTP 403|Permission to .* denied|403 Forbidden/i.test(r.stderr)) return new PushError(403, "push_no_access", "gh's account cannot push to this repository");
-    if (/not found|HTTP 404/i.test(r.stderr)) return new PushError(403, "push_no_access", "gh's account cannot see this repository");
-    return new PushError(502, "push_failed", "GitHub could not be reached (see the server log)");
+    if (r.timedOut) return refuse(PushError, "push_failed", "GitHub took too long", { status: 502 });
+    if (/GH008/.test(r.stderr)) return refuse(PushError, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { status: 409 });
+    if (/Authentication failed|could not read Username|HTTP 401|terminal prompts disabled|invalid credentials/i.test(r.stderr)) return refuse(PushError, "push_gh_signed_out", "GitHub refused gh's login (gh auth login, or check gh auth status)", { status: 503 });
+    if (/HTTP 403|Permission to .* denied|403 Forbidden/i.test(r.stderr)) return refuse(PushError, "push_no_access", "gh's account cannot push to this repository", { status: 403 });
+    if (/not found|HTTP 404/i.test(r.stderr)) return refuse(PushError, "push_no_access", "gh's account cannot see this repository", { status: 403 });
+    return refuse(PushError, "push_failed", "GitHub could not be reached (see the server log)", { status: 502 });
   };
 
   /**
@@ -648,10 +649,10 @@ export function createPush(d: PushDeps): Push {
         for (let i = 0; i < body.length;) { const sp = body.indexOf(0x20, i), nul = body.indexOf(0, sp); if (sp < 0 || nul < 0) break; names.push(body.toString("utf8", sp + 1, nul)); i = nul + 21; }
         text = names.join("\n");
       } else text = body.toString("utf8");
-      if (type === "blob" && body.subarray(0, LFS_POINTER.length).equals(LFS_POINTER)) { refusal ??= new PushError(409, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { where: [where(id)] }); return; }
-      if (attrs.has(id) && LFS_ATTR.test(text)) { refusal ??= new PushError(409, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { where: [where(id)] }); return; }
+      if (type === "blob" && body.subarray(0, LFS_POINTER.length).equals(LFS_POINTER)) { refusal ??= refuse(PushError, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { status: 409, params: { where: [where(id)] } }); return; }
+      if (attrs.has(id) && LFS_ATTR.test(text)) { refusal ??= refuse(PushError, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { status: 409, params: { where: [where(id)] } }); return; }
       const c = checkSecrets(text);
-      if (c === "unscannable") { refusal ??= new PushError(422, "push_unscannable", "an object could not be scanned for secrets", where(id)); return; }
+      if (c === "unscannable") { refusal ??= refuse(PushError, "push_unscannable", "an object could not be scanned for secrets", { status: 422, params: where(id) }); return; }
       if (c === "secret" || GITHUB_TOKEN_SHAPE.test(text)) { if (secrets.length < 20) secrets.push(where(id)); return; }
       if (await secretLike(text)) { if (warnings.filter((w) => w.kind === "secret_like").length < 20) warnings.push({ kind: "secret_like", ...where(id) }); }
     };
@@ -661,16 +662,16 @@ export function createPush(d: PushDeps): Push {
         if (refusal) return false;
         if (!want) {
           const nl = pending.indexOf(0x0a);
-          if (nl < 0) { if (pending.length > 200) { refusal = new PushError(422, "push_bad_objects", "the commits could not be read"); return false; } return true; }
+          if (nl < 0) { if (pending.length > 200) { refusal = refuse(PushError, "push_bad_objects", "the commits could not be read", { status: 422 }); return false; } return true; }
           const h = pending.toString("latin1", 0, nl);
           pending = pending.subarray(nl + 1);
           const m = /^([0-9a-f]{40}) (blob|tree|commit|tag) (\d{1,12})$/.exec(h);
-          if (!m) { refusal = new PushError(422, "push_bad_objects", "an object is missing"); return false; }
+          if (!m) { refusal = refuse(PushError, "push_bad_objects", "an object is missing", { status: 422 }); return false; }
           const size = Number(m[3]);
           // the size first: never read an object past the limits
-          if (size > PUSH_OBJECT_MAX) { refusal = new PushError(422, "push_unscannable", "an object is too large to scan for secrets", { sha7: m[1]!.slice(0, 7), ...(blobPaths.has(m[1]!) ? { path: shown(blobPaths.get(m[1]!)!, 300) } : {}) }); return false; }
+          if (size > PUSH_OBJECT_MAX) { refusal = refuse(PushError, "push_unscannable", "an object is too large to scan for secrets", { status: 422, params: { sha7: m[1]!.slice(0, 7), ...(blobPaths.has(m[1]!) ? { path: shown(blobPaths.get(m[1]!)!, 300) } : {}) } }); return false; }
           total += size;
-          if (total > PUSH_SCAN_MAX) { refusal = new PushError(422, "push_unscannable", "the commits are too large to scan for secrets"); return false; }
+          if (total > PUSH_SCAN_MAX) { refusal = refuse(PushError, "push_unscannable", "the commits are too large to scan for secrets", { status: 422 }); return false; }
           want = { id: m[1]!, type: m[2]!, size };
         }
         if (pending.length < want.size + 1) return true;
@@ -686,8 +687,8 @@ export function createPush(d: PushDeps): Push {
     if (refusal) return { refusal, warnings };
     const rf = jailFailure("cat-file", r);
     if (rf) return { refusal: rf, warnings };
-    if (r.code !== 0 || r.large || seen !== ids.length) { logFail("cat-file", r); return { refusal: new PushError(422, "push_unscannable", "the commits could not be scanned"), warnings }; }
-    if (secrets.length) return { refusal: new PushError(409, "push_secret", "the commits hold a secret (a known value, the login token or a GitHub token): remove it from the history", { where: secrets.slice(0, 10) }), warnings };
+    if (r.code !== 0 || r.large || seen !== ids.length) { logFail("cat-file", r); return { refusal: refuse(PushError, "push_unscannable", "the commits could not be scanned", { status: 422 }), warnings }; }
+    if (secrets.length) return { refusal: refuse(PushError, "push_secret", "the commits hold a secret (a known value, the login token or a GitHub token): remove it from the history", { status: 409, params: { where: secrets.slice(0, 10) } }), warnings };
     return { warnings };
   };
 
@@ -698,14 +699,14 @@ export function createPush(d: PushDeps): Push {
       if (o.token !== undefined) {
         // the second call after a target check: everything again, and the same target the owner typed
         const p = previews.get(sid);
-        if (!p || p.token !== o.token || p.stage !== "target") throw new PushError(404, "push_no_preview", "no such preview: preview again");
+        if (!p || p.token !== o.token || p.stage !== "target") throw refuse(PushError, "push_no_preview", "no such preview: preview again", { status: 404 });
         mine = p;
-        if (now() > p.expires) { previews.delete(sid); throw new PushError(409, "push_expired", "the preview expired: preview again"); }
-        if (typeof o.retype !== "string" || o.retype.trim().toLowerCase() !== p.repo.toLowerCase()) throw new PushError(400, "push_retype", "type the repository's owner/name to confirm it");
+        if (now() > p.expires) { previews.delete(sid); throw refuse(PushError, "push_expired", "the preview expired: preview again", { status: 409 }); }
+        if (typeof o.retype !== "string" || o.retype.trim().toLowerCase() !== p.repo.toLowerCase()) throw refuse(PushError, "push_retype", "type the repository's owner/name to confirm it", { status: 400 });
         p.expires = Infinity; // (running: the timer leaves it alone; "ready" sets its expiry, review fix)
         const signal = AbortSignal.any([p.ac.signal, ...(ctx.signal ? [ctx.signal] : [])]);
         const s = await stage1(sid, p.remote, signal, true);
-        if (!sameRepo(s.repo, p.repo) || s.branch !== p.branch || s.f.pid !== p.pid) { previews.delete(sid); throw new PushError(409, "push_changed", "the folder's remote or branch changed: preview again"); }
+        if (!sameRepo(s.repo, p.repo) || s.branch !== p.branch || s.f.pid !== p.pid) { previews.delete(sid); throw refuse(PushError, "push_changed", "the folder's remote or branch changed: preview again", { status: 409 }); }
         return { preview: await stage2(p, s, signal) };
       }
       const ac = new AbortController();
@@ -733,17 +734,17 @@ export function createPush(d: PushDeps): Push {
 
   const push: Push["push"] = async (sid, o, ctx = {}) => {
     try {
-      if (!d.enabled()) throw new PushError(409, "push_off", "Push is turned off (Settings > Extensions)");
+      if (!d.enabled()) throw refuse(PushError, "push_off", "Push is turned off (Settings > Extensions)", { status: 409 });
       const p = previews.get(sid);
-      if (!p || p.token !== o.token || p.stage !== "ready" || !p.sha || !p.mirror) throw new PushError(404, "push_no_preview", "no such preview: preview again");
-      if (now() > p.expires) { previews.delete(sid); throw new PushError(409, "push_expired", "the preview expired: preview again"); }
-      if (o.sha !== p.sha) throw new PushError(409, "push_changed", "the previewed commit is not the one asked for: preview again");
+      if (!p || p.token !== o.token || p.stage !== "ready" || !p.sha || !p.mirror) throw refuse(PushError, "push_no_preview", "no such preview: preview again", { status: 404 });
+      if (now() > p.expires) { previews.delete(sid); throw refuse(PushError, "push_expired", "the preview expired: preview again", { status: 409 }); }
+      if (o.sha !== p.sha) throw refuse(PushError, "push_changed", "the previewed commit is not the one asked for: preview again", { status: 409 });
       const acks = new Set(o.acks ?? []);
-      if (!p.needs.acks.every((k) => acks.has(k))) throw new PushError(400, "push_ack", "acknowledge every warning first", { acks: p.needs.acks });
-      if (p.needs.retype === "branch" && o.retype !== p.branch) throw new PushError(400, "push_retype", "type the branch's name to confirm it");
+      if (!p.needs.acks.every((k) => acks.has(k))) throw refuse(PushError, "push_ack", "acknowledge every warning first", { status: 400, params: { acks: p.needs.acks } });
+      if (p.needs.retype === "branch" && o.retype !== p.branch) throw refuse(PushError, "push_retype", "type the branch's name to confirm it", { status: 400 });
       // one push a preview (a double submit, a second tab): claimed here, before any await, so a second request with the
       // token costs no budget, gh call or host git and is not told the branch moved by its own twin (review fix)
-      if (p.pushing) throw new PushError(409, "push_running", "this preview is being pushed");
+      if (p.pushing) throw refuse(PushError, "push_running", "this preview is being pushed", { status: 409 });
       p.pushing = true;
       try { return await pushClaimed(sid, p, ctx); } finally { p.pushing = false; }
     } catch (e) { throw asPushError(e); }
@@ -754,9 +755,9 @@ export function createPush(d: PushDeps): Push {
       gh.check(true);
       const session = await d.session(sid);
       const f = await d.folderOf(sid);
-      if (session.sub) throw new PushError(409, "push_subagent", "this session works for another one: push from that session");
-      if (f.pid !== p.pid) throw new PushError(409, "push_changed", "the session's project changed: preview again");
-      if (await session.occupied()) throw new PushError(409, "push_busy", "the session is working: push when it is done");
+      if (session.sub) throw refuse(PushError, "push_subagent", "this session works for another one: push from that session", { status: 409 });
+      if (f.pid !== p.pid) throw refuse(PushError, "push_changed", "the session's project changed: preview again", { status: 409 });
+      if (await session.occupied()) throw refuse(PushError, "push_busy", "the session is working: push when it is done", { status: 409 });
       spend();
       // only the request's own signal: a newer preview or a cancel replaces a preview, never stops a push mid-way (the
       // branch could be on GitHub with nothing recorded)
@@ -770,27 +771,27 @@ export function createPush(d: PushDeps): Push {
           const qi = await gh.host("init", gitHostArgs.init(q), { signal });
           if (qi.code !== 0) { logFail("init", qi); throw failed(); }
           const ex = await gh.jail("catExists", gitHostArgs.catExists(p.sha!), { q, mirror, signal });
-          if (ex.code !== 0) throw new PushError(409, "push_expired", "the preview is gone: preview again");
+          if (ex.code !== 0) throw refuse(PushError, "push_expired", "the preview is gone: preview again", { status: 409 });
           // GitHub's view again (access, name)
           let info: any;
-          try { info = JSON.parse(await d.gh(ghArgs.repo(p.repo), signal)); } catch (e) { if (signal.aborted) throw signal.reason; if (e instanceof SyntaxError) throw new PushError(502, "push_failed", "GitHub's answer could not be read"); throw asPushError(e); }
-          if (!sameRepo(info?.full_name, p.repo)) throw new PushError(409, "push_moved", "GitHub names this repository differently now (renamed or moved): update the remote", { repo: maskAll(p.repo) });
-          if (!(info?.permissions?.push === true || info?.permissions?.admin === true)) throw new PushError(403, "push_no_access", "gh's account cannot push to this repository");
-          if (info?.archived === true) throw new PushError(409, "push_archived", "the repository is archived");
+          try { info = JSON.parse(await d.gh(ghArgs.repo(p.repo), signal)); } catch (e) { if (signal.aborted) throw signal.reason; if (e instanceof SyntaxError) throw refuse(PushError, "push_failed", "GitHub's answer could not be read", { status: 502 }); throw asPushError(e); }
+          if (!sameRepo(info?.full_name, p.repo)) throw refuse(PushError, "push_moved", "GitHub names this repository differently now (renamed or moved): update the remote", { status: 409, params: { repo: maskAll(p.repo) } });
+          if (!(info?.permissions?.push === true || info?.permissions?.admin === true)) throw refuse(PushError, "push_no_access", "gh's account cannot push to this repository", { status: 403 });
+          if (info?.archived === true) throw refuse(PushError, "push_archived", "the repository is archived", { status: 409 });
           // the branch on GitHub as previewed (reviews A6 / B10), then the push with the one lease form (user decision 3)
           checkMirror(mirror);
           const ls = await gh.host("lsRemote", gitHostArgs.lsRemote(gh.remote, p.repo, p.branch, p.defaultBranch), { gitDir: mirror, signal });
           if (ls.code !== 0) throw remoteFailure("ls-remote", ls);
-          if (lsRemoteHeads(ls.stdout, [p.branch]).get(p.branch) !== p.remoteSha) throw new PushError(409, "push_remote_changed", "the branch on GitHub changed since the preview: preview again");
+          if (lsRemoteHeads(ls.stdout, [p.branch]).get(p.branch) !== p.remoteSha) throw refuse(PushError, "push_remote_changed", "the branch on GitHub changed since the preview: preview again", { status: 409 });
           checkMirror(mirror);
           let r: GitResult | undefined, thrown: unknown;
           try { r = await gh.host("push", gitHostArgs.push(gh.remote, p.repo, p.sha!, p.branch, p.remoteSha ?? ""), { gitDir: mirror, signal }); } catch (e) { thrown = e; }
           const line = r && porcelainFor(r.stdout, p.branch);
-          if (r && /GH008/.test(r.stderr)) { logFail("push", r); throw new PushError(409, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs"); }
+          if (r && /GH008/.test(r.stderr)) { logFail("push", r); throw refuse(PushError, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { status: 409 }); }
           if (r && line?.flag === "!") {
             logFail("push", r);
             const reason = /non-fast-forward|fetch first/.test(line.summary) ? "non-fast-forward" : /stale info/.test(line.summary) ? "stale" : /protected/i.test(line.summary) ? "protected" : "other";
-            throw new PushError(409, "push_rejected", "GitHub refused the push", { reason });
+            throw refuse(PushError, "push_rejected", "GitHub refused the push", { status: 409, params: { reason } });
           }
           if (!r || r.code !== 0 || !line || !["*", " ", "="].includes(line.flag)) {
             // no clear answer (an abort, a timeout, a lost line): GitHub may have taken it all the same. Asked once more
@@ -835,7 +836,7 @@ export function createPush(d: PushDeps): Push {
   const cancel: Push["cancel"] = async (sid, token) => {
     const p = previews.get(sid);
     if (!p || p.token !== token) return { ok: true, cancelled: false };
-    p.ac.abort(new PushError(409, "push_expired", "cancelled"));
+    p.ac.abort(refuse(PushError, "push_expired", "cancelled", { status: 409 }));
     previews.delete(sid);
     if (p.mirror) await dropRefs(p.pid, p.mirror, [sid]);
     return { ok: true, cancelled: true };
@@ -854,7 +855,7 @@ export function createPush(d: PushDeps): Push {
   };
 
   const request: Push["request"] = async (sid, body, ctx) => {
-    const bad = () => new PushError(400, "bad_push", "bad push request");
+    const bad = () => refuse(PushError, "bad_push", "bad push request", { status: 400 });
     if (!body || typeof body !== "object") throw bad();
     const str = (v: unknown, max: number) => v === undefined || (typeof v === "string" && v.length <= max);
     if (!str(body.token, 64) || !str(body.retype, 201) || !str(body.sha, 40)) throw bad();
@@ -875,7 +876,7 @@ export function createPush(d: PushDeps): Push {
     for (const [sid, p] of [...previews]) {
       if (t <= p.expires) continue;
       previews.delete(sid);
-      p.ac.abort(new PushError(409, "push_expired", "expired"));
+      p.ac.abort(refuse(PushError, "push_expired", "expired", { status: 409 }));
       if (p.mirror) void dropRefs(p.pid, p.mirror, [sid]);
     }
   }, d.tickMs ?? 60_000);
@@ -883,7 +884,7 @@ export function createPush(d: PushDeps): Push {
 
   const projectRemoved: Push["projectRemoved"] = (pid) => {
     if (!isPid(pid)) return;
-    for (const [sid, p] of [...previews]) if (p.pid === pid) { p.ac.abort(new PushError(409, "push_expired", "project removed")); previews.delete(sid); }
+    for (const [sid, p] of [...previews]) if (p.pid === pid) { p.ac.abort(refuse(PushError, "push_expired", "project removed", { status: 409 })); previews.delete(sid); }
     rmSync(join(pushDir, pid), { recursive: true, force: true });
     const store = readStore(storeFile);
     if (store.projects[pid]) { delete store.projects[pid]; try { writeFileAtomic(storeFile, `${JSON.stringify(store)}\n`); } catch {} }
@@ -918,7 +919,7 @@ export function createPush(d: PushDeps): Push {
     const b = t?.branches.find((x) => x.name === branch);
     return t && b ? { repo: t.repo, sha: b.sha, at: b.at } : undefined;
   };
-  return { request, preview, push, cancel, pushed, projectRemoved, sweep, stop: () => { clearInterval(timer); for (const p of previews.values()) p.ac.abort(new PushError(409, "push_expired", "stopped")); previews.clear(); } };
+  return { request, preview, push, cancel, pushed, projectRemoved, sweep, stop: () => { clearInterval(timer); for (const p of previews.values()) p.ac.abort(refuse(PushError, "push_expired", "stopped", { status: 409 })); previews.clear(); } };
 }
 
 /** A pattern-shaped secret (sk-…, ghp_…, a JWT, a bearer header, a URL password): a warning to acknowledge. */

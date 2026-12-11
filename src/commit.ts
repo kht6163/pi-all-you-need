@@ -26,7 +26,7 @@ import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "./git-safe.ts";
 import { checkSecrets, maskExec, maskSecrets } from "./mask.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
 import { GITHUB_TOKEN_SHAPE } from "./push.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /**
  * runner, root, cwd (a worktree): changes.ts's; globalFiles: a local project's owner's global git config files (read
@@ -53,9 +53,7 @@ export const LastCommitDoc = defineDoc<{ last?: LastCommit }>({
 /** The transcript entry of a commit or an undo (src/transcript.ts's view; its model message tells the agent). */
 export const COMMIT_ENTRY_KIND = "piayn.commit";
 
-export class CommitError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
+export class CommitError extends Refusal {}
 
 /** The most a scan reads (the staged diff of the checked paths); more: 413 commit_too_large. */
 export const COMMIT_SCAN_MAX = 32 * 1024 * 1024;
@@ -77,7 +75,7 @@ const gitIn = (o: ChangesTarget, args: readonly string[], x: { env?: Record<stri
   git(o.runner, x.at ?? folder(o), args, { timeoutMs: x.ms ?? GIT_MS, maxBytes: x.max ?? 1024 * 1024, env: { ...ceiling(x.at ?? folder(o)), ...(x.env ?? {}) }, ...(x.stdin !== undefined ? { stdin: x.stdin } : {}) });
 /** git's own words are in the message: the route logs it (masked) and answers a fixed text (SR1 S1). */
 const failed = (what: string, r: RunResult) =>
-  new ChangesError(500, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`);
+  refuse(ChangesError, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`, { status: 500 });
 const step = async (o: ChangesTarget, what: string, args: readonly string[], x: Parameters<typeof gitIn>[2] = {}) => {
   const r = await gitIn(o, args, x);
   if (r.code !== 0) throw failed(what, r);
@@ -198,23 +196,22 @@ export function checkAuthor(a: unknown): { name: string; email: string } | undef
 
 /** The message as committed: LF line ends, no trailing blanks, no blank lines around it, one final newline. */
 export function checkMessage(m: unknown): { message: string; subject: string } {
-  const refuse = (code: string, why: string) => new CommitError(400, code, why);
-  if (typeof m !== "string") throw refuse("commit_message_empty", "the commit message is empty");
-  if (m.length > MESSAGE_MAX * 4 || new TextEncoder().encode(m).length > MESSAGE_MAX) throw refuse("commit_message_too_long", "the commit message is too long");
+  if (typeof m !== "string") throw refuse(CommitError, "commit_message_empty", "the commit message is empty", { status: 400 });
+  if (m.length > MESSAGE_MAX * 4 || new TextEncoder().encode(m).length > MESSAGE_MAX) throw refuse(CommitError, "commit_message_too_long", "the commit message is too long", { status: 400 });
   const lines = m.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
   while (lines.length && !lines[0]) lines.shift();
   while (lines.length && !lines[lines.length - 1]) lines.pop();
-  if (!lines.length) throw refuse("commit_message_empty", "the commit message is empty");
-  if (lines.length > MESSAGE_LINES) throw refuse("commit_message_too_long", "the commit message is too long");
+  if (!lines.length) throw refuse(CommitError, "commit_message_empty", "the commit message is empty", { status: 400 });
+  if (lines.length > MESSAGE_LINES) throw refuse(CommitError, "commit_message_too_long", "the commit message is too long", { status: 400 });
   const message = `${lines.join("\n")}\n`;
-  if (/[^\P{Cc}\t\n]/u.test(message)) throw refuse("commit_message_bad", "the commit message holds control characters");
-  if (checkSecrets(message) !== "ok" || GITHUB_TOKEN_SHAPE.test(message)) throw refuse("commit_message_secret", "the commit message holds a secret");
+  if (/[^\P{Cc}\t\n]/u.test(message)) throw refuse(CommitError, "commit_message_bad", "the commit message holds control characters", { status: 400 });
+  if (checkSecrets(message) !== "ok" || GITHUB_TOKEN_SHAPE.test(message)) throw refuse(CommitError, "commit_message_secret", "the commit message holds a secret", { status: 400 });
   return { message, subject: lines[0]! };
 }
 
 /** The paths of a request: 1-MAX_FILES of {path, from?}, each a path without NUL, no path twice. */
 function checkPaths(body: any): { path: string; from?: string }[] {
-  const bad = () => new CommitError(400, "bad_path", "invalid paths");
+  const bad = () => refuse(CommitError, "bad_path", "invalid paths", { status: 400 });
   const ok = (p: unknown): p is string => typeof p === "string" && !!p && p.length <= CHANGE_PATH_MAX && !p.includes("\0");
   const list = body?.paths;
   if (!Array.isArray(list) || !list.length || list.length > MAX_FILES) throw bad();
@@ -259,19 +256,19 @@ async function secretLike(text: string): Promise<boolean> {
  */
 async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { ref: string; names: string[] }> {
   const paths = checkPaths(body);
-  if (windows(o)) throw new CommitError(409, "commit_unavailable", "a commit cannot be made here (windows)", { reason: "windows" });
+  if (windows(o)) throw refuse(CommitError, "commit_unavailable", "a commit cannot be made here (windows)", { status: 409, params: { reason: "windows" } });
   const conf = await settings(o);
   const l = await look(o, conf.hooksPath);
   const why = unavailableOf(l);
-  if (why) throw new CommitError(409, "commit_unavailable", `a commit cannot be made here (${why})`, { reason: why });
-  if (l.locked) throw new CommitError(409, "index_locked", "git's index is locked (index.lock): another git is running, or one ended without removing it");
+  if (why) throw refuse(CommitError, "commit_unavailable", `a commit cannot be made here (${why})`, { status: 409, params: { reason: why } });
+  if (l.locked) throw refuse(CommitError, "index_locked", "git's index is locked (index.lock): another git is running, or one ended without removing it", { status: 409 });
   const listed = await statusList(o);
   const warnings: CommitWarning[] = [];
   const files = paths.map((p) => {
     const c = listed.find((x) => x.path === p.path);
-    if (!c || (c.from ?? null) !== (p.from ?? null)) throw new CommitError(404, "no_such_change", "that file has no uncommitted changes", { path: p.path });
-    if (conflicted(c.code)) throw new CommitError(409, "commit_refused", "a file with a merge conflict cannot be committed here", { reason: "conflict", path: p.path });
-    if (p.path.endsWith("/")) throw new CommitError(409, "commit_refused", "a nested repository cannot be committed here", { reason: "folder", path: p.path });
+    if (!c || (c.from ?? null) !== (p.from ?? null)) throw refuse(CommitError, "no_such_change", "that file has no uncommitted changes", { status: 404, params: { path: p.path } });
+    if (conflicted(c.code)) throw refuse(CommitError, "commit_refused", "a file with a merge conflict cannot be committed here", { status: 409, params: { reason: "conflict", path: p.path } });
+    if (p.path.endsWith("/")) throw refuse(CommitError, "commit_refused", "a nested repository cannot be committed here", { status: 409, params: { reason: "folder", path: p.path } });
     // staged, then changed again (SR1 S3): the commit takes the folder's file and the index's version is not kept
     if (!" ?".includes(c.code[0]!) && c.code[1] !== " " && warnings.length < 20) warnings.push({ kind: "partly_staged", path: p.path });
     return { ...p, status: statusName(c.code) };
@@ -284,13 +281,13 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
   const checked = new Set(names);
   const outside = (p: string) => !checked.has(p) && names.some((n) => p.startsWith(`${n}/`));
   for (const c of listed) for (const p of [c.path, ...(c.from !== undefined ? [c.from] : [])]) {
-    if (outside(p)) throw new CommitError(409, "commit_refused", "a checked path is a folder now: check the files in it", { reason: "folder", path: p });
+    if (outside(p)) throw refuse(CommitError, "commit_refused", "a checked path is a folder now: check the files in it", { status: 409, params: { reason: "folder", path: p } });
   }
   const attrs = (await step(o, "check-attr", ["check-attr", "-z", "filter", "--", ...names], { max: 4 * 1024 * 1024 })).split("\0");
   for (let i = 0; i + 2 < attrs.length; i += 3) {
-    if (attrs[i + 2] !== "unspecified" && attrs[i + 2] !== "unset") throw new CommitError(409, "commit_refused", "a file with a filter (Git LFS?) cannot be committed here: commit it from a terminal", { reason: "filter", path: attrs[i]! });
+    if (attrs[i + 2] !== "unspecified" && attrs[i + 2] !== "unset") throw refuse(CommitError, "commit_refused", "a file with a filter (Git LFS?) cannot be committed here: commit it from a terminal", { status: 409, params: { reason: "filter", path: attrs[i]! } });
   }
-  if (conf.signing) throw new CommitError(409, "commit_needs_signing", "this repository signs its commits (commit.gpgSign): commit from a terminal");
+  if (conf.signing) throw refuse(CommitError, "commit_needs_signing", "this repository signs its commits (commit.gpgSign): commit from a terminal", { status: 409 });
   // the temporary index, in the folder's git dir; one left by a server that stopped mid-request goes after an hour
   // (and its index.lock, a git stopped mid-step leaves)
   await o.runner.run(["find", l.gitdir, "-maxdepth", "1", "(", "-name", "piayn-commit-*.index", "-o", "-name", "piayn-commit-*.index.lock", ")", "-mmin", "+60", "-exec", "rm", "-f", "--", "{}", "+"], { cwd: folder(o), timeoutMs: GIT_MS }).catch(() => {});
@@ -301,15 +298,15 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
     await step(o, "read-tree", T(l.head ? ["read-tree", l.head] : ["read-tree", "--empty"]), { env, ms: STEP_MS });
     await step(o, "add", T(["add", "-A", "--", ...names]), { env, ms: STEP_MS });
     const tree = (await step(o, "write-tree", T(["write-tree"]), { env, ms: STEP_MS })).trim();
-    if (!OID.test(tree)) throw new ChangesError(500, "git_failed", "git write-tree failed: no tree");
-    if (tree === l.tree || (!l.head && tree === EMPTY_TREE[tree.length])) throw new CommitError(409, "commit_empty", "nothing to commit: the files are as the last commit has them");
+    if (!OID.test(tree)) throw refuse(ChangesError, "git_failed", "git write-tree failed: no tree", { status: 500 });
+    if (tree === l.tree || (!l.head && tree === EMPTY_TREE[tree.length])) throw refuse(CommitError, "commit_empty", "nothing to commit: the files are as the last commit has them", { status: 409 });
     const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
     const num = (await step(o, "diff", T(["diff", "--cached", "--numstat", "-z", ...flags]), { env, ms: STEP_MS, max: 8 * 1024 * 1024 })).split("\0").filter(Boolean);
     const counted = num.map((r) => r.split("\t").slice(2).join("\t"));
     const extra = counted.find((p) => !checked.has(p));
-    if (extra !== undefined) throw new CommitError(409, "commit_refused", "a checked path is a folder now: check the files in it", { reason: "folder", path: extra });
+    if (extra !== undefined) throw refuse(CommitError, "commit_refused", "a checked path is a folder now: check the files in it", { status: 409, params: { reason: "folder", path: extra } });
     const scan = await gitIn(o, T(["diff", "--cached", "-a", "-U0", "--irreversible-delete", "--src-prefix=a/", "--dst-prefix=b/", ...flags]), { env, ms: STEP_MS, max: COMMIT_SCAN_MAX });
-    if (scan.truncated) throw new CommitError(413, "commit_too_large", "the change is too large to check here: commit it from a terminal");
+    if (scan.truncated) throw refuse(CommitError, "commit_too_large", "the change is too large to check here: commit it from a terminal", { status: 413 });
     if (scan.code !== 0) throw failed("diff", scan);
     const sections = scan.stdout.split(/^(?=diff --git )/m).filter((s) => s.startsWith("diff --git "));
     const stats = { files: num.length, added: 0, removed: 0 };
@@ -320,11 +317,11 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
       const lines = sections[i]!.split("\n"), at = lines.findIndex((x) => x.startsWith("@@"));
       const text = at < 0 ? "" : lines.slice(at).filter((x) => x.startsWith("+")).map((x) => x.slice(1)).join("\n");
       const c = checkSecrets(text);
-      if (c === "unscannable") throw new CommitError(413, "commit_too_large", "the change could not be checked for secrets here: commit it from a terminal");
+      if (c === "unscannable") throw refuse(CommitError, "commit_too_large", "the change could not be checked for secrets here: commit it from a terminal", { status: 413 });
       if (c === "secret" || GITHUB_TOKEN_SHAPE.test(text)) { if (secrets.length < 20) secrets.push(path); continue; }
       if (warnings.filter((w) => w.kind === "secret_like").length < 20 && await secretLike(text)) warnings.push({ kind: "secret_like", path });
     }
-    if (secrets.length) throw new CommitError(409, "commit_secret", "the change holds a secret: it was not committed", { paths: secrets });
+    if (secrets.length) throw refuse(CommitError, "commit_secret", "the change holds a secret: it was not committed", { status: 409, params: { paths: secrets } });
     const branch = branchOf(l.ref)!;
     return { head: l.head, branch, ref: l.ref!, tree, files, stats, warnings, ...(conf.identity ? { identity: conf.identity } : {}), hooks: l.hooks, names };
   } finally {
@@ -348,21 +345,21 @@ export async function previewCommit(o: CommitTarget, body: any): Promise<CommitP
 export async function makeCommit(o: CommitTarget, body: any, seam: { beforeRef?: () => Promise<void> } = {}): Promise<CommitMade> {
   const { message, subject } = checkMessage(body?.message);
   const typed = body?.author === undefined ? undefined : checkAuthor(body.author);
-  if (body?.author !== undefined && !typed) throw new CommitError(400, "commit_bad_author", "the author's name or email cannot be used");
-  if (typeof body?.head !== "string" || (body.head !== "" && !OID.test(body.head)) || typeof body?.tree !== "string" || !OID.test(body.tree)) throw new CommitError(400, "bad_commit", "head and tree from the preview are needed");
+  if (body?.author !== undefined && !typed) throw refuse(CommitError, "commit_bad_author", "the author's name or email cannot be used", { status: 400 });
+  if (typeof body?.head !== "string" || (body.head !== "" && !OID.test(body.head)) || typeof body?.tree !== "string" || !OID.test(body.tree)) throw refuse(CommitError, "bad_commit", "head and tree from the preview are needed", { status: 400 });
   const acks = Array.isArray(body?.acks) ? body.acks.filter((a: unknown) => typeof a === "string") : [];
   const p = await prepare(o, body);
-  if (p.tree !== body.tree || p.head !== body.head) throw new CommitError(409, "commit_changed", "the files or HEAD changed since the preview: look again");
+  if (p.tree !== body.tree || p.head !== body.head) throw refuse(CommitError, "commit_changed", "the files or HEAD changed since the preview: look again", { status: 409 });
   const kinds = [...new Set(p.warnings.map((w) => w.kind))].filter((k) => !acks.includes(k));
-  if (kinds.length) throw new CommitError(409, "commit_unacked", "the preview's warnings were not acknowledged", { kinds });
+  if (kinds.length) throw refuse(CommitError, "commit_unacked", "the preview's warnings were not acknowledged", { status: 409, params: { kinds } });
   const who = p.identity ?? typed;
-  if (!who) throw new CommitError(409, "commit_no_identity", "no author is set for this repository: give a name and an email");
+  if (!who) throw refuse(CommitError, "commit_no_identity", "no author is set for this repository: give a name and an email", { status: 409 });
   const env = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email };
   const sha = (await step(o, "commit-tree", ["commit-tree", p.tree, ...(p.head ? ["-p", p.head] : []), "--no-gpg-sign", "-F", "-"], { env, stdin: message, ms: STEP_MS })).trim();
-  if (!OID.test(sha)) throw new ChangesError(500, "git_failed", "git commit-tree failed: no commit");
+  if (!OID.test(sha)) throw refuse(ChangesError, "git_failed", "git commit-tree failed: no commit", { status: 500 });
   await seam.beforeRef?.();
   const moved = await gitIn(o, ["update-ref", "-m", "piayn: commit", p.ref, sha, p.head || "0".repeat(sha.length)]);
-  if (moved.code !== 0) throw new CommitError(409, "head_moved", "the branch moved while committing (another commit): nothing was committed");
+  if (moved.code !== 0) throw refuse(CommitError, "head_moved", "the branch moved while committing (another commit): nothing was committed", { status: 409 });
   // the real index: those paths as the new HEAD has them (what else is staged stays), unless HEAD is another branch now
   const now = await gitIn(o, ["symbolic-ref", "-q", "HEAD"], { max: 4096 });
   const reset = now.code === 0 && now.stdout.trim() === p.ref ? await gitIn(o, ["reset", "-q", "--", ...p.names], { ms: STEP_MS }) : undefined;
@@ -375,15 +372,15 @@ export async function makeCommit(o: CommitTarget, body: any, seam: { beforeRef?:
  * the folder and the index stay, its changes are staged again).
  */
 export async function undoCommit(o: CommitTarget, last: LastCommit | undefined, sha: unknown, pushed: readonly string[]): Promise<{ sha: string; branch: string; parent: string }> {
-  const gone = () => new CommitError(409, "commit_undo_gone", "that commit is not the branch's last one any more");
+  const gone = () => refuse(CommitError, "commit_undo_gone", "that commit is not the branch's last one any more", { status: 409 });
   if (!last || typeof sha !== "string" || sha !== last.sha || !OID.test(sha) || !branchOf(last.ref) || (last.parent !== "" && !OID.test(last.parent))) throw gone();
-  if (windows(o)) throw new CommitError(409, "commit_unavailable", "a commit cannot be made here (windows)", { reason: "windows" });
+  if (windows(o)) throw refuse(CommitError, "commit_unavailable", "a commit cannot be made here (windows)", { status: 409, params: { reason: "windows" } });
   const tip = await gitIn(o, ["rev-parse", "--verify", "-q", last.ref], { max: 4096 });
   if (tip.code !== 0 || tip.stdout.trim() !== sha) throw gone();
   // (SR1 O2) the folder on another branch now: the commit's changes would not be the index's again
   const now = await gitIn(o, ["symbolic-ref", "-q", "HEAD"], { max: 4096 });
   if (now.code !== 0 || now.stdout.trim() !== last.ref) throw gone();
-  const isPushed = new CommitError(409, "commit_pushed", "that commit was pushed: undo it with git");
+  const isPushed = refuse(CommitError, "commit_pushed", "that commit was pushed: undo it with git", { status: 409 });
   if (pushed.includes(sha)) throw isPushed;
   for (const p of pushed.filter((x) => OID.test(x)).slice(0, 50)) if ((await gitIn(o, ["merge-base", "--is-ancestor", sha, p])).code === 0) throw isPushed;
   if ((await step(o, "for-each-ref", ["for-each-ref", "--count=1", "--contains", sha, "--format=%(refname)", "refs/remotes/"])).trim()) throw isPushed;
@@ -400,8 +397,10 @@ export function commitNoteText(d: { branch: string; sha: string; subject: string
 export function undoNoteText(d: { branch: string; sha: string; parent: string }): string {
   return `[note] The user undid commit ${d.sha.slice(0, 7)} on ${maskExec(d.branch)}: ${d.parent ? `HEAD is back at ${d.parent.slice(0, 7)}` : "the branch has no commit now"}; its changes are uncommitted (staged) again.`;
 }
+/** (Stage 11.8l, D590) A commit note's codes (note.<code> on the page): the lint's table form, not refusals. */
+export const COMMIT_NOTE_ERRORS = { commit_made: {}, commit_undone: {} } as const;
 /** A commit entry's data as its transcript note shows it (undefined: not a commit entry's data). */
-export function commitNote(d: any): { code: "commit_made" | "commit_undone"; params: Record<string, string | number>; text: string } | undefined {
+export function commitNote(d: any): { code: keyof typeof COMMIT_NOTE_ERRORS; params: Record<string, string | number>; text: string } | undefined {
   if (!d || typeof d.sha !== "string" || !OID.test(d.sha) || typeof d.branch !== "string" || !d.branch || d.branch.length > 255) return undefined;
   const sha7 = d.sha.slice(0, 7);
   if (d.event === "undo") return { code: "commit_undone", params: { sha7, branch: d.branch }, text: `Undid commit ${sha7} on ${d.branch}; its changes are staged again.` };

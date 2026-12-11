@@ -19,7 +19,7 @@ import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { confinedPath } from "./view.ts";
 import { git } from "./project-runner.ts";
 import { WALK_SKIP } from "./files.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { hostOs } from "./platform/index.ts";
 import { sameKey } from "./platform/path-key.ts";
 
@@ -41,7 +41,7 @@ export type TreeEntry = { name: string; dir: boolean; link: boolean; ignored?: t
 export type TreeFolder = { path: string; entries: TreeEntry[]; truncated: boolean; hidden: number; git: boolean };
 
 export class TreeError extends Refusal {
-  constructor(status: number, code: string, message: string) { super(code, status, message); }
+  static override mask = "none" as const;
 }
 /** runner: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type TreeTarget = { runner: ProjectBackend; root: string; cwd?: string };
@@ -49,11 +49,11 @@ export type TreeTarget = { runner: ProjectBackend; root: string; cwd?: string };
 /** The relative folder path the browser sent, made plain ("a/b"; "" for the session's folder). Throws TreeError 400 / 403. */
 export function treePath(path: unknown): string {
   if (path === undefined || path === null) return "";
-  if (typeof path !== "string" || path.length > TREE_PATH_MAX || path.includes("\0")) throw new TreeError(400, "bad_path", "invalid path");
+  if (typeof path !== "string" || path.length > TREE_PATH_MAX || path.includes("\0")) throw refuse(TreeError, "bad_path", "invalid path", { status: 400 });
   // only a real tilde ("~", "~/..."), as confinePath reads one: a folder named "~notes" is an ordinary name
-  if (path.startsWith("/") || /^~(?=$|\/)/.test(path)) throw new TreeError(400, "bad_path", "the path must be relative to the session folder");
+  if (path.startsWith("/") || /^~(?=$|\/)/.test(path)) throw refuse(TreeError, "bad_path", "the path must be relative to the session folder", { status: 400 });
   const parts = path.split("/").filter((p) => p !== "" && p !== ".");
-  if (parts.includes("..")) throw new TreeError(403, "outside_project", "path outside the session folder");
+  if (parts.includes("..")) throw refuse(TreeError, "outside_project", "path outside the session folder", { status: 403 });
   return parts.join("/");
 }
 
@@ -80,25 +80,25 @@ async function ignoredNames(runner: ProjectBackend, dirAt: string, names: string
 export async function listTree(o: TreeTarget, path: unknown, all = false): Promise<TreeFolder> {
   const rel = treePath(path);
   const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, rel, (why) =>
-    why === "gone" ? new TreeError(404, "no_such_file", "the project folder is gone")
-    : why === "outside" ? new TreeError(403, "outside_project", "path outside the session folder")
+    why === "gone" ? refuse(TreeError, "no_such_file", "the project folder is gone", { status: 404 })
+    : why === "outside" ? refuse(TreeError, "outside_project", "path outside the session folder", { status: 403 })
     // (Stage 10.6g, D524) a folder on the way the server may not read (src/view.ts confinedPath): 403, as listDir's
-    : why === "denied" ? new TreeError(403, "folder_no_access", "the server cannot read this folder")
-    : new TreeError(404, "no_such_file", "no such folder"));
+    : why === "denied" ? refuse(TreeError, "folder_no_access", "the server cannot read this folder", { status: 403 })
+    : refuse(TreeError, "no_such_file", "no such folder", { status: 404 }));
   // the session's folder or below it: a link (or a worktree's own "..") into the rest of the project is refused too
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
   const P = o.runner.path ?? POSIX_PATHS;
-  if (P === POSIX_PATHS ? real !== cwdReal && !real.startsWith(cwdReal + "/") : !P.within(real, cwdReal)) throw new TreeError(403, "outside_project", "path outside the session folder");
+  if (P === POSIX_PATHS ? real !== cwdReal && !real.startsWith(cwdReal + "/") : !P.within(real, cwdReal)) throw refuse(TreeError, "outside_project", "path outside the session folder", { status: 403 });
   // paths as the backend spells them: the root's own path (the same as the real one unless that path has a symlink)
   const at = mapInto(P, rootReal, o.root);
   const st = await o.runner.fs.call("fileInfo", [at(real)]);
-  if (!st?.ok) throw new TreeError(404, "no_such_file", "no such folder");
-  if (st.value?.kind !== "directory") throw new TreeError(400, "not_a_folder", "not a folder");
+  if (!st?.ok) throw refuse(TreeError, "no_such_file", "no such folder", { status: 404 });
+  if (st.value?.kind !== "directory") throw refuse(TreeError, "not_a_folder", "not a folder", { status: 400 });
   const r = await o.runner.fs.call("listDir", [at(real)]);
   // a folder the server may not read (EACCES / EPERM: the helper's permission_denied) is a 403 with its own code, not a
   // missing folder: the tree shows why instead of forgetting it (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
-  if (r?.error?.code === "permission_denied") throw new TreeError(403, "folder_no_access", "the server cannot read this folder");
-  if (!r?.ok || !Array.isArray(r.value)) throw new TreeError(404, "no_such_file", "cannot list the folder");
+  if (r?.error?.code === "permission_denied") throw refuse(TreeError, "folder_no_access", "the server cannot read this folder", { status: 403 });
+  if (!r?.ok || !Array.isArray(r.value)) throw refuse(TreeError, "no_such_file", "cannot list the folder", { status: 404 });
   let raw: TreeEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" }))
     .filter((e: TreeEntry) => e.name && e.name !== "." && e.name !== ".." && !e.name.includes("/"));
   raw.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

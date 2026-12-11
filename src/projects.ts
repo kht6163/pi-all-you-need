@@ -36,6 +36,7 @@ import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, scanExhausted } from "./mask.ts";
 import { readDefaultModel, type DefaultModel } from "./provider.ts";
 import { fullWorktreeSettings, mergeWorktreeSettings, readWorktreeSettings, type WorktreeEnv, type WorktreeSettings } from "./worktree-settings.ts";
+import { refuse } from "./refusal.ts";
 
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
@@ -59,15 +60,15 @@ export function autoColor(path: string): ProjectColor {
 
 /** Project names: the session-title rules (whitespace collapsed, trimmed, <= 80, scan fail-closed); "" = default name. */
 export function normalizeProjectName(raw: unknown): string {
-  if (typeof raw !== "string" || raw.length > 4096) throw new ProjectError(400, "bad_name", "the name is not valid");
+  if (typeof raw !== "string" || raw.length > 4096) throw refuse(ProjectError, "bad_name", "the name is not valid", { status: 400 });
   const t = raw.replace(/\s+/g, " ").trim();
-  if (t.length > PROJECT_NAME_MAX || /[\p{Cc}\p{Cf}]/u.test(t) || scanExhausted(t)) throw new ProjectError(400, "bad_name", "the name is not valid", { max: PROJECT_NAME_MAX });
+  if (t.length > PROJECT_NAME_MAX || /[\p{Cc}\p{Cf}]/u.test(t) || scanExhausted(t)) throw refuse(ProjectError, "bad_name", "the name is not valid", { status: 400, params: { max: PROJECT_NAME_MAX } });
   return t;
 }
 export function normalizeColor(raw: unknown): ProjectColor | null {
   if (raw === null) return null;
   if (typeof raw === "string" && (PROJECT_COLORS as readonly string[]).includes(raw)) return raw as ProjectColor;
-  throw new ProjectError(400, "bad_color", "unknown color");
+  throw refuse(ProjectError, "bad_color", "unknown color", { status: 400 });
 }
 
 /** legacy: this project holds the old default project's sessions (those without a stored projectId; legacy.ts). */
@@ -278,7 +279,7 @@ export class ProjectStore {
     this.skipped.clear(); // the files hold the listed projects only now
   }
   private writable(): void {
-    if (this.unreadable) throw new ProjectError(503, "projects_unreadable", "the project list file cannot be read; fix or remove data/projects.json");
+    if (this.unreadable) throw refuse(ProjectError, "projects_unreadable", "the project list file cannot be read; fix or remove data/projects.json", { status: 503 });
   }
 
   /** Runs fn after every earlier exclusive section (add/remove/session create): no check-then-act race between them. */
@@ -325,9 +326,9 @@ export class ProjectStore {
   /** The project by id, checked: 404 no_such_project, 409 project_unavailable {reason}. */
   resolveChecked(id: string): ResolvedProject {
     const p = PROJECT_ID.test(id) ? this.get(id) : undefined;
-    if (!p) throw new ProjectError(404, "no_such_project", "no such project");
+    if (!p) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
     const c = this.check(p);
-    if (!c.available) throw new ProjectError(409, "project_unavailable", `the project folder cannot be used (${c.reason})`, { reason: c.reason });
+    if (!c.available) throw refuse(ProjectError, "project_unavailable", `the project folder cannot be used (${c.reason})`, { status: 409, params: { reason: c.reason } });
     return p;
   }
 
@@ -349,7 +350,7 @@ export class ProjectStore {
   resolveFor(t: { conversationId: unknown; projectId?: string | null; cwd?: string }): ResolvedProject {
     const p = this.lookupFor(t);
     const c = this.check(p);
-    if (!c.available) throw new ProjectError(409, "project_unavailable", `the project folder ${p.path} cannot be used (${c.reason})`, { reason: c.reason });
+    if (!c.available) throw refuse(ProjectError, "project_unavailable", `the project folder ${p.path} cannot be used (${c.reason})`, { status: 409, params: { reason: c.reason } });
     return p;
   }
   /**
@@ -362,7 +363,7 @@ export class ProjectStore {
     let p: Project | undefined;
     if (t.projectId !== undefined) {
       p = t.projectId ? this.get(t.projectId) : undefined;
-      if (!p) throw new ProjectError(409, "project_unavailable", "the session's project was removed (project_removed)", { reason: "project_removed" });
+      if (!p) throw refuse(ProjectError, "project_unavailable", "the session's project was removed (project_removed)", { status: 409, params: { reason: "project_removed" } });
     } else if (t.cwd !== undefined) {
       // the project whose folder is the cwd; else the one whose session worktree folder holds it (a subagent of a
       // session in its worktree, <root>/.piayn/worktrees/<id>: worktrees.ts WORKTREES_DIR). Any other folder inside a
@@ -377,7 +378,7 @@ export class ProjectStore {
         this.loggedCwd.add(key);
         this.o.log?.(`session ${key}: cwd ${t.cwd ?? "(none)"} matches no project; its tools are refused`);
       }
-      throw new ProjectError(409, "project_unavailable", "the conversation belongs to no project (project_removed)", { reason: "project_removed" });
+      throw refuse(ProjectError, "project_unavailable", "the conversation belongs to no project (project_removed)", { status: 409, params: { reason: "project_removed" } });
     }
     return p;
   }
@@ -407,11 +408,11 @@ export class ProjectStore {
       const real = normalizeInputPath(input.path);
       // (a local folder: the local projects only; by the path key, D514: on macOS /x/Repo is /x/repo)
       const dup = this.list().find((p) => sameKey(hostOs(), p.path, real));
-      if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
+      if (dup) throw refuse(ProjectError, "project_exists", "that folder is already a project", { status: 409, params: { id: dup.id } });
       const near = this.nearHome(real);
-      if (near === "inside") throw new ProjectError(400, "project_in_piayn_home", "piayn's own data folder ($PIAYN_HOME) and its folders there (data, logs, homes, mcp) cannot be a project");
-      if (near === "holds" && input.holdsHome !== true) throw new ProjectError(409, "project_holds_piayn_home", "this folder holds piayn's own data folder ($PIAYN_HOME): the agent's commands in it reach piayn's sessions and settings; send holdsHome: true to add it anyway");
-      if (this.stored.length >= MAX_PROJECTS) throw new ProjectError(409, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { max: MAX_PROJECTS });
+      if (near === "inside") throw refuse(ProjectError, "project_in_piayn_home", "piayn's own data folder ($PIAYN_HOME) and its folders there (data, logs, homes, mcp) cannot be a project", { status: 400 });
+      if (near === "holds" && input.holdsHome !== true) throw refuse(ProjectError, "project_holds_piayn_home", "this folder holds piayn's own data folder ($PIAYN_HOME): the agent's commands in it reach piayn's sessions and settings; send holdsHome: true to add it anyway", { status: 409 });
+      if (this.stored.length >= MAX_PROJECTS) throw refuse(ProjectError, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { status: 409, params: { max: MAX_PROJECTS } });
       let id = newId();
       while (this.get(id)) id = newId();
       const now = this.now();
@@ -430,14 +431,14 @@ export class ProjectStore {
   addRemote(input: { host: string; path: string; name?: unknown; color?: unknown }): Promise<Project> {
     return this.exclusive(async () => {
       this.writable();
-      if (!this.o.remoteFile || this.remoteUnreadable) throw new ProjectError(503, "projects_unreadable", "the remote projects' file cannot be used; fix or remove it");
+      if (!this.o.remoteFile || this.remoteUnreadable) throw refuse(ProjectError, "projects_unreadable", "the remote projects' file cannot be used; fix or remove it", { status: 503 });
       const name = input.name === undefined ? "" : normalizeProjectName(input.name);
       const color = input.color === undefined ? null : normalizeColor(input.color);
       const path = input.path;
-      if (!HOST_ID.test(input.host) || typeof path !== "string" || !(path.startsWith("/") || /^[A-Za-z]:\\/.test(path)) || CONTROL.test(path) || path.length > 4096) throw new ProjectError(400, "bad_path", "the path is not valid");
+      if (!HOST_ID.test(input.host) || typeof path !== "string" || !(path.startsWith("/") || /^[A-Za-z]:\\/.test(path)) || CONTROL.test(path) || path.length > 4096) throw refuse(ProjectError, "bad_path", "the path is not valid", { status: 400 });
       const dup = this.stored.find((p) => p.host === input.host && p.path === path);
-      if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
-      if (this.stored.length >= MAX_PROJECTS) throw new ProjectError(409, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { max: MAX_PROJECTS });
+      if (dup) throw refuse(ProjectError, "project_exists", "that folder is already a project", { status: 409, params: { id: dup.id } });
+      if (this.stored.length >= MAX_PROJECTS) throw refuse(ProjectError, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { status: 409, params: { max: MAX_PROJECTS } });
       let id = newId();
       while (this.get(id) || this.skipped.has(id)) id = newId();
       const now = this.now();
@@ -451,7 +452,7 @@ export class ProjectStore {
   private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null; worktree?: WorktreeSettings }) => void): Project {
     this.writable();
     const p = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
-    if (!p) throw new ProjectError(404, "no_such_project", "no such project");
+    if (!p) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
     const before = { name: p.name, color: p.color, defaultModel: p.defaultModel, worktree: p.worktree };
     fn(p);
     try { this.save(); } catch (e) { Object.assign(p, before); throw e; }
@@ -465,7 +466,7 @@ export class ProjectStore {
    */
   setDefaultModel(id: string, model: { provider: string; modelId: string; thinkingLevel?: string } | null): Project {
     const d = model === null ? null : readDefaultModel(model);
-    if (model !== null && (!d || (model.thinkingLevel !== undefined && d.thinkingLevel !== model.thinkingLevel))) throw new ProjectError(400, "bad_model", "the model is not valid");
+    if (model !== null && (!d || (model.thinkingLevel !== undefined && d.thinkingLevel !== model.thinkingLevel))) throw refuse(ProjectError, "bad_model", "the model is not valid", { status: 400 });
     return this.mutate(id, (p) => { p.defaultModel = d ?? null; });
   }
   /**
@@ -474,7 +475,7 @@ export class ProjectStore {
    */
   setWorktree(id: string, patch: unknown): Project {
     const cur = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
-    if (!cur) throw new ProjectError(404, "no_such_project", "no such project");
+    if (!cur) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
     const next = mergeWorktreeSettings(cur.worktree, patch);
     return this.mutate(id, (p) => { if (next) p.worktree = next; else delete p.worktree; });
   }
@@ -491,14 +492,14 @@ export class ProjectStore {
   remove<T = void>(id: string, count: (id: string) => Promise<{ active: number; archived: number } | undefined>, purge?: (id: string) => Promise<T>): Promise<T | undefined> {
     return this.exclusive(async () => {
       this.writable();
-      if (!PROJECT_ID.test(id) || !this.stored.some((x) => x.id === id)) throw new ProjectError(404, "no_such_project", "no such project");
+      if (!PROJECT_ID.test(id) || !this.stored.some((x) => x.id === id)) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
       const out = purge ? await purge(id) : undefined;
       const n = await count(id);
-      if (!n) throw new ProjectError(409, "project_in_use_unknown", "could not count the project's sessions; not removed");
-      if (n.active || n.archived) throw new ProjectError(409, "project_in_use", "the project still has sessions", { active: n.active, archived: n.archived });
+      if (!n) throw refuse(ProjectError, "project_in_use_unknown", "could not count the project's sessions; not removed", { status: 409 });
+      if (n.active || n.archived) throw refuse(ProjectError, "project_in_use", "the project still has sessions", { status: 409, params: { active: n.active, archived: n.archived } });
       // looked up again after the awaits (the index is only used here)
       const i = this.stored.findIndex((x) => x.id === id);
-      if (i < 0) throw new ProjectError(404, "no_such_project", "no such project");
+      if (i < 0) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
       const [gone] = this.stored.splice(i, 1);
       try { this.save(); } catch (e) { this.stored.splice(i, 0, gone!); throw e; }
       for (const fn of this.removedFns) {
@@ -520,7 +521,7 @@ export class ProjectStore {
       this.writable();
       const have = this.legacyId;
       if (have) return { id: have, created: false };
-      if (!isAbsolute(folder) || CONTROL.test(folder)) throw new ProjectError(400, "bad_path", "the path is not valid");
+      if (!isAbsolute(folder) || CONTROL.test(folder)) throw refuse(ProjectError, "bad_path", "the path is not valid", { status: 400 });
       const real = realOr(folder);
       const same = this.stored.find((x) => !x.host && x.path === real); // (the old default was always on this machine)
       if (same) {

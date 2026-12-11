@@ -50,7 +50,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import type { Gh, GhChecks } from "../github.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { stubEnv } from "../stub-env.ts";
 
 /**
@@ -124,7 +124,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
     if (e instanceof SessionGone) throw e;
     const r = refusalOf(e);
     if (!(e instanceof PrWatchRefused)) log(`PR watch: ${errLine(e)}`);
-    return json(r.status, refusalBody(r, "message"));
+    return json(...refusalReply(r, "message"));
   };
   const enabled = () => extensions.isEnabled(PR_WATCH_EXTENSION);
 
@@ -138,7 +138,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
       const { body, error } = await smallJson(1024);
       if (error) return error;
       if (!isJsonObject(body) || (body.pr !== undefined && (typeof body.pr !== "string" || body.pr.length > 300))) {
-        return json(400, { error: "send {pr?}: a PR's number, o/n#12 or its address", code: "prw_bad_pr" });
+        return json(...refusalReply(refuse(Refusal, "prw_bad_pr", "send {pr?}: a PR's number, o/n#12 or its address", { status: 400 }), "none"));
       }
       try {
         const r = await pw.start(cid, { pr: body.pr, by: "user" }, commit);

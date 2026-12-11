@@ -32,6 +32,7 @@ import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { addRemote, branchOf, copyRepo, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
 import { poll } from "./helpers/poll.ts";
+import { refuse } from "../src/refusal.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-push-");
@@ -101,7 +102,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   const scs = new Map<string, Sc>();
   const push = createPush({
     enabled: () => on, gitHost, gh, dataDir: data, log: (l) => logs.push(l), now: () => clock, perHour: 10_000,
-    session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid); if (!s) throw new PushError(404, "no_session", "no such session"); return { sub: s.sub, occupied: () => s.busy, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
+    session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid); if (!s) throw refuse(PushError, "no_session", "no such session", { status: 404 }); return { sub: s.sub, occupied: () => s.busy, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
     folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
   });
   afterAll(() => push.stop());

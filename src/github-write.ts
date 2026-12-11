@@ -292,8 +292,20 @@ const MD_ESCAPE = /\\([!-\/:-@[-`{-~])/g;
 /** An href= value's host (LINK's first rule). */
 const HREF_HOST = /^(?:https?:[\\/]{0,2}|[\\/]{2})([^\s/?#<>"'`()[\]\\]{1,253})/i;
 
+/**
+ * (Stage 11.8l, D590) The codes a comment's, a pull request title's or description's check answers (a value, not a
+ * throw): the comment's prc_*, the title's pr_title_*, the description's pr_body_* (the comment's codes renamed).
+ */
+export const COMMENT_CHECK_ERRORS = {
+  prc_too_long: {}, prc_empty: {}, prc_mention: {}, prc_hidden: {}, prc_secret: {}, prc_secret_like: {}, prc_bot_command: {}, prc_command: {},
+  prc_image: {}, prc_mention_other: {},
+  pr_title_bad: {}, pr_title_too_long: {}, pr_title_empty: {}, pr_title_hidden: {}, pr_title_secret: {}, pr_title_secret_like: {},
+  pr_body_too_long: {}, pr_body_mention: {}, pr_body_hidden: {}, pr_body_secret: {}, pr_body_secret_like: {}, pr_body_bot_command: {},
+  pr_body_command: {}, pr_body_image: {}, pr_body_mention_other: {},
+} as const;
+export type CommentCheckErrorCode = keyof typeof COMMENT_CHECK_ERRORS;
 /** Why a comment cannot be posted: its code (prc_*), an English message for the model, params for the owner's page. */
-export type CommentRefusal = { ok: false; code: string; message: string; params?: Record<string, string | number> };
+export type CommentRefusal = { ok: false; code: CommentCheckErrorCode; message: string; params?: Record<string, string | number> };
 export type CommentChecked = {
   ok: true;
   /** The body as it is posted (line ends made `\n`). */
@@ -303,7 +315,7 @@ export type CommentChecked = {
   /** How many there are in all (the lists are cut). */
   counts: { links: number; mentions: number };
 };
-const refusal = (code: string, message: string, params?: Record<string, string | number>): CommentRefusal => ({ ok: false, code, message, ...(params ? { params } : {}) });
+const refusal = (code: CommentCheckErrorCode, message: string, params?: Record<string, string | number>): CommentRefusal => ({ ok: false, code, message, ...(params ? { params } : {}) });
 const shown = (s: string, max = 60): string => maskClip(s, max, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}]/gu, "") });
 
 /**
@@ -501,6 +513,6 @@ export function checkPrBody(raw: unknown): PrBodyChecked | CommentRefusal {
     if (run > PRC_MAX_SPACES) return refusal("pr_body_too_long", `a pull request's description has at most ${PRC_MAX_SPACES} spaces in a row`, { what: "spaces", max: PRC_MAX_SPACES });
   }
   const r = commentBodyRefusal(body);
-  if (r) return refusal(r.code.replace(/^prc_/, "pr_body_"), r.message.replace(/\bthe comment\b/g, "the description").replace(/\bcomments are posted\b/g, "pull requests are made"), r.params);
+  if (r) return refusal(r.code.replace(/^prc_/, "pr_body_") as CommentCheckErrorCode, r.message.replace(/\bthe comment\b/g, "the description").replace(/\bcomments are posted\b/g, "pull requests are made"), r.params);
   return { ok: true, body, ...commentWarnings(body) };
 }

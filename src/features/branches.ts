@@ -37,7 +37,7 @@ import { BranchError, fetchFolder, headLabel, listBranches, switchBranch } from 
 import { maskAll, maskClip } from "../mask.ts";
 import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
-import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 /** A session's folder: its project (id, backend, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
@@ -122,7 +122,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     return take(0);
   };
   const refusal = (e: unknown, gone: () => Response): Response => {
-    if (e instanceof BranchError) return json(e.status, refusalBody(e, "message"));
+    if (e instanceof BranchError) return json(...refusalReply(e, "message"));
     if (e instanceof SessionGone) return gone();
     return codedError(e);
   };
@@ -137,7 +137,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
         log(`session ${id}: fetched ${r.remotes.length} remote(s) in ${f.worktree ? "its worktree" : "the project folder"}${r.skipped ? ` (${r.skipped} more left out)` : ""}`);
         return json(200, { ok: true, remotes: r.remotes.map((x) => maskAll(x)), ...(r.skipped ? { skipped: r.skipped } : {}) });
       } catch (e) {
-        if (e instanceof BranchError) { log(`session ${id}: fetch refused: ${e.code}`); return json(e.status, refusalBody(e, "all")); }
+        if (e instanceof BranchError) { log(`session ${id}: fetch refused: ${e.code}`); return json(...refusalReply(e, "all")); }
         return refusal(e, gone);
       }
     }
@@ -163,9 +163,9 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, objectRequired("bad_branch"));
-    if (body.create !== undefined && typeof body.create !== "boolean") return json(400, { error: "create must be true or false", code: "bad_branch" });
-    if (body.track !== undefined && (body.name !== undefined || body.create !== undefined)) return json(400, { error: "track goes without name and create", code: "bad_branch" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_branch", OBJECT_REQUIRED, { status: 400 }), "none"));
+    if (body.create !== undefined && typeof body.create !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_branch", "create must be true or false", { status: 400 }), "none"));
+    if (body.track !== undefined && (body.name !== undefined || body.create !== undefined)) return json(...refusalReply(refuse(Refusal, "bad_branch", "track goes without name and create", { status: 400 }), "none"));
     const sid = String(conv.id);
     /**
      * One try: the folder's lock (outermost: two switches of one folder never interleave, and nothing else takes it), then
@@ -187,12 +187,12 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           if (f.cwd !== f0.cwd || f.worktree !== f0.worktree || f.owner !== f0.owner) return null;
           // a session that came to work there before the locks were held (a new one, a subagent spawned): try again
           if ((await sharing(f, sid)).sessions.some((c) => !locked.has(String(c.id)))) return null;
-          if (await sessionOccupied(conv)) throw new BranchError(409, "session_busy", "the session is working: stop it first");
+          if (await sessionOccupied(conv)) throw refuse(BranchError, "session_busy", "the session is working: stop it first", { status: 409 });
           const others: any[] = [];
           for (const c of shared.sessions) if (await getSession(agent, String(c.id))) others.push(c);
           let busy = 0;
           for (const c of others) if (await sessionOccupied(c)) busy++;
-          if (busy) throw new BranchError(409, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { busy });
+          if (busy) throw refuse(BranchError, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { status: 409, params: { busy } });
           const r = await switchBranch(f.runner, f.root, f.cwd, body.track !== undefined ? { track: body.track } : { name: body.name, create: body.create === true });
           let notified = 0, owner: any;
           if (r.changed) {
@@ -215,7 +215,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     try {
       let done = await attempt();
       for (let i = 0; !done && i < 2; i++) done = await attempt();
-      if (!done) throw new BranchError(409, "switch_failed", "the session's folder, or the sessions working in it, changed meanwhile: try again");
+      if (!done) throw refuse(BranchError, "switch_failed", "the session's folder, or the sessions working in it, changed meanwhile: try again", { status: 409 });
       const { f, r, notified, owner, others } = done;
       if (r.changed) log(`session ${id}: ${r.track !== undefined ? `made the branch tracking ${maskAll(r.track)} and switched to it:` : r.created ? "made the branch" : "switched to the branch"} ${maskAll(r.to)} (from ${maskAll(headLabel(r.from)) || "none"}) in ${f.worktree ? "its worktree" : "the project folder"}${notified ? `; ${notified} other session(s) told` : ""}`);
       // the rows name the branch the worktree is on now: the session's (a subagent's own meta has no worktree: its

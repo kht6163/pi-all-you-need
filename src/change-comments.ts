@@ -47,8 +47,14 @@ export const ChangeCommentsDoc = defineDoc<ChangeCommentsValue>({
   initial: () => ({ items: [], next: 1, rev: 0 }),
 });
 
+/** (Stage 11.8l, D590) The codes a comment's change is refused with, and their statuses (the sites say them too). */
+export const COMMENT_ERRORS = {
+  bad_comment: { status: 400 }, comment_masked: { status: 409 }, comments_too_large: { status: 413 }, comment_stale: { status: 409 },
+  comments_full: { status: 409 }, comment_gone: { status: 404 }, comment_sent: { status: 409 },
+} as const;
+export type CommentErrorCode = keyof typeof COMMENT_ERRORS;
 /** A refusal before anything changed: {status, code, message, params?}. */
-export type CommentRefusal = { status: number; code: string; message: string; params?: Record<string, unknown> };
+export type CommentRefusal = { status: number; code: CommentErrorCode; message: string; params?: Record<string, unknown> };
 const bad = (message: string): CommentRefusal => ({ status: 400, code: "bad_comment", message });
 
 const cps = (s: string) => [...s].length;

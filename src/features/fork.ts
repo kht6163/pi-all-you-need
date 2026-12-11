@@ -11,7 +11,7 @@ import { maskAll, maskDeep } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, SkillOff, type Expanded } from "../prompts.ts";
-import { badRequestId, refusalBody } from "../refusal.ts";
+import { badRequestId, refusalBody, refuse } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import { fullWorktreeSettings } from "../worktree-settings.ts";
 import { copyPlan, setupChoice } from "../worktree-finish.ts";
@@ -51,7 +51,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
   // (Stage 11.4m, AU2 #2) `make` writes `mark` in the branch's creating commit, as a new session's: a server that stops
   // while the worktree is made deletes the branch and drops what the make left at its next start (sweepWorktreeClaims)
   const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project, mark: WorktreeMark) => Promise<any>, setupAsked?: unknown): Promise<{ forked: any; made?: Made }> => {
-    if (!worktree && setupAsked !== undefined) throw new WorktreeError(400, "bad_worktree", "setup goes with a worktree", { reason: "not_worktree" });
+    if (!worktree && setupAsked !== undefined) throw refuse(WorktreeError, "bad_worktree", "setup goes with a worktree", { status: 400, params: { reason: "not_worktree" } });
     const srcWt = await sessionWorktree(agent, conv);
     // (Stage 3.9b3: checked by the project's backend, async, as its folder may be on an SSH host)
     const fromCwd = async (p: Project) => {
