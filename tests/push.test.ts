@@ -644,7 +644,9 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     expect(await code(ready(l2))).toBe("push_ci_files");
 
     // a push instance on a wrapped host git: slow jail steps, a push step whose answer is cut off, a jail that swaps q's index
-    let slowMs = 0, cutPush = false;
+    // (FX19) expiry on its own clock: the 20 ms timer reads it, real time never expires a preview here
+    const PREVIEW = 60_000, TICK = 20;
+    let c2 = Date.now(), slow = false, cutPush = false;
     let afterJail: ((step: string, q: string) => void) | undefined;
     const stdins: string[] = [];
     const wrapped = { ...gitHost, check: gitHost.check, url: gitHost.url,
@@ -654,14 +656,15 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
         return out;
       },
       jail: async (step: any, args: any, r: any) => {
-        if (slowMs) await Bun.sleep(slowMs);
+        // stage 2 outlives the preview's time on the clock, and the timer runs meanwhile (its interval, set before this sleep, comes first)
+        if (slow) { slow = false; c2 += 3 * PREVIEW; await Bun.sleep(3 * TICK); }
         if (step === "packIndex") stdins.push(Buffer.from(r.stdin).toString("latin1"));
         const out = await gitHost.jail(step, args, r);
         afterJail?.(step, r.q);
         return out;
       } };
     const p2 = createPush({
-      enabled: () => true, gitHost: wrapped as any, gh, dataDir: data, perHour: 10_000, previewMs: 60, tickMs: 20,
+      enabled: () => true, gitHost: wrapped as any, gh, dataDir: data, perHour: 10_000, previewMs: PREVIEW, tickMs: TICK, now: () => c2,
       session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { sub: false, occupied: () => false, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
       folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
     });
@@ -671,15 +674,17 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
       // stage 2 runs longer than the preview's time: the timer leaves it alone, the ready preview gets its own expiry
       // (a target stage waits its own time: typed too late, it is gone)
       const late: any = await p2.request(sc.sid, { action: "preview" });
-      await Bun.sleep(100); // (Stage 11.4g: the preview's 60 ms and a tick; was 150 ms, 200 and 40 below)
+      c2 += PREVIEW + 1;
+      await Bun.sleep(3 * TICK); // (a tick: the timer drops it)
       expect(await code(p2.request(sc.sid, { action: "preview", token: late.preview.token, retype: sc.repo }))).toBe("push_no_preview");
-      slowMs = 15; // (about a dozen jail steps: stage 2 takes three times the preview's 60 ms)
       const t2: any = await p2.request(sc.sid, { action: "preview" });
-      const t0 = Date.now();
+      slow = true;
+      const t0 = c2;
       const pv: any = ((await p2.request(sc.sid, { action: "preview", token: t2.preview.token, retype: sc.repo })) as any).preview;
-      slowMs = 0;
-      expect(Date.now() - t0).toBeGreaterThan(60);
+      expect(slow).toBe(false);
+      expect(c2 - t0).toBeGreaterThan(PREVIEW);
       expect(pv.stage).toBe("ready");
+      expect(pv.expiresAt).toBe(c2 + PREVIEW);
       // the push step's answer cut off after GitHub took it: recorded as pushed (note, push.json), not a failure
       cutPush = true;
       expect(await code(p2.request(sc.sid, { action: "push", token: pv.token, sha: pv.sha, acks: pv.needs.acks }))).toBe("ok");
