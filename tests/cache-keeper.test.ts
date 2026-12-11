@@ -203,13 +203,6 @@ describe("the keeper (fake clock, fake model)", () => {
     const g = setup(); await (g.k.wrap(g.fm.models) as any).streamSimple({ ...MODEL, promptCache: undefined, api: "openai-completions" }, CTX, { sessionId: "sess-1" }).result(); await settle();
     for (const s of [a, b, c, d, e, f, g]) { await s.clock.advance(MAX_AGE_MS); expect([s.k.status().warming, s.fm.warms().length]).toEqual([0, 0]); }
   });
-  test("cheap prompts are not warmed (the output token costs more than the expected rewrite)", async () => {
-    const s = setup();
-    const tiny = { ...s.fm.models, streamSimple: (m: any, c: any, o: any) => { const r = (async () => { await o?.onPayload?.({ c }, m); return { stopReason: "toolUse", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 1, totalTokens: 3, cost: { total: 0 } } }; })(); return { result: () => r } as any; } };
-    const k = new CacheKeeper({ now: s.clock.now, setTimer: s.clock.setTimer, clearTimer: s.clock.clearTimer, env: {}, enabled: () => true, conversationOf: async () => "7", runOf: async () => "t", record: async () => {} });
-    await (k.wrap(tiny) as any).streamSimple(MODEL, CTX, { sessionId: "x" }).result(); await settle();
-    expect(k.status().warming).toBe(0);
-  });
   test("stops when the run ends (at the refresh, or at once on recheck) or another run took its place", async () => {
     const a = setup();
     await a.request();
@@ -229,7 +222,7 @@ describe("the keeper (fake clock, fake model)", () => {
     await s.request();
     await s.clock.advance(MAX_AGE_MS + 300_000);
     expect(s.fm.warms().length).toBe(Math.floor((MAX_AGE_MS - 1) / 270_000)); // 6 refreshes, then the cap
-    expect([s.k.status().warming, s.clock.pending()]).toEqual([0, 0]);
+    expect([s.k.status().warming, s.clock.pending()]).toEqual([0, 0]); // (no timer left: none after; not pi-ai's 60-minute cap, MAX_AGE_MS above)
   });
   test("stops when the prompt would no longer match the cache: nothing is sent, nothing counted", async () => {
     const s = setup();
@@ -293,11 +286,11 @@ describe("the keeper (fake clock, fake model)", () => {
   // (Stage 10.4e, D492) pi-ai's cache-warming decides: a refresh goes out when it is expected to save at least $0.05
   // (CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS) with the next request certain ("streaming"); piayn keeps its 30-minute cap
   // (not pi-ai's 60), warms only after a tool call and never an idle session
-  test("pi-ai's decision: $0.05 at least (Sonnet: 15,878 prompt tokens), a 10k prompt is not warmed, 20k is", async () => {
-    // (the fake request's prompt: its cache write plus 10 input tokens)
-    const at = async (promptTokens: number) => { const s = setup(); s.fm.set({ prompt: promptTokens - 10 }); await s.request(); await s.clock.advance(270_000); return s.fm.warms().length; };
+  test("pi-ai's decision: $0.05 at least (Sonnet: 15,878 prompt tokens), a 10k prompt (or a few tokens) is not warmed, not even armed, 20k is", async () => {
+    // (the fake request's prompt: its cache write plus 10 input tokens) [armed at once, refreshes after 270 s]
+    const at = async (promptTokens: number) => { const s = setup(); s.fm.set({ prompt: promptTokens - 10 }); await s.request(); const armed = s.k.status().warming; await s.clock.advance(270_000); return [armed, s.fm.warms().length]; };
     // (P x (3.75 - 0.30) - (P x 0.30 + 15)) / 1e6 >= 0.05  <=>  P >= 15,877.8
-    expect([await at(10_000), await at(15_877), await at(15_878), await at(20_000)]).toEqual([0, 0, 1, 1]);
+    expect([await at(13), await at(10_000), await at(15_877), await at(15_878), await at(20_000)]).toEqual([[0, 0], [0, 0], [0, 0], [1, 1], [1, 1]]);
   });
   test("a CLIProxyAPI Claude model (cost 0, no promptCache) is priced from the list and gets Anthropic's 5 minutes; a model without lifetimes is never warmed", async () => {
     const book = { isOn: () => true, priceFor: (p: string, m: string) => (p === "cliproxyapi" && m === "claude-x" ? { cost: SONNET, key: "anthropic/claude-x", how: "exact" } : undefined) };
@@ -310,14 +303,6 @@ describe("the keeper (fake clock, fake model)", () => {
     };
     expect(await go({ id: "claude-x", provider: "cliproxyapi", api: "anthropic-messages", cost: zero })).toEqual([0, 1]);
     expect(await go({ id: "gpt-x", provider: "openai", api: "openai-completions", cost: SONNET })).toEqual([0, 0]);
-  });
-  test("at most 6 refreshes in 30 minutes (a 5-minute cache), none after: not pi-ai's 60-minute cap", async () => {
-    const s = setup();
-    await s.request();
-    await s.clock.advance(31.5 * 60_000);
-    expect(s.fm.warms().length).toBe(6);
-    await s.clock.advance(30 * 60_000);
-    expect([s.fm.warms().length, s.k.status().warming]).toEqual([6, 0]);
   });
   test("a refresh that fails stops the warming; its usage is still counted when the provider reported some", async () => {
     const s = setup();

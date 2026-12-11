@@ -6,7 +6,7 @@
 // root). Also the UI wiring (source checks) and i18n. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a
 // temp PIAYN_HOME and HOME. Run:
 //   bun test tests/fork.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
@@ -42,6 +42,13 @@ async function say(c: Client, id: string, text: string) {
   expect([r.status, r.j]).toEqual([202, r.j]);
   return idleState(c, id);
 }
+// (Stage 11.7s) one server for the file: the plain folder's forks and, as a second project, the repository's
+let s: Srv, c: Client;
+beforeAll(async () => {
+  s = await startServer({ home: join(tmp, "home1"), env: SERVER_ENV });
+  c = client(s.base);
+}, 30000);
+afterAll(async () => { await s?.stop(); });
 const answers = (s: any) => s.items.filter((i: any) => i.type === "assistant");
 const users = (s: any) => s.items.filter((i: any) => i.type === "user").map((i: any) => i.text);
 
@@ -72,16 +79,12 @@ describe("summarize: forkable answers", () => {
 });
 
 describe("POST /api/sessions/:id/fork", () => {
-  const home = join(tmp, "home1");
   const P = join(tmp, "plain");
-  let s: Srv, c: Client, pid = "", src = "", fid = "";
+  let pid = "", src = "", fid = "";
   let first: any, second: any, tool: any;
-  afterAll(async () => { await s?.stop(); });
 
   test("setup: a session with two answers and one that called a tool", async () => {
     mkdirSync(P, { recursive: true });
-    s = await startServer({ home, env: SERVER_ENV });
-    c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     expect(p.status).toBe(201);
     pid = p.j.project?.id ?? p.j.id;
@@ -228,11 +231,9 @@ describe("POST /api/sessions/:id/fork", () => {
 });
 
 describe.skipIf(!hasGit)("forks with their own git worktree", () => {
-  const home = join(tmp, "home2");
   const R = join(tmp, "repo");
-  let s: Srv, c: Client, pid = "";
+  let pid = "";
   const wtPath = (id: string) => join(R, ".piayn", "worktrees", id);
-  afterAll(async () => { await s?.stop(); });
 
   test("from a root session: the root's state; from a worktree session: that worktree's state (its own changes)", async () => {
     mkdirSync(R, { recursive: true });
@@ -241,8 +242,6 @@ describe.skipIf(!hasGit)("forks with their own git worktree", () => {
     hostGit(R, ["add", "-A"]);
     hostGit(R, ["commit", "-q", "-m", "init"]);
     writeFileSync(join(R, "a.txt"), "one\nroot change\n");
-    s = await startServer({ home, env: SERVER_ENV });
-    c = client(s.base);
     const pr = (await c.post("/api/projects", { path: R })).j;
     pid = pr.project?.id ?? pr.id;
     expect(pid).toBeTruthy();

@@ -536,7 +536,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     } finally { expect((await c.post("/api/extensions", { id: "teams", on: null })).status).toBe(200); }
   }, 60000);
 
-  test("a deleted session's task is killed; a restart marks a running task lost", async () => {
+  test("a deleted session's task is killed", async () => {
     const gone = await newSession(c, { projectId: pid });
     const g = await task(idOf(await call({ action: "start", command: "sleep 60" }, gone)), gone);
     expect(g.pid).toBeGreaterThan(0);
@@ -544,20 +544,13 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     await until("its process gone", () => { try { process.kill(g.pid, 0); return false; } catch { return true; } }, Boolean, 10000);
     expect((await c.get("/api/background")).j.running.some((t: any) => t.sessionId === gone)).toBe(false);
     expect(readdirSync(join(home, "data", "background", "logs"))).not.toContain(g.id);
-
-    const id = await newSession(c, { projectId: pid });
-    const tid = idOf(await call({ action: "start", command: "sleep 60" }, id));
-    const pidOf = (await task(tid, id)).pid;
-    await s.stop();
-    s = await startServer({ home, env: ENV, args: CODE_OFF });
-    c = client(s.base);
-    expect(await task(tid, id)).toMatchObject({ status: "lost", code: null });
-    expect(() => process.kill(pidOf, 0)).toThrow();
-    expect((await c.get("/api/background")).j.running).toEqual([]);
-    expect(await call({ action: "list" }, id)).toContain(`${tid}: ended when the piayn server stopped or restarted`);
   }, 60000);
 
-  test("(4.6f, D217) a restart between a message's send and its mark: the same batch under its stored id again, placed once; a batch never sent goes once; a stored id its tasks do not make is dropped", async () => {
+  test("(4.6f, D217) a restart between a message's send and its mark: the same batch under its stored id again, placed once; a batch never sent goes once; a stored id its tasks do not make is dropped; the restart marks a running task lost", async () => {
+    // (Stage 11.7s: one restart for both) a running task in another session, lost across it
+    const lostIn = await newSession(c, { projectId: pid });
+    const lostId = idOf(await call({ action: "start", command: "sleep 60" }, lostIn));
+    const lostPid = (await task(lostId, lostIn)).pid;
     const id = await newSession(c, { projectId: pid });
     const cardsOf = (st: any, task: string) => (st.items ?? []).filter((i: any) => i.type === "background" && i.task === task);
     const tid = idOf(await call({ action: "start", command: "echo told-once" }, id));
@@ -585,5 +578,10 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).includes(`Task ${tid} `)).length).toBe(1);
     expect([cardsOf(st, "bgunsent1")[0].group, cardsOf(st, "bgodd1")[0].group, cardsOf(st, "bglater1")[0].group]).toEqual([undefined, 2, 2]);
     expect(stored().filter((x) => x.sid === id).map((x) => [x.id, x.told, "tellId" in x])).toEqual([[tid, true, false], ["bgunsent1", true, false], ["bgodd1", true, false], ["bglater1", true, false]]);
+    // the task that ran across the restart
+    expect(await task(lostId, lostIn)).toMatchObject({ status: "lost", code: null });
+    expect(() => process.kill(lostPid, 0)).toThrow();
+    expect((await c.get("/api/background")).j.running).toEqual([]);
+    expect(await call({ action: "list" }, lostIn)).toContain(`${lostId}: ended when the piayn server stopped or restarted`);
   }, 60000);
 });

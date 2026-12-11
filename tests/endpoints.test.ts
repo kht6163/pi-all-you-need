@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { classifyEndpoint, endpointFetch, endpointIdFor, EndpointStore, modelsOf, normalizeEndpointUrl, parseModelList } from "../src/endpoints.ts";
+import { classifyEndpoint, endpointIdFor, EndpointStore, modelsOf, normalizeEndpointUrl, parseModelList } from "../src/endpoints.ts";
 import { isEndpointId } from "../src/registry.ts";
 import { maskAll } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -65,28 +65,8 @@ describe("endpoint rules", () => {
     expect(await code(classifyEndpoint("https://api.example.test/v1", { env, lookup: (async () => { throw new Error("nx"); }) as any }))).toBe("ep_dns_failed");
     expect(await code(classifyEndpoint("http://10.1.2.3/v1", { env: { PIAYN_ENDPOINT_NET: "loopback" } }))).toBe("ep_address_denied");
   });
-  test("endpointFetch: the saved origin only, the checked IP, a moved class or self target refused, redirects never followed", async () => {
-    const calls: string[] = [];
-    const spy = async (u: string, init: any) => { calls.push(`${u} host=${init.headers.get("host")} redirect=${init.redirect} auth=${init.headers.get("authorization")}`); return new Response("{}"); };
-    const lookup = (async () => [{ address: "127.0.0.1", family: 4 }]) as any;
-    const f = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup, baseFetch: spy, self: noSelf });
-    await f("http://llm.localhost:9999/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer k", cookie: "c=1" }, body: "{}" });
-    expect(calls).toEqual(["http://127.0.0.1:9999/v1/chat/completions host=llm.localhost:9999 redirect=manual auth=Bearer k"]);
-    expect(await code(f("http://other.localhost:9999/v1/models"))).toBe("ep_cross_origin");
-    // the name now resolves to a LAN address (DNS rebinding): refused before any connection
-    const moved = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup: (async () => [{ address: "10.0.0.5", family: 4 }]) as any, baseFetch: spy, self: noSelf });
-    expect(await code(moved("http://llm.localhost:9999/v1/models"))).toBe("ep_address_changed");
-    const meta = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup: (async () => [{ address: "169.254.169.254", family: 4 }]) as any, baseFetch: spy, self: noSelf });
-    expect(await code(meta("http://llm.localhost:9999/v1/models"))).toBe("ep_address_denied");
-    const self = endpointFetch({ baseUrl: "http://127.0.0.1:9999/v1", net: "loopback" }, { env: {}, baseFetch: spy, self: () => ({ ports: new Set([9999]), hosts: new Set<string>() }) });
-    expect(await code(self("http://127.0.0.1:9999/v1/models"))).toBe("ep_self_target");
-    const nokey = endpointFetch({ baseUrl: "http://127.0.0.1:9999/v1", net: "loopback", noKey: true }, { env: {}, baseFetch: spy, self: noSelf });
-    await nokey("http://127.0.0.1:9999/v1/models", { headers: { authorization: "Bearer none" } });
-    expect(calls.at(-1)).toEndWith("auth=null");
-    expect(calls).toHaveLength(2); // the refused ones never connected
-    const real = endpointFetch({ baseUrl: `${open.base}/redir`, net: "loopback" }, { env: {}, self: noSelf });
-    expect(await code(real(`${open.base}/redir/models`))).toBe("ep_redirect");
-  });
+  // (Stage 11.7s) endpointFetch (the saved origin, the pinned IP and headers, a moved class, never, a self target, no key,
+  // a redirect) is tests/egress.test.ts "egress: every request pins its address"; a real redirect: "the store" below
 });
 
 describe("the store", () => {

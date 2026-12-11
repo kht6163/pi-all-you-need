@@ -141,7 +141,7 @@ describe("Stage 2.5v: the port", () => {
     expect(FATAL_CODES).toContain(4);
   });
 
-  test("serve on a port in use: exit 4 with a clear message, before anything starts; --supervise stops too", async () => {
+  test("serve on a port in use: exit 4 with a clear message, before anything starts; --supervise stops too; once free: GET /api/version (no paths, GET only), the listening line names the version, SIGHUP stops gracefully", async () => {
     const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     try {
       const s = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome }, port: held.port });
@@ -156,16 +156,8 @@ describe("Stage 2.5v: the port", () => {
       expect(await sv.p.exited).toBe(4);
       await poll("the supervisor's last line", () => sv.out().includes("(code 4); exiting"), { ms: 5000, every: 50 });
     } finally { held.stop(true); }
-    const ok = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome } });
-    try {
-      await poll("the server", () => ok.out().includes("piayn listening"), { ms: 30_000, every: 50 });
-    } finally { ok.p.kill("SIGTERM"); await ok.p.exited; }
-  }, 90000);
-});
-
-describe("Stage 2.5v: GET /api/version and SIGHUP", () => {
-  test("version route (no paths, GET only), the listening line names the version, SIGHUP stops gracefully", async () => {
-    const home = join(tmp, "home-ver");
+    // (Stage 11.7s: the version route and SIGHUP on this serve, not one more)
+    const home = join(tmp, "home-busy");
     const s = await spawnServe({ home, env: { HOME: testHome } });
     let code: number | null = null;
     try {
@@ -186,5 +178,5 @@ describe("Stage 2.5v: GET /api/version and SIGHUP", () => {
     } finally { if (code === null) { s.p.kill("SIGKILL"); await s.p.exited; } }
     expect(code).toBe(0);
     await waitLog({ log: s.out }, "SIGHUP: shutting down"); // (stdout is read in its own loop: its end can come after the exit)
-  }, 60000);
+  }, 90000);
 });

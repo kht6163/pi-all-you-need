@@ -39,12 +39,14 @@ async function idleWithTask(id: string): Promise<{ turns: number; task: string }
   expect(ts.map((t) => t.status)).toEqual(["running"]);
   return { turns: st.items.filter((x: any) => x.type === "assistant").length, task: ts[0].id };
 }
-/** After `flag` is made: the task stays stopped, and no card nor new turn comes to `id` (the gather is 100 ms). */
-async function stillQuiet(id: string, flag: string, turns: number) {
+/** The stopped sessions whose flag is made: the last test checks them all after one wait (Stage 11.7s: one 1.2 s wait, not three). */
+const quiet: { id: string; turns: number }[] = [];
+let lastFlag = 0;
+/** Makes `flag`; the last test sees the task stays stopped, and no card nor new turn comes to `id` (the gather is 100 ms). */
+function stillQuiet(id: string, flag: string, turns: number) {
   writeFileSync(join(P, flag), "");
-  await Bun.sleep(1200);
-  const st = await stateOf(c, id);
-  expect([st.busy, (st.items ?? []).some((x: any) => x.type === "background"), st.items.filter((x: any) => x.type === "assistant").length]).toEqual([false, false, turns]);
+  lastFlag = Date.now();
+  quiet.push({ id, turns });
 }
 
 describe("an agent's stop stops the linked session's background tasks (Stage 10.9g, D540)", () => {
@@ -60,7 +62,7 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     const [s] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
     expect([s.status, s.output]).toEqual(["done", "bg-w was not at work; 1 background task stopped. No answer comes back for this stop; send to bg-w to give it more work."]);
     expect((await tasks(m)).map((x) => [x.id, x.status, x.by])).toEqual([[task, "stopped", undefined]]);
-    await stillQuiet(m, "go-team", turns);
+    stillQuiet(m, "go-team", turns);
     // nothing left: nothing to stop
     const [again] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
     expect(again.output).toBe("bg-w is not at work and has nothing queued: nothing to stop.");
@@ -76,7 +78,7 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     const [s] = await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name: "bg-sa" })}`);
     expect([s.status, s.output]).toEqual(["done", "Stopped bg-sa. Its current work is aborted; 1 background task stopped; message it to give it more."]);
     expect((await tasks(child)).map((x) => [x.id, x.status])).toEqual([[task, "stopped"]]);
-    await stillQuiet(child, "go-sub", turns);
+    stillQuiet(child, "go-sub", turns);
   }, 60_000);
 
   test("a workflow's cancel: the node at work has its notify task stopped too, nothing told, no run later in the node's session", async () => {
@@ -93,7 +95,7 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     expect(r.status).toBe(200);
     expect((await tasks(node)).map((x) => [x.id, x.status, x.by])).toEqual([[task, "stopped", undefined]]);
     const turns = (await pollState(c, node, (s) => !s.busy && s, { ms: 15_000 })).items.filter((x: any) => x.type === "assistant").length;
-    await stillQuiet(node, "go-wf", turns);
+    stillQuiet(node, "go-wf", turns);
   }, 60_000);
 
   test("a person's Stop leaves the session's tasks running (the person sees them in the panel)", async () => {
@@ -106,4 +108,13 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     writeFileSync(join(P, "go-person"), "");
     await pollState(c, id, (s) => (s.items ?? []).some((x: any) => x.type === "background" && x.task === task) && s, { ms: 15_000 });
   }, 60_000);
+
+  test("no run later: 1.2 s after the flags of the three stops, no card nor new turn in any of them", async () => {
+    expect(quiet.length).toBe(3);
+    await Bun.sleep(Math.max(0, lastFlag + 1200 - Date.now()));
+    for (const { id, turns } of quiet) {
+      const st = await stateOf(c, id);
+      expect([id, st.busy, (st.items ?? []).some((x: any) => x.type === "background"), st.items.filter((x: any) => x.type === "assistant").length]).toEqual([id, false, false, turns]);
+    }
+  }, 20_000);
 });

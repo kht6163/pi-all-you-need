@@ -4,7 +4,7 @@
 // Delete), over a real repository on this computer; src/worktree-loss.ts folderBytes through a fake backend. Before 6.0l
 // /api/cleanup answered 404. Run:
 //   bun test tests/cleanup.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLEANUP_MAX } from "../src/features/cleanup.ts";
@@ -22,16 +22,19 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hostGit = hostGitFor(testHome);
 const ROOT_SRC = join(import.meta.dir, "..", "src");
+// (Stage 11.7s) one server for the file: the 7.0d check below and the cleanup over HTTP (its home holds an old homes/ folder)
+const home = join(tmp, "home"), homes = join(home, "homes");
+let s: Srv, c: Client;
+beforeAll(async () => {
+  mkdirSync(join(homes, "ptestproj01"), { recursive: true });
+  writeFileSync(join(homes, "ptestproj01", ".bash_history"), "ls\n");
+  s = await startServer({ home, env: { HOME: testHome } });
+  c = client(s.base);
+}, 30000);
+afterAll(async () => { await s?.stop(); });
 
 describe("(Stage 7.0d, D377) the old per-project HOME folders' cleanup is gone", () => {
-  const home = join(tmp, "home-homes"), homes = join(home, "homes");
-  let s: Srv;
-  afterAll(async () => { await s?.stop(); });
   test("GET / POST /api/cleanup/homes answer 404 and homes/<project id> folders stay as they are", async () => {
-    mkdirSync(join(homes, "ptestproj01"), { recursive: true });
-    writeFileSync(join(homes, "ptestproj01", ".bash_history"), "ls\n");
-    s = await startServer({ home, seedProject: true });
-    const c = client(s.base);
     expect([(await c.get("/api/cleanup/homes")).status, (await c.post("/api/cleanup/homes", {})).status]).toEqual([404, 404]);
     expect(readFileSync(join(homes, "ptestproj01", ".bash_history"), "utf8")).toBe("ls\n");
     expect(existsSync(join(ROOT_SRC, "old-homes.ts"))).toBe(false);
@@ -55,10 +58,9 @@ describe("folderBytes through a backend", () => {
 
 describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local project's repository)", () => {
   const P = join(tmp, "repo");
-  let s: Srv, c: Client, pid = "";
+  let pid = "";
   const id: Record<string, string> = {};
   const wt = (sid: string) => join(P, ".piayn", "worktrees", sid);
-  afterAll(async () => { await s?.stop(); });
   test("setup: archived sessions (a dirty worktree, a clean one, none), an active one with a worktree", async () => {
     mkdirSync(P, { recursive: true });
     hostGit(P, ["init", "-q"]);
@@ -66,8 +68,6 @@ describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local p
     writeFileSync(join(P, ".gitignore"), ".env*\n");
     hostGit(P, ["add", "-A"]);
     hostGit(P, ["commit", "-q", "-m", "init"]);
-    s = await startServer({ home: join(tmp, "home"), env: { HOME: testHome } });
-    c = client(s.base);
     const r = await c.post("/api/projects", { path: P });
     pid = r.j.project?.id ?? r.j.id;
     for (const [name, worktree] of [["dirty", true], ["clean", true], ["plain", false], ["active", true]] as const) {

@@ -133,11 +133,16 @@ describe("egress: every request pins its address (endpointFetch, createMcpFetch)
     expect(got).toEqual(PIN);
   });
 
-  test("an endpoint without a key sends no Authorization; MCP's secret headers go to its host only", async () => {
+  test("an endpoint without a key sends no Authorization; another origin than the endpoint's never connects; MCP's secret headers go to its host only", async () => {
     const a = spy();
     const ep = endpointFetch({ baseUrl: "http://127.0.0.1:9999/v1", net: "loopback", noKey: true }, { env: {}, baseFetch: a.f, self: noSelf });
     expect(await ep("http://127.0.0.1:9999/v1/models", { headers: INIT_HEADERS }).then((r) => r.status)).toBe(202);
     expect(a.sent[0]!.headers).toEqual([["host", "127.0.0.1:9999"], ["x-keep", "1"]]);
+    // (Stage 11.7s, from tests/endpoints.test.ts) another port, another host, credentials in the URL: refused, nothing sent
+    for (const u of ["http://127.0.0.1:9998/v1/models", "http://other.localhost:9999/v1/models", "http://u:p@127.0.0.1:9999/v1/models"]) {
+      expect([u, await outcome(ep(u))]).toEqual([u, { code: "ep_cross_origin", status: 400, message: "a request to another origin than the endpoint's" }]);
+    }
+    expect(a.sent).toHaveLength(1);
     // the SDK's own same-host http -> https upgrade (default ports) keeps the host: the secret header goes too
     const b = spy();
     const up = createMcpFetch({ origin: "http://llm.example", net: "public", callMaxMs: 60_000, env: {}, baseFetch: b.f, self: noSelf, headers: { "x-secret": "s" }, lookup: lk(["93.184.216.34"]) });

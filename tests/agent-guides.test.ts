@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { defsSection } from "../src/agent-defs.ts";
-import { createSubagents, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
+import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams, MAX_RELAYED, TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, teamMessageText } from "../src/teams.ts";
 import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
 import { summaryPrompt } from "../src/pip-compact.ts";
@@ -100,9 +100,8 @@ describe("agent guides (D148)", () => {
     expect(TEAM_GUIDE).toContain("A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.");
   });
 
-  test("a spawn's answer tells the agent to carry on, not to wait", () => {
-    expect(SPAWNED).toBe("Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.");
-  });
+  // (Stage 11.7s) a spawn's answer tells the agent to carry on, not to wait (SPAWNED): its bytes are the end of the tool's
+  // output tests/subagents.test.ts pins ("… Its answer comes back to you by itself: …; do not poll.")
 
   test("team guide: when to start a member, when to work alone, the first message", () => {
     expect(TEAM_GUIDE).toContain("Start one for a long or separate job, or one the user may want to follow or steer.");
