@@ -697,7 +697,7 @@ export const FETCH_ENV: Record<string, string> = { ...GIT_SAFE_ENV, GIT_NO_LAZY_
  * fetchBranch's argv. (Stage 10.3s, SR3 O2a) An SSH host's login GIT_ALLOW_PROTOCOL would win over
  * protocol.ext.allow=never (ext:... lets an ext:: transport run): `env -u` drops it (run()'s env only adds; a local
  * command never has it, hostToolEnv; not on a Windows host, which has no env program). (SR3 O10) --no-prune, whatever
- * fetch.prune or remote.<r>.prune say. (Stage 11.1p, D565) --refmap=: the repository's own remote.<r>.fetch never maps
+ * fetch.prune or remote.<r>.prune say. (Stage 11.1p, D572) --refmap=: the repository's own remote.<r>.fetch never maps
  * what comes into refs/heads (git's opportunistic update of the configured refspecs would make or move a local branch);
  * only the refspec given here moves a ref.
  */
@@ -724,7 +724,7 @@ async function fetchBranch(runner: WtBackend, root: string, f: { remote: string;
 }
 
 /**
- * (Stage 11.1n, D565) The branch pickers' fetch of one remote (src/branches.ts fetchFolder): fetchArgv's guards and env
+ * (Stage 11.1n, D572) The branch pickers' fetch of one remote (src/branches.ts fetchFolder): fetchArgv's guards and env
  * (the same user-command git, never asked for input, --refmap= too), every branch of the remote `r` into
  * refs/remotes/<r>/*. Nothing else: no tags, no prune, no submodules, no FETCH_HEAD, no maintenance.
  */

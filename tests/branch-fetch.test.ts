@@ -1,4 +1,4 @@
-// The branch pickers' Fetch (Stage 11.1n, D565): POST /api/sessions/:id/branches/fetch and POST
+// The branch pickers' Fetch (Stage 11.1n, D572): POST /api/sessions/:id/branches/fetch and POST
 // /api/projects/:id/branches/fetch run `git fetch` of every remote of the folder (the server's fixed argv, as the
 // worktree's fetchBranch: no prompt, --no-prune, --no-tags, --refmap= so only refs/remotes/<r>/* move), one at a time
 // per repository; the session picker's "remote" group (remote-tracking branches with no local branch of their name,
@@ -41,7 +41,7 @@ function fakeRunner(remotes: string, fetch: (argv: string[]) => Promise<any> | a
 }
 const refusal = async (p: Promise<unknown>) => { try { await p; return null; } catch (e: any) { return { code: e.code, status: e.status, params: e.params }; } };
 
-describe("unit (Stage 11.1n, D565)", () => {
+describe("unit (Stage 11.1n, D572)", () => {
   test("the argv: fetchBranch's guards, every branch of one remote into refs/remotes/<r>/*, no refmap, no prune, no tags", () => {
     const a = fetchAllArgv("posix", "origin");
     expect(a.slice(0, 4)).toEqual(["env", "-u", "GIT_ALLOW_PROTOCOL", "git"]);
@@ -83,7 +83,7 @@ describe("unit (Stage 11.1n, D565)", () => {
   });
 });
 
-describe.skipIf(!hasGit)("over HTTP: a bare origin (Stage 11.1n, D565)", () => {
+describe.skipIf(!hasGit)("over HTTP: a bare origin (Stage 11.1n, D572)", () => {
   const R = join(tmp, "origin.git"), Wk = join(tmp, "work"), P = join(tmp, "proj"), Q = join(tmp, "noremote");
   let s: Srv, c: Client, pid = "", qid = "", A = "", WT = "", N = "";
   let n = 0;

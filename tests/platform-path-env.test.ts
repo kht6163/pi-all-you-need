@@ -1,5 +1,5 @@
 // The commands' PATH per OS (Stage 10.5b c2, D513; the wave 10.5 design, plan A §1.2 "PATH" and §3 "homebrew PATH"):
-// src/platform/path-env.ts hostPath — (Stage 11.1q, D566) the server's PATH's absolute entries first, then Linux the PATH it always was,
+// src/platform/path-env.ts hostPath — (Stage 11.1q, D573) the server's PATH's absolute entries first, then Linux the PATH it always was,
 // macOS what path_helper builds (/etc/paths, then /etc/paths.d/* by name; absolute entries, each once) with Homebrew's
 // /opt/homebrew/{bin,sbin} in front when they exist. And (plan A §1.5, the files this stage's c2 touched) none of
 // them names /proc, setpriv or setsid any more: the file helpers start without setpriv, the start says nothing of it.
@@ -21,7 +21,7 @@ describe("hostPath", () => {
     expect(LINUX_PATH).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
     expect(hostPath("linux", {})).toBe(LINUX_PATH);
     expect(hostPath("linux", { paths: PATHS, exists: () => true })).toBe(LINUX_PATH); // nothing of macOS' files
-    // (Stage 11.1q, D566) nvm's node, ~/.local/bin: in front; an empty, "." or relative entry, one with a control
+    // (Stage 11.1q, D573) nvm's node, ~/.local/bin: in front; an empty, "." or relative entry, one with a control
     // character, and a second copy go; the fixed list's folders keep the server's place
     const server = ":.:bin:/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.nvm/versions/node/v24/bin:/h/x\ny:/h/t\tab:./rel:/h/.local/bin:";
     expect(hostPath("linux", { server })).toBe("/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin");

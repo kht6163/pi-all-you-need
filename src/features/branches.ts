@@ -23,11 +23,11 @@
  *   and the answer carries the session's new list row (`session`, its worktree filled in for a subagent, whose own meta
  *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both; `sharers` (Stage
  *   3.3e) lists every other session working in that worktree as {id, worktree} (the open tabs' cached worktrees follow).
- * - (Stage 11.1n, D565) GET's `remote` [{name "<remote>/<branch>", remote, branch, at?, subject?, masked?}] and
+ * - (Stage 11.1n, D572) GET's `remote` [{name "<remote>/<branch>", remote, branch, at?, subject?, masked?}] and
  *   `remoteMore`: the remote-tracking branches with no local branch of their name (newest first). POST {track:
  *   "<remote>/<branch>"} (without name and create) makes that local branch tracking it and switches to it, under the
  *   same locks, refusals and notes (the note says a switch: the files are the branch's).
- * - (Stage 11.1n, D565) POST /api/sessions/<id>/branches/fetch -> 200 {ok, remotes, skipped?}: src/branches.ts
+ * - (Stage 11.1n, D572) POST /api/sessions/<id>/branches/fetch -> 200 {ok, remotes, skipped?}: src/branches.ts
  *   fetchFolder in the session's folder (git fetch of every remote, refs/remotes only); one at a time per repository
  *   (409 fetch_running), allowed while sessions work there (no lock: HEAD, the local branches and the files stay);
  *   409 fetch_no_remote, 502 fetch_failed / fetch_auth / fetch_timeout {remote, line}.
@@ -129,7 +129,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
 
   sessionRoute("branches", { sub: /^fetch$/ }, async ({ req, smallJson, conv, id, gone, sub }) => {
     if (sub === "fetch") {
-      // (Stage 11.1n, D565) Fetch: refs/remotes only, so no lock and no busy check (see fetchFolder)
+      // (Stage 11.1n, D572) Fetch: refs/remotes only, so no lock and no busy check (see fetchFolder)
       if (req.method !== "POST") return;
       try {
         const f = await folderOf(conv);

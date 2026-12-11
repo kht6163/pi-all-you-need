@@ -47,7 +47,7 @@ export type LocalBranch = {
  */
 export type Upstream = { name: string; ahead: number; behind: number };
 /**
- * (Stage 11.1n, D565) A remote-tracking branch with no local branch of its name: `name` "<remote>/<branch>" (what
+ * (Stage 11.1n, D572) A remote-tracking branch with no local branch of its name: `name` "<remote>/<branch>" (what
  * POST {track} takes), its remote and branch.
  */
 export type RemoteBranch = { name: string; remote: string; branch: string; at?: number; subject?: string };
@@ -148,7 +148,7 @@ const BRANCH_FETCH_TOTAL_MS = 2 * BRANCH_FETCH_MS;
 const fetching = new Set<string>();
 
 /**
- * (Stage 11.1n, D565) The branch pickers' Fetch: `git fetch` of each remote of the folder `cwd` (at most
+ * (Stage 11.1n, D572) The branch pickers' Fetch: `git fetch` of each remote of the folder `cwd` (at most
  * MAX_FETCH_REMOTES, one after the other; worktrees.ts fetchAllArgv: refs/remotes/<r>/* only, the user's own
  * credentials, never a prompt), BRANCH_FETCH_MS each and BRANCH_FETCH_TOTAL_MS in all. One at a time per `key` (the
  * repository: a second one while it runs is BranchError 409 fetch_running). Refusals: 409 fetch_no_remote; after
@@ -281,7 +281,7 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
 }
 
 /**
- * (Stage 11.1n, D565) A remote branch picked: `track` "<remote>/<branch>" (a listed remote, the longest that fits)
+ * (Stage 11.1n, D572) A remote branch picked: `track` "<remote>/<branch>" (a listed remote, the longest that fits)
  * becomes the local branch <branch> tracking refs/remotes/<track>, switched to (`git switch -c <branch> --track`). The
  * files change as in a switch: refused while tracked files have uncommitted changes. BranchError 400 bad_branch, 404
  * no_such_branch (no such remote or remote-tracking ref), 409 branch_exists, uncommitted_changes, switch_failed.

@@ -50,7 +50,7 @@ export function toolEnv(home: string): Record<string, string> {
 /**
  * The PATH of a project's command (as toolEnv's), so the same programs answer. (Stage 10.5b c2, D513) Per OS, read once:
  * Linux the fixed list it always was, macOS /etc/paths and /etc/paths.d with Homebrew's /opt/homebrew in front
- * (src/platform/path-env.ts hostPath); (Stage 11.1q, D566) the server's own PATH's absolute entries in front of either.
+ * (src/platform/path-env.ts hostPath); (Stage 11.1q, D573) the server's own PATH's absolute entries in front of either.
  */
 export const HOST_PATH = hostPath();
 /**

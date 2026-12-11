@@ -173,7 +173,7 @@ describe("Stage 8.3g: the branch picker (React)", () => {
     expect($("branch-picker").hidden).toBe(true);
   });
 
-  test("Stage 11.1n (D565): Fetch POSTs …/branches/fetch (disabled while it runs) and reads the list again; the remote group's rows; picking one POSTs {track}; a failure in words", async () => {
+  test("Stage 11.1n (D572): Fetch POSTs …/branches/fetch (disabled while it runs) and reads the list again; the remote group's rows; picking one POSTs {track}; a failure in words", async () => {
     let release!: () => void;
     let fetchFails: Error | null = null;
     const base = list;

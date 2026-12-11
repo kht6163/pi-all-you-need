@@ -2,7 +2,7 @@
 // Stage 8.3g; a lazy chunk): a filter (a combobox over the list; focused when it opens), the warning lines (whose folder
 // switches and how many other sessions work there, uncommitted changes, a working session), the session folder's local
 // branches (the current one first with its upstream line, ones checked out in another worktree shown but not pickable,
-// with where), (Stage 11.1n, D565) the remote group (remote-tracking branches with no local one: picking one makes it,
+// with where), (Stage 11.1n, D572) the remote group (remote-tracking branches with no local one: picking one makes it,
 // tracking) and the head's Fetch (the server fetches the folder's remotes, then the list again), a row that makes a new
 // branch from HEAD when the typed name is none, and a refusal's line. The pointer
 // makes a row active as it moves over it; a click picks it (the focus stays in the field). Every name is text.
@@ -30,7 +30,7 @@ function Opt({ r, i, active, list }: { r: Row; i: number; active: boolean; list:
   const b = r.branch;
   const detail = r.block ? t(r.block.key, r.block.params) : [b.subject || "", b.at ? relTime(b.at) : ""].filter(Boolean).join(" · ");
   if (r.kind === "remote") {
-    // (Stage 11.1n, D565) a remote branch with no local one: picking it makes the local branch, tracking it
+    // (Stage 11.1n, D572) a remote branch with no local one: picking it makes the local branch, tracking it
     return (
       <li className={`ln-opt bp-opt bp-remote${r.block ? " bp-blocked" : ""}`} id={`bp-opt-${i}`} data-i={String(i)} role="option" aria-selected={active} aria-disabled={r.block ? "true" : undefined}>
         <I n="globe" />
@@ -73,7 +73,7 @@ export default function Body() {
     <>
       <div className="bp-head">
         <h2 className="cf-title bp-title" id="bp-title"><I n="git-branch" /><span className="bp-title-text">{t("branch.title")}</span></h2>
-        {/* (Stage 11.1n, D565) the server's git fetch of the folder's remotes, then the list again */}
+        {/* (Stage 11.1n, D572) the server's git fetch of the folder's remotes, then the list again */}
         <button className="btn btn-sm btn-outline bp-fetch" id="bp-fetch" type="button" disabled={s.fetching} aria-busy={s.fetching ? "true" : undefined} title={t("branch.fetchHint")}
           onClick={() => void fetchBranches()}>
           <svg className={s.fetching ? "i spin" : "i"} aria-hidden="true"><use href={iconHref(s.fetching ? "loader" : "download")} /></svg><span>{t(s.fetching ? "branch.fetching" : "branch.fetch")}</span>

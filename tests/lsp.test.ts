@@ -32,7 +32,7 @@ const SECRET = "lsp.secret.5-9p.0a1b2c3d4e";
 const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = (dir = root) => JSON.parse(readFileSync(join(dir, ".fake-lsp-state.json"), "utf8"));
-// (Stage 11.5a) Whether rust-analyzer finds cargo is the test's to say, not the host's: since Stage 11.1q (D566) the
+// (Stage 11.5a) Whether rust-analyzer finds cargo is the test's to say, not the host's: since Stage 11.1q (D573) the
 // commands' PATH starts with the server's, and a CI runner's holds ~/.cargo/bin. This server's PATH is the test's
 // without the folders holding a cargo; a second server has a fake one in front.
 const isExe = (f: string) => { try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; } };

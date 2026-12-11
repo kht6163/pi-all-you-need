@@ -11,7 +11,7 @@
  *   {field}. The log names the fields changed and the peer, never the setup command's text (its length).
  * - GET /api/projects/:id/branches?q= -> {head?, local, remote, more}: local refs only (D89), names masked; one whose
  *   name the mask changed is `masked: true` (it cannot be picked).
- * - (Stage 11.1n, D565) POST /api/projects/:id/branches/fetch -> {ok, remotes, skipped?}: the base picker's Fetch,
+ * - (Stage 11.1n, D572) POST /api/projects/:id/branches/fetch -> {ok, remotes, skipped?}: the base picker's Fetch,
  *   src/branches.ts fetchFolder in the project's root (one at a time per repository, shared with the session picker's).
  * Else never the network (the other fetch is the owner's, when a worktree is made). Behind every /api check.
  */

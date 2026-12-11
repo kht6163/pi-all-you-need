@@ -138,7 +138,7 @@ export default [
     },
   },
   {
-    name: "worktree-setup (Stage 11.1n, D565): at 390 px, the base's Fetch brings a new remote branch into the sheet's list; the session's branch picker's Fetch too, its remote row picked: the worktree on the local branch tracking it",
+    name: "worktree-setup (Stage 11.1n, D572): at 390 px, the base's Fetch brings a new remote branch into the sheet's list; the session's branch picker's Fetch too, its remote row picked: the worktree on the local branch tracking it",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;

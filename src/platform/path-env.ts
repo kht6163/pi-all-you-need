@@ -5,7 +5,7 @@
 // silicon lives in /opt/homebrew, which a login shell adds through ~/.zprofile — the commands here get it in front when
 // it is there (an Intel Mac's Homebrew is /usr/local/bin, already in /etc/paths). Absolute entries only (a relative one
 // would resolve in the project, src/search-path.ts), each once. Node built-ins only.
-// (Stage 11.1q, D566) In front of either list: the absolute entries of the server's own PATH (the shell that started
+// (Stage 11.1q, D573) In front of either list: the absolute entries of the server's own PATH (the shell that started
 // it; a service's unit records the installing shell's), so the tools the user reaches in a terminal (nvm's node,
 // ~/.local/bin, ~/.bun/bin) answer by the same name — the agent is the owner already (D348: the real HOME, the host's
 // network). An empty entry, ".", a relative one or one with a control character never goes in; a Windows PATH

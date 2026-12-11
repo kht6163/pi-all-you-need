@@ -32,7 +32,7 @@ export function branchRows(list: any, query: any) {
   const all = (list && Array.isArray(list.branches)) ? list.branches : [];
   const needle = String(query ?? "").trim().toLowerCase();
   const rows: any[] = all.filter((b: any) => needle === "" || String(b.name).toLowerCase().includes(needle)).map((branch: any) => ({ kind: "branch", branch, block: branchBlock(branch) }));
-  // (Stage 11.1n, D565) the remote-tracking branches with no local one of their name: picking one makes it, tracking
+  // (Stage 11.1n, D572) the remote-tracking branches with no local one of their name: picking one makes it, tracking
   const remote = (list && Array.isArray(list.remote)) ? list.remote : [];
   for (const branch of remote) if (needle === "" || String(branch.name).toLowerCase().includes(needle)) rows.push({ kind: "remote", branch, block: branch.masked ? { key: "branch.masked" } : null });
   const name = asBranchName(query);

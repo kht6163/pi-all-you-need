@@ -49,7 +49,7 @@ export function branchHint(b: WtBranch | undefined, now = Date.now()): string {
 }
 
 /**
- * (Stage 11.1n, D565) The base's Fetch (#<id>-fetch): the server fetches the project's remotes, then `reload` reads the
+ * (Stage 11.1n, D572) The base's Fetch (#<id>-fetch): the server fetches the project's remotes, then `reload` reads the
  * branches again; disabled while it runs; a refusal in words under it (#<id>-fetch-err, role=alert).
  */
 function FetchButton({ id, pid, disabled, reload }: { id: string; pid: string; disabled: boolean; reload: () => Promise<unknown> }): ReactNode {

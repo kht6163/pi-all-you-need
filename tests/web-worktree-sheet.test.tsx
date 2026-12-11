@@ -232,7 +232,7 @@ describe("the sheet", () => {
     expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);
   });
 
-  test("Stage 11.1n (D565): the base's Fetch POSTs …/branches/fetch (disabled while it runs), then reads the branches again; a failure in words", async () => {
+  test("Stage 11.1n (D572): the base's Fetch POSTs …/branches/fetch (disabled while it runs), then reads the branches again; a failure in words", async () => {
     let release!: () => void;
     answers["POST /api/projects/p1/branches/fetch"] = () => new Promise((r) => { release = () => { answers["/api/projects/p1/branches"] = { ...BRANCHES, remote: [...BRANCHES.remote, { name: "origin/feat/new", ref: "refs/remotes/origin/feat/new" }] }; r({ ok: true, remotes: ["origin"] }); }; });
     await opened();

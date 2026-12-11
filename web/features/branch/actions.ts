@@ -52,7 +52,7 @@ export function step(dir: 1 | -1): void {
 }
 
 /**
- * (Stage 11.1n, D565) Fetch: POST …/branches/fetch (the server's git fetch of the folder's remotes), then the list again
+ * (Stage 11.1n, D572) Fetch: POST …/branches/fetch (the server's git fetch of the folder's remotes), then the list again
  * (new remote branches, the upstream's counts); a refusal in words (no remote, auth, timeout, one running already).
  */
 export async function fetchBranches(): Promise<void> {
