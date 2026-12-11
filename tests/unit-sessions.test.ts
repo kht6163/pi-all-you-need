@@ -515,4 +515,21 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
       expect(r.more).toBe(false);
     } finally { await s.stop(); }
   }, 60000);
+
+  // (Stage 11.9j, FX17) the 200 rows are the most recently active sessions, not the 200 most recently made: a session
+  // made before 200 others and in use again is a row (before, it fell out of the sidebar and its #id load fetched /state)
+  test("a session made before 200 others that gets a message is a row again, ahead of them", async () => {
+    const s = await startServer({ home: join(tmp, "s119j-srv"), host: "127.0.0.1", seedProject: true });
+    try {
+      const B = s.base, O = { origin: B }, post = (p: string, body: string) => fetch(`${B}${p}`, { method: "POST", headers: { ...O, ...J }, body });
+      const ids: string[] = [];
+      for (let i = 0; i < 201; i++) ids.push((await (await post("/api/sessions", PJ)).json()).id);
+      const before = await fetch(`${B}/api/sessions`).then((x) => x.json());
+      expect([before.sessions.length, before.more, before.sessions.some((r: any) => r.id === ids[0])]).toEqual([200, true, false]);
+      expect((await post(`/api/sessions/${ids[0]}/messages`, JSON.stringify({ text: "hi" }))).status).toBe(202);
+      const after = await fetch(`${B}/api/sessions`).then((x) => x.json());
+      expect([after.sessions.length, after.more, after.sessions[0].id]).toEqual([200, true, ids[0]]);
+      expect(after.sessions.some((r: any) => r.id === ids[1])).toBe(false); // the least recently active one goes
+    } finally { await s.stop(); }
+  }, 60000);
 });

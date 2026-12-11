@@ -82,15 +82,17 @@ const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusF
 export async function sessionRow(agent: Agent, conv: any) {
   return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context), statusOf(agent));
 }
-// The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
-// 200 rows match, the scan ends, or 5000 conversations were looked at: archived and deleted sessions (and subagent
+// The list holds the 200 most recently active matching sessions (updatedAt). Conversations are scanned newest made first
+// in pages of 200 until the scan ends or 5000 conversations were looked at — not only until 200 rows match: one made
+// before 200 others and in use again must be a row (Stage 11.9j, FX17: it fell out of the sidebar, and its #id load
+// fetched its whole /state). Archived and deleted sessions (and subagent
 // conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
 // measured with a warm cache at Stage 5.3h: 5000 in about 5-11 ms, ?archived=1 of a 6000-conversation home — 0.6-1 s
 // before Stage 5.3e, when every snapshot made the compaction settings again; qa.sh checks /api/sessions stays under
 // 0.5 s). A per-project list
 // (?project=, the sidebar's Projects view when the global list stopped short) scans without the cap: otherwise a project
-// whose sessions are older than the cap would look empty. `more` (Stage 5.0b): the list stopped short (200 rows, or the
-// cap) — the page must not take it for every session (it counted rows before: 300 sessions with 5 subagents each gave
+// whose sessions are older than the cap would look empty. `more` (Stage 5.0b): the list stopped short (more than 200 rows
+// matched, or the cap) — the page must not take it for every session (it counted rows before: 300 sessions with 5 subagents each gave
 // 166 rows at the old cap of 1000, so the older sessions' drafts were pruned and their projects never loaded).
 const LIST_MAX = 200, SCAN_MAX = 5000;
 /** `all`: also subagents (meta.parent, Stage 3.2h; links.ts hiddenLink: every link but a team member's), which the list
@@ -101,11 +103,11 @@ export async function listSessionPage(agent: Agent, opts: { archived?: boolean; 
   const status = statusOf(agent);
   const cap = opts.projectId !== undefined ? Infinity : opts.scanMax ?? SCAN_MAX; // (scanMax: tests)
   scan: for (;;) {
-    if (out.length >= LIST_MAX || scanned >= cap) { more = true; break; }
+    if (scanned >= cap) { more = true; break; }
     const c0 = cursor;
     const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
     for (const c of page.items as any[]) {
-      if (scanned >= cap || out.length >= LIST_MAX) { more = true; break scan; }
+      if (scanned >= cap) { more = true; break scan; }
       scanned++;
       if (c.owner) continue; // subagent conversations are not top-level sessions
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
@@ -119,7 +121,8 @@ export async function listSessionPage(agent: Agent, opts: { archived?: boolean; 
     if (!page.next) break;
     cursor = page.next;
   }
-  return { rows: out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id)), more };
+  out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id));
+  return { rows: out.slice(0, LIST_MAX), more: more || out.length > LIST_MAX };
 }
 /** listSessionPage's rows alone (PiP's sessions tool, Priority, tests). */
 export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
