@@ -182,9 +182,13 @@ export default [
       // database (localhost): it opens nothing, and the next page of the origin opens the database at once (before, the
       // open its pagehide began froze in its upgrade: indexedDB.open answered nothing, dcOpen gave up after a second, and
       // no later page of the origin had a device cache). There its boot is held back and its opens never answer (as in
-      // the Stage 4.9e step: given up after DC_OPEN_MS) until it is about to go
+      // the Stage 4.9e step: given up after DC_OPEN_MS) until its pagehide: a listener of this script, before the app's,
+      // lets them through there, so an open the app's pagehide makes is a real one (Stage 11.9e: the test let them through
+      // before it went, and on Linux CI under load the state's 2 s timer fired in between: its write began the origin's
+      // first open for real, the page froze before its upgrade ran, and Chrome held that upgrade, so the next page's open
+      // answered nothing — not what this step is about)
       const fresh = `http://localhost:${ctx.fragSrv.port}`;
-      const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.hostname === "localhost") { window.requestIdleCallback = () => 0; const open = indexedDB.open.bind(indexedDB); indexedDB.open = (...a) => (window.__e2eDcOpens = (window.__e2eDcOpens || 0) + 1, window.__e2eDcOpen ? open(...a) : {}); }` })) as { identifier: string };
+      const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.hostname === "localhost") { window.requestIdleCallback = () => 0; const open = indexedDB.open.bind(indexedDB); let going = false; addEventListener("pagehide", () => { going = true; }); indexedDB.open = (...a) => (window.__e2eDcOpens = (window.__e2eDcOpens || 0) + 1, going ? open(...a) : {}); }` })) as { identifier: string };
       let sid2 = "";
       try {
         await go(page, `${fresh}/`, "the app on a new origin");
@@ -193,7 +197,6 @@ export default [
         await page.until(`/^#\\d+$/.test(location.hash) && __piayn.current === location.hash.slice(1) && __piayn.lastState && __piayn.dcTimers.has(__piayn.current)`, "a new session there, its state waiting to be stored");
         sid2 = await page.eval<string>(`__piayn.current`);
         await page.until(`__piayn.dcOpening === null`, "its opens given up");
-        await page.eval(`window.__e2eDcOpen = true`);
         await go(page, `${ctx.srv.base}/`, "the other origin's page");
       } finally {
         await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
