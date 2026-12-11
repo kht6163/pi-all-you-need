@@ -27,7 +27,7 @@
 // Plan mode and read-only sessions: save is blocked (a write), check is allowed (agent.ts registerReadOnlyCheck: it
 // changes nothing of the project).
 import { Type } from "../schema.ts";
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { errLine, maskClip, maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
 import { NO_TAB, TAB_DECLINED, type CheckRun, type DesignChecker } from "./check.ts";
@@ -210,7 +210,7 @@ export function createDesignTool(deps: DesignToolDeps) {
     }),
     replay: "safe",
     callers: ["model"],
-    execute: async (args: any, api: any, context: any) => {
+    execute: async (args: any, api: any, context: any): Promise<ToolExecutionResult> => {
       if (args?.action === "system") {
         if (!(await deps.opened(api).catch(() => false))) return fail(NOT_OPENED);
         const sys = await loadSystem(systemFsOf(api, context)).catch(() => undefined);

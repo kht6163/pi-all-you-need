@@ -269,7 +269,7 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
   const self = deps.self ?? serviceSelf;
   return async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const req = typeof input === "object" && !(input instanceof URL) ? input as Request : undefined;
-    const url = new URL(req ? req.url : typeof input === "string" ? input : input.href);
+    const url = new URL(req ? req.url : typeof input === "string" ? input : (input as URL).href);
     if (url.origin !== base.origin || url.username || url.password) throw refuse(EndpointError, "ep_cross_origin", "a request to another origin than the endpoint's", { status: 400 });
     if (req && req.body) throw refuse(EndpointError, "ep_protocol", "a request object with a body", { status: 400 });
     netAllowed(ep.net, env);

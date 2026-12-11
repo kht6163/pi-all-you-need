@@ -1161,7 +1161,7 @@ export async function openAgent(opts: AgentOptions) {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;
     let preTitle: string | undefined;
-    const title = (set: boolean) => withSessionLock(String(conv.id), () => conv.commit(async (tx: any): Promise<string | undefined> => {
+    const title = (set: boolean) => withSessionLock<string | undefined>(String(conv.id), () => conv.commit(async (tx: any): Promise<string | undefined> => {
       const m = await tx.doc(SessionMeta, conv.id);
       if (!m.createdAt || m.deletedAt || m.titleSet) return undefined;
       if (set && !m.title) return (m.title = maskClip(text, TITLE_MAX, { tidy: (t) => t.replace(/\s+/g, " ").trim() }));

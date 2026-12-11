@@ -54,7 +54,9 @@ export const FULL_RESTART_MS = 30_000;
 export const MAX_BACKOFF_MS = 30_000;
 
 export type SuperviseState = { failures: number; everReady: boolean; quitting: boolean };
-export type ExitInfo = { code: number | null; signal: string | null; ranMs: number };
+/** A child's signal as Bun gives it: its name, or a number for one without a name. */
+type Signal = string | number | null;
+export type ExitInfo = { code: number | null; signal: Signal; ranMs: number };
 export type Step = { action: "restart"; delay: number; failures: number } | { action: "exit"; code: number; reason: string };
 
 /** What the supervisor does after a child exit (pure: tests drive it directly). base: the first backoff (1 s). */
@@ -76,7 +78,7 @@ export type StopWatchdog = {
   /** The child said it is stopping with this code: the first one counts, and its time starts. */
   noteStopping(code: number): void;
   /** The child exited: the timer goes; the announced code instead of the exit only when this watch's kill ended it. */
-  resolveExit(code: number | null, signal: string | null): { code: number | null; signal: string | null };
+  resolveExit(code: number | null, signal: Signal): { code: number | null; signal: Signal };
 };
 
 /**

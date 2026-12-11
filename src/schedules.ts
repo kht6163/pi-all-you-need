@@ -672,7 +672,7 @@ const scheduleView = (item: ScheduleItem): ScheduleView => schedulesField({ item
  */
 export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, edit: ScheduleEdit, opts: { keepOld?: boolean } = {}): Promise<ScheduleView> {
   if (edit.text !== undefined) checkSendable(edit.text);
-  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+  const r = await withSessionLock<{ old: number; view: ScheduleView }>(String(conv.id), () => conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
@@ -705,7 +705,7 @@ export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" |
  * updateSchedule (no_such_schedule, SessionGone). Under the session lock. `keepOld`: tests only (as updateSchedule's).
  */
 export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean, opts: { keepOld?: boolean } = {}): Promise<{ schedule: ScheduleView; changed: boolean }> {
-  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+  const r = await withSessionLock<{ old: number | undefined; view: ScheduleView }>(String(conv.id), () => conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);

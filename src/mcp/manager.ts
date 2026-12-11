@@ -85,7 +85,7 @@ registerExtension(MCP_EXTENSION, { order: 47, default: false });
 export type McpKind = McpServer["transport"] | "ssh-stdio" | "ssh-http";
 export const kindOf = (s: Pick<McpServer, "transport" | "remote">): McpKind => (s.remote ? (s.transport === "stdio" ? "ssh-stdio" : "ssh-http") : s.transport);
 /** How a host process ended on its own (a stop by the manager is not reported). */
-export type StdioExit = { code: number | null; signal: string | null; reason?: "mcp_message_too_large" | "mcp_protocol" };
+export type StdioExit = { code: number | null; signal: string | number | null; reason?: "mcp_message_too_large" | "mcp_protocol" };
 /** What a host transport (stdio, Stage 3.7c) needs from the manager for one instance. */
 export type HostContext = {
   /** The server's environment the child's is built from (never passed on as is). */
@@ -723,6 +723,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) throw refuse(McpRefused, "bad_mcp", "only npm, PyPI and docker servers are installed", { params: { field: "kind" } });
+      const pkg = l as Exclude<typeof l, { kind: "command" }>; // isPackageKind narrows l.kind, not l
       // (Stage 7.7e, D407) on an SSH host a docker server only (its image pulled there); npm and PyPI run unlocked (D400)
       // (Stage 10.4c, D500) an npm / PyPI server without an exact version is never installed: npx / uvx run it as written
       if (!s.remote && !packagePinned(l)) throw refuse(McpRefused, "bad_mcp", "a package without an exact version is not installed: it runs as written at every start", { params: { field: "version" } });
@@ -754,7 +755,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         logged += t.length + 1;
         writeLog(id, `install: ${t}`);
       };
-      o.log(`mcp ${id}: install started (${l.kind === "docker" ? `${l.image}:${l.tag}` : `${l.package}@${l.version}`})`);
+      o.log(`mcp ${id}: install started (${pkg.kind === "docker" ? `${pkg.image}:${pkg.tag}` : `${pkg.package}@${pkg.version}`})`);
       changed();
       // the gate and the guards while a step runs too (a step rechecks only before it starts): a refusal cancels the job
       const watch = (): void => {

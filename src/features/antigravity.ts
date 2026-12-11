@@ -582,7 +582,7 @@ export class AntigravityService {
     return `Started Antigravity run ${r.id} in ${r.cwd}${how}${conv}. You get a message when it ends; read its progress meanwhile with action output, id ${r.id}.`;
   }
   /** output, list, stop, steer (`key`: the call's, so a call run again queues its steer once). */
-  async act(cid: string, args: AgyArgs, key = randomUUID()): Promise<string> {
+  async act(cid: string, args: AgyArgs, key: string = randomUUID()): Promise<string> {
     const sid = String(Number(cid)), now = Date.now();
     const action = args.action;
     if (action === "list") {

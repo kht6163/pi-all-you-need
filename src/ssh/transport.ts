@@ -170,7 +170,7 @@ export type SshTransport = {
   /** `event: ssh-auth` (the login questions; their answers never come back). */
   onAuth(cb: (e: SshAuthEvent) => void): () => void;
   /** The open login questions (GET /api/ssh: a tab opened after their events). */
-  questions(): SshAuthEvent[];
+  questions(): Extract<SshAuthEvent, { echo: boolean }>[];
   /** Answers / cancels a question (false: not open). */
   answer(id: string, answer: string): boolean;
   cancel(id: string): boolean;

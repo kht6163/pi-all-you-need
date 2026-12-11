@@ -215,7 +215,7 @@ export function designChecker(deps: DesignCheckerDeps) {
      * A tab's claim: the first wins (token, the probe's key, its viewports); 404 no such check of this session, 400 not a
      * tab id, 409 taken (or this tab's lease ran out on it before, or MAX_CLAIMS reached).
      */
-    claim(cid: string, id: unknown, tab: unknown): { status: 200; token: string; key: string; did: string; n: number; viewports: string[] } | { status: 400 | 404 | 409 } {
+    claim(cid: string, id: unknown, tab: unknown): { status: 200; token: string; key: string; did: string; n: number; viewports: string[] } | { status: 400 } | { status: 404 } | { status: 409 } {
       const p = live(cid, id);
       if (!p) return { status: 404 };
       if (typeof tab !== "string" || !TAB_ID.test(tab)) return { status: 400 };

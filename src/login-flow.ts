@@ -30,12 +30,12 @@ export type PromptEvent = {
   /** The option id to suggest when the browser is on another device. */
   recommended?: string;
 };
-export type NoticeEvent = { seq: number; kind: "event" } & (
+type Notice =
   | { type: "info"; message: string; links?: { url: string; label?: string }[] }
   | { type: "auth_url"; url: string; instructions?: string }
   | { type: "device_code"; userCode: string; verificationUri: string; intervalSeconds?: number; expiresInSeconds?: number }
-  | { type: "progress"; message: string }
-);
+  | { type: "progress"; message: string };
+export type NoticeEvent = { seq: number; kind: "event" } & Notice;
 export type FlowEvent = PromptEvent | NoticeEvent;
 export type FlowState = "running" | "done" | "failed";
 export type FlowSnapshot = {
@@ -137,7 +137,7 @@ export class LoginFlows {
     flow.waiters.clear();
     for (const w of ws) w();
   }
-  private push(flow: Flow, ev: Omit<PromptEvent, "seq"> | Omit<NoticeEvent, "seq">) {
+  private push(flow: Flow, ev: Omit<PromptEvent, "seq"> | ({ kind: "event" } & Notice)) {
     flow.seq++;
     flow.events.push({ ...(ev as any), seq: flow.seq });
     this.changed(flow);

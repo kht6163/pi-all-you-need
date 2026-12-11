@@ -821,7 +821,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   // window, pi-durable 1.5's `before`; or before a compaction's or a reset's head marker, which activeEntries puts
   // first): the UI offers "Load earlier messages" (GET /history). Only when true, so a session without either sends what
   // it sent before.
-  if (masked.items.length > MAX_ITEMS || value.before !== undefined || value.entries?.[0]?.head !== undefined) masked.earlier = true;
+  if (masked.items.length > MAX_ITEMS || value.before !== undefined || value.entries?.[0]?.head !== undefined) Object.assign(masked, { earlier: true });
   opts.unwindowed?.(masked.items);
   masked.items = windowItems(masked.items);
   return masked;

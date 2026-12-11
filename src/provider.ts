@@ -568,7 +568,7 @@ export class ProviderStore {
    * The CLIProxyAPI page's default (POST /api/provider/model, kept as an alias): a model of the CLIProxyAPI list, or null
    * (back to the automatic choice).
    */
-  async setModel(id: unknown): Promise<{ warning?: string }> {
+  async setModel(id: unknown): Promise<{ warning?: string; warningCode?: string; warningParams?: Record<string, string> }> {
     this.guard();
     if (this.opts.pinned) throw refuse(ProviderError, "model_pinned", `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { status: 409, params: { model: this.opts.pinned } });
     if (id !== null && (typeof id !== "string" || !this.inList(id))) throw refuse(ProviderError, "unknown_model", "not a model of the list; fetch the list again", { status: 400 });

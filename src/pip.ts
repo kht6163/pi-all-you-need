@@ -38,7 +38,7 @@
  */
 import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node:fs";
 import { Type } from "./schema.ts";
-import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
+import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc, type JsonObject } from "@earendil-works/pi-durable";
 import { createCourier, takeBack } from "./courier.ts";
 import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
@@ -414,7 +414,7 @@ export type PipServer = {
   /** The projects: id, display name (display-masked), whether the folder can be used now. */
   projects(): { id: string; name: string; available: boolean }[];
   /** A session's newest `n` view items (historyItems), its worktree branch, schedules and subagents. */
-  read(id: string, n: number): Promise<{ items: any[]; hasMore: boolean; branch?: string; schedules: { id: string; text: string; next: number; every?: any; skipped?: number; paused?: number }[]; subagents: { name: string; id: string; status: string }[] } | undefined>;
+  read(id: string, n: number): Promise<{ items: any[]; hasMore: boolean; branch?: string; schedules: { id: string; text: string; next: number; every?: any; skipped?: number; paused?: number; compactBefore?: true }[]; subagents: { name: string; id: string; status: string }[] } | undefined>;
   /** POST /api/sessions' body (server.ts newSession): {id, branch?}; throws a coded error. */
   newSession(projectId: string, o: { worktree?: boolean; base?: string }): Promise<{ id: string; branch?: string }>;
   /** Sets the title (cut to the longest a title may be); the title as stored. Throws when it cannot be set. */
@@ -736,7 +736,7 @@ export function createPip(deps: PipDeps) {
   });
 
   // ---- the tools ----
-  const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text: maskAll(text) }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+  const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text: maskAll(text) }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
   const sessionParam = Type.Union([Type.String(), Type.Number()], { description: "The session's id (the number after #), from the sessions tool" });
   const reportParam = Type.Optional(Type.Boolean({ description: "Get a report back when the session answers (default true). Leave it on unless the owner said they do not need to hear back." }));
   /** The session a tool names: a live piayn session that is not PiP, or a refusal text. */

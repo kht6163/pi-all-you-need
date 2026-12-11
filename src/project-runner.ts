@@ -376,7 +376,7 @@ export async function run(runner: ProjectRunner, argv: readonly string[], opts: 
   opts.signal?.addEventListener("abort", onAbort);
   let truncated = false;
   let sinkError: unknown;
-  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  const readers: Pick<ReadableStreamDefaultReader<Uint8Array>, "cancel">[] = [];
   /** stdout into the stdoutTo file: up to maxBytes, then the command is killed (the rest is read and dropped). */
   const toSink = (fd: number, chunk: Uint8Array, written: number): number => {
     if (written >= maxBytes || sinkError !== undefined) { if (chunk.length) { if (sinkError === undefined) truncated = true; kill(); } return written; }
