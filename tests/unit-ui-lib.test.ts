@@ -610,7 +610,7 @@ describe("i18n (web UI languages)", () => {
       expect([l, /·/.test(d["prw.pr"]!)]).toEqual([l, false]);
     }
     expect([KO["runfail.continue"], KO["runfail.compactRetry"], KO["resend.action"], KO["prw.pr"]]).toEqual(["이어서 실행", "요약하고 이어서 실행", "새 세션에서 다시 보내기", "{repo}의 PR #{number}"]);
-    expect([KO["prw.sent"]!.includes("중"), KO["sa.fromParent"]!.startsWith("보낸 쪽"), KO["team.from"]!.startsWith("보낸 쪽"), KO["team.fromLead"]!.startsWith("보낸 쪽")]).toEqual([false, false, false, false]);
+    expect([KO["prw.sent"]!.includes("중"), KO["sa.fromParent"]!.startsWith("보낸 쪽")]).toEqual([false, false]); // (team.from, team.fromLead: unused, gone at Stage 11.7z)
   });
 
   test("parity: every locale has exactly ko's keys (as a set), string values, the same placeholders and valid plurals", () => {

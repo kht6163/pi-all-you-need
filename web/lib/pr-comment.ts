@@ -1,7 +1,7 @@
 // PR comment (Stage 3.5b, D115; src/pr-comment.ts, src/features/pr-comment.ts): the proposals GET /api/sessions/<id>/
 // pr-comment answers, read safely; the one a pr_comment call's card shows (its id AND its nonce: a fork or a resend
 // shows calls of proposals that are not this session's); what the card warns about; the confirm dialog's rows (its
-// request error codes prc_* and PR watch's gh_unsafe_project / gh_unsafe_config / gh_changed read their err.<code> texts).
+// request error codes prc_* and PR watch's gh_unsafe_config / gh_changed read their err.<code> texts).
 // The card: public/app.d/pr-comment.js.
 import { t } from "./core";
 import { requestErrorText } from "./core-errors";
@@ -15,7 +15,7 @@ const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,
 const COMMENT_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/pull\/\d{1,9}#issuecomment-\d{1,20}$/;
 const s0 = (x: any, max: any) => (typeof x === "string" ? x.slice(0, max) : "");
 const n0 = (x: any) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
-/** A refusal's params as the server kept them (gh_unsafe_project's project: made by no server since Stage 6.5j, D354, but a proposal an older version stored may carry it): plain names and short values only. */
+/** A refusal's params as the server kept them: plain names and short values only. */
 const params0 = (o: any) => (o && typeof o === "object" && !Array.isArray(o)
   ? Object.fromEntries(Object.entries(o).filter(([k, v]) => /^[a-z][A-Za-z]{0,19}$/.test(k) && (typeof v === "string" || Number.isSafeInteger(v))).slice(0, 4).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 80) : v]))
   : {});

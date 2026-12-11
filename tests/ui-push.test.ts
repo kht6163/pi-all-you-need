@@ -78,7 +78,6 @@ describe("lib.d/push.js", () => {
       expect(UI.pushErrorText("push_rejected", "x", { reason: "non-fast-forward" })).toBe("GitHub refused the push: GitHub's branch moved on (not a fast-forward).");
       expect(UI.pushErrorText("push_rejected", "x", { reason: "<b>" })).toBe("GitHub refused the push: GitHub gave no reason the server could read.");
       expect(UI.pushErrorText("push_default_branch", "x", { branch: "main" })).toContain("(main)");
-      expect(UI.pushErrorText("gh_unsafe_project", "x", { project: "Proj A" })).toContain("Proj A");
       expect(UI.pushErrorText("project_unavailable", "x", { reason: "project_removed" })).not.toContain("{");
       expect(UI.pushErrorText("nope", "server words")).toBe("server words");
       // a kind acknowledged with no place listed (=0) and the plural forms

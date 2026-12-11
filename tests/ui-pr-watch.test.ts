@@ -81,8 +81,6 @@ describe("lib.d/pr-watch.js", () => {
       expect(UI.requestErrorText("prw_session_full", "x", { max: 5 })).toBe("This session watches 5 PRs at most. Stop one first.");
       expect(UI.requestErrorText("prw_which", "x", { numbers: "#7, #8" })).toBe("This session watches several PRs (#7, #8). Say which one, e.g. /watch stop 12.");
       expect(I18N.t("err.prw_already")).toBe("err.prw_already"); // (retired: the same PR is that watch, another PR another watch)
-      // Stage 3.4z: the project's name in the text
-      expect(UI.requestErrorText("gh_unsafe_project", "x", { project: "dotfiles" })).toContain("“dotfiles”");
       // Stage 3.4j: the host in the text (twice: the sign-in command names it)
       expect(UI.requestErrorText("prw_host_signed_out", "x", { host: "ghe.example.com" })).toBe("The server's gh is not signed in to ghe.example.com. Run gh auth login --hostname ghe.example.com on the server, then try again.");
     });

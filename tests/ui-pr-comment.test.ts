@@ -66,8 +66,8 @@ describe("lib.d/pr-comment.js", () => {
       expect(UI.requestErrorText("prc_mention_other", "x", { name: "alice" })).toBe("A comment cannot mention anyone (@alice).");
       expect(UI.prCommentReason("prc_moved")).toBe("The repository changed since you looked (renamed, moved, replaced, or made public or private).");
       // (review of 3.5b) a stored refusal with params: no "{project}" left on the card
-      expect(UI.prCommentReason("gh_unsafe_project", { project: "Proj A" })).toContain("Proj A");
-      expect(UI.prCommentReason("gh_unsafe_project", { project: "Proj A" })).not.toContain("{");
+      // (Stage 11.7z: with prc_mention_other's name — gh_unsafe_project, sent by no server since Stage 6.5j, lost its text)
+      expect(UI.prCommentReason("prc_mention_other", { name: "Proj A", evil: { x: 1 } })).toBe("A comment cannot mention anyone (@Proj A).");
       // (every prc_* code the server answers has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
       withLocale("ko", () => { expect(I18N.t("prc.badge.pending")).toBe("대기 중"); expect(UI.prCommentConfirmRows(UI.prCommentState(raw()))[1][1]).toBe("acme/api (공개)"); });
     });
