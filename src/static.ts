@@ -5,8 +5,10 @@
 // first part, the bundle's dict-<l>-<hash>.js, on {{I18N_DICT}}; every part's URL on {{I18N_META}}), favicon,
 // manifest.webmanifest (no-cache). Strong ETags (each page its own) + 304. br (preferred)
 // or gzip for JS/CSS and index.html (Stage 5.3l: a static template, one of four fixed pages, nothing secret or
-// from the request in it, so no BREACH-like guessing; 79 KB, 17.5 KB gzipped) — never SSE or API responses; Vary:
-// Accept-Encoding on everything compressible. Note: browsers advertise br only over https, so plain-http clients get gzip.
+// from the request in it, so no BREACH-like guessing; 79 KB, 17.5 KB gzipped); Vary: Accept-Encoding on everything
+// compressible. (Stage 11.9k, D594, in part over 5.3l's "never SSE or API responses") JSON GET answers of 1 KB or more
+// and the SSE streams are gzipped too, only for the page's own requests (Sec-Fetch-Site) and never an answer quoting
+// request text: src/api-gzip.ts, which says why. Note: browsers advertise br only over https, so plain-http clients get gzip.
 // The compressed forms are made when first asked for, then kept (Stage 4.1k: brotli at 11 over every asset at startup
 // cost about 3 s of CPU per server start, every test server's too), both on zlib's thread pool, never on the request
 // path: gzip (level 9) for the first gzip request, whose headers go at once and whose body follows when it is made

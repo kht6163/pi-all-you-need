@@ -39,6 +39,7 @@ import { createSessionHub } from "./session-hub.ts"; // the sessions' SSE hub (S
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
+import { withGzip } from "./api-gzip.ts"; // gzip for the page's own JSON GET and SSE answers (Stage 11.9k, D594)
 import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { stallSettings } from "./stall.ts"; // when a linked session at work counts as stalled (Stage 4.9i, D254)
 import { Auth, tokenModeRefusal } from "./auth.ts";
@@ -1335,7 +1336,8 @@ export async function serve(opts: ServeOptions) {
     idleTimeout: 60,
     // The largest body any route takes (one upload); every route still enforces its own cap (precheck + readBody).
     maxRequestBodySize: MAX_UPLOAD_BODY,
-    async fetch(req, srv) {
+    // (Stage 11.9k, D594) every answer passes src/api-gzip.ts: JSON GET answers and SSE streams gzipped for the page's own requests
+    fetch: withGzip(async (req, srv) => {
       // These checks run in both auth modes, in this order, before anything else (static files included):
       // 1. Host must be present (missing/empty -> 400) and on the allowlist (DNS-rebinding guard) -> 421. Checked
       //    before the URL is parsed, and the parse itself cannot turn a malformed request into a 500.
@@ -1606,7 +1608,7 @@ export async function serve(opts: ServeOptions) {
       const res = await route.handle({ req, srv, url, len, smallJson, isValid, conv, id, verb: m[2], sub, gone });
       if (res) return res;
       return json(405, { error: "method not allowed" });
-    },
+    }),
     error(e) {
       log("request error:", String((e as any)?.message ?? e));
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });

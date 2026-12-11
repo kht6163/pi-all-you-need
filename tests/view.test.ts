@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -217,8 +218,8 @@ describe("GET /view and /raw", () => {
     // the bytes, identical; Content-Disposition in both forms (an ASCII fallback, filename* RFC 5987); no-store, nosniff
     let r = await dl(`dl/${weird}`);
     // (Bun 1.4.3 sends a body it streams chunked: the route's Content-Length does not go out; the bytes are the opened size)
-    expect([r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("x-content-type-options"), r.headers.get("cross-origin-resource-policy")])
-      .toEqual([200, "application/octet-stream", "private, no-store", "nosniff", "same-origin"]);
+    expect([r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("x-content-type-options"), r.headers.get("cross-origin-resource-policy"), r.headers.get("content-encoding")])
+      .toEqual([200, "application/octet-stream", "private, no-store", "nosniff", "same-origin", null]); // (a download is never gzipped: D594)
     expect(r.headers.get("content-disposition")).toBe(`attachment; filename="r_sum_ #1 _draft_.zip"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%231%20%22draft%22.zip`);
     expect((await bytes(r)).equals(zip)).toBe(true);
     expect((await dl(`dl/${quote}`)).headers.get("content-disposition")).toEndWith(`filename*=UTF-8''it%27s%20%281%29%2A.txt`);
@@ -259,6 +260,28 @@ describe("GET /view and /raw", () => {
     expect(s.log()).not.toContain("résumé");
     expect(s.log()).not.toContain("eleven");
   }, 60000);
+
+  // (Stage 11.9k, D594; src/api-gzip.ts, the rest in tests/static-gzip.test.ts) a JSON GET of 1 KB or more is gzipped for
+  // the page's own request; another site's (Sec-Fetch-Site), one without gzip in Accept-Encoding, a small one: as it is
+  test("gzip: a file's /view for the page's own request, the same JSON unzipped; not for another site's, without Accept-Encoding, or small", async () => {
+    mkdirSync(join(P, "gz"), { recursive: true });
+    writeFileSync(join(P, "gz", "long.ts"), Array.from({ length: 400 }, (_, i) => `export const line${i} = "${SECRET}";\n`).join(""));
+    const url = `${s.base}/api/sessions/${sid}/view?path=gz/long.ts`;
+    const rawGet = async (headers: Record<string, string>, u = url) => {
+      const r = await fetch(u, { headers, decompress: false } as RequestInit);
+      return { enc: r.headers.get("content-encoding"), vary: r.headers.get("vary"), buf: Buffer.from(await r.arrayBuffer()) };
+    };
+    const plain = await rawGet({ "accept-encoding": "identity" });
+    const j = JSON.parse(plain.buf.toString("utf8"));
+    expect([plain.enc, plain.vary, j.kind, plain.buf.length > 1024, plain.buf.includes(SECRET)]).toEqual([null, "Accept-Encoding", "text", true, false]);
+    for (const sfs of ["same-origin", undefined]) {
+      const gz = await rawGet({ "accept-encoding": "gzip, deflate, br", ...(sfs ? { "sec-fetch-site": sfs } : {}) });
+      expect([sfs, gz.enc, gz.vary, gunzipSync(gz.buf).equals(plain.buf), gz.buf.length < plain.buf.length / 4]).toEqual([sfs, "gzip", "Accept-Encoding", true, true]);
+    }
+    expect((await rawGet({ "accept-encoding": "gzip", "sec-fetch-site": "cross-site" })).enc).toBe(null);
+    const small = await rawGet({ "accept-encoding": "gzip", "sec-fetch-site": "same-origin" }, `${s.base}/api/sessions/${sid}/view?path=src/app.ts`);
+    expect([small.enc, small.buf.length < 1024]).toEqual([null, true]);
+  });
 
   test.skipIf(!hasGit)("a worktree session: relative paths in its worktree, the root's files still reachable", async () => {
     const G = join(tmp, "gitproj");

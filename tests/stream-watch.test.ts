@@ -9,6 +9,7 @@
 //   bun test tests/stream-watch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { constants as zc, createGunzip } from "node:zlib";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -68,6 +69,34 @@ describe("the server pings every stream with a named event, at once (Stage 6.0f)
         expect([url, sse.text.startsWith("retry: 1000\nevent: ping\n"), /^: ping$/m.test(sse.text)]).toEqual([url, true, false]); // (first, before any state)
         expect([url, sse.text.split("retry:").length]).toEqual([url, 2]); // (once: the later pings name none)
       } finally { sse.close(); }
+    }
+  });
+
+  // (Stage 11.9k, D594; src/api-gzip.ts) both streams gzipped for the page's own request, each event flushed as it goes:
+  // the first ping and the first state unzip while the stream stays open; another site's request gets it as it is
+  test("gzip: the page's streams come gzipped, each event readable at once; another site's stream is not", async () => {
+    const c = client(s.base);
+    const id = await newSession(c);
+    for (const url of [`${s.base}/api/sessions/${id}/events?delta=2`, `${s.base}/api/sessions/events`]) {
+      const ac = new AbortController();
+      try {
+        const r = await fetch(url, { signal: ac.signal, decompress: false, headers: { "accept-encoding": "gzip", "sec-fetch-site": "same-origin" } } as RequestInit);
+        expect([url, r.headers.get("content-encoding"), r.headers.get("vary"), r.headers.get("cache-control")]).toEqual([url, "gzip", "Accept-Encoding", "private, no-store, no-transform"]);
+        const reader = r.body!.getReader();
+        const un = createGunzip();
+        let text = "";
+        un.on("data", (b: Buffer) => { text += b.toString("utf8"); });
+        const want = url.includes("?") ? /\ndata: \{/ : /event: sessions\n/; // a state, or the list's activity
+        for (const until = Date.now() + 5000; !want.test(text) && Date.now() < until;) {
+          const got = await reader.read();
+          expect(got.done).toBe(false);
+          await new Promise<void>((done) => un.write(got.value!, () => un.flush(zc.Z_SYNC_FLUSH, () => done())));
+        }
+        expect([url, text.startsWith("retry: 1000\nevent: ping\n"), want.test(text)]).toEqual([url, true, true]);
+      } finally { ac.abort(); }
+      const other = await fetch(url, { signal: ac.signal.aborted ? undefined : ac.signal, decompress: false, headers: { "accept-encoding": "gzip", "sec-fetch-site": "cross-site" } } as RequestInit);
+      expect([url, other.headers.get("content-encoding")]).toEqual([url, null]);
+      await other.body!.cancel();
     }
   });
 });
