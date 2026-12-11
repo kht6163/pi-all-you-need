@@ -7,15 +7,17 @@
 // on its row (List.tsx draws it from the store), "(N)" in the tab title and a dot on the favicon (syncTab: after each
 // change of the list store, and when the header's title changed: app.js syncHeader calls it).
 import { pageList } from "../../core/list.ts";
+import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { pageTopbarOf } from "../../core/topbar.ts";
 import { activityCounts, faviconFor, tabTitle } from "../../lib/core-sessions.ts";
 
 
-/** The open session's last run seen (it ended while the tab shows it). Whether a mark moved. */
+/** The open session's last run seen (it ended while the tab shows it). Whether a mark moved. Not while this tab deletes
+ * it (Stage 11.7j): a run end heard before its `gone` would POST /seen to a session the server no longer has (404). */
 export function seeOpen(): boolean {
   const sid = stores().session.getState().sid;
-  if (!sid || document.hidden || stores().ui.getState().page === "settings") return false; // (settings covers the session)
+  if (!sid || sid === page.deletingNow() || document.hidden || stores().ui.getState().page === "settings") return false; // (settings covers the session)
   let moved = false;
   for (const r of pageList().knownSessions() as any[]) if (r.id === sid && typeof r.endedAt === "number") moved = pageList().markSeen(sid, r.endedAt) || moved;
   return moved;

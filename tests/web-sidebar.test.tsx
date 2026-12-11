@@ -597,9 +597,13 @@ describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", (
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     try { await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); }); } finally { delete (document as any).hidden; }
     expect([document.hidden, L().getState().seen["1"]]).toEqual([false, undefined]);
+    // (Stage 11.7j) nor while this tab deletes it (its run end heard before `gone`: a POST /seen would 404)
+    V.deletingNow = () => "1";
+    try { await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await Promise.resolve(); }); } finally { delete V.deletingNow; }
+    expect([L().getState().seen["1"], asked.filter((p) => p.endsWith("/seen"))]).toEqual([undefined, []]);
     // (Stage 11.7g, D585) the tab shown again (visibilitychange, not hidden): the open session's run seen, no open needed
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await Promise.resolve(); });
-    expect([L().getState().seen["1"], document.title]).toEqual([50, want("1")[0]]);
+    expect([L().getState().seen["1"], document.title, asked.filter((p) => p.endsWith("/seen"))]).toEqual([50, want("1")[0], ["/api/sessions/1/seen"]]);
     expect(document.title.startsWith("(1)")).toBe(false);
   });
 
