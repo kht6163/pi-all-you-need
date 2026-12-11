@@ -3,6 +3,7 @@
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { page } from "../../core/page-ref.ts";
 import { sshAnswerFits } from "../../lib/ssh-first.ts";
 import { bump, closeAsk, failed, hostById, S, setMsg } from "./model.ts";
 
@@ -54,5 +55,10 @@ export async function askCancel(field: HTMLInputElement | null): Promise<void> {
   if (field) field.value = "";
   S.prompts.delete(s.q.id);
   closeAsk(true, true);
-  try { await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}/cancel`, { method: "POST", body: "{}" }); } catch {}
+  // (Stage 11.6g, RV4 #5) the dialog is closed: a cancel the server did not hear goes to the notice line (it waits
+  // until the question expires); one already gone is not news
+  try { await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}/cancel`, { method: "POST", body: "{}" }); } catch (err) {
+    const e = err as ApiError;
+    if (!loggedOut(e) && e.code !== "no_such_prompt") page.notice(() => t("ssh.ask.cancelFailed", { error: failed(e)() }), "info");
+  }
 }

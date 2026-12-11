@@ -3165,6 +3165,7 @@
     "prov.no_match": "「{query}」に一致するプロバイダーはありません",
     "prov.load_failed": "プロバイダー一覧を読み込めませんでした: {error}",
     "prov.action_failed": "失敗しました: {error}",
+    "prov.cancelFailed": "サインインを閉じましたが、サーバーに伝えられませんでした(時間切れで終わります): {error}",
 
     // ---- push
     // Push (Stage 3.5e): the session menu's dialog that pushes the open session's branch to GitHub (the target check,
@@ -3186,6 +3187,7 @@
     "push.pushing": "push しています…",
     "push.pushingHint": "時間がかかることがあります。このダイアログを閉じても止まりません。push できれば会話に残り、拒否されれば入力欄の上に表示されます。",
     "push.closedFailed": "{repo} への push はできませんでした: {error}",
+    "push.cancelFailed": "プレビューを閉じましたが、サーバーに伝えられませんでした(期限が来ると終わります): {error}",
     "push.targetTitle": "対象の確認",
     "push.targetFirst": "このプロジェクトから初めて push するリポジトリです。",
     "push.targetChanged": "対象が変わりました: このプロジェクトは以前 {previous} に push しました。",
@@ -4180,6 +4182,7 @@
     "ssh.ask.left": "残り {sec} 秒",
     "ssh.ask.expired": "ログインの質問は期限切れです。ホストのカードで [接続] をもう一度押してください。",
     "ssh.ask.tooLong": "答えが長すぎます(最大 1 KiB)。",
+    "ssh.ask.cancelFailed": "ログインの質問を閉じましたが、サーバーに伝えられませんでした(期限が来ると終わります): {error}",
     "ssh.cancel": "キャンセル", // SHORT
     "ssh.check": "確認…", // SHORT
     "ssh.cf.titleAdd": "{dest} を追加",
@@ -4549,6 +4552,7 @@
     "model.none": "なし",
     "settings.open": "設定",
     "logout": "ログアウト",
+    "logout.failed": "ログアウトできませんでした(まだログインしたままです): {error}",
     "topbar.menu": "メニュー",
 
     // ---- trace

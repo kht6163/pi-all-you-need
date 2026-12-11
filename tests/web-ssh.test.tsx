@@ -54,6 +54,7 @@ setPage({
   projectById: (id: string) => ui.projects.find((p) => p.id === id),
   currentProjectId: () => ui.pid,
   reloadProjects: () => ui.did.push("projects again"),
+  notice: (m: () => string, kind?: string) => ui.did.push(`notice ${kind ?? "error"}: ${m()}`),
 });
 await import("../web/features/ssh/index.ts");
 const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
@@ -510,6 +511,19 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     expect(posts().filter((p) => p[0] === "/api/ssh/auth/k1")).toEqual([["/api/ssh/auth/k1", { answer: SECRET }], ["/api/ssh/auth/k1", { answer: SECRET }]]);
     expect([M.S.ask, M.S.prompts.size, M.S.msg!.fn(), field.value, document.body.innerHTML.includes(SECRET)]).toEqual([null, 0, W.I18N.t("ssh.kc.done", { name: "mac" }), "", false]);
     expect(JSON.stringify({ ...M.S, prompts: [...M.S.prompts.values()] })).not.toContain(SECRET);
+  });
+
+  test("(Stage 11.6g, RV4 #5) a Cancel the server did not hear says so (neutral; the dialog is closed); one already gone (no_such_prompt) says nothing", async () => {
+    await pane();
+    for (const [id, refusal] of [["c1", new Error("HTTP 502")], ["c2", coded("no_such_prompt")]] as const) {
+      answer = (p) => (p === "/api/ssh" ? list([host({ state: "auth" })]) : p.endsWith("/cancel") ? refusal : { ok: true });
+      ev("ssh-auth", { id, hostId: HID, prompt: "Password:", echo: false, expires: Date.now() + 60_000 });
+      await waitFor(() => expect(M.S.ask?.q.id).toBe(id));
+      fireEvent.click(qa("#ssh-ask .cf-actions button")[0]!);
+      await flush();
+      expect([posts().at(-1)![0], M.S.ask]).toEqual([`/api/ssh/auth/${id}/cancel`, null]);
+    }
+    expect(ui.did.filter((d) => d.startsWith("notice"))).toEqual([`notice info: ${W.I18N.t("ssh.ask.cancelFailed", { error: W.I18N.t("ssh.failed") })}`]);
   });
 
   test("Esc puts it aside (the card's button opens it again, no request); [Later] cancels; too many tries closes it with the reason", async () => {

@@ -49,7 +49,7 @@ await standInPage({
   focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
   currentSession: () => page.current,
   lastState: () => page.last,
-  notice: (m: () => string) => page.notices.push(m()),
+  notice: (m: () => string, kind?: string) => page.notices.push(kind ? `${kind}: ${m()}` : m()),
   openExtension: (id: string) => page.ext.push(id),
   extSwitches: () => new Promise((resolve, reject) => page.switches.push({ resolve, reject })),
   extEventBody: (ev: any) => { try { return JSON.parse(ev.data); } catch { return null; } },
@@ -294,6 +294,17 @@ describe("Stage 8.3g: push (React)", () => {
     expect(sig.aborted).toBe(false);
     await act(async () => { fireEvent.click(actBtn("cancel")!); });
     expect([sig.aborted, $("psh-dialog").hidden]).toEqual([true, true]);
+  });
+
+  test("(Stage 11.6g, RV4 #5) a cancel the server did not hear says so in the notice line (neutral: the preview ends when it expires)", async () => {
+    await open([ready({ needs: { acks: [] }, warnings: [] })]);
+    await waitFor(() => expect(phase()).toBe("ready"));
+    const was = answer;
+    answer = (c) => { if (c.method === "POST" && c.body.action === "cancel") throw new Error("HTTP 502"); return was(c); };
+    const { pushErrorText } = await import("../web/lib/push.ts");
+    await close();
+    await waitFor(() => expect(page.notices).toEqual([`info: ${W.I18N.t("push.cancelFailed", { error: pushErrorText(undefined, "HTTP 502", undefined) })}`]));
+    expect(posts().at(-1)).toEqual({ action: "cancel", token: TOKEN });
   });
 
   test("the switch off, a subagent's session, refusals (neutral up to date; the terminal hints); a push refused after the dialog closed goes to the notice line", async () => {

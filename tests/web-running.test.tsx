@@ -383,6 +383,8 @@ describe("the board view", () => {
       if (path === "/api/sessions/15/changes") return Promise.resolve({ git: true, files: [], more: 0, piOnly: [] });
       return Promise.reject(new Error("HTTP 404"));
     });
+    const realSet = g.setTimeout, retries: (() => void)[] = [];
+    g.setTimeout = (fn: () => void, ms?: number, ...a: unknown[]) => (ms === 30_000 ? (retries.push(fn), 0) : realSet(fn, ms, ...a));
     try {
       await act(async () => {
         list.setState({
@@ -438,6 +440,10 @@ describe("the board view", () => {
       expect([run19.querySelector(".bv-s2")!.textContent, lines(run19), run19.querySelectorAll(".st-fail").length]).toEqual([T("board.linked"), [["w1", T("trace.read"), "a.md", T("board.r.lines", { count: 48 })]], 0]);
       // a row's title previews (data-peek, D320); the changes asked once per ended unread run, not for a read one
       expect([q('#board-view .bv-li[data-id="13"] a.bv-t').dataset.peek, asks.filter((p) => p.endsWith("/changes")).sort()]).toEqual(["13", ["/api/sessions/14/changes", "/api/sessions/15/changes", "/api/sessions/17/changes"]]);
+      // (Stage 11.6g, RV4 #6) a failed one (17's) is asked again at a redraw 30 s later (a restart: its count comes then)
+      expect(retries.length).toBe(1);
+      await act(async () => { for (const f of retries.splice(0)) f(); list.setState({ ...list.getState() }); });
+      expect(asks.filter((p) => p === "/api/sessions/17/changes").length).toBe(2);
       // the sidebar is the filter: a project picks its sessions; the linked sessions off; the schedules
       expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:8`, "web-app:4", "api:4"]);
       await waitFor(() => expect(q("#bv-filter .bv-sched .bv-ft")?.textContent).toBe("Read one"));
@@ -457,6 +463,7 @@ describe("the board view", () => {
       await act(async () => { S.showBoardView(false); });
       expect([S.bvStore.getState().on, q("#board-view"), q("#bv-filter")]).toEqual([false, null, null]);
     } finally {
+      g.setTimeout = realSet;
       delete V.openSession;
       delete V.setDrawer;
       await act(async () => { list.setState(was); S.resetRunning(); });

@@ -21,8 +21,8 @@ const { SettingsFrame } = await import("../web/features/settings/Frame.tsx");
 const { settingsPane, resetPanes } = await import("../web/core/settings.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { pv } = await import("../web/features/providers/state.ts");
+const { setApi } = await import("../web/core/api.ts");
 const L = W.lib;
-const g = globalThis as any;
 
 /** The page's vanilla side the dialog asks (app.d/bridge.js legacy), each call recorded in order. */
 function vanilla(o: { focusBack?: boolean; layers?: number; idle?: boolean } = {}) {
@@ -152,10 +152,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     act(() => F.openSettings("general"));
     calls.length = 0;
     const cancels: string[] = [];
-    const fetch0 = g.fetch;
-    g.fetch = (u: string) => { cancels.push(u); return Promise.resolve(new Response("{}")); };
+    setApi(async (u) => { cancels.push(u); return { ok: true }; });
     pv.setState({ start: true, flow: { provider: "p", name: "P", type: "oauth", id: "f1", seq: 0, events: [], pending: "", state: "running", answered: new Map(), answerErr: null, busy: false } });
-    try { act(() => F.hideSettings()); } finally { g.fetch = fetch0; }
+    try { act(() => F.hideSettings()); } finally { setApi(null); }
     expect([calls, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded"), stores().ui.getState().page]).toEqual([["inert", "rows", "focusBack:settings-btn"], true, "false", "chat"]);
     expect([pv.getState().flow, pv.getState().start, cancels]).toEqual([null, false, ["/api/providers/login/f1/cancel"]]); // (frees its callback port)
     expect(["text", "menu"]).toContain(document.activeElement!.id);
@@ -198,10 +197,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     q.value = "";
     expect([esc({ isComposing: true }), stores().ui.getState().page]).toEqual([false, "settings"]);
     // a running sign-in (web/features/providers): it closes first, settings stays
-    const fetch0 = g.fetch;
-    g.fetch = () => Promise.resolve(new Response("{}"));
+    setApi(async () => ({ ok: true }));
     pv.setState({ flow: { provider: "p", name: "P", type: "oauth", id: "f1", seq: 0, events: [], pending: "", state: "running", answered: new Map(), answerErr: null, busy: false } });
-    try { expect([esc(), stores().ui.getState().page, pv.getState().flow]).toEqual([true, "settings", null]); } finally { g.fetch = fetch0; }
+    try { expect([esc(), stores().ui.getState().page, pv.getState().flow]).toEqual([true, "settings", null]); } finally { setApi(null); }
     expect([esc(), stores().ui.getState().page]).toEqual([true, "chat"]);
   });
 

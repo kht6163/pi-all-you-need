@@ -3169,6 +3169,7 @@
     "prov.no_match": "No provider matches “{query}”",
     "prov.load_failed": "Could not load the providers: {error}",
     "prov.action_failed": "Failed: {error}",
+    "prov.cancelFailed": "The sign-in was closed, but the server did not hear it (it ends when it times out): {error}",
 
     // ---- push
     // Push (Stage 3.5e): the session menu's dialog that pushes the open session's branch to GitHub (the target check,
@@ -3190,6 +3191,7 @@
     "push.pushing": "Pushing…",
     "push.pushingHint": "This may take a while. Closing this dialog does not stop it: a push that lands is noted in the conversation, a refusal shows above the message box.",
     "push.closedFailed": "Push to {repo} did not happen: {error}",
+    "push.cancelFailed": "The preview was closed, but the server did not hear it (it ends when it expires): {error}",
     "push.targetTitle": "Confirm the target",
     "push.targetFirst": "This project has never pushed to this repository.",
     "push.targetChanged": "The target changed: this project pushed to {previous} before.",
@@ -4185,6 +4187,7 @@
     "ssh.ask.left": "{sec} s left",
     "ssh.ask.expired": "The login question expired. Press [Connect] on the host's card again.",
     "ssh.ask.tooLong": "The answer is too long (at most 1 KiB).",
+    "ssh.ask.cancelFailed": "The login question was closed, but the server did not hear it (it ends when it expires): {error}",
     "ssh.cancel": "Cancel", // SHORT
     "ssh.check": "Check…", // SHORT
     "ssh.cf.titleAdd": "Add {dest}",
@@ -4554,6 +4557,7 @@
     "model.none": "none",
     "settings.open": "Settings",
     "logout": "Sign out",
+    "logout.failed": "Could not sign out (still signed in): {error}",
     "topbar.menu": "Menu",
 
     // ---- trace

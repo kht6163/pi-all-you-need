@@ -284,6 +284,15 @@ describe("design mode (web/features/design)", () => {
     await shut();
   });
 
+  test("(Stage 11.6g, RV4 #4) a sent mark that did not land says so once (the comments stay open: the next Send to Pi has them again); every mark still asked", async () => {
+    const asked: string[] = [];
+    setApi(async (path, init) => { if (init?.method === "PATCH") { asked.push(path); if (!path.endsWith("/c2")) throw new Error("HTTP 502"); } return {}; });
+    await act(async () => { actions.markSent({ sid: SID, did: "h-landing", ids: ["c1", "c2", "c3"] }); });
+    await settle();
+    expect([asked, page.log]).toEqual([["c1", "c2", "c3"].map((c) => `${base}/h-landing/comments/${c}`), [["notice", tt("design.commentFailed", { error: "HTTP 502" }), "error"]]]);
+    page.log.length = 0;
+  });
+
   test("a list answer that is not a list, or a cut reply (api()'s bad_json since Stage 8.8s): the list before it kept, or read again; nothing throws", async () => {
     const errs: unknown[] = [];
     const onErr = (e: Event) => errs.push((e as ErrorEvent).error ?? e);

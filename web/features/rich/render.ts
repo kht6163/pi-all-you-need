@@ -123,8 +123,9 @@ function renderFrame(): Promise<HTMLIFrameElement> {
     f.setAttribute("aria-hidden", "true");
     f.setAttribute("tabindex", "-1");
     f.title = "render";
-    const timer = setTimeout(() => reject(new Error("the render frame did not load")), FRAME_MS);
-    window.addEventListener("message", (ev) => {
+    // (Stage 11.6g, RV4 #2) a frame that did not load goes with its listener: the next block makes a new one
+    const timer = setTimeout(() => { frameLoading = null; window.removeEventListener("message", onMessage); f.remove(); reject(new Error("the render frame did not load")); }, FRAME_MS);
+    const onMessage = (ev: MessageEvent) => {
       const d = ev.data;
       if (ev.source !== f.contentWindow || !d || d.piaynRender !== 1) return;
       if (d.ready === true) { clearTimeout(timer); resolve(f); return; }
@@ -133,7 +134,8 @@ function renderFrame(): Promise<HTMLIFrameElement> {
       waits.delete(d.id);
       clearTimeout(w.timer);
       if (typeof d.svg === "string") w.resolve(d.svg); else w.reject(new Error(String(d.error || "not drawn")));
-    });
+    };
+    window.addEventListener("message", onMessage);
     f.src = FRAME_URL;
     document.body.append(f);
   });

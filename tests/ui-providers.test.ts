@@ -212,7 +212,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     expect(key).not.toMatch(/\bvalue=/);
     for (const src of [store, flow, pane]) for (const line of src.split("\n").filter((l) => /localStorage|sessionStorage|console\.|notice\(/.test(l))) expect(line).not.toMatch(/\bvalue\b|answer|apiKey|key\.current/);
     expect(store).toMatch(/addEventListener\("pagehide", \(\) => \{ const f = get\(\)\.flow; if \(f && f\.id && f\.state === "running"\) cancelFlowId\(f\.id, true\); \}\)/);
-    expect(store).toContain("keepalive: !!keepalive");
+    expect(store).toContain("keepalive: true"); // (Stage 11.6g: only the pagehide cancel is a keepalive fetch; the others api())
     expect(store).toContain("closeFlow(); // leaving the page cancels a running sign-in");
     expect(store).toContain("export const providersBusy = (): boolean => !!get().busy || get().modelBusy || flowActive();"); // (no catching up then: web/features/settings asks)
     for (const src of [store, flow, pane]) expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/);

@@ -329,4 +329,24 @@ describe("Stage 8.7i: the login form (web/features/frame, #login)", () => {
     stores().ui.setState({ page: "chat" });
     stores().session.setState({ sid: null });
   });
+
+  test("(Stage 11.6g, RV4 #3) Sign out: the form once the server said so (a 401: already out); a failed request says so (red) and the app stays", async () => {
+    const v = vanilla();
+    const own = pageOwn() as any;
+    const notes: [string, string][] = [];
+    own.notice = (m: () => string, kind?: string) => notes.push([m(), kind ?? "error"]);
+    let fail: Error | null = null;
+    own.api = async (path: string, init: any) => { v.calls.push(`${init.method} ${path}`); if (fail) throw fail; return { ok: true }; };
+    const out = ["POST /api/logout", "stream", "overlays:login", "feed"];
+    await G.signOut();
+    expect([v.calls, notes, $("app").hidden]).toEqual([out, [], true]);
+    for (const [err, shown] of [[new Error("HTTP 502"), false], [new Error("unauthorized"), true]] as const) {
+      page();
+      v.calls.length = 0;
+      fail = err;
+      await G.signOut();
+      expect([v.calls, $("app").hidden]).toEqual([shown ? out : ["POST /api/logout"], shown]);
+    }
+    expect(notes).toEqual([[W.I18N.t("logout.failed", { error: "HTTP 502" }), "error"]]);
+  });
 });

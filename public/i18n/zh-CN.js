@@ -3166,6 +3166,7 @@
     "prov.no_match": "没有与“{query}”匹配的提供商",
     "prov.load_failed": "无法加载提供商列表：{error}",
     "prov.action_failed": "失败：{error}",
+    "prov.cancelFailed": "已关闭登录，但未能通知服务器（超时后会结束）：{error}",
 
     // ---- push
     // Push (Stage 3.5e): the session menu's dialog that pushes the open session's branch to GitHub (the target check,
@@ -3187,6 +3188,7 @@
     "push.pushing": "正在推送…",
     "push.pushingHint": "可能需要一些时间。关闭此对话框不会停止推送；推送成功会记录在对话中，被拒绝会显示在输入框上方。",
     "push.closedFailed": "未能推送到 {repo}：{error}",
+    "push.cancelFailed": "已关闭预览，但未能通知服务器（过期后会结束）：{error}",
     "push.targetTitle": "确认目标",
     "push.targetFirst": "这是此项目第一次推送到这个仓库。",
     "push.targetChanged": "目标已变更：此项目之前推送到 {previous}。",
@@ -4181,6 +4183,7 @@
     "ssh.ask.left": "剩余 {sec} 秒",
     "ssh.ask.expired": "登录问题已过期。请在主机卡片上再次点击 [连接]。",
     "ssh.ask.tooLong": "回答太长（最多 1 KiB）。",
+    "ssh.ask.cancelFailed": "已关闭登录问题，但未能通知服务器（到期后会结束）：{error}",
     "ssh.cancel": "取消", // SHORT
     "ssh.check": "检查…", // SHORT
     "ssh.cf.titleAdd": "添加 {dest}",
@@ -4550,6 +4553,7 @@
     "model.none": "无",
     "settings.open": "设置",
     "logout": "退出登录",
+    "logout.failed": "未能退出登录（仍处于登录状态）：{error}",
     "topbar.menu": "菜单",
 
     // ---- trace

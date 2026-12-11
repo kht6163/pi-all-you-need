@@ -52,9 +52,15 @@ async function pshPost(d: Dlg, body: object, ctl?: AbortController): Promise<any
     return null;
   }
 }
-/** A preview the dialog lets go of, cancelled on the server (its mirror refs go; no answer needed). */
+/**
+ * A preview the dialog lets go of, cancelled on the server (its mirror refs go; no answer needed). (Stage 11.6g, RV4 #5)
+ * One the server did not hear goes to the notice line: that preview ends when it expires.
+ */
 export function pshCancel(sid: string, token: string): Promise<unknown> {
-  return api(pshPath(sid), { method: "POST", body: JSON.stringify({ action: "cancel", token }) }).catch(() => {});
+  return api(pshPath(sid), { method: "POST", body: JSON.stringify({ action: "cancel", token }) }).catch((err) => {
+    const e = err as ApiError;
+    if (!loggedOut(e)) page.notice(() => t("push.cancelFailed", { error: pushErrorText(e.code, e.message, e.params) }), "info");
+  });
 }
 /** Previews (again): from the start (`remote`: the one picked), or the target typed (`retype`, the stage-"target" token). */
 async function pshPreview(extra: { remote?: string; token?: string; retype?: string }): Promise<void> {

@@ -27,10 +27,11 @@ let provider: any;
 let rows: any[];
 let polls: any[];
 let pending: ((v: unknown) => void)[];
+let cancelAnswer: (c: Call) => unknown;
 
 const model = (id: string, o: any = {}) => ({ id, name: id.toUpperCase(), ownedBy: "acme", api: "openai-completions", ...o });
 beforeEach(() => {
-  calls = []; did = []; confirmAnswer = true; polls = []; pending = [];
+  calls = []; did = []; confirmAnswer = true; polls = []; pending = []; cancelAnswer = () => ({ ok: true });
   provider = { baseUrl: "http://127.0.0.1:8317", keyStored: true, modelCount: 3, fetchedAt: Date.now(), source: "stored", status: "ok", managed: true,
     model: { current: "a", source: "saved", saved: "a" }, models: [model("a"), model("b", { name: '<img src=x onerror=alert(1)>' }), model("img", { hidden: true })] };
   rows = [
@@ -45,8 +46,9 @@ beforeEach(() => {
     confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); lastConfirm = o; return typeof confirmAnswer === "function" ? confirmAnswer() : confirmAnswer; },
     refreshMe: async () => { did.push("me"); }, afterProviderChange: () => did.push("changed"), modelsStale: () => did.push("stale"),
     copyText: async (s: string) => { did.push(`copy:${s}`); return true; }, providerReady: true,
+    notice: (m: () => string, kind?: string) => did.push(`notice ${kind ?? "error"}: ${m()}`),
   });
-  g.fetch = (u: string) => { did.push(`fetch:${u}`); return Promise.resolve(new Response("{}")); };
+  g.fetch = (u: string, init?: RequestInit) => { did.push(`fetch:${u}${init?.keepalive ? " keepalive" : ""}`); return Promise.resolve(new Response("{}")); };
   setApi(async (path, init) => {
     const c: Call = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(c);
@@ -62,7 +64,7 @@ beforeEach(() => {
     if (path === "/api/endpoints") return { endpoints: [] };
     if (/\/api\/providers\/[^/]+\/login$/.test(path)) return { flowId: "f1" };
     if (path.startsWith("/api/providers/login/f1?")) return polls.length ? polls.shift() : new Promise((r) => pending.push(r));
-    if (path === "/api/providers/login/f1/answer") return { ok: true };
+    if (path === "/api/providers/login/f1/answer" || path === "/api/providers/login/f1/cancel") return cancelAnswer(c);
     if (/\/logout$/.test(path)) return { ok: true };
     throw Object.assign(new Error("HTTP 404"), { code: "not_found" });
   });
@@ -219,7 +221,7 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     expect(P.providersBusy()).toBe(true);
     let esc = false;
     act(() => { esc = P.providersEscape(); });
-    expect([esc, P.pv.getState().flow, did.at(-1), document.activeElement]).toEqual([true, null, "fetch:/api/providers/login/f1/cancel", q('.prov-row[data-id="zeta"] .prov-actions button')]);
+    expect([esc, P.pv.getState().flow, calls.at(-1)!.path, document.activeElement]).toEqual([true, null, "/api/providers/login/f1/cancel", q('.prov-row[data-id="zeta"] .prov-actions button')]);
     // again, to the end: done -> afterProviderChange, the foot says so
     polls.push({ seq: 1, state: "done", pending: "", events: [], defaultSet: true, default: { provider: "zeta", modelId: "z1" } });
     await act(async () => { fireEvent.click(q('.prov-row[data-id="zeta"] .prov-actions button')!); });
@@ -231,6 +233,21 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     await act(async () => { fireEvent.click(q('.prov-row[data-id="alpha"] .prov-actions button')!); });
     await waitFor(() => expect(q(".flow-foot.error")).not.toBeNull());
     expect([q(".flow-detail pre")!.textContent, q(".flow-retry") !== null]).toEqual(["boom", true]);
+  });
+
+  test("(Stage 11.6g, RV4 #5) a sign-in's cancel the server did not hear says so (neutral); an ended one (flow_gone) says nothing; the page going: keepalive fetch", async () => {
+    await pane();
+    for (const refusal of [new Error("HTTP 502"), Object.assign(new Error("This sign-in has ended"), { code: "flow_gone" })]) {
+      cancelAnswer = () => { throw refusal; };
+      polls.push({ seq: 0, state: "running", pending: "", events: [] });
+      await act(async () => { fireEvent.click(q('.prov-row[data-id="zeta"] .prov-actions button')!); });
+      await waitFor(() => expect(P.flowActive()).toBe(true));
+      await act(async () => { P.closeFlow(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(calls.at(-1)!.path).toBe("/api/providers/login/f1/cancel");
+    }
+    expect(did.filter((d) => d.startsWith("notice"))).toEqual([`notice info: ${t("prov.cancelFailed", { error: "HTTP 502" })}`]);
+    (await import("../web/features/providers/state.ts")).cancelFlowId("f1", true);
+    expect(did.at(-1)).toBe("fetch:/api/providers/login/f1/cancel keepalive");
   });
 
   test("the limits card: the hours (the server's), a save, the limits seen lately as text", async () => {

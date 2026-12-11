@@ -3189,6 +3189,7 @@
     "prov.no_match": "‘{query}’와 일치하는 프로바이더가 없어요",
     "prov.load_failed": "프로바이더 목록을 불러오지 못했어요: {error}",
     "prov.action_failed": "실패했어요: {error}",
+    "prov.cancelFailed": "로그인을 닫았지만 서버에 알리지 못했어요(시간이 지나면 끝나요): {error}",
 
     // ---- push
     // Push (Stage 3.5e): the session menu's dialog that pushes the open session's branch to GitHub (the target check,
@@ -3210,6 +3211,7 @@
     "push.pushing": "푸시하는 중…",
     "push.pushingHint": "시간이 걸릴 수 있어요. 이 창을 닫아도 멈추지 않아요. 푸시가 되면 대화에 남고, 거절되면 입력창 위에 알려요.",
     "push.closedFailed": "{repo}에 푸시하지 못했어요: {error}",
+    "push.cancelFailed": "미리보기를 닫았지만 서버에 알리지 못했어요(만료되면 끝나요): {error}",
     "push.targetTitle": "대상 확인",
     "push.targetFirst": "이 프로젝트에서 처음 푸시하는 저장소예요.",
     "push.targetChanged": "대상이 바뀌었어요: 이 프로젝트는 전에 {previous}에 푸시했어요.",
@@ -4206,6 +4208,7 @@
     "ssh.ask.left": "{sec}초 남음",
     "ssh.ask.expired": "로그인 질문의 시간이 지났어요. 호스트 카드에서 [연결]을 다시 누르세요.",
     "ssh.ask.tooLong": "답이 너무 길어요(최대 1 KiB).",
+    "ssh.ask.cancelFailed": "로그인 질문을 닫았지만 서버에 알리지 못했어요(시간이 지나면 끝나요): {error}",
     "ssh.cancel": "취소", // SHORT
     "ssh.check": "확인…", // SHORT
     "ssh.cf.titleAdd": "{dest} 추가",
@@ -4577,6 +4580,7 @@
     "model.none": "없음",
     "settings.open": "설정",
     "logout": "로그아웃",
+    "logout.failed": "로그아웃하지 못했어요(아직 로그인된 상태예요): {error}",
     "topbar.menu": "메뉴",
 
     // ---- trace

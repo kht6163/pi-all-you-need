@@ -286,9 +286,16 @@ function send(): void {
   text.focus({ preventScroll: true });
   text.setSelectionRange(text.value.length, text.value.length);
 }
-/** The marks of a sent Send to Pi (index.ts's submit hook). */
+/**
+ * The marks of a sent Send to Pi (index.ts's submit hook). (Stage 11.6g, RV4 #4) A mark that did not land says so once:
+ * that comment stays open and the next Send to Pi has it again.
+ */
 export function markSent(p: { sid: string; did: string; ids: string[] }): void {
-  void Promise.all(p.ids.map((id) => api(commentUrl(p.sid, p.did, id), { method: "PATCH", body: JSON.stringify({ sent: true }) }).catch(() => {}))).then(() => { if (cv && cv.sid === p.sid) void loadComments(); });
+  void Promise.allSettled(p.ids.map((id) => api(commentUrl(p.sid, p.did, id), { method: "PATCH", body: JSON.stringify({ sent: true }) }))).then((rs) => {
+    const bad = rs.find((r) => r.status === "rejected");
+    if (bad) fail(bad.reason);
+    if (cv && cv.sid === p.sid) void loadComments();
+  });
 }
 
 // ---- versions, compare, restore

@@ -39,7 +39,10 @@ const FailCard = lazyPart(() => withCss("home", import("../home/Home.tsx")).then
 /** How many ended, unread sessions have their changes asked for; how many rows Done shows. */
 export const UNREAD_ASK = 8, DONE_ROWS = 30;
 type Ch = { files: number; added: number; removed: number };
-/** Changes asked: "<id>:<endedAt>" -> the answer (null: on its way or failed). */
+/**
+ * Changes asked: "<id>:<endedAt>" -> the answer (null: on its way or failed). (Stage 11.6g, RV4 #6) A failed one is
+ * forgotten 30 s later: the next drawing asks again (a restart's failure did not leave the card without its count).
+ */
 const asked = new Map<string, Ch | null>();
 const chStore = { n: 0, subs: new Set<() => void>() };
 const bump = () => { chStore.n++; for (const f of chStore.subs) f(); };
@@ -51,7 +54,7 @@ function askChanges(id: string, at: number): void {
     const files = Array.isArray(c?.files) ? c.files : [];
     asked.set(k, { files: files.length + (Number(c?.more) || 0), added: files.reduce((n: number, f: any) => n + (Number(f.added) || 0), 0), removed: files.reduce((n: number, f: any) => n + (Number(f.removed) || 0), 0) });
     bump();
-  }, () => {});
+  }, () => { setTimeout(() => asked.delete(k), 30_000); });
 }
 const changesOf = (s: any): Ch | null => asked.get(`${s.id}:${s.endedAt}`) ?? null;
 

@@ -4,6 +4,11 @@
 // sign-in runs (flowActive). The requests are store.ts's (the tab's lazy chunk, with the pane).
 import { createStore } from "zustand/vanilla";
 import { stores } from "../../core/store.ts";
+import { api } from "../../core/api.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { t } from "../../core/i18n.ts";
+import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 /** A text now or, as a function, again in the page's language. */
 export type Txt = string | (() => string);
@@ -62,8 +67,17 @@ export const bump = () => set({ rev: get().rev + 1 });
 export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? { fn, kind } : null });
 // -- the sign-in card
 export const flowActive = (): boolean => { const f = get().flow; return !!(f && (f.state === "running" || f.state === "starting")); };
+/**
+ * Cancels sign-in `id` on the server. (Stage 11.6g, RV4 #5) One it did not hear goes to the notice line (it ends at its
+ * idle timeout); an ended one (flow_gone) is not news. keepalive: the page is going (pagehide), no one to tell.
+ */
 export function cancelFlowId(id: string, keepalive?: boolean): void {
-  fetch(`/api/providers/login/${id}/cancel`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}", keepalive: !!keepalive }).catch(() => {});
+  const path = `/api/providers/login/${id}/cancel`;
+  if (keepalive) { fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}", keepalive: true }).catch(() => {}); return; }
+  api(path, { method: "POST", body: "{}" }).catch((err) => {
+    const e = err as ApiError;
+    if (!loggedOut(e) && e.code !== "flow_gone") page.notice(() => t("prov.cancelFailed", { error: requestErrorText(e.code, e.message, e.params) }), "info");
+  });
 }
 /** Close the card; a running sign-in is cancelled. */
 export function closeFlow(): void {

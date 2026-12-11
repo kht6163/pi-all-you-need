@@ -3,12 +3,12 @@
 // the header are web/features/subagents' (linked sessions). Here: the team message item (./Team.tsx TeamMessageRow, a
 // log row view since Stage 8.8a), the paused bar (#tm-bar, made before #notice, drawn by TeamBar), Continue (teamResume, provided for the
 // subagents' list), the sidebar's marks (slot sessionRow 12) and a lead's delete confirmation (hook deleteConfirm 12,
-// ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192).
+// ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192; a deleted id leaves that set: sessionForget 74).
 import { hook } from "../../core/hub.ts";
 import { hostPart } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
 import { page } from "../../core/page-ref.ts";
-import { onState } from "../../core/lifecycle.ts";
+import { onForget, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { pageStores } from "../../core/stores.ts";
 import { deleteConfirm, TeamMark } from "./marks.tsx";
@@ -43,5 +43,6 @@ if (page.has("on")) {
   // (Stage 8.9f, D438) its own #tm-bar in the frame's #notice-host, before the composer's notice line (order 20)
   hostPart("notice-host", { tag: "div", id: "tm-bar", className: "tm-bar tm-card", hidden: true, role: "status" }, TeamBar, { order: 10 });
   onState(192, listMembers);
+  onForget(74, (id: string) => listed.delete(id)); // (Stage 11.6g, RV4 #6)
   hook("deleteConfirm", 12, deleteConfirm);
 }

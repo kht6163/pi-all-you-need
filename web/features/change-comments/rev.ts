@@ -9,6 +9,8 @@ export function noteRev(sid: string, rev: number): void {
   revs.set(sid, rev);
   for (const f of [...subs]) f(sid, rev);
 }
+/** (the sessionForget hook) Session `sid` deleted. */
+export const forgetRev = (sid: string): void => { revs.delete(sid); };
 /** The last revision the state said for `sid`. */
 export const stateRev = (sid: string): number | undefined => revs.get(sid);
 /** Calls `fn` when a session's state says a new revision; returns its removal. */

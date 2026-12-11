@@ -4,6 +4,9 @@
 // store, no state and no log (POST /api/login sets the HttpOnly cookie).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { t } from "../../core/i18n.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { stores } from "../../core/store.ts";
 import { page } from "../../core/page-ref.ts";
 
@@ -56,8 +59,14 @@ export async function signIn(token: string): Promise<void> {
   } else setLoginError(res && res.status === 401 ? "login.invalidToken" : res && res.status === 429 ? "login.tooMany" : "login.failed");
 }
 
-/** The sidebar's Sign out: the cookie goes, the form shows. */
+/**
+ * The sidebar's Sign out: the cookie goes, the form shows. (Stage 11.6g, RV4 #3) A failed request (a restart, no
+ * network) says so and the app stays: the cookie still signs in; a 401 is already signed out.
+ */
 export async function signOut(): Promise<void> {
-  await api("/api/logout", { method: "POST" }).catch(() => {});
+  try { await api("/api/logout", { method: "POST" }); } catch (err) {
+    const e = err as ApiError;
+    if (!loggedOut(e)) { page.notice(() => t("logout.failed", { error: requestErrorText(e.code, e.message, e.params) })); return; }
+  }
   showLogin();
 }

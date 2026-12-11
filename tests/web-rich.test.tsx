@@ -200,6 +200,47 @@ describe("renderRich: diagrams (Mermaid in the render frame)", () => {
     log.remove();
   });
 
+  test("(Stage 11.6g, RV4 #2) a frame that never said ready: gone with its listener after FRAME_MS; the next block makes a new one", async () => {
+    const fresh = await import("../web/features/rich/render.ts?frame-fail"); // (its own frame, not the test above's)
+    const realSet = globalThis.setTimeout;
+    const frameTimers: (() => void)[] = [];
+    g.setTimeout = (fn: () => void, ms?: number, ...a: unknown[]) => (ms === 20_000 ? (frameTimers.push(fn), 0) : realSet(fn, ms, ...a));
+    const tick = () => new Promise((r) => realSet(r, 0));
+    const block = (source: string) => {
+      const box = document.createElement("div");
+      box.innerHTML = '<div class="codeblock" data-render="mermaid"><div class="cb-head"></div><pre><code></code></pre></div>';
+      box.querySelector("code")!.textContent = source;
+      document.body.append(box);
+      fresh.renderRich(box);
+      return box.firstElementChild as HTMLElement;
+    };
+    const frames = () => document.querySelectorAll("iframe.render-frame").length;
+    const had = g.__piaynPageDeviceCache;
+    g.__piaynPageDeviceCache = { diagram: async () => undefined, diagramKeep: async () => {} };
+    try {
+      const before = frames();
+      const one = block("graph TD; X-->Y");
+      await tick();
+      expect([frames(), frameTimers.length]).toEqual([before + 1, 1]);
+      await act(async () => { frameTimers[0]!(); await tick(); await tick(); });
+      expect([one.hasAttribute("data-render-failed"), frames()]).toEqual([true, before]);
+      const two = block("graph TD; Y-->Z");
+      await tick();
+      expect(frames()).toBe(before + 1); // (old code: the rejected promise kept, no frame, the block failed at once)
+      const f = [...document.querySelectorAll("iframe.render-frame")].at(-1) as HTMLIFrameElement;
+      const posted: any[] = [];
+      const cw = { postMessage: (m: any) => posted.push(m) };
+      Object.defineProperty(f, "contentWindow", { value: cw, configurable: true });
+      const say = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: cw as any }));
+      await act(async () => { say({ piaynRender: 1, ready: true }); await tick(); });
+      await act(async () => { say({ piaynRender: 1, id: posted[0].id, svg: "<svg>z</svg>" }); await tick(); await tick(); });
+      expect([two.hasAttribute("data-render-failed"), !!two.querySelector(".cb-render img")]).toEqual([false, true]);
+      one.parentElement!.remove();
+      two.parentElement!.remove();
+      f.remove();
+    } finally { g.setTimeout = realSet; g.__piaynPageDeviceCache = had; }
+  });
+
   test("source: no HTML parsed, a frame of scripts only (never same-origin), the frame's own messages, KaTeX with trust off and its style attribute dropped", () => {
     const r = src("web/features/rich/render.ts");
     expect(r).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|DOMParser|createContextualFragment|document\.write|dangerouslySetInnerHTML/);

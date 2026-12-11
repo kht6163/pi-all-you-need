@@ -20,7 +20,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 document.body.innerHTML = `<div id="app"><div id="notice-host"></div></div>`;
 const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[] };
-const App = W.lib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
+const App = W.lib.hookRegistry(["state", "deleteConfirm", "sessionRow", "sessionForget"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   api: async (path: string, init?: RequestInit) => {
@@ -142,6 +142,10 @@ describe("the paused bar, Continue, the members listed", () => {
     App.emit("state", LEAD_STATE(false));
     App.emit("state", LEAD_STATE(false));
     expect(page.log).toEqual(["refresh"]);
+    // (Stage 11.6g, RV4 #6) a forgotten id leaves the once-list (sessionForget 74): a tab open for days does not keep it
+    App.emit("sessionForget", "9");
+    App.emit("state", LEAD_STATE(false));
+    expect(page.log).toEqual(["refresh", "refresh"]);
   });
 });
 
