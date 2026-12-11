@@ -723,7 +723,7 @@ export function createPrWatch(deps: PrWatchDeps) {
    * waits T.retry (Stage 6.1h: the tick before, a minute then) and goes back to wait, as wait does with a failed read;
    * if even that commit throws, it is thrown.
    */
-  const guarded = async (runtime: Runtime, context: any, step: () => Promise<unknown>) => {
+  const guarded = async (runtime: Runtime, context: any, step: () => Promise<void>): Promise<void> => {
     const thrown = (e: unknown) => e instanceof SessionFailed || !!runtime.signal?.aborted || !!context?.abortSignal?.aborted;
     const gone = () => { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); };
     try { return await step(); } catch (e) {
@@ -969,7 +969,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     const head = f.head!, { basePush, headPush } = a;
     const now = deps.now();
     const key = watchKey({ ...(host ? { host } : {}), repo: base.repo, number: n });
-    let made: PrWatch | undefined, existing: PrWatch | undefined, full: "" | "server" | "session" = "";
+    let made: PrWatch | undefined, existing: PrWatch | undefined, full = "" as "" | "server" | "session"; // (set in the commit's callback: tsc must not narrow it to "")
     await commit(async (tx: any) => {
       const m2 = await tx.doc(deps.meta, Number(cid));
       const doc = await tx.doc(PrWatchDoc, Number(cid));

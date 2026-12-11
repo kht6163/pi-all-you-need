@@ -370,7 +370,7 @@ export function asType(type: TokenType, raw: string): unknown {
     }
     case "shadow": {
       const layers = topCommas(v).map((l) => {
-        const bits = l.match(/[a-z-]+\([^()]*\)|[^\s]+/gi) ?? [];
+        const bits: string[] = l.match(/[a-z-]+\([^()]*\)|[^\s]+/gi) ?? [];
         const inset = bits.includes("inset");
         const rest = bits.filter((b) => b !== "inset");
         const lens = rest.filter((b) => /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em)?$/.test(b));
@@ -572,7 +572,7 @@ export async function inferDraft(facts: Facts, outMax = SCAN_LIMITS.out, figs: r
   for (let turn = 0; turn < 6; turn++) {
     const bad = await problems(files);
     if (!bad.size) break;
-    for (const name of bad) { const t = kept.find((x) => x.path.join(".") === name); if (t) drop(`${t.path.join("-")}: ${clip(bad.get(name)!, 70)}`); }
+    for (const [name, why] of bad) { const t = kept.find((x) => x.path.join(".") === name); if (t) drop(`${t.path.join("-")}: ${clip(why, 70)}`); }
     kept = kept.filter((t) => !bad.has(t.path.join(".")));
     files = render(kept, modes);
   }

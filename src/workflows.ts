@@ -28,7 +28,7 @@
  *
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
-import { defineDoc, defineTask, LiveDoc, SubmissionSettled } from "@earendil-works/pi-durable";
+import { defineDoc, defineTask, LiveDoc, SubmissionSettled, type JsonObject } from "@earendil-works/pi-durable";
 import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
@@ -1038,7 +1038,7 @@ export function createWorkflows(deps: WorkflowDeps) {
   };
 
   // ---- the tool's workflow action ----
-  const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+  const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
   /** The tool's workflow action (src/subagents.ts: the caller is a top-level piayn session). */
   const act = async (w: any, api: any, context: any, meta: any) => {
     const op = typeof w?.op === "string" ? w.op : "";

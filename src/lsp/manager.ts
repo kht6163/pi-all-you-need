@@ -257,7 +257,7 @@ export class LspInstance {
     // the last line of the ring masked whole (a credential or a known secret may run across lines; a cut ring's fragment
     // marked), then cut
     const tail = maskClip(hidePaths(maskClip(this.stderrTail.trim(), Infinity, this.stderrCut ? { cut: "start" } : {}).split("\n").at(-1) ?? ""), 300);
-    const detail = tail ? { detail: tail } : {};
+    const detail: { detail?: string } = tail ? { detail: tail } : {};
     if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`, { code: "lsp_not_found", params: { command: commandName(this.def), ...detail } }); return; }
     const ran = this.startedAt ? Date.now() - this.startedAt : 0;
     if (this.lastError !== undefined) this.fail(this.lastError, this.fault);

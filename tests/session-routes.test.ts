@@ -189,6 +189,9 @@ describe("global routes by path (Stage 3.0v)", () => {
     }
     // startServer runs with --no-supervise (Stage 10.9l): nothing would start it again
     expect(await call("POST", "/api/restart", { auth: true, body: "{}" })).toEqual({ status: 409, j: { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" } });
+    // (Stage 11.8z) an idle server is idle to [Restart] "when idle": the background count read a name the service has not
+    // (`background.running`), the read threw, and the drain counted that as a skill job at work (every wait ran to its limit)
+    expect((await call("GET", "/api/drain", { auth: true })).j).toEqual({ counts: { sessions: 0, background: 0, skills: 0 } });
     for (const path of ["/api/version/", "/api/version/x", "/api/versionx", "/api/me/", "/api/me/x", "/api/mex", "/api/restart/", "/api/restart/x", "/api/restartx"]) {
       for (const method of ["GET", "POST"]) {
         const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });

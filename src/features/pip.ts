@@ -27,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { configure } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, mcpCardFor, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
@@ -275,7 +276,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     const titles = new Map<string, string>();
     for (const sid of ids) {
       if (titles.has(sid)) continue;
-      const m: any = await agent.harness.snapshot(SessionMeta, Number(sid), context).catch(() => undefined);
+      const m: any = await agent.harness.snapshot(SessionMeta, Number(sid) as ConversationId, context).catch(() => undefined);
       if (!m?.createdAt || m.deletedAt || m.pip) return { refuse: json(...refusalReply(refuse(Refusal, "no_such_session", "no such session", { status: 404, params: { session: sid } }), "none")) };
       titles.set(sid, maskAll(String(m.title ?? "")));
     }

@@ -21,7 +21,7 @@
 //   pid and last exit code and whether the address answers; logs [-f] [-n N]: service.log's last lines (follow: polled).
 // - TCC: what launchd starts cannot ask for ~/Documents, ~/Desktop, ~/Downloads or iCloud Drive: install says which
 //   projects are there.
-import { chmodSync, closeSync, constants as fsc, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsc, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync, type Stats } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { lockHolder } from "./lock.ts";
 import { parentPid } from "./platform/proc.ts";
@@ -612,7 +612,7 @@ export async function launchdService(p: { env?: Record<string, string | undefine
 /** (Stage 10.5r, SR5 S4) The service log's descriptor, its own regular file only: a link is never followed (O_NOFOLLOW). */
 const noFollow = (flags: number) => flags | (fsc.O_NOFOLLOW ?? 0);
 /** Throws unless the descriptor is a regular file of this uid; then makes it 0600 (launchd makes a missing log with its umask). */
-function ownFile(fd: number, file: string): ReturnType<typeof fstatSync> {
+function ownFile(fd: number, file: string): Stats {
   const st = fstatSync(fd);
   const uid = process.getuid?.();
   if (!st.isFile() || (uid !== undefined && st.uid !== uid)) throw Object.assign(new Error(`${file} is not this user's own file`), { code: "ENOTOWN" });

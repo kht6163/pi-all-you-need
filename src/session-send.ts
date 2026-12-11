@@ -290,7 +290,7 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
     const gapNote = gapAsked ? await timeGapEntry(conv, o.timeGap!.now, context).catch(() => undefined) : undefined;
     for (let attempt = 0; ; attempt++) {
       if (interrupter && requestId !== undefined) await interrupter.requestIds(conv, requests);
-      const r: { again: true } | { full: true } | { idle: true } | { id: unknown } | { task: number; started: boolean } = await conv.commit(async (tx: any) => {
+      const r: { again: true } | { full: true; asking: boolean } | { idle: true } | { id: unknown } | { task: number; started: boolean } = await conv.commit(async (tx: any) => {
         // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back). Every background task's
         // send (subagents, teams, workflows, PiP, PR watch, schedules) comes here: this is its read in the commit that admits.
         const m = await liveMeta(tx, conv.id);

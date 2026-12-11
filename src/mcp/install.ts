@@ -143,7 +143,7 @@ export function packageKeyed(s: McpServer, rec: Record<string, any> | undefined)
  * what every install and [Check for updates] since Stage 3.7m wrote (a tag image's too: the digest its pull got), so a
  * record of an older piayn is read as it is.
  */
-export const dockerRecorded = (s: McpServer, rec: Record<string, any>): boolean => {
+export const dockerRecorded = (s: McpServer, rec: Record<string, any>): rec is Record<string, any> & { digest: string; ref: string } => {
   const l = s.stdio?.launch;
   return l?.kind === "docker" && typeof rec.digest === "string" && DOCKER_DIGEST.test(rec.digest) && rec.ref === `${l.image}@${rec.digest}`;
 };
@@ -310,7 +310,8 @@ export type RunOptions = {
   /** The runtime name a missing argv[0] is reported as (mcp_runtime_missing {runtime}). */
   runtime: string;
 };
-export type RunResult = { code: number | null; signal: string | null; stdout: string; timedOut: boolean; aborted: boolean };
+/** `signal`: its name, or its number for one without a name (a real-time signal: Bun's signalCode). */
+export type RunResult = { code: number | null; signal: string | number | null; stdout: string; timedOut: boolean; aborted: boolean };
 /** One output line as the log keeps it: masked first (exact secrets and patterns), then cut to 2000 characters, " [...]"
  * after (maskClip, Stage 5.6q; it was maskHead's 8192, Stage 5.3b). `cut`: the sides that are a forced cut's; (Stage 6.2h,
  * D345) `lines`: the sides cut at a line break (the part of a known value with line breaks there is hidden). */

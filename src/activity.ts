@@ -316,7 +316,7 @@ export class SessionActivity {
   }
   private flush() {
     this.timer = undefined;
-    const diff = Object.fromEntries([...this.pendingDiff].map((id) => [id, this.diffs.get(id) ?? [0, 0]]));
+    const diff = Object.fromEntries([...this.pendingDiff].map((id) => [id, this.diffs.get(id) ?? ([0, 0] as Diff)]));
     const seen = this.pendingSeen;
     const e: ActivityEvent = { busy: [...this.busy], ...this.startedField(), ...(this.pendingDiff.size ? { diff } : {}), ended: this.pending, ...(Object.keys(seen).length ? { seen } : {}), now: this.now(), ...this.limitedField() };
     this.pending = {};

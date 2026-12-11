@@ -1,24 +1,4 @@
 {
-  "src/activity.ts": 1,
-  "src/design/scan.ts": 3,
-  "src/features/background.ts": 1,
-  "src/features/fork.ts": 1,
-  "src/features/pip.ts": 1,
-  "src/git-host.ts": 1,
-  "src/held.ts": 1,
-  "src/limit-gate.ts": 1,
-  "src/lsp/binaries.ts": 1,
-  "src/lsp/manager.ts": 2,
-  "src/mcp/install.ts": 11,
-  "src/pr-watch.ts": 4,
-  "src/schedules.ts": 3,
-  "src/server.ts": 3,
-  "src/service-launchd.ts": 1,
-  "src/session-send.ts": 1,
-  "src/spend.ts": 3,
-  "src/ssh/channels.ts": 1,
-  "src/ssh/state.ts": 1,
-  "src/static.ts": 1,
-  "src/subagents.ts": 1,
-  "src/teams.ts": 3
+  "src/spend.ts": 1,
+  "src/static.ts": 1
 }

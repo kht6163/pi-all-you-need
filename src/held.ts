@@ -4,19 +4,22 @@
  * the abort cannot withdraw them; they wait here, in their order, until a person sends, edits or drops them
  * (src/queue-hold.ts). A leaf: no piayn imports, so src/pip.ts and src/subagents.ts read it too.
  */
-import { defineDoc } from "@earendil-works/pi-durable";
+import { defineDoc, type JsonObject } from "@earendil-works/pi-durable";
+
+/** A value a durable doc stores (pi-durable exports only the object type). */
+type JsonValue = JsonObject[string];
 
 /** One held message, as it was queued. */
 export type HeldItem = {
   /** The submission id it had in the queue (a reporter following its message finds it by this). */
   key: string;
   /** pi-durable's UserInput, as queued. */
-  content: unknown;
+  content: JsonValue;
   mode: "steer" | "followUp";
   /** The request id it goes out with: `<its first>~<key>` (its origin prefix kept: whose it is, the MCP gate's class). */
   requestId: string;
   /** pi-durable's InputEntry, when it had one (a report batch, an attachment message, a scheduled one, ...). */
-  entry?: { kind: string; data: unknown };
+  entry?: { kind: string; data: JsonValue };
   heldAt: number;
   /**
    * (Stage 6.1m, D343) The task following it (pi-durable notify, keyed by `requestId`): a Send admits it with this, a

@@ -318,7 +318,8 @@ export interface SshChannel {
   write(bytes: Uint8Array): Promise<void>;
   end(): void;
   kill(): void;
-  readonly exited: Promise<{ code: number | null; signal: string | null }>;
+  /** `signal`: its name, or its number for one without a name (a real-time signal: Bun's signalCode). */
+  readonly exited: Promise<{ code: number | null; signal: string | number | null }>;
 }
 export interface SshChannels {
   /** Waits for the host to be ready and for a slot; throws an SshError (ssh_busy, ssh_<reason>, ssh_off, ssh_no_host). */

@@ -440,10 +440,10 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   const scanAll = async (each: (rec: any) => Promise<void>) => {
     let cursor: any;
     for (;;) {
-      if (phase === "closed") return;
+      if ((phase as string) === "closed") return; // (set by close() while this awaits)
       const c0 = cursor;
       const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
-      for (const rec of page.items as any[]) { if (phase === "closed") return; await each(rec); }
+      for (const rec of page.items as any[]) { if ((phase as string) === "closed") return; await each(rec); }
       if (!page.next) break;
       cursor = page.next;
     }
@@ -499,7 +499,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         }
       }
     } finally { syncing = false; }
-    if (phase === "closed") return;
+    if ((phase as string) === "closed") return;
     if (tokens > 0) o.log(`spend: recovered ${tokens} tokens from ${convs} conversation${convs === 1 ? "" : "s"}`);
     if (first) o.log(`spend: counting from now (${Object.keys(st.counted).length} conversations' earlier usage kept as "before")`);
     prune();

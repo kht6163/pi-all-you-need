@@ -374,7 +374,7 @@ export async function serve(opts: ServeOptions) {
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
-  const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string }) => {
+  const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string | null }) => {
     // an SSH remote project (Stage 3.9e1, §7.4): its env is built whatever its host's state (each operation fails on the
     // host instead), so the sections never render without it and never read this machine's folder of the same path
     const found = projects.lookupFor(t);
@@ -980,7 +980,7 @@ export async function serve(opts: ServeOptions) {
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   const restartGate = createRestartGate(); // (Stage 10.9o) one restart's check or one update at a time
   // (Stage 11.2a, D565) [Update] / [Restart] "when idle": what a restart would cut off now, its state to every stream as `event: drain`
-  const drain = createDrain({ gate: restartGate, log, counts: () => ({ sessions: agent.activity.working(), background: background.running().length, skills: skillJobRunning() ? 1 : 0 }), onChange: (v) => { const d = JSON.stringify(v); for (const st of streams) st.notify?.(d, "drain"); } });
+  const drain = createDrain({ gate: restartGate, log, counts: () => ({ sessions: agent.activity.working(), background: background.tasks.running().length, skills: skillJobRunning() ? 1 : 0 }), onChange: (v) => { const d = JSON.stringify(v); for (const st of streams) st.notify?.(d, "drain"); } });
   registerDrainRoutes({ route, json, drain }); // GET / POST /api/drain
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate, drain }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)

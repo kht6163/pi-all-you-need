@@ -369,7 +369,7 @@ export class BackgroundTasks {
       live.proc.kill();
     }, { busy: () => this.cpu.busyNow(rec.id) });
     // (Stage 10.9g, D541) its processes at work: its quiet limit counts again (the looks start after the spawn, never at it)
-    if (live.quiet && proc.pid) live.unwatch = this.cpu.add(rec.id, { pid: proc.pid, quietMs: rec.quietMs, ...(place.pidDir ? { pidfile: join(place.pidDir, String(proc.pid)) } : {}) }, () => live.quiet?.grew());
+    if (live.quiet && proc.pid) live.unwatch = this.cpu.add(rec.id, { pid: proc.pid, quietMs: rec.quietMs!, ...(place.pidDir ? { pidfile: join(place.pidDir, String(proc.pid)) } : {}) }, () => live.quiet?.grew());
     this.live.set(rec.id, live);
     Object.assign(rec, { status: "running" as BgStatus, ...(proc.pid ? { pid: proc.pid } : {}) });
     this.save();

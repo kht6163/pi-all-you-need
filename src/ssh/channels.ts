@@ -130,7 +130,7 @@ export async function openChannel(h: ChannelHost, req: SshChannelRequest): Promi
 class MuxChannel implements SshChannel {
   readonly stdout: ReadableStream<Uint8Array>;
   readonly stderr: ReadableStream<Uint8Array>;
-  readonly exited: Promise<{ code: number | null; signal: string | null }>;
+  readonly exited: Promise<{ code: number | null; signal: string | number | null }>;
   private out!: ReadableStreamDefaultController<Uint8Array>;
   private err!: ReadableStreamDefaultController<Uint8Array>;
   private proc!: ReturnType<typeof Bun.spawn>;
@@ -145,7 +145,7 @@ class MuxChannel implements SshChannel {
   private respawning = false;
   private errHeld: Uint8Array[] = [];
   private errBytes = 0;
-  private done!: (v: { code: number | null; signal: string | null }) => void;
+  private done!: (v: { code: number | null; signal: string | number | null }) => void;
 
   constructor(private h: ChannelHost, private req: SshChannelRequest, private slot: Slot) {
     this.stdout = new ReadableStream<Uint8Array>({ start: (c) => { this.out = c; } });
@@ -231,7 +231,7 @@ class MuxChannel implements SshChannel {
    * the channel ended (what was written may be a macOS keychain password: src/ssh/keychain.ts zeroes its own bytes).
    */
   private wipeReplay(): void { for (const b of this.replay) b.fill(0); this.replay = []; }
-  private finish(v: { code: number | null; signal: string | null }, note?: Uint8Array, released = false): void {
+  private finish(v: { code: number | null; signal: string | number | null }, note?: Uint8Array, released = false): void {
     this.wipeReplay();
     this.flushErr();
     if (note) { try { this.err.enqueue(note); } catch {} }

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { applyDef, checkDef, defsSection, formatDef, parseDef, type FoundDef } from "../src/agent-defs.ts";
 import { freeName } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, J, newSession, pollState, stateOf, tool, type Client } from "./helpers/http.ts";
+import { client, J, newSession, pollState, sseEvents, stateOf, tool, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -103,8 +103,13 @@ describe("over HTTP (stub server)", () => {
     expect((await c.get("/api/agents?scope=global")).j).toMatchObject({ scope: "global", where: join(home, "agents"), defs: [], broken: [] }); // (HOME is elsewhere: no "~")
     expect((await c.get("/api/agents?scope=nope")).j.code).toBe("bad_agent_scope");
     expect((await c.get("/api/agents?scope=p0000000000000000")).status).toBeOneOf([400, 404]);
-    // global: written 600 in a 700 folder
-    expect((await put("global", { name: "helper", description: "a helper", thinking: "off", instructions: "Help." })).j).toMatchObject({ ok: true, def: { name: "helper", use: ["subagent", "team"] } });
+    // global: written 600 in a 700 folder; every open stream is told `event: agents` with the scope as JSON (Stage 11.8z:
+    // it was the object itself, written as "[object Object]")
+    const told = await sseEvents(`${srv.base}/api/sessions/events`);
+    try {
+      expect((await put("global", { name: "helper", description: "a helper", thinking: "off", instructions: "Help." })).j).toMatchObject({ ok: true, def: { name: "helper", use: ["subagent", "team"] } });
+      expect(await told.until("event: agents", (evs) => evs.find((e) => e.event === "agents")?.data)).toBe(JSON.stringify({ scope: "global" }));
+    } finally { told.close(); }
     expect((await put("global", { name: "reviewer", description: "global reviewer", instructions: "Global review." })).status).toBe(200);
     const gfile = join(home, "agents", "helper.md");
     expect([statSync(gfile).mode & 0o777, statSync(join(home, "agents")).mode & 0o777]).toEqual([0o600, 0o700]);

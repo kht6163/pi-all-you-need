@@ -121,6 +121,10 @@ describe("collecting and inferring", () => {
     // what the answer offers passes system.ts as it is
     const sys = await sysOf(d.files);
     expect([sys!.errors, sys!.tokens.length, sys!.modes]).toEqual([[], 5, ["default", "dark"]]);
+    // what only system.ts finds (a cycle in a mode) is left out and named too (Stage 11.8z: the loop read the map's
+    // entries as names, matched none, and left the tokens out uncounted)
+    const cyc = await inferDraft(collect([{ path: "a.css", text: `:root { --c: #fff; --a: var(--c); --b: var(--c); }\n.dark { --a: var(--b); --b: var(--a); }` }]));
+    expect([cyc.tokens.map((t) => t.path.join(".")), cyc.dropped]).toEqual([["c"], { count: 2, first: ["b: a circular reference: b → a → b", "a: a circular reference: a → b → a"] }]);
   });
 
   test("few variables: the most used literals suggested with neutral names, none twice, a token's value not again", async () => {

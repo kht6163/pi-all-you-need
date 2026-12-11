@@ -175,7 +175,8 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       // The lookup and the fork's creating commit (which records the requestId) run under one lock per source and
       // requestId: a repeat that overlaps the first (a double submit, a client retrying while the worktree is made)
       // waits for it and finds its fork, instead of making a second one.
-      const fork = async () => {
+      // (a resend that finds its fork made nothing: no `made`)
+      const fork = async (): Promise<{ again?: any; forked: any; made?: Made; prepared: Awaited<ReturnType<Uploads["forMessage"]>> | undefined }> => {
         const again = requestId !== undefined ? await resendFork(agent, conv, requestId) : undefined;
         const absolute = again ? !!(await sessionWorktree(agent, again)) : !!obj.worktree;
         const prepared = point.attachments.length ? await (await uploadsFor(conv)).forMessage(point.owner ?? id, point.attachments, await imageInput(agent, conv, next), absolute) : undefined;

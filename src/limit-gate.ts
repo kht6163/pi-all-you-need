@@ -27,6 +27,7 @@
 // "Wait for a limit" (0 / 1 / 6 / 12 / 24 hours, default 6) is kept with the gates in $PIAYN_HOME/data/limits.json
 // (0600); 0 is the older behaviour (no waiting: every request goes to the provider as before).
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { ReadableStreamDefaultReader as BodyReader } from "node:stream/web";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 //
@@ -371,7 +372,8 @@ export const HINT_MS = 1000;
 export async function errorHint(response: Response, limits: { bytes: number; ms: number } = { bytes: HINT_BYTES, ms: HINT_MS }): Promise<ErrorHint | undefined> {
   const status = response.status;
   if (status < 500 || status >= 600 || status === 529) return undefined;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // (Bun's global reader type adds readMany; a body's getReader() is typed with node:stream/web's, which has not)
+  let reader: BodyReader<Uint8Array> | undefined;
   try { reader = response.clone().body?.getReader(); } catch { return undefined; }
   if (!reader) return undefined;
   const r = reader;

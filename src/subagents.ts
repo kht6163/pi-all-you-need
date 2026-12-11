@@ -30,7 +30,7 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
-import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc, type JsonObject } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
@@ -569,7 +569,7 @@ export function createSubagents(deps: SubagentDeps) {
   };
 
   // ---- the tool ----
-  const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+  const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
 
   // ---- a spawn (the tool's, or a person's "@<agent>" message: Stage 3.9l, D174) ----
   /** What a spawn reads and commits through: the tool's api, or the parent's conversation (a person's call). */

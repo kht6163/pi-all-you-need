@@ -30,7 +30,7 @@ import { realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
-import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, type JsonObject, type NextTaskState } from "@earendil-works/pi-durable";
 import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
@@ -332,7 +332,7 @@ export const RELAY_HELD = "held" as const;
 type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean; sleep?: string; withdrawn?: true };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
-const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
 const DONT = " Do not work around it: tell the user.";
 
 export function createTeams(deps: TeamDeps) {
@@ -381,7 +381,7 @@ export function createTeams(deps: TeamDeps) {
     return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }), ...(withdrawn ? { withdrawn: true as const } : {}) };
   };
   /** After the report: the follow of a held message (Stage 6.1p: by notify, a sleep on it), or the end. */
-  const after = (report: TeamReport) => report.sleep ? settleOn(report.sleep) : report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
+  const after = (report: TeamReport): NextTaskState<ReporterState, null> => report.sleep ? settleOn(report.sleep) : report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
   /** (Stage 6.1p) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
   const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
   const tell = (runtime: any, context: any, report: TeamReport) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
@@ -465,7 +465,7 @@ export function createTeams(deps: TeamDeps) {
       tell: async (task, runtime, context) => {
         const { name, memberId } = task.input;
         const report = (task.state.checkpoint as Extract<ReporterState, { phase: "tell" }>).report;
-        await runtime.commit(async (tx: any) => {
+        await runtime.commit(async (tx: any): Promise<NextTaskState<ReporterState, null>> => {
           const meta = await tx.doc(deps.meta, runtime.conversationId);
           if (!meta.createdAt || meta.deletedAt || meta.archivedAt) return terminal; // the lead is gone or put away
           const state: TeamState = await tx.doc(TeamDoc, runtime.conversationId);

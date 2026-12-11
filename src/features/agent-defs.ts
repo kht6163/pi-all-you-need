@@ -29,7 +29,7 @@ export type AgentDefRouteDeps = {
   /** "~/.piayn/agents" (the global folder as shown). */
   globalWhere: string;
   /** Pushes `event: <name>` with `data` to every open stream (src/server.ts streams). */
-  notify: (data: unknown, event: string) => void;
+  notify: (data: string, event: string) => void;
 };
 
 export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs, projects, extensions, globalWhere, notify }: AgentDefRouteDeps): void {
@@ -68,14 +68,14 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
         const was = typeof body?.was === "string" && body.was ? body.was : undefined;
         const def = await defs.save(scope, body?.def, was);
         log(`agent definition ${def.name} saved (${scope === "global" ? "global" : `project ${scope}`})${was && was !== def.name ? `, was ${was}` : ""}`);
-        notify({ scope }, "agents");
+        notify(JSON.stringify({ scope }), "agents");
         return json(200, { ok: true, def });
       }
       if (req.method === "DELETE") {
         const name = url.searchParams.get("name") ?? "";
         const removed = await defs.remove(scope, name);
         if (removed) log(`agent definition ${name} removed (${scope === "global" ? "global" : `project ${scope}`})`);
-        notify({ scope }, "agents");
+        notify(JSON.stringify({ scope }), "agents");
         return json(200, { ok: true, removed });
       }
       return json(405, { error: "method not allowed" });

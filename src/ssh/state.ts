@@ -79,7 +79,7 @@ export class HostStates {
     return { hosts: ids.map((id) => this.view(id)).filter((x): x is SshHostStatus => !!x).map(withParams), rev: this.revNo, boot: this.boot };
   }
   on(fn: (s: SshHostStatus) => void): () => void { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
-  private emit(s: HostStatusFull): void {
+  private emit(s: Pick<HostStatusFull, "id" | "state" | "since">): void { // (a deleted host's: off, no failures)
     const v = this.view(s.id) ?? { id: s.id, state: s.state, since: s.since };
     for (const fn of this.listeners) { try { fn(v); } catch {} }
   }

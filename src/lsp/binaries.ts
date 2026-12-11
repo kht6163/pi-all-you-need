@@ -59,7 +59,7 @@ export function setLspBinDir(dir: string, log: (l: string) => void = () => {}): 
 export const lspBinDir = () => dataDir;
 
 /** A fetch that follows redirects itself: https only (http only to loopback, for a test manifest), allowed hosts. */
-async function download(url: string, testing: boolean): Promise<Uint8Array> {
+async function download(url: string, testing: boolean): Promise<Uint8Array<ArrayBuffer>> {
   let u = new URL(url);
   const ok = (x: URL) => testing ? x.protocol === "http:" && (x.hostname === "127.0.0.1" || x.hostname === "localhost") : x.protocol === "https:" && REDIRECT_HOSTS.has(x.hostname);
   const signal = AbortSignal.timeout(TIMEOUT_MS);

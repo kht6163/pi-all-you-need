@@ -597,7 +597,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
    */
   const spawnRead = async (step: GitStep, args: string[], cwd: string, env: Record<string, string>, r: GitRun) => {
     const s = GIT_STEPS[step];
-    const stdin = r.stdin === undefined ? "ignore" : typeof r.stdin === "string" ? new TextEncoder().encode(r.stdin) : r.stdin;
+    const stdin = r.stdin === undefined ? "ignore" as const : typeof r.stdin === "string" ? new TextEncoder().encode(r.stdin) : r.stdin;
     const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: limits, stdin };
     let h: HostProc;
     try { h = hostSpawn(launch); }
