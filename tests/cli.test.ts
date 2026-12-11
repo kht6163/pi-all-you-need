@@ -157,7 +157,7 @@ describe("Stage 2.5v: the port", () => {
     // its retry and ends, a file a 503 — and a request that would change state changes nothing
     const home = join(tmp, "home-busy");
     const gate = join(tmp, "ready-gate");
-    const s = await spawnServe({ home, env: { HOME: testHome, PIAYN_STUB_READY_GATE: gate }, readyLine: "allowed Host values" }); // (serve()'s, past the dependency check: the phase is "start")
+    const s = await spawnServe({ home, env: { HOME: testHome, PIAYN_STUB_READY_GATE: gate, PIAYN_STUB_STOP_GATE: `${gate}-stop` }, readyLine: "allowed Host values" }); // (serve()'s, past the dependency check: the phase is "start")
     let code: number | null = null;
     try {
       expect(s.out()).toContain(`piayn port open on ${s.base} (starting)`);
@@ -193,10 +193,24 @@ describe("Stage 2.5v: the port", () => {
       const post = await fetch(`${s.base}/api/version`, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: "{}" });
       expect(post.status).toBe(405);
       expect((await fetch(`${s.base}/api/version`, { headers: { origin: "http://evil.example" } })).status).toBe(403);
+      // (Stage 11.9m, D595) the stop: held before its listener closes (PIAYN_STUB_STOP_GATE), every new request is
+      // "piayn is restarting", an open event stream ends with no event (not logout); then the port closes and it exits
+      const open = await fetch(`${s.base}/api/sessions/events`);
+      const events = open.text();
       s.p.kill("SIGHUP");
+      await poll("the stop", () => s.out().includes("SIGHUP: shutting down"), { ms: 10_000, every: 20 });
+      const ended = await events;
+      expect([ended.startsWith("retry: 1000\n"), ended.includes("event: logout"), ended.includes("event: gone")]).toEqual([true, false, false]);
+      const stopApi = await fetch(`${s.base}/api/version`);
+      expect([stopApi.status, await stopApi.json()]).toEqual([503, { error: "piayn is restarting", code: "server_starting", phase: "stop" }]);
+      expect(await (await fetch(`${s.base}/`, { headers: { "accept-language": "en" } })).text()).toContain("piayn is restarting. This page opens by itself when it is ready.");
+      const again = await fetch(`${s.base}/api/sessions/events`);
+      expect([again.status, await again.text()]).toEqual([200, "retry: 1000\n: starting\n\n"]);
+      writeFileSync(`${gate}-stop`, "");
       code = await s.p.exited;
     } finally { if (code === null) { s.p.kill("SIGKILL"); await s.p.exited; } }
     expect(code).toBe(0);
+    expect(await fetch(`${s.base}/api/version`).then(() => "answered", () => "refused")).toBe("refused");
     await waitLog({ log: s.out }, "SIGHUP: shutting down"); // (stdout is read in its own loop: its end can come after the exit)
   }, 90000);
 });

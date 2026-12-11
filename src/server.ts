@@ -704,7 +704,7 @@ export async function serve(opts: ServeOptions) {
   // keeps GET /api/sessions/events (sessions events only; no sessionId) open instead.
   // notify(data, "providers") sends `event: providers` (Stage 2.5l): a provider's needs-sign-in mark came or went
   // (ProviderDirectory.onSignInChange; names and a count only), so every open tab shows the expiry and its badge at once.
-  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string; notify?: (data: string, ev?: string) => void };
+  type Stream = { valid: () => boolean; close: (ev?: string | null) => void; sessionId?: string; notify?: (data: string, ev?: string) => void };
   const streams = new Set<Stream>();
   agent.activity.onChange((e) => { const d = JSON.stringify(e); for (const st of streams) st.notify?.(d); });
   directory.onSignInChange((c) => {
@@ -1160,13 +1160,13 @@ export async function serve(opts: ServeOptions) {
         let detach: (() => void) | undefined;
         let ping: ReturnType<typeof setInterval> | undefined;
         const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
-        const close = (ev = "logout") => {
+        const close = (ev: string | null = "logout") => {
           if (closed) return;
           closed = true;
           clearInterval(ping);
           streams.delete(entry);
           detach?.();
-          try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
+          if (ev !== null) try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
           try { controller.close(); } catch {}
         };
         cleanup = close;
@@ -1302,7 +1302,6 @@ export async function serve(opts: ServeOptions) {
     authWatch?.close();
     hostKeys.close();
     flows.close();
-    server.stop(true);
     agent.closeGoals(); // (a goal check the runners' stop kills is cut off: agent.ts GoalCheckTask)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
@@ -1328,6 +1327,12 @@ export async function serve(opts: ServeOptions) {
     // busy core (tests/service-stop.test.ts "the server's own SIGTERM").
     await runners.stop().catch(() => {}); // (Stage 10.5l: its reap off the event loop, waited for before the lifeline's bye)
     lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)
+    // (Stage 11.9m, D595) the port answered "piayn is restarting" all through the stop (shutdown: early.stopping()); it
+    // closes last, and before the lock is let go: the next server takes the lock, then listens (a listener of this one
+    // still there would be its exit 4). (Tests only) held here until PIAYN_STUB_STOP_GATE's file is there (at most 60 s).
+    const gate = stubEnv("PIAYN_STUB_STOP_GATE");
+    for (let i = 0; gate && i < 3000 && !existsSync(gate); i++) await Bun.sleep(20);
+    server.stop(true);
     lock.release();
   };
   // (Stage 11.9l, tests only) the start held here, its port answering "starting", until PIAYN_STUB_READY_GATE's file is there (at most 60 s)
@@ -1454,12 +1459,12 @@ export async function serve(opts: ServeOptions) {
             let closed = false;
             let ping: ReturnType<typeof setInterval> | undefined;
             const entry: Stream = { valid: isValid, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
-            const close = (ev = "logout") => {
+            const close = (ev: string | null = "logout") => {
               if (closed) return;
               closed = true;
               clearInterval(ping);
               streams.delete(entry);
-              try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
+              if (ev !== null) try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
               try { controller.close(); } catch {}
             };
             cleanup = close;
@@ -1620,6 +1625,11 @@ export async function serve(opts: ServeOptions) {
   const shutdown = async (sig: string, code = 0) => {
     if (closing) return;
     closing = true;
+    // (Stage 11.9m, D595) first: every new request is answered "piayn is restarting" (src/early-listen.ts), and the open
+    // event streams end with no event (not "logout": the page would show the login form) — a tab tries again in a
+    // second (SSE_RETRY_MS) and meets that answer until the next server is ready
+    early.stopping();
+    for (const st of [...streams]) st.close(null);
     log(`${sig}: shutting down`);
     // (Stage 6.0c, D330) the supervisor hears the code first: a teardown or an exit that hangs is killed after its stop
     // watch and still restarts (75) or stops (0)

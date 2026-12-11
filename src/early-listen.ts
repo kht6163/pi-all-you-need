@@ -102,6 +102,8 @@ export type Early = {
   phase: (p: StartPhase) => void;
   /** The real handler from here on; how many requests the starting one answered. */
   adopt: (h: Handler) => number;
+  /** (Stage 11.9m) The starting answer again, phase "stop", for every new request while the server stops. */
+  stopping: () => void;
 };
 
 /**
@@ -130,5 +132,6 @@ export function openEarly(o: { host: string; port: number; hosts: ReadonlySet<st
     server,
     phase: (p) => { phase = p; },
     adopt: (real) => { h = real; return answered; },
+    stopping: () => { phase = "stop"; h = starting; },
   };
 }
