@@ -2,7 +2,8 @@
 import { afterAll } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { argsOf } from "../../src/platform/proc.ts";
 
 /** The repository root (tests/helpers/../..). */
 export const ROOT = join(import.meta.dir, "..", "..");
@@ -103,6 +104,14 @@ export function tmpHome(prefix: string): string {
   left.add(dir);
   made.push(dir);
   afterAll(() => {
+    // (Stage 11.9g) a test server whose home is in here still serving (serversIn): one whose stop() was called and not
+    // awaited is stopping now, writing its home, and fails the file; one not stopped yet is stopped by a later afterAll
+    // of this scope (bun runs a scope's afterAll hooks in the order they were registered, this one first when tmpHome
+    // is called first), so the folder is left to removeLeftFolders, after the file's hooks
+    const alive = serversIn(dir);
+    const stopping = alive.filter((s) => s.stopping);
+    if (stopping.length) throw new Error(stopping.map((s) => `${s.file}: a test server (home ${s.home}, pid ${s.pid}) was stopping when tmpHome came to remove its folder: its stop() was not awaited — return or await it in the afterAll (\`afterAll(() => s?.stop())\`, \`afterAll(async () => { await Promise.all([a?.stop(), b?.stop()]); })\`)`).join("\n"));
+    if (alive.length) return;
     rmSync(dir, { recursive: true, force: true });
     // (Stage 10.3y) bun's rmSync({recursive, force}) returns without an error but leaves the rest of the tree when an
     // entry goes under it (another process removed it): say so here, not later as "written again" by the preload
@@ -110,6 +119,41 @@ export function tmpHome(prefix: string): string {
     left.delete(dir);
   });
   return dir;
+}
+
+/**
+ * (Stage 11.9g) The test servers of this process not seen to exit (tests/helpers/server.ts startServer, spawnServe add and
+ * drop them): tmpHome's afterAll fails its file when one whose home is in its folder is stopping (leaves the folder to
+ * the preload when one is still serving, which fails the file if it serves after the file's hooks). Such a server writes
+ * its home as it stops (its log, the database, data/lock) while rmSync runs; macOS' rmSync then left the folder (Stage
+ * 11.9f: an afterAll that did not await stop()), Linux' did not, so the race showed on macOS CI only.
+ */
+export type LiveServer = { home: string; arg: string; pid: number; file: string; stopping: boolean };
+const liveServers = new Set<LiveServer>();
+/**
+ * Records a test server until it exits: `home` as given to --home, `file` the test file that started it. The caller sets
+ * `stopping` when its stop() has signalled it (startServer's; a spawnServe process' signals are the test's own).
+ */
+export function trackServer(home: string, p: { pid: number; exited: Promise<unknown> }): LiveServer {
+  const s: LiveServer = { home: resolve(home), arg: home, pid: p.pid, file: new Error().stack?.match(/tests\/(?!helpers\/)[\w./-]+\.tsx?/)?.[0] ?? "a test file", stopping: false };
+  try { s.home = realpathSync(home); } catch {}
+  liveServers.add(s);
+  void p.exited.then(() => liveServers.delete(s), () => liveServers.delete(s));
+  return s;
+}
+/**
+ * The recorded servers whose home is in `dir` that still serve: the pid's command line (ps) has `serve --home <home> `.
+ * Gone, a zombie, another program in the pid or no ps to ask: not (a check that cannot tell fails nothing).
+ */
+function serversIn(dir: string): LiveServer[] {
+  return [...liveServers].filter((s) => (s.home === dir || s.home.startsWith(dir + sep)) && !!argsOf(s.pid)?.includes(` serve --home ${s.arg} `));
+}
+/**
+ * (Stage 11.9g) The test servers still serving in a folder removeLeftFolders is about to remove: never stopped, or
+ * stopped without awaiting by the file's last hooks. tests/helpers/preload.ts fails the file with them.
+ */
+export function serversLeft(): string[] {
+  return [...left].flatMap(serversIn).map((s) => `${s.file}: a test server (home ${s.home}, pid ${s.pid}) still running after the file's hooks — stop() it in an afterAll and await it`);
 }
 
 /**

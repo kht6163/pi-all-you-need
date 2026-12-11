@@ -142,6 +142,35 @@ describe("env", () => {
     // the server's home was removed under it)
     expect(testSources(".ts").filter((f) => /\b(beforeAll|beforeEach|afterEach)\([^\n]*\btmpHome\(/.test(readFileSync(join(ROOT, "tests", f), "utf8")))).toEqual([]);
   }, 60_000);
+
+  // (Stage 11.9g) Stage 11.9f's race: an afterAll that called a server's stop() without awaiting it let tmpHome's
+  // removal run while the server wrote its home as it stopped; macOS' rmSync then left the folder (CI only)
+  test("tmpHome (Stage 11.9g): a test server whose home is in its folder stopping (stop() not awaited) at the removal fails the file, on every OS; an awaited stop() or a SIGKILL does not, nor one a later afterAll of the scope stops (the folder is removed after the file's hooks)", () => {
+    const fx = join(tmp, "tmphome-srv");
+    mkdirSync(fx);
+    const helpers = (f: string) => JSON.stringify(join(ROOT, "tests", "helpers", f));
+    // (bun runs a scope's afterAll hooks in the order they were registered: `end` before tmpHome's, or after it when `later`)
+    const scope = (name: string, end: string, later = false) =>
+      `describe(${JSON.stringify(name)}, () => { let s: any; ${later ? "" : `afterAll(${end}); `}const top = tmpHome("piayn-fx-srv-"); ${later ? `afterAll(${end}); ` : ""} beforeAll(async () => { s = await startServer({ home: join(top, ${JSON.stringify(name)}) }); }, 30_000); test("${name}: up", () => { expect(s.pid > 0).toBe(true); }); });`;
+    writeFileSync(join(fx, "srv.test.ts"), [
+      `import { afterAll, beforeAll, describe, expect, test } from "bun:test";`,
+      `import { join } from "node:path";`,
+      `import { tmpHome } from ${helpers("env.ts")};`,
+      `import { startServer } from ${helpers("server.ts")};`,
+      scope("unawaited", "() => { s?.stop(); }"),
+      scope("awaited", "() => s?.stop()"),
+      scope("killed", "() => { process.kill(s.pid, \"SIGKILL\"); }"),
+      scope("later", "() => s?.stop()", true),
+    ].join("\n"));
+    const t = join(tmp, "tmphome-srv-tmp");
+    mkdirSync(t);
+    const env: Record<string, string | undefined> = { ...process.env, TMPDIR: t };
+    delete env.BUN_TEST_WORKER_ID;
+    const r = Bun.spawnSync([process.execPath, "test", join(fx, "srv.test.ts")], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 50_000 });
+    const err = r.stderr.toString();
+    const said = [...err.matchAll(/a test server \(home \S+\/(\w+), pid \d+\) (was stopping|still running)/g)].map((m) => `${m[1]} ${m[2]}`);
+    expect({ code: r.exitCode, said, pass: err.match(/^\(pass\) .*/gm)?.length, left: readdirSync(t) }).toEqual({ code: 1, said: ["unawaited was stopping"], pass: 4, left: [] });
+  }, 60_000);
 });
 
 describe("source", () => {

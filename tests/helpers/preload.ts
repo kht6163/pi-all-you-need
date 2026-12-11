@@ -9,7 +9,7 @@
 // before its first test and its teardown after its last; at its end it always names a server start still waiting (a
 // setup hook that ran out of time: bun says "(unnamed)" alone). tests/helpers/setup-log.ts.
 import { afterAll, afterEach, beforeEach } from "bun:test";
-import { recreatedFolders, removeLeftFolders } from "./env.ts";
+import { recreatedFolders, removeLeftFolders, serversLeft } from "./env.ts";
 import { serverFaults, SETUP_LOG, setupLog, startsLeft } from "./setup-log.ts";
 
 const loaded = performance.now();
@@ -22,7 +22,10 @@ if (SETUP_LOG) {
 
 afterAll(() => {
   for (const l of startsLeft()) console.error(l);
+  // (Stage 11.9g) a test server still serving in a folder left here (tmpHome leaves the folder of a server still running)
+  const servers = serversLeft();
   removeLeftFolders();
+  if (servers.length) throw new Error(servers.join("\n"));
   const back = recreatedFolders();
   if (back.length) throw new Error(`temp folders written again after the file's teardown removed them (a server or child of this file still running?): ${back.join(", ")}`);
   // (Stage 11.6o) a test server of this file logged a faulted durable task or an unhandled rejection (tests/helpers/server.ts FAULT_LINE)
