@@ -17,7 +17,7 @@ import {
   buildCliproxyProvider, DEFAULT_MODEL_ID, envRefName, PROVIDER_ID, readProviderIfPresent, readStoredKey, STORED_KEY_REF,
   StoredKeyMismatch, StoredKeyMissing, thinkingWarning, validateModelsConfig, type RawProvider,
 } from "./models.ts";
-import { Refusal } from "./refusal.ts";
+import { refuse, Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -36,9 +36,9 @@ const KEY_SHAPE = /^[\x21-\x7e]{1,512}$/; // printable ASCII, no whitespace / co
  */
 export class ProviderError extends Refusal {
   declare readonly params?: Record<string, string | number | boolean>;
-  constructor(code: string, status: number, message: string, params?: Record<string, string | number | boolean>) { super(code, status, message, params); }
 }
-const MESSAGES: Record<string, string> = {
+/** CLIProxyAPI's failures (a model list fetch): code -> English message (504 for timeout, else 502). */
+const UPSTREAM_ERRORS = {
   unreachable: "cannot connect to CLIProxyAPI (check the address and port)",
   timeout: `no response within ${Math.round(PROVIDER_TIMEOUT_MS / 1000)} s`,
   unauthorized: "the API key was rejected",
@@ -48,17 +48,16 @@ const MESSAGES: Record<string, string> = {
   bad_json: "response is not JSON",
   bad_shape: "not a model list",
   empty: "the model list is empty",
-};
-const upstream = (code: string, httpStatus?: number) =>
-  new ProviderError(code, code === "timeout" ? 504 : 502, httpStatus ? `${MESSAGES[code]} (HTTP ${httpStatus})` : MESSAGES[code],
-    httpStatus ? { status: httpStatus } : code === "timeout" ? { seconds: Math.round(PROVIDER_TIMEOUT_MS / 1000) } : undefined);
+} as const;
+const upstream = (code: keyof typeof UPSTREAM_ERRORS, httpStatus?: number) =>
+  refuse(ProviderError, code, httpStatus ? `${UPSTREAM_ERRORS[code]} (HTTP ${httpStatus})` : UPSTREAM_ERRORS[code], { status: code === "timeout" ? 504 : 502, params: httpStatus ? { status: httpStatus } : code === "timeout" ? { seconds: Math.round(PROVIDER_TIMEOUT_MS / 1000) } : undefined });
 
 /**
  * The CLIProxyAPI base address: http(s) only, no user:pass@, query or fragment; trailing "/" and "/v1" dropped
  * ("http://127.0.0.1:8317/v1/" -> "http://127.0.0.1:8317"). public/lib.js normalizeBaseUrl applies the same rule.
  */
 export function normalizeBaseUrl(raw: unknown): string {
-  const bad = () => new ProviderError("invalid_url", 400, "the address must be a CLIProxyAPI URL starting with http:// or https://");
+  const bad = () => refuse(ProviderError, "invalid_url", "the address must be a CLIProxyAPI URL starting with http:// or https://", { status: 400 });
   if (typeof raw !== "string") throw bad();
   const t = raw.trim();
   if (!t || t.length > 2048 || /\s/.test(t)) throw bad();
@@ -452,8 +451,8 @@ export class ProviderStore {
   modelInfo(id?: string) { return id ? this.raw?.models.find((m) => m.id === id) : undefined; }
 
   private guard() {
-    if (this.opts.managedExternally) throw new ProviderError("managed_externally", 409, "models.json is set by PIAYN_MODELS_JSON and cannot be changed here");
-    if (this.busy) throw new ProviderError("busy", 409, "a model list fetch is already running");
+    if (this.opts.managedExternally) throw refuse(ProviderError, "managed_externally", "models.json is set by PIAYN_MODELS_JSON and cannot be changed here", { status: 409 });
+    if (this.busy) throw refuse(ProviderError, "busy", "a model list fetch is already running", { status: 409 });
   }
   /**
    * Where the current models.json sends requests. With a models.json, only the file itself counts (a generated file's
@@ -487,14 +486,14 @@ export class ProviderStore {
       const base = normalizeBaseUrl(input.baseUrl);
       let key: string, keyRef: string, newKey = false;
       const given = typeof input.apiKey === "string" ? input.apiKey.trim() : input.apiKey === undefined || input.apiKey === null ? "" : undefined;
-      if (given === undefined) throw new ProviderError("bad_key", 400, "the API key must be a string");
+      if (given === undefined) throw refuse(ProviderError, "bad_key", "the API key must be a string", { status: 400 });
       if (given !== "") {
-        if (!KEY_SHAPE.test(given)) throw new ProviderError("bad_key", 400, "the API key must be printable ASCII without spaces (at most 512 characters)");
+        if (!KEY_SHAPE.test(given)) throw refuse(ProviderError, "bad_key", "the API key must be printable ASCII without spaces (at most 512 characters)", { status: 400 });
         key = given; keyRef = STORED_KEY_REF; newKey = true;
       } else {
         // No key typed: reuse the current one, but only for the address it belongs to (a peer cannot point it elsewhere).
         const reuse = this.currentKey();
-        if (!reuse || reuse.base !== base) throw new ProviderError("key_required", 400, reuse ? "a new address needs the API key again" : "an API key is required", reuse ? { baseChanged: true } : undefined);
+        if (!reuse || reuse.base !== base) throw refuse(ProviderError, "key_required", reuse ? "a new address needs the API key again" : "an API key is required", { status: 400, params: reuse ? { baseChanged: true } : undefined });
         key = reuse.key; keyRef = reuse.ref;
       }
       // Registered for masking only once the address accepted it (the reused key already is): failed saves must not let
@@ -513,7 +512,7 @@ export class ProviderStore {
         this.writeSettings();
       } catch (e: any) {
         this.opts.log(`provider save failed: ${maskAll(String(e?.message ?? e))}`);
-        throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+        throw refuse(ProviderError, "fs", "could not save the settings (see the server log)", { status: 500 });
       }
       this.lastError = undefined;
       const r = this.load();
@@ -535,7 +534,7 @@ export class ProviderStore {
   async refresh(): Promise<{ warning?: string } & ListChanges> {
     this.guard();
     const base = this.currentBase();
-    if (!base || !this.currentKey()) throw new ProviderError("unconfigured", 400, "save an address and an API key first");
+    if (!base || !this.currentKey()) throw refuse(ProviderError, "unconfigured", "save an address and an API key first", { status: 400 });
     return this.save({ baseUrl: base });
   }
 
@@ -571,8 +570,8 @@ export class ProviderStore {
    */
   async setModel(id: unknown): Promise<{ warning?: string }> {
     this.guard();
-    if (this.opts.pinned) throw new ProviderError("model_pinned", 409, `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { model: this.opts.pinned });
-    if (id !== null && (typeof id !== "string" || !this.inList(id))) throw new ProviderError("unknown_model", 400, "not a model of the list; fetch the list again");
+    if (this.opts.pinned) throw refuse(ProviderError, "model_pinned", `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { status: 409, params: { model: this.opts.pinned } });
+    if (id !== null && (typeof id !== "string" || !this.inList(id))) throw refuse(ProviderError, "unknown_model", "not a model of the list; fetch the list again", { status: 400 });
     const { defaultModel: _old, ...rest } = this.readSettings();
     this.settings = { ...rest, ...(id !== null ? { defaultModel: { provider: PROVIDER_ID, modelId: id as string } } : {}) };
     this.saveSettingsOrThrow();
@@ -587,7 +586,7 @@ export class ProviderStore {
   private saveSettingsOrThrow() {
     try { this.writeSettings(); } catch (e: any) {
       this.opts.log(`provider model save failed: ${maskAll(String(e?.message ?? e))}`);
-      throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+      throw refuse(ProviderError, "fs", "could not save the settings (see the server log)", { status: 500 });
     }
   }
 
@@ -597,7 +596,7 @@ export class ProviderStore {
    * to the model. Errors: model_pinned 409, unknown_model 400, bad_thinking 400, provider_unconfigured 409, fs 500.
    */
   async setDefault(input: { provider: unknown; modelId: unknown; thinkingLevel?: unknown } | null, isConfigured: (providerId: string) => Promise<boolean>): Promise<{ default: { provider: string; modelId: string; thinkingLevel: string } | null }> {
-    if (this.opts.pinned) throw new ProviderError("model_pinned", 409, `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { model: this.opts.pinned });
+    if (this.opts.pinned) throw refuse(ProviderError, "model_pinned", `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { status: 409, params: { model: this.opts.pinned } });
     if (input === null) {
       const { defaultModel: _old, ...rest } = this.readSettings();
       this.settings = { ...rest };
@@ -607,12 +606,12 @@ export class ProviderStore {
     }
     const { provider, modelId, thinkingLevel } = input;
     if (typeof provider !== "string" || !PROVIDER_REF.test(provider) || typeof modelId !== "string" || !MODEL_REF_ID.test(modelId) || !this.exists({ provider, modelId })) {
-      throw new ProviderError("unknown_model", 400, "that model is not available; reload the list");
+      throw refuse(ProviderError, "unknown_model", "that model is not available; reload the list", { status: 400 });
     }
     if (thinkingLevel !== undefined && thinkingLevel !== null && (typeof thinkingLevel !== "string" || !(ALL_THINKING_LEVELS as readonly string[]).includes(thinkingLevel))) {
-      throw new ProviderError("bad_thinking", 400, "unsupported thinking level");
+      throw refuse(ProviderError, "bad_thinking", "unsupported thinking level", { status: 400 });
     }
-    if (!(await isConfigured(provider))) throw new ProviderError("provider_unconfigured", 409, "this model's provider is not set up");
+    if (!(await isConfigured(provider))) throw refuse(ProviderError, "provider_unconfigured", "this model's provider is not set up", { status: 409 });
     const ref = { provider, modelId };
     const level = typeof thinkingLevel === "string" ? this.clampThinking(ref, thinkingLevel) : undefined;
     this.settings = { ...this.readSettings(), defaultModel: { ...ref, ...(level ? { thinkingLevel: level } : {}) } };
@@ -626,8 +625,8 @@ export class ProviderStore {
   get codeModePinned(): boolean { return !!this.opts.codeModePinned; }
   /** Settings -> Models' code mode (POST /api/settings/codemode). Errors: bad_code_mode 400, code_mode_pinned 409, fs 500. */
   setCodeMode(mode: unknown): CodeMode {
-    if (!isCodeMode(mode)) throw new ProviderError("bad_code_mode", 400, "unknown code mode");
-    if (this.opts.codeModePinned) throw new ProviderError("code_mode_pinned", 409, `the code mode is set by --code-mode / PIAYN_CODE_MODE (${this.opts.codeModePinned})`);
+    if (!isCodeMode(mode)) throw refuse(ProviderError, "bad_code_mode", "unknown code mode", { status: 400 });
+    if (this.opts.codeModePinned) throw refuse(ProviderError, "code_mode_pinned", `the code mode is set by --code-mode / PIAYN_CODE_MODE (${this.opts.codeModePinned})`, { status: 409 });
     const { codeMode: _old, ...rest } = this.readSettings();
     this.settings = { ...rest, ...(mode !== DEFAULT_CODE_MODE ? { codeMode: mode } : {}) };
     this.saveSettingsOrThrow();
@@ -645,7 +644,7 @@ export class ProviderStore {
    * 400, managed_externally 409, busy 409, fs 500.
    */
   setResponses(on: unknown): boolean {
-    if (typeof on !== "boolean") throw new ProviderError("bad_responses", 400, "on must be true or false");
+    if (typeof on !== "boolean") throw refuse(ProviderError, "bad_responses", "on must be true or false", { status: 400 });
     this.guard();
     const { gptResponses: _old, ...rest } = this.readSettings();
     this.settings = { ...rest, ...(on ? {} : { gptResponses: false as const }) };
@@ -662,7 +661,7 @@ export class ProviderStore {
       }
     } catch (e: any) {
       this.opts.log(`provider responses switch failed: ${maskAll(String(e?.message ?? e))}`);
-      throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+      throw refuse(ProviderError, "fs", "could not save the settings (see the server log)", { status: 500 });
     }
     if (n) this.load();
     this.opts.log(`GPT through Responses: ${on ? "on" : "off"} (${this.codexCount()} model${this.codexCount() === 1 ? "" : "s"})`);
@@ -675,7 +674,7 @@ export class ProviderStore {
   autoTitles(): boolean { return this.settings.autoTitles === true; }
   /** Settings -> Models' session titles (POST /api/settings/titles {on}). Errors: bad_auto_titles 400, fs 500. */
   setAutoTitles(on: unknown): boolean {
-    if (typeof on !== "boolean") throw new ProviderError("bad_auto_titles", 400, "on must be true or false");
+    if (typeof on !== "boolean") throw refuse(ProviderError, "bad_auto_titles", "on must be true or false", { status: 400 });
     const { autoTitles: _old, ...rest } = this.readSettings();
     this.settings = { ...rest, ...(on ? { autoTitles: true as const } : {}) };
     this.saveSettingsOrThrow();
@@ -695,13 +694,13 @@ export class ProviderStore {
     const { favorites: old, ...rest } = this.readSettings();
     let next: string[];
     if (Array.isArray(b.favorites)) {
-      if (b.favorites.length > MAX_FAVORITES || !b.favorites.every(isFavoriteKey)) throw new ProviderError("bad_favorites", 400, `favorites must be at most ${MAX_FAVORITES} "provider/modelId" keys`);
+      if (b.favorites.length > MAX_FAVORITES || !b.favorites.every(isFavoriteKey)) throw refuse(ProviderError, "bad_favorites", `favorites must be at most ${MAX_FAVORITES} "provider/modelId" keys`, { status: 400 });
       next = readFavorites(b.favorites);
     } else if (isFavoriteKey(b.model) && typeof b.on === "boolean") {
       const cur = (old ?? []).filter((k) => k !== b.model);
-      if (b.on && cur.length >= MAX_FAVORITES) throw new ProviderError("bad_favorites", 400, `at most ${MAX_FAVORITES} favorites`);
+      if (b.on && cur.length >= MAX_FAVORITES) throw refuse(ProviderError, "bad_favorites", `at most ${MAX_FAVORITES} favorites`, { status: 400 });
       next = b.on ? [...cur, b.model as string] : cur;
-    } else throw new ProviderError("bad_favorites", 400, 'send {favorites: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}');
+    } else throw refuse(ProviderError, "bad_favorites", 'send {favorites: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}', { status: 400 });
     this.settings = { ...rest, ...(next.length ? { favorites: next } : {}) };
     this.saveSettingsOrThrow();
     this.opts.log(`favorite models: ${next.length}`);
@@ -723,21 +722,21 @@ export class ProviderStore {
     const { subagentModels: old, ...rest } = this.readSettings();
     const cur = old ?? [];
     const refOf = (k: string): ModelRef => { const i = k.indexOf("/"); return { provider: k.slice(0, i), modelId: k.slice(i + 1) }; };
-    const unknown = (k: string) => new ProviderError("unknown_model", 400, `${k} is not available; reload the list`);
+    const unknown = (k: string) => refuse(ProviderError, "unknown_model", `${k} is not available; reload the list`, { status: 400 });
     let next: string[];
     if (Array.isArray(b.subagentModels)) {
-      if (b.subagentModels.length > MAX_SUBAGENT_MODELS || !b.subagentModels.every(isFavoriteKey)) throw new ProviderError("bad_subagent_models", 400, `subagentModels must be at most ${MAX_SUBAGENT_MODELS} "provider/modelId" keys`);
+      if (b.subagentModels.length > MAX_SUBAGENT_MODELS || !b.subagentModels.every(isFavoriteKey)) throw refuse(ProviderError, "bad_subagent_models", `subagentModels must be at most ${MAX_SUBAGENT_MODELS} "provider/modelId" keys`, { status: 400 });
       next = readSubagentModels(b.subagentModels);
       // only the keys this list adds must be known now (one already allowed stays, known or not)
       for (const k of next) if (!cur.includes(k) && !known(refOf(k))) throw unknown(k);
     } else if (isFavoriteKey(b.model) && typeof b.on === "boolean") {
       const key = b.model as string, rest2 = cur.filter((k) => k !== key);
       if (b.on && !cur.includes(key)) {
-        if (rest2.length >= MAX_SUBAGENT_MODELS) throw new ProviderError("bad_subagent_models", 400, `at most ${MAX_SUBAGENT_MODELS} models`);
+        if (rest2.length >= MAX_SUBAGENT_MODELS) throw refuse(ProviderError, "bad_subagent_models", `at most ${MAX_SUBAGENT_MODELS} models`, { status: 400 });
         if (!known(refOf(key))) throw unknown(key);
       }
       next = b.on ? (cur.includes(key) ? cur : [...rest2, key]) : rest2;
-    } else throw new ProviderError("bad_subagent_models", 400, 'send {subagentModels: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}');
+    } else throw refuse(ProviderError, "bad_subagent_models", 'send {subagentModels: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}', { status: 400 });
     this.settings = { ...rest, ...(next.length ? { subagentModels: next } : {}) };
     this.saveSettingsOrThrow();
     this.opts.log(`subagent models: ${next.length}`);

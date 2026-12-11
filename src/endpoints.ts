@@ -43,7 +43,7 @@ import { writeFileAtomic } from "./home.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
 import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./addresses.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
-import { Refusal } from "./refusal.ts";
+import { refuse, Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -89,9 +89,7 @@ type KeyRec = { origin: string; apiKey: string };
 /** code: what the UI shows in its own language (lib.d/endpoints.js "ep.err.<code>"); message: English, for logs and curl. */
 export class EndpointError extends Refusal {
   declare readonly params?: Record<string, string | number | boolean>;
-  constructor(code: string, status: number, message: string, params?: Record<string, string | number | boolean>) { super(code, status, message, params); }
 }
-const fail = (code: string, status: number, message: string, params?: Record<string, string | number | boolean>) => new EndpointError(code, status, message, params);
 
 const KEY_SHAPE = /^[\x21-\x7e]+$/; // printable ASCII, no whitespace / control characters (header-safe)
 const MODEL_ID = /^[^\s\x00-\x1f\x7f]+$/;
@@ -103,14 +101,14 @@ const NETS: readonly string[] = ["public", "loopback", "tailnet", "private"];
  * query or fragment (Pi adds /chat/completions and /models to it, as pi-pocket's baseUrlOf).
  */
 export function normalizeEndpointUrl(raw: unknown): string {
-  const bad = (why = "the base URL must be a full http:// or https:// address, such as https://host/v1") => fail("ep_bad_url", 400, why);
+  const bad = (why = "the base URL must be a full http:// or https:// address, such as https://host/v1") => refuse(EndpointError, "ep_bad_url", why, { status: 400 });
   if (typeof raw !== "string") throw bad();
   const t = raw.trim();
   if (!t || t.length > ENDPOINT_LIMITS.url || /\s/.test(t)) throw bad();
   let u: URL;
   try { u = new URL(t); } catch { throw bad(); }
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw fail("ep_url_scheme", 400, "the base URL must start with http:// or https://");
-  if (u.username || u.password) throw fail("ep_url_userinfo", 400, "put the key in the API key field, not in the URL");
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw refuse(EndpointError, "ep_url_scheme", "the base URL must start with http:// or https://", { status: 400 });
+  if (u.username || u.password) throw refuse(EndpointError, "ep_url_userinfo", "put the key in the API key field, not in the URL", { status: 400 });
   if (u.search || u.hash || t.includes("?") || t.includes("#")) throw bad("no ?query or #fragment in the base URL");
   const host = urlHost(u);
   if (!host || (!isIP(host) && !/^[A-Za-z0-9.-]{1,253}$/.test(host))) throw bad("the URL's host is not a name or an IP address");
@@ -119,15 +117,15 @@ export function normalizeEndpointUrl(raw: unknown): string {
 
 /** Display name: one line, 1..80 characters. */
 function nameOf(v: unknown): string {
-  if (typeof v !== "string" || !v.trim()) throw fail("ep_bad_name", 400, "enter a name");
+  if (typeof v !== "string" || !v.trim()) throw refuse(EndpointError, "ep_bad_name", "enter a name", { status: 400 });
   const s = v.trim().replace(/\s+/g, " ");
-  if (s.length > ENDPOINT_LIMITS.name || NAME_BAD.test(s)) throw fail("ep_bad_name", 400, `the name must be one line of at most ${ENDPOINT_LIMITS.name} characters`);
+  if (s.length > ENDPOINT_LIMITS.name || NAME_BAD.test(s)) throw refuse(EndpointError, "ep_bad_name", `the name must be one line of at most ${ENDPOINT_LIMITS.name} characters`, { status: 400 });
   return s;
 }
 const posInt = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), ENDPOINT_LIMITS.contextWindow) : undefined);
 
 const TIER_VALUE = /^[A-Za-z0-9._:-]{1,64}$/;
-const metaFail = (model: string, field: string) => fail("ep_bad_model_meta", 400, `${model}: its ${field} is not valid`, { model: model.slice(0, ENDPOINT_LIMITS.modelId), field });
+const metaFail = (model: string, field: string) => refuse(EndpointError, "ep_bad_model_meta", `${model}: its ${field} is not valid`, { status: 400, params: { model: model.slice(0, ENDPOINT_LIMITS.modelId), field } });
 const wholeIn = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isSafeInteger(v) && v >= lo && v <= hi;
 /** A model's thinking levels: each of Pi's seven at most once, a value of 1-64 safe characters ("" only for off). */
 function tiersOf(id: string, v: unknown): ThinkingTier[] {
@@ -157,13 +155,13 @@ function priceOf(id: string, v: unknown): ModelPrice | "free" {
  * refused (ep_bad_model_meta {model, field}); not strict (the file read back): it is left out.
  */
 export function modelsOf(value: unknown, before?: ReadonlyMap<string, EndpointModel>, strict = true): EndpointModel[] {
-  if (!Array.isArray(value)) throw fail("ep_bad_models", 400, "models must be a list");
-  if (value.length > ENDPOINT_LIMITS.models) throw fail("ep_bad_models", 400, `at most ${ENDPOINT_LIMITS.models} models`, { max: ENDPOINT_LIMITS.models });
+  if (!Array.isArray(value)) throw refuse(EndpointError, "ep_bad_models", "models must be a list", { status: 400 });
+  if (value.length > ENDPOINT_LIMITS.models) throw refuse(EndpointError, "ep_bad_models", `at most ${ENDPOINT_LIMITS.models} models`, { status: 400, params: { max: ENDPOINT_LIMITS.models } });
   const seen = new Map<string, EndpointModel>();
   for (const each of value) {
     const entry = typeof each === "string" ? { id: each } : each && typeof each === "object" ? each as Record<string, unknown> : undefined;
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
-    if (!id || id.length > ENDPOINT_LIMITS.modelId || !MODEL_ID.test(id)) throw fail("ep_bad_models", 400, `each model needs an id of 1 to ${ENDPOINT_LIMITS.modelId} characters without spaces`, { max: ENDPOINT_LIMITS.modelId });
+    if (!id || id.length > ENDPOINT_LIMITS.modelId || !MODEL_ID.test(id)) throw refuse(EndpointError, "ep_bad_models", `each model needs an id of 1 to ${ENDPOINT_LIMITS.modelId} characters without spaces`, { status: 400, params: { max: ENDPOINT_LIMITS.modelId } });
     const m: EndpointModel = { ...(before?.get(id) ? JSON.parse(JSON.stringify(before.get(id))) : {}), id };
     const field = (k: keyof EndpointModel, parse: (v: unknown) => unknown) => {
       if (!entry || !(k in entry)) return;
@@ -194,7 +192,7 @@ export function modelsOf(value: unknown, before?: ReadonlyMap<string, EndpointMo
  */
 export function parseModelList(body: unknown): EndpointModel[] {
   const list = (body as any)?.data;
-  if (!Array.isArray(list)) throw fail("ep_bad_shape", 502, "the answer has no list of models");
+  if (!Array.isArray(list)) throw refuse(EndpointError, "ep_bad_shape", "the answer has no list of models", { status: 502 });
   const out = new Map<string, EndpointModel>();
   for (const e of list.slice(0, 5000)) {
     const id = e?.id;
@@ -245,16 +243,16 @@ export async function classifyEndpoint(baseUrl: string, deps: EndpointDeps = {})
   const host = urlHost(u);
   try { refreshOwnAddresses(); } catch {}
   const { net } = await classifyHost(host, deps.lookup ?? (dnsLookup as unknown as LookupFn), ENDPOINT_LIMITS.dnsMs, (why) =>
-    why === "dns" ? fail("ep_dns_failed", 502, "the endpoint's name did not resolve")
-    : why === "never" ? fail("ep_address_denied", 400, "the endpoint's address is never allowed (link-local, metadata, multicast, reserved, mapped, ...)")
-    : fail("ep_address_mixed", 400, "the endpoint's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)"));
+    why === "dns" ? refuse(EndpointError, "ep_dns_failed", "the endpoint's name did not resolve", { status: 502 })
+    : why === "never" ? refuse(EndpointError, "ep_address_denied", "the endpoint's address is never allowed (link-local, metadata, multicast, reserved, mapped, ...)", { status: 400 })
+    : refuse(EndpointError, "ep_address_mixed", "the endpoint's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)", { status: 400 }));
   netAllowed(net, deps.env ?? process.env);
-  if (net === "public" && u.protocol !== "https:") throw fail("ep_url_scheme", 400, "a public endpoint needs https://");
+  if (net === "public" && u.protocol !== "https:") throw refuse(EndpointError, "ep_url_scheme", "a public endpoint needs https://", { status: 400 });
   return net;
 }
 function netAllowed(net: EndpointNet, env: Record<string, string | undefined>): void {
   const only = env.PIAYN_ENDPOINT_NET;
-  if (only !== undefined && only !== "" && !(only === "loopback" && net === "loopback")) throw fail("ep_address_denied", 400, "this server reaches loopback endpoints only (PIAYN_ENDPOINT_NET)");
+  if (only !== undefined && only !== "" && !(only === "loopback" && net === "loopback")) throw refuse(EndpointError, "ep_address_denied", "this server reaches loopback endpoints only (PIAYN_ENDPOINT_NET)", { status: 400 });
 }
 
 /**
@@ -271,19 +269,19 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
   return async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const req = typeof input === "object" && !(input instanceof URL) ? input as Request : undefined;
     const url = new URL(req ? req.url : typeof input === "string" ? input : input.href);
-    if (url.origin !== base.origin || url.username || url.password) throw fail("ep_cross_origin", 400, "a request to another origin than the endpoint's");
-    if (req && req.body) throw fail("ep_protocol", 400, "a request object with a body");
+    if (url.origin !== base.origin || url.username || url.password) throw refuse(EndpointError, "ep_cross_origin", "a request to another origin than the endpoint's", { status: 400 });
+    if (req && req.body) throw refuse(EndpointError, "ep_protocol", "a request object with a body", { status: 400 });
     netAllowed(ep.net, env);
-    if (ep.net === "public" && url.protocol !== "https:") throw fail("ep_url_scheme", 400, "a public endpoint needs https://");
+    if (ep.net === "public" && url.protocol !== "https:") throw refuse(EndpointError, "ep_url_scheme", "a public endpoint needs https://", { status: 400 });
     const host = urlHost(url);
     const pinned = pinAddress(host, ep.net, lookupFn, ENDPOINT_LIMITS.dnsMs, (why) =>
-      why === "never" ? fail("ep_address_denied", 400, "the address is never allowed")
-      : why === "changed" ? fail("ep_address_changed", 409, `the address is not ${ep.net} any more: save the endpoint again`)
-      : why === "name_never" ? fail("ep_address_denied", 400, "the name resolves to an address that is never allowed")
-      : why === "name_changed" ? fail("ep_address_changed", 409, `the name no longer resolves to ${ep.net} addresses only: save the endpoint again`)
-      : fail("ep_dns_failed", 502, "the endpoint's name did not resolve"));
+      why === "never" ? refuse(EndpointError, "ep_address_denied", "the address is never allowed", { status: 400 })
+      : why === "changed" ? refuse(EndpointError, "ep_address_changed", `the address is not ${ep.net} any more: save the endpoint again`, { status: 409 })
+      : why === "name_never" ? refuse(EndpointError, "ep_address_denied", "the name resolves to an address that is never allowed", { status: 400 })
+      : why === "name_changed" ? refuse(EndpointError, "ep_address_changed", `the name no longer resolves to ${ep.net} addresses only: save the endpoint again`, { status: 409 })
+      : refuse(EndpointError, "ep_dns_failed", "the endpoint's name did not resolve", { status: 502 }));
     const ip = typeof pinned === "string" ? pinned : await pinned;
-    if (isSelfTarget(ip, urlPort(url), await self())) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
+    if (isSelfTarget(ip, urlPort(url), await self())) throw refuse(EndpointError, "ep_self_target", "piayn never connects to itself, DevTools, docker or a cloud's service address", { status: 400 });
     const headers = egressHeaders((init.headers ?? req?.headers) as HeadersInit | undefined, url, ep.noKey ? ["authorization"] : []);
     const res = await baseFetch(pinnedTarget(url, ip, urlPort(url)), {
       method: init.method ?? req?.method ?? "GET", headers, body: init.body, signal: init.signal ?? req?.signal,
@@ -292,13 +290,13 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch {}
-      throw fail("ep_redirect", 502, `the endpoint redirected (HTTP ${res.status}); redirects are never followed`, { status: res.status });
+      throw refuse(EndpointError, "ep_redirect", `the endpoint redirected (HTTP ${res.status}); redirects are never followed`, { status: 502, params: { status: res.status } });
     }
     return res;
   };
 }
 
-const readCapped = (res: Response, cap: number): Promise<string> => readResponseCapped(res, cap, () => fail("ep_too_large", 502, "the model list is too large"));
+const readCapped = (res: Response, cap: number): Promise<string> => readResponseCapped(res, cap, () => refuse(EndpointError, "ep_too_large", "the model list is too large", { status: 502 }));
 
 // ---- the store
 
@@ -436,19 +434,19 @@ export class EndpointStore {
   private keyInput(input: EndpointInput): string | null | undefined {
     if (input.noKey === true) return null;
     if (input.apiKey === undefined || input.apiKey === null || input.apiKey === "") return undefined;
-    if (typeof input.apiKey !== "string") throw fail("ep_bad_key", 400, "the API key must be a string");
+    if (typeof input.apiKey !== "string") throw refuse(EndpointError, "ep_bad_key", "the API key must be a string", { status: 400 });
     const k = input.apiKey.trim();
-    if (!k || k.length > ENDPOINT_LIMITS.key || !KEY_SHAPE.test(k)) throw fail("ep_bad_key", 400, `the API key must be printable ASCII without spaces (at most ${ENDPOINT_LIMITS.key} characters)`);
+    if (!k || k.length > ENDPOINT_LIMITS.key || !KEY_SHAPE.test(k)) throw refuse(EndpointError, "ep_bad_key", `the API key must be printable ASCII without spaces (at most ${ENDPOINT_LIMITS.key} characters)`, { status: 400 });
     return k;
   }
   /** The address class, refused unless public or confirmed (allowLocal) or the same class at the same origin as before. */
   private async target(baseUrl: string, input: EndpointInput, before?: Endpoint): Promise<EndpointNet> {
     const net = await classifyEndpoint(baseUrl, this.opts.deps);
     const same = !!before && before.net === net && new URL(before.baseUrl).origin === new URL(baseUrl).origin;
-    if (net !== "public" && input.allowLocal !== true && !same) throw fail("ep_confirm_local", 409, `the endpoint is a ${net} address: confirm that this server may connect to it`, { net });
+    if (net !== "public" && input.allowLocal !== true && !same) throw refuse(EndpointError, "ep_confirm_local", `the endpoint is a ${net} address: confirm that this server may connect to it`, { status: 409, params: { net } });
     const self = await (this.opts.deps?.self ?? serviceSelf)();
     const u = new URL(baseUrl), host = urlHost(u);
-    if (isIP(host) && isSelfTarget(host, urlPort(u), self)) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
+    if (isIP(host) && isSelfTarget(host, urlPort(u), self)) throw refuse(EndpointError, "ep_self_target", "piayn never connects to itself, DevTools, docker or a cloud's service address", { status: 400 });
     return net;
   }
 
@@ -460,7 +458,7 @@ export class EndpointStore {
       writeFileAtomic(this.file, `${JSON.stringify({ v: 1, endpoints: next }, null, 2)}\n`);
     } catch (e: any) {
       this.opts.log(`endpoints save failed: ${maskAll(String(e?.message ?? e))}`);
-      throw fail("fs", 500, "could not save the endpoints (see the server log)");
+      throw refuse(EndpointError, "fs", "could not save the endpoints (see the server log)", { status: 500 });
     }
     this.endpoints = next;
     this.keys = keep;
@@ -469,7 +467,7 @@ export class EndpointStore {
   /** A file Pi would refuse is not written (cdeb62fd): the provider is built before the save. */
   // (Stage 5.0e) was `check`, which the public async check(input) below shadowed: the build never ran before a save
   private assertLoads(ep: Endpoint): void {
-    try { this.buildProvider(ep); } catch { throw fail("ep_invalid", 400, "the endpoint could not be loaded"); }
+    try { this.buildProvider(ep); } catch { throw refuse(EndpointError, "ep_invalid", "the endpoint could not be loaded", { status: 400 }); }
   }
   private taken(id: string): boolean {
     return this.endpoints.some((e) => e.id === id) || !!this.opts.taken?.(id) || (() => { try { return !!this.registry?.getProvider?.(id); } catch { return false; } })();
@@ -481,10 +479,10 @@ export class EndpointStore {
       const name = nameOf(input.name);
       const baseUrl = normalizeEndpointUrl(input.baseUrl);
       const models = modelsOf(input.models ?? []);
-      if (!models.length) throw fail("ep_no_models", 400, "choose or type at least one model");
+      if (!models.length) throw refuse(EndpointError, "ep_no_models", "choose or type at least one model", { status: 400 });
       const key = this.keyInput(input);
-      if (key === undefined) throw fail("ep_key_required", 400, "enter an API key, or choose No key");
-      if (this.endpoints.length >= ENDPOINT_LIMITS.endpoints) throw fail("ep_too_many", 409, `at most ${ENDPOINT_LIMITS.endpoints} endpoints`, { max: ENDPOINT_LIMITS.endpoints });
+      if (key === undefined) throw refuse(EndpointError, "ep_key_required", "enter an API key, or choose No key", { status: 400 });
+      if (this.endpoints.length >= ENDPOINT_LIMITS.endpoints) throw refuse(EndpointError, "ep_too_many", `at most ${ENDPOINT_LIMITS.endpoints} endpoints`, { status: 409, params: { max: ENDPOINT_LIMITS.endpoints } });
       const net = await this.target(baseUrl, input);
       const now = Date.now();
       const ep: Endpoint = { id: endpointIdFor(name, (id) => this.taken(id)), name, baseUrl, net, ...(key === null ? { noKey: true as const } : {}), models, createdAt: now, updatedAt: now };
@@ -501,7 +499,7 @@ export class EndpointStore {
   update(id: string, input: EndpointInput, peer = ""): Promise<{ endpoint: EndpointView; warning?: string; warningCode?: string; warningParams?: Record<string, number> }> {
     return this.serial(async () => {
       const cur = this.get(id);
-      if (!cur) throw fail("ep_not_found", 404, "no such endpoint");
+      if (!cur) throw refuse(EndpointError, "ep_not_found", "no such endpoint", { status: 404 });
       const key = this.keyInput(input);
       const next: Endpoint = { ...cur, models: cur.models.map((m) => ({ ...m })) };
       if (input.name !== undefined) next.name = nameOf(input.name);
@@ -509,18 +507,18 @@ export class EndpointStore {
         next.baseUrl = normalizeEndpointUrl(input.baseUrl);
         // the saved key goes only where it was saved for (pi-pocket 13249dc8)
         const moved = new URL(next.baseUrl).origin !== new URL(cur.baseUrl).origin;
-        if (moved && key === undefined && !cur.noKey) throw fail("ep_key_required", 400, "the address changed: enter the API key again, or choose No key", { baseChanged: true });
+        if (moved && key === undefined && !cur.noKey) throw refuse(EndpointError, "ep_key_required", "the address changed: enter the API key again, or choose No key", { status: 400, params: { baseChanged: true } });
         next.net = await this.target(next.baseUrl, input, cur);
       }
       if (input.models !== undefined) {
         const ms = modelsOf(input.models, new Map(cur.models.map((m) => [m.id, m])));
-        if (!ms.length) throw fail("ep_no_models", 400, "choose or type at least one model");
+        if (!ms.length) throw refuse(EndpointError, "ep_no_models", "choose or type at least one model", { status: 400 });
         next.models = ms;
       }
       const keys = new Map(this.keys);
       if (key === null) { next.noKey = true; keys.delete(id); }
       else if (key !== undefined) { delete next.noKey; keys.set(id, { origin: new URL(next.baseUrl).origin, apiKey: key }); }
-      if (!next.noKey && !keys.has(id)) throw fail("ep_key_required", 400, "enter an API key, or choose No key");
+      if (!next.noKey && !keys.has(id)) throw refuse(EndpointError, "ep_key_required", "enter an API key, or choose No key", { status: 400 });
       next.updatedAt = Date.now();
       this.assertLoads(next);
       if (key) registerSecret(key, `endpoint ${id} API key`);
@@ -533,7 +531,7 @@ export class EndpointStore {
   /** Take an endpoint out, its key with it. */
   remove(id: string, peer = ""): Promise<void> {
     return this.serial(async () => {
-      if (!this.get(id)) throw fail("ep_not_found", 404, "no such endpoint");
+      if (!this.get(id)) throw refuse(EndpointError, "ep_not_found", "no such endpoint", { status: 404 });
       const keys = new Map(this.keys);
       keys.delete(id);
       this.save(this.endpoints.filter((e) => e.id !== id), keys);
@@ -561,10 +559,10 @@ export class EndpointStore {
     const baseUrl = normalizeEndpointUrl(input.baseUrl);
     const typed = this.keyInput(input);
     const saved = typeof input.id === "string" && input.id ? this.get(input.id) : undefined;
-    if (typeof input.id === "string" && input.id && !saved) throw fail("ep_not_found", 404, "no such endpoint");
+    if (typeof input.id === "string" && input.id && !saved) throw refuse(EndpointError, "ep_not_found", "no such endpoint", { status: 404 });
     let key: string | undefined = typed ?? undefined;
     if (typed === undefined && saved && !saved.noKey) {
-      if (new URL(saved.baseUrl).origin !== new URL(baseUrl).origin) throw fail("ep_key_required", 400, "the address changed: enter the API key again to ask it", { baseChanged: true });
+      if (new URL(saved.baseUrl).origin !== new URL(baseUrl).origin) throw refuse(EndpointError, "ep_key_required", "the address changed: enter the API key again to ask it", { status: 400, params: { baseChanged: true } });
       key = this.keyFor(saved);
     }
     const net = await this.target(baseUrl, input, saved);
@@ -576,20 +574,20 @@ export class EndpointStore {
     } catch (e: any) {
       if (e instanceof EndpointError) throw e;
       throw signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError"
-        ? fail("ep_timeout", 504, `no answer within ${Math.round(ENDPOINT_LIMITS.discoverMs / 1000)} s`, { seconds: Math.round(ENDPOINT_LIMITS.discoverMs / 1000) })
-        : fail("ep_unreachable", 502, "could not reach the endpoint; check the URL");
+        ? refuse(EndpointError, "ep_timeout", `no answer within ${Math.round(ENDPOINT_LIMITS.discoverMs / 1000)} s`, { status: 504, params: { seconds: Math.round(ENDPOINT_LIMITS.discoverMs / 1000) } })
+        : refuse(EndpointError, "ep_unreachable", "could not reach the endpoint; check the URL", { status: 502 });
     }
     try {
-      if (res.status === 401 || res.status === 403) throw fail("ep_unauthorized", 502, `the endpoint refused the key (HTTP ${res.status})`, { status: res.status });
-      if (res.status < 200 || res.status >= 300) throw fail("ep_http_error", 502, `the endpoint answered HTTP ${res.status} for /models; type the model ids by hand`, { status: res.status });
+      if (res.status === 401 || res.status === 403) throw refuse(EndpointError, "ep_unauthorized", `the endpoint refused the key (HTTP ${res.status})`, { status: 502, params: { status: res.status } });
+      if (res.status < 200 || res.status >= 300) throw refuse(EndpointError, "ep_http_error", `the endpoint answered HTTP ${res.status} for /models; type the model ids by hand`, { status: 502, params: { status: res.status } });
       let text: string;
       try { text = await readCapped(res, ENDPOINT_LIMITS.discoverBytes); }
       catch (e: any) {
         if (e instanceof EndpointError) throw e;
-        throw signal.aborted ? fail("ep_timeout", 504, "the model list took too long", { seconds: Math.round(ENDPOINT_LIMITS.discoverMs / 1000) }) : fail("ep_unreachable", 502, "the answer broke off");
+        throw signal.aborted ? refuse(EndpointError, "ep_timeout", "the model list took too long", { status: 504, params: { seconds: Math.round(ENDPOINT_LIMITS.discoverMs / 1000) } }) : refuse(EndpointError, "ep_unreachable", "the answer broke off", { status: 502 });
       }
       let body: unknown;
-      try { body = JSON.parse(text); } catch { throw fail("ep_bad_json", 502, "the answer is not JSON; type the model ids by hand"); }
+      try { body = JSON.parse(text); } catch { throw refuse(EndpointError, "ep_bad_json", "the answer is not JSON; type the model ids by hand", { status: 502 }); }
       const models = parseModelList(body);
       if (typed) registerSecret(typed, "endpoint API key (Find models)");
       return { models, net };

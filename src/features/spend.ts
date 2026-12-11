@@ -63,7 +63,7 @@ import { createSpendLedger, GROUPS, localDate, RANGES, SPEND_ENTRY_KIND, SPEND_E
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { isJsonObject } from "../refusal.ts";
+import { isJsonObject, refuse, Refusal, refusalReply } from "../refusal.ts";
 
 export { SPEND_EXTENSION };
 
@@ -270,7 +270,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
     const body = ledger.summary(spendQuery(url), { projectOf: (m) => agent.projectOf(m), projectName: (id) => projects?.get(id)?.name });
     return maskDeep({ ok: true, enabled: enabled(), loaded: ledger.ready, ...body, ...limitsBody(), ...(prices ? { prices: prices.status() } : {}) });
   };
-  const badLimit = (what: string) => json(400, { error: what, code: "spend_bad_limit" });
+  const badLimit = (what: string) => json(...refusalReply(refuse(Refusal, "spend_bad_limit", what, { status: 400 }), "none"));
   /** A limit from a body: a whole number of tokens 1..1e12, or null (none); undefined: not one. */
   const limitOf = (v: unknown): number | null | undefined => (v === null ? null : validLimit(v) ? v : undefined);
 

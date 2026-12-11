@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { AuthEvent, AuthPrompt, AuthType, Credential, LoginOptions, MutableModels } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { LoginError } from "./credentials.ts";
+import { refuse } from "./refusal.ts";
 import { clipMasked, containsKnownSecret, errLine, maskAll, maskClip, MIN_SECRET_LENGTH } from "./mask.ts";
 import { HIDDEN_PROVIDERS, MAX_DEPLOYMENT_MAP, validSecretAnswer, validTextAnswer, type ProviderDirectory } from "./registry.ts";
 
@@ -102,10 +103,10 @@ export class LoginFlows {
   /** Starts a sign-in. Throws LoginError unknown_provider / login_unsupported / login_busy. */
   start(providerId: string, type: AuthType | string): { flowId: string } {
     const p = HIDDEN_PROVIDERS.includes(providerId) ? undefined : this.o.models.getProvider(providerId);
-    if (!p) throw new LoginError("unknown_provider", "Unknown provider");
+    if (!p) throw refuse(LoginError, "unknown_provider", "Unknown provider");
     const supported = type === "oauth" ? !!p.auth.oauth : type === "api_key" ? !!p.auth.apiKey?.login : false;
-    if (!supported) throw new LoginError("login_unsupported", "This provider does not support that sign-in method");
-    if (this.running()) throw new LoginError("login_busy", "Another sign-in is in progress");
+    if (!supported) throw refuse(LoginError, "login_unsupported", "This provider does not support that sign-in method");
+    if (this.running()) throw refuse(LoginError, "login_busy", "Another sign-in is in progress");
     const t = this.now();
     const flow: Flow = {
       id: randomBytes(16).toString("hex"), providerId, type: type as AuthType, seq: 0, events: [], state: "running",
@@ -113,11 +114,11 @@ export class LoginFlows {
     };
     this.flows.set(flow.id, flow);
     this.log(`login start ${providerId} ${type}`);
-    const total = setTimeout(() => { if (flow.state === "running") { flow.timedOut = true; flow.ac.abort(new LoginError("login_timeout")); } }, this.flowMs);
+    const total = setTimeout(() => { if (flow.state === "running") { flow.timedOut = true; flow.ac.abort(refuse(LoginError, "login_timeout", "login_timeout")); } }, this.flowMs);
     const idleEvery = Math.max(10, Math.min(5000, Math.floor(this.idleMs / 4)));
     const idle = setInterval(() => {
       if (flow.state !== "running") return clearInterval(idle);
-      if (this.now() - flow.lastPollAt > this.idleMs) { flow.cancelled = true; flow.ac.abort(new LoginError("login_cancelled")); }
+      if (this.now() - flow.lastPollAt > this.idleMs) { flow.cancelled = true; flow.ac.abort(refuse(LoginError, "login_cancelled", "login_cancelled")); }
     }, idleEvery);
     for (const tm of [total, idle]) (tm as any).unref?.();
     flow.timers.push(total, idle as any);
@@ -143,7 +144,7 @@ export class LoginFlows {
   }
 
   private prompt(flow: Flow, p: AuthPrompt): Promise<string> {
-    if (flow.state !== "running" || flow.ac.signal.aborted) return Promise.reject(flow.ac.signal.reason ?? new LoginError("flow_gone"));
+    if (flow.state !== "running" || flow.ac.signal.aborted) return Promise.reject(flow.ac.signal.reason ?? refuse(LoginError, "flow_gone", "flow_gone"));
     if (p.signal?.aborted) return Promise.reject(p.signal.reason);
     return new Promise<string>((resolve, reject) => {
       const promptId = randomBytes(8).toString("hex");
@@ -152,7 +153,7 @@ export class LoginFlows {
       // A callback won the race (e.g. the OAuth redirect reached the loopback server): drop the prompt.
       const onPromptAbort = () => { if (flow.pending === pend) { flow.pending = undefined; this.changed(flow); } reject(p.signal!.reason); };
       p.signal?.addEventListener("abort", onPromptAbort, { once: true });
-      if (flow.pending) flow.pending.reject(new LoginError("prompt_gone")); // pi-ai prompts one at a time; never two pending
+      if (flow.pending) flow.pending.reject(refuse(LoginError, "prompt_gone", "prompt_gone")); // pi-ai prompts one at a time; never two pending
       flow.pending = pend;
       const ev: Omit<PromptEvent, "seq"> = { kind: "prompt", promptId, type: p.type, message: maskText(p.message) ?? "" };
       if ("placeholder" in p && typeof p.placeholder === "string") ev.placeholder = maskText(p.placeholder, 200);
@@ -246,7 +247,7 @@ export class LoginFlows {
 
   private get(flowId: string): Flow {
     const f = typeof flowId === "string" && FLOW_ID.test(flowId) ? this.flows.get(flowId) : undefined;
-    if (!f) throw new LoginError("flow_gone", "This sign-in has ended");
+    if (!f) throw refuse(LoginError, "flow_gone", "This sign-in has ended");
     return f;
   }
 
@@ -287,10 +288,10 @@ export class LoginFlows {
     const f = this.get(flowId);
     f.lastPollAt = this.now();
     const pend = f.pending;
-    if (f.state !== "running" || !pend || pend.promptId !== promptId) throw new LoginError("prompt_gone", "That step was already answered");
-    if (typeof value !== "string") throw new LoginError("bad_answer", "The value is not valid");
+    if (f.state !== "running" || !pend || pend.promptId !== promptId) throw refuse(LoginError, "prompt_gone", "That step was already answered");
+    if (typeof value !== "string") throw refuse(LoginError, "bad_answer", "The value is not valid");
     const p = pend.prompt;
-    if (value === "" && p.type !== "text") throw new LoginError("empty_answer", "Enter a value");
+    if (value === "" && p.type !== "text") throw refuse(LoginError, "empty_answer", "Enter a value");
     let ok: boolean;
     let v = value;
     switch (p.type) {
@@ -300,7 +301,7 @@ export class LoginFlows {
       case "select": ok = p.options.some((o) => o.id === v); break;
       default: ok = false;
     }
-    if (!ok) throw new LoginError("bad_answer", "The value is not valid");
+    if (!ok) throw refuse(LoginError, "bad_answer", "The value is not valid");
     if (p.type !== "select") f.answers.push(v);
     f.pending = undefined;
     pend.resolve(v);
@@ -312,11 +313,11 @@ export class LoginFlows {
     const f = this.get(flowId);
     if (f.state !== "running") return;
     f.cancelled = true;
-    f.ac.abort(new LoginError("login_cancelled"));
+    f.ac.abort(refuse(LoginError, "login_cancelled", "login_cancelled"));
   }
 
   /** Cancels every running flow (server shutdown). */
   close(): void {
-    for (const f of this.flows.values()) if (f.state === "running") { f.cancelled = true; f.ac.abort(new LoginError("login_cancelled")); }
+    for (const f of this.flows.values()) if (f.state === "running") { f.cancelled = true; f.ac.abort(refuse(LoginError, "login_cancelled", "login_cancelled")); }
   }
 }

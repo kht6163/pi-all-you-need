@@ -25,7 +25,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "./home.ts";
 import { ProviderError, readCapped } from "./provider.ts";
-import { Refusal } from "./refusal.ts";
+import { refuse, Refusal } from "./refusal.ts";
 import { errLine } from "./mask.ts";
 
 export const PRICES_URL = "https://models.dev/api.json";
@@ -280,9 +280,10 @@ export function matchPrice(table: PriceTable, idx: Map<string, Hit[]>, provider:
 // ---- the price book (fetch, cache, switch) --------------------------------------------------------------------------
 
 export class PriceError extends Refusal {
-  constructor(code: string, status: number, message: string) { super(code, status, message); }
+  static override mask = "none" as const;
 }
-const FETCH_MESSAGES: Record<string, string> = {
+/** Why the price list is not in use: a fetch's failure (502) or a refused PIAYN_PRICES_URL; code -> English message. */
+const FETCH_ERRORS = {
   redirect: "the price list answered with a redirect (not followed)",
   http_error: "the price list answered with an error",
   too_large: "the price list is larger than allowed",
@@ -290,7 +291,9 @@ const FETCH_MESSAGES: Record<string, string> = {
   unreachable: "cannot reach the price list",
   bad_json: "the price list is not JSON",
   bad_shape: "the price list does not look like models.dev's (too few priced models)",
-};
+  bad_url: "PIAYN_PRICES_URL refused (https:, or http: to a loopback host, or \"off\")",
+} as const;
+type FetchErrorCode = keyof typeof FETCH_ERRORS;
 
 export type PriceStatus = {
   source: "models.dev";
@@ -342,7 +345,7 @@ export type PriceBookOptions = {
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 /** The URL to fetch: undefined for "off" (or nothing set in stub mode); a refused URL gives an error code. */
-export function pricesUrl(env: string | undefined, stub: boolean): { url?: string; error?: string } {
+export function pricesUrl(env: string | undefined, stub: boolean): { url?: string; error?: FetchErrorCode } {
   if (env === undefined || env === "") return stub ? {} : { url: PRICES_URL };
   if (env.trim().toLowerCase() === "off") return {};
   let u: URL;
@@ -360,7 +363,7 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
   const refreshMinMs = o.refreshMinMs ?? REFRESH_MIN_MS, ttlMs = o.ttlMs ?? PRICES_TTL_MS, checkMs = o.checkMs ?? PRICES_CHECK_MS;
   const doFetch = o.fetch ?? fetch;
   const src = pricesUrl(o.url, !!o.stub);
-  if (src.error) log("prices: PIAYN_PRICES_URL refused (https:, or http: to a loopback host, or \"off\"); prices are not fetched");
+  if (src.error) log(`prices: ${FETCH_ERRORS[src.error]}; prices are not fetched`);
 
   let on = true;
   let table: PriceTable = new Map();
@@ -409,7 +412,7 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
   };
 
   async function fetchTable(url: string): Promise<{ table: PriceTable; count: number }> {
-    const fail = (code: string, status = 502) => new PriceError(code, status, FETCH_MESSAGES[code] ?? code);
+    const fail = (code: FetchErrorCode) => refuse(PriceError, code, FETCH_ERRORS[code], { status: 502 });
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), closer.signal]);
     const timedOut = (e: any) => signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError";
     let res: Response;
@@ -451,7 +454,7 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
         log(`prices: ${count} priced models from models.dev`);
         return settled();
       } catch (e: any) {
-        const err = e instanceof PriceError ? e : new PriceError("unreachable", 502, FETCH_MESSAGES.unreachable!);
+        const err = e instanceof PriceError ? e : refuse(PriceError, "unreachable", FETCH_ERRORS.unreachable, { status: 502 });
         if (closer.signal.aborted) throw err;
         lastError = { code: err.code, at: now() };
         save();
@@ -464,11 +467,11 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
 
   // not async: a refresh while one runs gets that same promise
   const refresh = (): Promise<PriceStatus> => {
-    if (!on) return Promise.reject(new PriceError("prices_off", 409, "estimated prices are switched off"));
-    if (!active()) return Promise.reject(new PriceError("prices_off", 409, "Spend is switched off (Settings > Extensions)"));
-    if (!src.url) return Promise.reject(new PriceError("prices_off", 409, "this server does not fetch prices (PIAYN_PRICES_URL)"));
+    if (!on) return Promise.reject(refuse(PriceError, "prices_off", "estimated prices are switched off", { status: 409 }));
+    if (!active()) return Promise.reject(refuse(PriceError, "prices_off", "Spend is switched off (Settings > Extensions)", { status: 409 }));
+    if (!src.url) return Promise.reject(refuse(PriceError, "prices_off", "this server does not fetch prices (PIAYN_PRICES_URL)", { status: 409 }));
     if (inflight) return inflight;
-    if (now() - lastAttempt < refreshMinMs) return Promise.reject(new PriceError("prices_busy", 429, "prices were just refreshed; try again in a minute"));
+    if (now() - lastAttempt < refreshMinMs) return Promise.reject(refuse(PriceError, "prices_busy", "prices were just refreshed; try again in a minute", { status: 429 }));
     return run();
   };
   /** Whether `at` is less than `limit` ago, within half a check (PRICES_CHECK_MS); a time ahead of the clock is not. */

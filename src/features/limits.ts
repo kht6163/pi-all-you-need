@@ -30,6 +30,7 @@ import { LIMIT_HOURS, LimitGate, type LimitTuning, parseSimulate, SIM_KINDS, typ
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID } from "../ids.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 
 /** The gate and what it calls back, bound once the agent and the streams exist (registerLimitRoutes). */
 export type Limits = {
@@ -143,9 +144,9 @@ export function registerLimitRoutes({ route, sessionRoute, json, log, agent, lim
   sessionRoute("limit", {}, async ({ req, conv, id }) => {
     if (req.method !== "POST") return;
     const r = gate.retryNow(String(conv.id));
-    if (r === "none") return json(409, { error: "the session does not wait for a limit", code: "limit_none" });
+    if (r === "none") return json(...refusalReply(refuse(Refusal, "limit_none", "the session does not wait for a limit", { status: 409 }), "none"));
     const v = view(conv);
-    if (r === "soon") return json(429, { error: "it tries again soon", code: "limit_soon", ...(v ? { retryAt: v.retryAt } : {}) });
+    if (r === "soon") return json(...refusalReply(refuse(Refusal, "limit_soon", "it tries again soon", { status: 429 }), "none", v ? { retryAt: v.retryAt } : undefined));
     log(`session ${id} limit: retry now`);
     return json(200, { ok: true, ...(v ? { limit: v } : {}) });
   });
@@ -157,7 +158,7 @@ export function registerLimitRoutes({ route, sessionRoute, json, log, agent, lim
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const hours = body && typeof body === "object" ? (body as any).hours : undefined;
-    if (!(LIMIT_HOURS as readonly unknown[]).includes(hours)) return json(400, { error: `hours must be one of ${LIMIT_HOURS.join(", ")}`, code: "bad_limit_hours" });
+    if (!(LIMIT_HOURS as readonly unknown[]).includes(hours)) return json(...refusalReply(refuse(Refusal, "bad_limit_hours", `hours must be one of ${LIMIT_HOURS.join(", ")}`, { status: 400 }), "none"));
     gate.setHours(hours);
     log(`limits: wait at most ${hours} h`);
     syncRows();
@@ -179,7 +180,7 @@ export function registerLimitRoutes({ route, sessionRoute, json, log, agent, lim
       const n = gate.clearSimulations();
       return json(200, { cleared: n, simulations: gate.simulations() });
     }
-    const bad = (msg: string) => json(400, { error: msg, code: "bad_limit_simulate" });
+    const bad = (msg: string) => json(...refusalReply(refuse(Refusal, "bad_limit_simulate", msg, { status: 400 }), "none"));
     if (!(SIM_KINDS as readonly unknown[]).includes(b.kind)) return bad(`kind must be one of ${SIM_KINDS.join(", ")}, or off`);
     if (b.seconds !== undefined && !Number.isInteger(b.seconds)) return bad("seconds must be a whole number");
     const session = b.session === undefined || b.session === null ? undefined : String(b.session);

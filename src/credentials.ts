@@ -8,19 +8,30 @@ import type { Credential, CredentialInfo, CredentialStore, AuthOperationOptions 
 import { operationSignal, raceWithAbortSignal } from "@earendil-works/pi-ai/utils/abort";
 import { writeFileAtomic } from "./home.ts";
 import { registerSecret } from "./mask.ts";
+import { refuse, Refusal } from "./refusal.ts";
 
+/** The sign-in codes (credentials.ts, registry.ts, login-flow.ts) with their HTTP status (else 400; src/server.ts LOGIN_STATUS). */
+export const LOGIN_ERRORS = {
+  unknown_provider: { status: 404 }, flow_gone: { status: 404 }, prompt_gone: { status: 404 },
+  login_unsupported: { status: 400 }, empty_answer: { status: 400 }, bad_answer: { status: 400 }, bad_field: { status: 400 },
+  login_busy: { status: 409 },
+  credentials_corrupt: { status: 500 }, credentials_fs: { status: 500 },
+  login_timeout: {}, login_cancelled: {},
+} as const;
+export type LoginErrorCode = keyof typeof LOGIN_ERRORS;
 /** An error with a stable code the HTTP layer maps to `{error, code}` (client: t("err." + code)). Never holds values. */
-export class LoginError extends Error {
-  constructor(readonly code: string, message: string = code) { super(message); this.name = "LoginError"; }
+export class LoginError extends Refusal {
+  static override statuses = LOGIN_ERRORS;
+  static override status = 400;
+  static override mask = "message" as const;
+  declare readonly code: LoginErrorCode;
+  override name = "LoginError";
 }
 /** credentials.json exists but cannot be used (unparsable, not an object, over the size cap). Never overwritten. */
-export class CredentialsCorrupt extends LoginError {
-  constructor() { super("credentials_corrupt", "credentials.json cannot be used: fix or remove it"); }
-}
+export class CredentialsCorrupt extends LoginError {}
+const corrupt = () => refuse(CredentialsCorrupt, "credentials_corrupt", "credentials.json cannot be used: fix or remove it");
 /** Reading or writing credentials.json failed (the message holds the fs error code only). */
-export class CredentialsFs extends LoginError {
-  constructor(detail: string, op: "read" | "write" = "write") { super("credentials_fs", `could not ${op} credentials.json (${detail})`); }
-}
+export class CredentialsFs extends LoginError {}
 
 export const CREDENTIALS_MAX_BYTES = 1 << 20;
 export const MAX_KEY_CHARS = 16 * 1024;
@@ -119,7 +130,7 @@ export class FileCredentialStore implements CredentialStore {
     };
     const fsError = (e: any, what: string): never => {
       this.stamp = undefined;
-      throw new CredentialsFs(String(e?.code ?? what), "read");
+      throw refuse(CredentialsFs, "credentials_fs", `could not read credentials.json (${String(e?.code ?? what)})`);
     };
     let st;
     try { st = statSync(this.path); } catch (e: any) {
@@ -173,7 +184,7 @@ export class FileCredentialStore implements CredentialStore {
 
   private persist(next: Record<string, unknown>): void {
     try { writeFileAtomic(this.path, `${JSON.stringify(next, null, 2)}\n`); }
-    catch (e: any) { throw new CredentialsFs(String(e?.code ?? "write failed")); }
+    catch (e: any) { throw refuse(CredentialsFs, "credentials_fs", `could not write credentials.json (${String(e?.code ?? "write failed")})`); }
     try { const st = statSync(this.path); this.stamp = `${st.mtimeMs}:${st.size}`; } catch { this.stamp = undefined; }
     this.raw = next;
   }
@@ -202,16 +213,16 @@ export class FileCredentialStore implements CredentialStore {
   modify(providerId: string, fn: (current: Credential | undefined) => Promise<Credential | undefined>, options?: AuthOperationOptions): Promise<Credential | undefined> {
     return this.enqueue(async () => {
       this.refresh();
-      if (this.corrupt) throw new CredentialsCorrupt();
+      if (this.corrupt) throw corrupt();
       const current = this.cache.get(providerId);
       const next = await fn(current);
       options?.signal?.throwIfAborted();
       if (next === undefined) return current;
       const r = checkCredentialShape(next);
-      if (!("ok" in r)) throw new LoginError("bad_field", `credential for ${providerId} is not valid (${r.reason})`);
+      if (!("ok" in r)) throw refuse(LoginError, "bad_field", `credential for ${providerId} is not valid (${r.reason})`);
       registerCredentialSecrets(providerId, r.ok); // before it reaches disk: login() results and rotated OAuth tokens
       this.refresh(); // fn may have awaited for a while; never write over a file that became corrupt meanwhile
-      if (this.corrupt) throw new CredentialsCorrupt();
+      if (this.corrupt) throw corrupt();
       this.persist({ ...this.raw, [providerId]: r.ok });
       this.cache.set(providerId, r.ok);
       return r.ok;
@@ -221,7 +232,7 @@ export class FileCredentialStore implements CredentialStore {
   delete(providerId: string, options?: AuthOperationOptions): Promise<void> {
     return this.enqueue(async () => {
       this.refresh();
-      if (this.corrupt) throw new CredentialsCorrupt();
+      if (this.corrupt) throw corrupt();
       if (!(providerId in this.raw)) { this.cache.delete(providerId); return; }
       const { [providerId]: _drop, ...rest } = this.raw;
       this.persist(rest);

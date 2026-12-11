@@ -15,7 +15,8 @@ import { defaultProviderAuthContext } from "@earendil-works/pi-ai";
 import type { AuthContext, Credential, CredentialStore, MutableModels, Provider, ProviderAuthInteraction, ApiKeyCredential } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels, ModelsError } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { isSecretEnvName, LoginError } from "./credentials.ts";
+import { isSecretEnvName, LoginError, type LoginErrorCode } from "./credentials.ts";
+import { refuse } from "./refusal.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { headerLooksSecret, PROVIDER_ID as CLIPROXY_ID } from "./models.ts";
 import { stubEnv } from "./stub-env.ts";
@@ -59,7 +60,8 @@ export function validAzureBaseUrl(v: string): boolean {
   return u.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash && !v.includes("?") && !v.includes("#") && !!u.hostname;
 }
 
-const bad = (code: "bad_answer" | "bad_field", what: string) => new LoginError(code, `${what} is not valid`);
+type AnswerErrorCode = Extract<LoginErrorCode, "bad_answer" | "bad_field">;
+const bad = (code: AnswerErrorCode, what: string) => refuse(LoginError, code, `${what} is not valid`);
 
 /**
  * Checks a credential a login produced before it is stored (no field-only edits: every change is a full login).

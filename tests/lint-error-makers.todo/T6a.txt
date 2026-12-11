@@ -11,6 +11,7 @@ src/features/plan.ts
 src/features/queue.ts
 src/features/seen.ts
 src/features/session-tags.ts
+src/features/spend.ts
 src/fork.ts
 src/prompts.ts
 src/server.ts

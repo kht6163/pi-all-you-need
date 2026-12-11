@@ -11,7 +11,7 @@ import { PROVIDER_ID } from "../models.ts";
 import { ProviderError, type ProviderStore } from "../provider.ts";
 import { HIDDEN_PROVIDERS, type ProviderDirectory } from "../registry.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
-import { refusalBody } from "../refusal.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 
 export type ProviderRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError;
@@ -65,7 +65,7 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
     }
     const flow = /^\/api\/providers\/login\/([^/]+)(?:\/(answer|cancel))?$/.exec(p);
     if (flow) {
-      if (!FLOW_ID.test(flow[1])) return json(404, { error: "This sign-in has ended", code: "flow_gone" });
+      if (!FLOW_ID.test(flow[1])) return json(...refusalReply(refuse(Refusal, "flow_gone", "This sign-in has ended", { status: 404 }), "none"));
       if (flow[2] === undefined) {
         if (method !== "GET") return json(405, { error: "method not allowed" });
         const a = Number(url.searchParams.get("after") ?? 0);
@@ -90,13 +90,13 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
       const pid = act[1];
       const { body, error } = await post(1024);
       if (error) return error;
-      if (!PROVIDER_ROUTE_ID.test(pid) || HIDDEN_PROVIDERS.includes(pid) || !agent.registry.getProvider(pid)) return json(404, { error: "Unknown provider", code: "unknown_provider" });
+      if (!PROVIDER_ROUTE_ID.test(pid) || HIDDEN_PROVIDERS.includes(pid) || !agent.registry.getProvider(pid)) return json(...refusalReply(refuse(Refusal, "unknown_provider", "Unknown provider", { status: 404 }), "none"));
       if (act[2] === "login") {
-        if (body.type !== "api_key" && body.type !== "oauth") return json(400, { error: "This provider does not support that sign-in method", code: "login_unsupported" });
+        if (body.type !== "api_key" && body.type !== "oauth") return json(...refusalReply(refuse(Refusal, "login_unsupported", "This provider does not support that sign-in method", { status: 400 }), "none"));
         return json(202, flows.start(pid, body.type));
       }
       // logout: only a credential stored here; a key from the server's environment or local credentials stays
-      if (pid === PROVIDER_ID) return json(404, { error: "Nothing is stored for this provider (CLIProxyAPI is set on its own page)", code: "not_stored" });
+      if (pid === PROVIDER_ID) return json(...refusalReply(refuse(Refusal, "not_stored", "Nothing is stored for this provider (CLIProxyAPI is set on its own page)", { status: 404 }), "none"));
       if (await credentials.read(pid)) {
         await credentials.delete(pid);
         directory.markSignedIn(pid);
@@ -104,8 +104,8 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
         log(`logout ${pid}${still ? " (an environment key is used instead)" : ""}`);
         return json(200, { ok: true, ...(still ? { warnings: ["env_fallback"] } : {}) });
       }
-      if (await directory.isConfigured(pid)) return json(409, { error: "Set by a server environment variable or local credentials; cannot log out here", code: "env_managed" });
-      return json(404, { error: "Nothing is stored for this provider", code: "not_stored" });
+      if (await directory.isConfigured(pid)) return json(...refusalReply(refuse(Refusal, "env_managed", "Set by a server environment variable or local credentials; cannot log out here", { status: 409 }), "none"));
+      return json(...refusalReply(refuse(Refusal, "not_stored", "Nothing is stored for this provider", { status: 404 }), "none"));
     }
     if (p === "/api/models") {
       if (method !== "GET") return json(405, { error: "method not allowed" });
@@ -134,7 +134,7 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
     const sub = url.pathname.slice("/api/provider".length);
     const status = () => maskDeep(provider.publicStatus());
     const fail = (e: unknown) => {
-      if (e instanceof ProviderError) return json(e.status, refusalBody(e, "all"));
+      if (e instanceof ProviderError) return json(...refusalReply(e));
       throw e;
     };
     if (sub === "" && req.method === "GET") return json(200, status());
@@ -147,7 +147,7 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
       if (sub === "") { const r = await provider.save({ baseUrl: body?.baseUrl, apiKey: body?.apiKey }); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
       if (sub === "/refresh") { const r = await provider.refresh(); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
       if (sub === "/responses") { provider.setResponses(body?.on); directory.invalidate(); return json(200, { ok: true, ...status() }); }
-      if (!body || !("model" in body)) return json(400, { error: "model is required", code: "unknown_model" });
+      if (!body || !("model" in body)) return json(...refusalReply(refuse(ProviderError, "unknown_model", "model is required", { status: 400 }), "none"));
       const r = await provider.setModel(body.model);
       return json(200, { ok: true, model: provider.modelRef()?.modelId ?? null, ...r });
     } catch (e) { return fail(e); }

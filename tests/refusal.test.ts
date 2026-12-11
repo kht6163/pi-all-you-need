@@ -13,6 +13,7 @@ import { BranchError } from "../src/branches.ts";
 import { ChangesError } from "../src/changes.ts";
 import { DesignError } from "../src/design/store.ts";
 import { SystemEditError } from "../src/design/system-edit.ts";
+import { LoginError } from "../src/credentials.ts";
 import { EndpointError } from "../src/endpoints.ts";
 import { ExtensionRefused } from "../src/features/extensions.ts";
 import { ProjectError } from "../src/fs-browse.ts";
@@ -66,10 +67,12 @@ describe("refusals", () => {
       ["ViewError", new ViewError(404, "c", "m"), { code: "c", status: 404, message: "m", params: undefined }],
       ["UploadError", new UploadError(413, "c", "m"), { code: "c", status: 413, message: "m", params: undefined }],
       ["TreeError", new TreeError(403, "c", "m"), { code: "c", status: 403, message: "m", params: undefined }],
-      // code, status, message, params
-      ["ProviderError", new ProviderError("c", 502, "m", { n: 1 }), { code: "c", status: 502, message: "m", params: P }],
-      ["EndpointError", new EndpointError("c", 502, "m", { n: 1 }), { code: "c", status: 502, message: "m", params: P }],
-      ["PriceError", new PriceError("c", 503, "m"), { code: "c", status: 503, message: "m", params: undefined }],
+      ["ProviderError", refuse(ProviderError, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
+      ["EndpointError", refuse(EndpointError, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
+      ["PriceError", refuse(PriceError, "c", "m", { status: 503 }), { code: "c", status: 503, message: "m", params: undefined }],
+      // (Stage 11.8o) LOGIN_ERRORS' status, else 400 (src/server.ts LOGIN_STATUS's)
+      ["LoginError", refuse(LoginError, "flow_gone", "m"), { code: "flow_gone", status: 404, message: "m", params: undefined }],
+      ["LoginError", refuse(LoginError, "login_timeout", "login_timeout"), { code: "login_timeout", status: 400, message: "login_timeout", params: undefined }],
     ];
     for (const [name, e, want] of made) {
       expect([name, fields(e)]).toEqual([name, want]);
