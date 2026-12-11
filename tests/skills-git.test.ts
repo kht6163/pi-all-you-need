@@ -101,12 +101,12 @@ describe("the source (no network)", () => {
       "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
       "-c", "http.proxy=", "-c", "http.curloptResolve=git.example:443:93.184.216.34",
     ];
-    expect(skillGitArgs.fetch(dir, src, "93.184.216.34", "refs/heads/main")).toEqual([...net, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--no-progress", "--upload-pack=git-upload-pack", "--end-of-options", u, `+refs/heads/main:${FETCH_REF}`]);
-    expect(skillGitArgs.lsRemote(dir, src, "93.184.216.34", ["HEAD"])).toEqual([...net, "ls-remote", "--end-of-options", u, "HEAD"]);
+    expect(skillGitArgs.fetch(dir, src, "93.184.216.34", "refs/heads/main")).toEqual([...net, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-progress", "--upload-pack=git-upload-pack", u, `+refs/heads/main:${FETCH_REF}`]);
+    expect(skillGitArgs.lsRemote(dir, src, "93.184.216.34", ["HEAD"])).toEqual([...net, "ls-remote", u, "HEAD"]);
     expect(skillGitArgs.lsRemote(dir, src, "2001:db8::1", ["HEAD"]).filter((a) => a.startsWith("http.curlopt"))).toEqual(["http.curloptResolve=git.example:443:[2001:db8::1]"]);
     expect(skillGitArgs.lsRemote(dir, { ...src, url: "http://127.0.0.1:9/o/r.git", host: "127.0.0.1", port: 9, loopback: true }, undefined, ["HEAD"]).filter((a) => /^protocol\.|curlopt/.test(a))).toEqual(["protocol.allow=never", "protocol.https.allow=always", "protocol.http.allow=always", "protocol.ext.allow=never", "protocol.fd.allow=never", "protocol.file.allow=never"]);
     const c = "a".repeat(40);
-    expect(skillGitArgs.init(dir)).toEqual([...GIT_SAFE_ARGS, "init", "--bare", "--quiet", "--end-of-options", dir]);
+    expect(skillGitArgs.init(dir)).toEqual([...GIT_SAFE_ARGS, "init", "--bare", "--quiet", dir]);
     expect(skillGitArgs.revParse(dir, FETCH_REF)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "rev-parse", "--verify", "--quiet", `${FETCH_REF}^{commit}`]);
     expect(skillGitArgs.lsTree(dir, c)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "ls-tree", "-r", "-z", "--full-tree", "--long", c]);
     expect(skillGitArgs.catFile(dir)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "cat-file", "--batch"]);

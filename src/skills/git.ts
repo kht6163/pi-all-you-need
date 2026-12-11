@@ -57,16 +57,21 @@ export function skillGitEnv(env: Env, nonce: string | undefined, home: string): 
   return out;
 }
 
-/** The argv after the git program (pinned by tests/skills-git.test.ts). `want`: "HEAD", refs/heads/<b>, refs/tags/<t> or a commit id. */
+/**
+ * The argv after the git program (pinned by tests/skills-git.test.ts). `want`: "HEAD", refs/heads/<b>, refs/tags/<t> or a commit id.
+ * (Stage 11.6t) Any git: no --end-of-options (2.24; the operands are an absolute path and a checked http(s) URL), no
+ * --no-auto-maintenance (2.29; fetchConfig's gc.auto=0 and maintenance.auto=false say it); runGit drops
+ * --no-write-fetch-head for a git that refuses it.
+ */
 export const skillGitArgs = {
-  init: (dir: string) => [...GIT_SAFE_ARGS, "init", "--bare", "--quiet", "--end-of-options", dir],
+  init: (dir: string) => [...GIT_SAFE_ARGS, "init", "--bare", "--quiet", dir],
   net: (dir: string, src: GitSource, pin: string | undefined) => [
     ...GIT_SAFE_ARGS, `--git-dir=${dir}`, ...fetchConfig({ git: src.url, loopback: src.loopback }), "-c", "http.proxy=", ...(pin ? ["-c", `http.curloptResolve=${resolvePin(src, pin)}`] : []),
   ],
-  lsRemote: (dir: string, src: GitSource, pin: string | undefined, patterns: string[]) => [...skillGitArgs.net(dir, src, pin), "ls-remote", "--end-of-options", src.url, ...patterns],
+  lsRemote: (dir: string, src: GitSource, pin: string | undefined, patterns: string[]) => [...skillGitArgs.net(dir, src, pin), "ls-remote", src.url, ...patterns],
   fetch: (dir: string, src: GitSource, pin: string | undefined, want: string) => [
-    ...skillGitArgs.net(dir, src, pin), "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--no-progress",
-    "--upload-pack=git-upload-pack", "--end-of-options", src.url, `+${want}:${FETCH_REF}`,
+    ...skillGitArgs.net(dir, src, pin), "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-progress",
+    "--upload-pack=git-upload-pack", src.url, `+${want}:${FETCH_REF}`,
   ],
   revParse: (dir: string, ref: string) => [...GIT_SAFE_ARGS, `--git-dir=${dir}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
   lsTree: (dir: string, commit: string) => [...GIT_SAFE_ARGS, `--git-dir=${dir}`, "ls-tree", "-r", "-z", "--full-tree", "--long", commit],

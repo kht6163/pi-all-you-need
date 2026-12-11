@@ -86,11 +86,11 @@ describe.skipIf(!have)("the git it runs", () => {
   test("the fetch's argv and environment: one tag, https only (http for a stub's loopback), no helper or header, no global config", () => {
     const s = updateSource("me/fork", false).source!;
     const a = fetchArgs(s, "v2026.1.2");
-    expect(a.slice(-3)).toEqual(["--end-of-options", "https://github.com/me/fork.git", "refs/tags/v2026.1.2:refs/tags/v2026.1.2"]);
+    expect(a.slice(-3)).toEqual(["--upload-pack=git-upload-pack", "https://github.com/me/fork.git", "refs/tags/v2026.1.2:refs/tags/v2026.1.2"]);
     for (const c of ["protocol.allow=never", "protocol.https.allow=always", "protocol.ext.allow=never", "protocol.fd.allow=never", "protocol.file.allow=never", "credential.helper=", "http.extraHeader=", "http.followRedirects=false", "http.sslVerify=true", "transfer.fsckObjects=true"]) expect(a).toContain(c);
     expect(a).not.toContain("protocol.http.allow=always");
     expect(fetchArgs(source(), "v2026.1.2")).toContain("protocol.http.allow=always");
-    for (const f of ["--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--no-recurse-submodules"]) expect(a).toContain(f);
+    for (const f of ["--no-tags", "--no-write-fetch-head", "--upload-pack=git-upload-pack", "--no-recurse-submodules", "gc.auto=0", "maintenance.auto=false"]) expect(a).toContain(f);
     expect(a.some((x) => x.startsWith("+"))).toBe(false);
     expect(() => fetchArgs(s, "main")).toThrow();
     // (Stage 11.1j, SR16 F4) HOME: piayn's own empty folder (libcurl reads $HOME/.netrc), never the server's
@@ -225,7 +225,7 @@ describe.skipIf(!have)("apply", () => {
       expect([name, r.code, r.status]).toEqual([name, code, 409]);
       if (params) expect(r.params).toMatchObject(params);
       if (code !== "update_not_git") expect(r.params.commands).toContain("git merge --ff-only v2026.1.2");
-      if (code === "update_branch") expect(r.params.commands[0]).toBe("git switch main");
+      if (code === "update_branch") expect(r.params.commands[0]).toBe("git checkout main");
       expect(rec.steps).toEqual([]);
       if (before) expect(head(dir)).toBe(before);
     }

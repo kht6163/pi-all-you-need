@@ -85,9 +85,10 @@ export function fetchConfig(source: Pick<UpdateSource, "git" | "loopback">): str
 /** The fetch of one tag (after GIT_SAFE_ARGS). */
 export function fetchArgs(source: UpdateSource, tag: string): string[] {
   if (!RELEASE_TAG.test(tag)) throw new Error("not a release tag");
-  // (not --quiet: a refusal's reason, "would clobber existing tag", is on stderr only then)
-  return [...fetchConfig(source), "fetch", "--no-progress", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance",
-    "--upload-pack=git-upload-pack", "--end-of-options", source.git, `refs/tags/${tag}:refs/tags/${tag}`];
+  // (not --quiet: a refusal's reason, "would clobber existing tag", is on stderr only then; Stage 11.6t, any git: no
+  // --no-auto-maintenance — fetchConfig's gc.auto / maintenance.auto say it —, no --end-of-options — the URL is http(s)://)
+  return [...fetchConfig(source), "fetch", "--no-progress", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head",
+    "--upload-pack=git-upload-pack", source.git, `refs/tags/${tag}:refs/tags/${tag}`];
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -182,6 +183,8 @@ export async function runGit(bin: string, args: string[], o: GitRunOptions): Pro
   // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
   if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
   const [out, err] = await reads;
+  // (Stage 11.6t) a git before 2.29 refuses --no-write-fetch-head (exit 129, usage): the same fetch without it, FETCH_HEAD written
+  if (proc.exitCode === 129 && !timedOut && !stopped && args.includes("--no-write-fetch-head")) return runGit(bin, args.filter((x) => x !== "--no-write-fetch-head"), o);
   return { code: proc.exitCode ?? 128, out: out.over ? Buffer.alloc(0) : out.buf, err: err.over ? Buffer.alloc(0) : err.buf, outOver: out.over, errOver: err.over, timedOut, stopped };
 }
 
@@ -204,7 +207,7 @@ const refuse = (code: string, params?: Record<string, unknown>, status = 409) =>
 /** What to run by hand in piayn's folder (no paths). */
 export function handCommands(tag: string, o: { branch?: string; shallow?: boolean } = {}): string[] {
   return [
-    ...(o.branch ? ["git switch main"] : []),
+    ...(o.branch ? ["git checkout main"] : []), // (not switch: git 2.23's)
     "git status",
     ...(o.shallow ? ["git fetch --unshallow origin"] : []),
     `git fetch origin tag ${tag} --no-tags`,

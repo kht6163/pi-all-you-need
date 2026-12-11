@@ -14,10 +14,12 @@ import { buildFsHelper } from "../src/fs-pool.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
+import { createSkillGit } from "../src/skills/git.ts";
+import { createUpdater, fetchArgs } from "../src/update-apply.ts";
 import { baseByName, checkWorktreeSupport, claimPath, dropClaim, newClaim } from "../src/worktrees.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
-import { withGitPath } from "./helpers/git-remote.ts";
+import { commitSkillRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, withGitPath } from "./helpers/git-remote.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-old-git-");
@@ -111,5 +113,37 @@ describe("a project's git from before 2.23", () => {
     const seen = new Set(refused());
     expect(["fetch --no-write-fetch-head", "config --show-scope", "for-each-ref worktreepath"].filter((x) => !seen.has(x))).toEqual([]);
     expect([...seen].filter((x) => x === "switch" || x === "restore" || x.startsWith("rev-parse "))).toEqual([]);
+  });
+});
+
+// (Stage 11.6t) The server's own git, the same fake first in its PATH: a skill install from git and piayn's update fetch.
+describe.skipIf(!HTTP_BACKEND)("piayn's own git from before 2.23 (a skill install, the update's fetch)", () => {
+  const PATH = `${fake}:${GIT_PATH}`;
+  const remote = HTTP_BACKEND ? gitHttpRemote(join(tmp, "remote"), null) : undefined;
+  afterAll(() => remote?.stop());
+
+  test("a skill install's git: init, ls-remote and fetch of a bare repository", async () => {
+    const commit = commitSkillRepo(remote!, "o/s", { "SKILL.md": "x" });
+    const g = createSkillGit({ dataDir: join(tmp, "skills-data"), env: { PATH } });
+    const src = { url: `${remote!.base}o/s.git`, host: "127.0.0.1", port: remote!.port, loopback: true, path: "" };
+    const dir = await g.repo(src.url);
+    const r = await g.resolve(dir, src, undefined);
+    expect([r.sha, await g.fetchCommit(dir, src, undefined, r.want)]).toEqual([commit, commit]);
+  }, 30_000);
+
+  test("the update's fetch of one release tag", async () => {
+    commitSkillRepo(remote!, "o/p", { "package.json": "{}" }, { tag: "v2026.1.2" });
+    const root = join(tmp, "checkout");
+    mkdirSync(root);
+    gitIn(root, ["init", "-q", "-b", "main"]);
+    const source = { repo: "o/p", api: `${remote!.base}repos/o/p`, git: `${remote!.base}o/p.git`, loopback: true };
+    const u = createUpdater({ root, source, env: { PATH }, gitHome: join(tmp, "update-home"), getJson: async () => ({}), prepare: async () => ({ ok: true, installed: false }), ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }) });
+    const f = await u.git(fetchArgs(source, "v2026.1.2"));
+    expect([f.code, gitIn(root, ["tag", "--list"]).trim()]).toEqual([0, "v2026.1.2"]);
+  }, 30_000);
+
+  test("only --no-write-fetch-head was refused (no older option left to refuse)", () => {
+    const own = refused().filter((x) => /^(init|ls-remote|fetch) /.test(x));
+    expect(own.filter((x) => x !== "fetch --no-write-fetch-head")).toEqual([]);
   });
 });
