@@ -1,6 +1,6 @@
 {
   "name": "pi-all-you-need",
-  "version": "2026.12.11",
+  "version": "2026.12.11-2",
   "description": "Pi All You Need: a self-hosted web coding harness for the Pi agent",
   "license": "MIT",
   "type": "module",
