@@ -54,7 +54,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
       const got = out.get(name)!.text;
       // the page's scripts are all strict as a whole (tests/fragments.test.ts: lib.d's too): the directive is back
       expect([name, got.startsWith('"use strict";')]).toEqual([name, true]);
-      expect([name, got.length < src.length]).toEqual([name, true]);
+      expect(got.length).toBeLessThan(src.length); // (the sizes, not the text)
       expect([name, reprinted(got) === reprinted(src)]).toEqual([name, true]);
       expect([name, (got.match(/\bexports\b/g) ?? []).length]).toEqual([name, 0]);
       expect([name, got.includes("// ----")]).toEqual([name, false]); // the sections' comments are gone

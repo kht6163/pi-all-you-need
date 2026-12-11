@@ -68,7 +68,8 @@ const HELPERS: Record<string, number> = {
   cssSource: MARKUP, cssFile: MARKUP, htmlSource: MARKUP, templateSource: MARKUP, spriteSource: MARKUP,
 };
 /** Calls whose result is the text parsed or run: what comes out is not the text any more. */
-const PARSERS = /(?:^|\.)(?:createSourceFile|codeSource|parsed|parseFromString|parse|Function)$/;
+// (reprinted: tests/static-minify.test.ts's — the text a transpiler prints for a program, compared program to program)
+const PARSERS = /(?:^|\.)(?:createSourceFile|codeSource|parsed|parseFromString|parse|Function|reprinted)$/;
 const areaOf = (path: string): number =>
   /\.(?:css|html|svg)$/.test(path) ? MARKUP : /^(?:src|bin)(?:\/|$)/.test(path) ? SERVER : WEB;
 /** The root-relative path an app read names (appPath's forms), for its area. */

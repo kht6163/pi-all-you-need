@@ -73,12 +73,21 @@ const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/
  * (render, creating) and /api/me's values (web/core/page/me.ts ME_VARS on it).
  */
 function pageNames(): string[] {
-  const src = readFileSync(join(ROOT, "web/core/page/app.ts"), "utf8");
-  const store = [...(/^export const STORE_VARS[^{]*\{\n([\s\S]*?)\n\};$/m.exec(src)?.[1] ?? "").matchAll(/^  (\w+): \[/gm)].map((m) => m[1]!);
-  const names = (/\n  const names: Record<string, unknown> = \{\n([\s\S]*?)\n  \};/.exec(src)?.[1] ?? "").split(",").map((x) => x.trim().split(":")[0]!.trim()).filter((x) => /^[A-Za-z_$][\w$]*$/.test(x));
-  const own = [...src.matchAll(/Object\.defineProperty\(P, "(\w+)"/g)].map((m) => m[1]!);
-  const me = [...(/for \(const k of \[([^\]]*)\]\) \{\n    Object\.defineProperty\(P, k/.exec(src)?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]!);
-  return [...store, ...names, ...own, ...me];
+  // (Stage 11.7g, D585: parsed, not matched as text) STORE_VARS' keys; `names`' properties; defineProperty(P, "x") and
+  // the names a `for (const k of [...])` loop defines on P
+  const sf = ts.createSourceFile("app.ts", readFileSync(join(ROOT, "web/core/page/app.ts"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const isDefineOnP = (x: ts.Node): x is ts.CallExpression => ts.isCallExpression(x) && x.expression.getText(sf) === "Object.defineProperty" && x.arguments[0]?.getText(sf) === "P";
+  const definesOnP = (n: ts.Node): boolean => isDefineOnP(n) || !!ts.forEachChild(n, (c) => definesOnP(c) || undefined);
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && ["STORE_VARS", "names"].includes(n.name.text) && n.initializer && ts.isObjectLiteralExpression(n.initializer)) {
+      for (const p of n.initializer.properties) if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) out.push(p.name.text);
+    } else if (isDefineOnP(n) && n.arguments[1] && ts.isStringLiteral(n.arguments[1])) out.push(n.arguments[1].text);
+    else if (ts.isForOfStatement(n) && ts.isArrayLiteralExpression(n.expression) && definesOnP(n.statement)) for (const e of n.expression.elements) if (ts.isStringLiteral(e)) out.push(e.text);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
 }
 const PAGE = pageNames();
 /** The names a step must not use bare: the page's names and __piayn's keys. */

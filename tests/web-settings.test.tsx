@@ -299,10 +299,42 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     expect([cssValues(phone, ".st-tabs", "overflow-x"), cssValues(phone, ".st-tab", "flex"), cssValues(phone, ".st-tab:not([aria-selected=true])", "min-width")]).toEqual([["auto"], ["0 0 auto"], ["40px"]]);
     expect(cssValues("(max-width: 599px) and (hover: none), (max-width: 599px) and (pointer: coarse)", ".st-tab:not([aria-selected=true])", "min-width")).toEqual(["44px"]); // (a touch phone's)
     // (Stage 11.7d, D585) the chosen tab kept in view (a click, a resize: the ResizeObserver) runs in tests/e2e.d/mcp.ts
-    // (390/360/320 px, then 330 after a scroll away). Not run anywhere (weak): the same tab announced again leaves a bar a
-    // person scrolled; a bar that does not overflow is not scrolled.
+    // (390/360/320 px, then 330 after a scroll away); the same tab again and a bar that fits: the next test.
     // (Stage 10.6n) the bar's own scroll, not scrollIntoView (macOS's Chrome left the bar where it was): parsed
     const FRAME = ["web/features/settings/Frame.tsx"];
     expect([names(FRAME).chains.has("box.scrollLeft"), callCount(FRAME, /(^|\.)scrollIntoView$/)]).toEqual([true, 0]);
+  });
+
+  test("(Stage 11.7g, D585) the tab bar's scroll: a tab chosen is brought into view; the same tab announced again leaves a bar a person scrolled; a bar that fits is not scrolled", () => {
+    vanilla();
+    page();
+    // the bar's layout set by the test (happy-dom lays nothing out): 300 px wide, tabs 80 px each from its left edge
+    const bar = document.getElementById("st-tabs")!;
+    const box = { width: 300, content: 80 * L.SETTINGS_TABS.length };
+    const rect = (left: number, width: number) => ({ left, right: left + width, top: 0, bottom: 40, width, height: 40, x: left, y: 0, toJSON() {} }) as DOMRect;
+    Object.defineProperties(bar, {
+      clientWidth: { get: () => box.width }, scrollWidth: { get: () => box.content }, clientLeft: { get: () => 0 },
+      getBoundingClientRect: { value: () => rect(0, box.width) },
+    });
+    [...bar.querySelectorAll<HTMLElement>('[role="tab"]')].forEach((b, i) => { b.getBoundingClientRect = () => rect(80 * i - bar.scrollLeft, 80); });
+    const at = (t: string) => 80 * L.SETTINGS_TABS.indexOf(t);
+    act(() => F.openSettings("mcp"));
+    // past the end: scrolled by as much as it was past it (its right edge at the bar's)
+    expect(bar.scrollLeft).toBe(at("mcp") + 80 - 300);
+    // a person scrolls the bar back; the same tab announced again (catchUp's selectTab): the bar stays
+    bar.scrollLeft = 0;
+    act(() => F.catchUp());
+    act(() => F.selectTab("mcp", false));
+    expect(bar.scrollLeft).toBe(0);
+    // another tab: brought into view again (before the start: scrolled back to it)
+    act(() => F.selectTab("general", false));
+    expect(bar.scrollLeft).toBe(at("general") + 80 - 300);
+    act(() => F.selectTab("models", false));
+    expect(bar.scrollLeft).toBe(at("models"));
+    // a bar that fits (a desktop's column): never scrolled
+    box.content = 300;
+    bar.scrollLeft = 0;
+    act(() => F.selectTab("general", false));
+    expect(bar.scrollLeft).toBe(0);
   });
 });
