@@ -83,7 +83,7 @@ export const GATE_BUN = ">=1.4.3";
 export const SUPERVISOR_PATHS = [
   "bin", "src/platform", "src/auth.ts", "src/bind.ts", "src/bun-env.ts", "src/cli-help.ts", "src/deps.ts", "src/env-files.ts", "src/home.ts", "src/ids.ts",
   "src/install-kind.ts", "src/lifeline.ts", "src/lock.ts", "src/mask.ts", "src/models-config.ts", "src/reap.ts", "src/search-path.ts", "src/serve-settings.ts",
-  "src/service.ts", "src/service-cgroup.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/ssh/remote-tree.ts", "src/start-check.ts", "src/supervise.ts", "src/version.ts",
+  "src/service.ts", "src/service-cgroup.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/ssh/remote-tree.ts", "src/start-check.ts", "src/stub-env.ts", "src/supervise.ts", "src/version.ts",
 ] as const;
 
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{1,3})?$/;

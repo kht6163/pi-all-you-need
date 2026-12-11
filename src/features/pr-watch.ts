@@ -51,6 +51,7 @@ import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import type { Gh, GhChecks } from "../github.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
+import { stubEnv } from "../stub-env.ts";
 
 /**
  * The server's gh (Stage 3.5a, D115; src/server.ts makes them once): ONE set of checks (createGhChecks: gh's pinned
@@ -70,7 +71,7 @@ export function githubRunners(o: { runDir: string; log: Log }): { checks: GhChec
  * (tests), every wait that long.
  */
 export function prWatchOptions(o: { gh: Gh }): { gh: Gh; timing?: Partial<PrWatchTiming> } {
-  const ms = Number(process.env.PIAYN_PRWATCH_MS);
+  const ms = Number(stubEnv("PIAYN_PRWATCH_MS"));
   return { gh: o.gh, ...(ms > 0 ? { timing: shortTiming(ms) } : {}) };
 }
 

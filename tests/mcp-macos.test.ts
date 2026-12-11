@@ -135,7 +135,7 @@ describe("the lifeline ends a server whose process died (6)", () => {
   test("6: a stdio server and its setsid'd grandchild, the marker sweep off (macOS' hidden environments): the process that ran it SIGKILLed, within 2 s neither is left", async () => {
     const run = join(tmp, "life", "run");
     const p = Bun.spawn([process.execPath, join(ROOT, "tests", "fixtures", "mcp-lifeline-stand-in.ts"), run], {
-      env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_LIFELINE_NO_MARKS: "1" }, stdout: "pipe", stderr: "pipe",
+      env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_STUB: "1", PIAYN_LIFELINE_NO_MARKS: "1" }, stdout: "pipe", stderr: "pipe",
     });
     strays.push(p.pid);
     const reader = p.stdout.getReader();

@@ -46,6 +46,7 @@ import { heldCount } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { createWorkflows, WORKFLOW_CHILD_NAME } from "./workflows.ts";
 import { MAX_NODE_WRITES, normalizeGlob } from "./workflow-graph.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
 export const SUBAGENTS_EXTENSION = "subagents";
@@ -350,7 +351,7 @@ export function childLine(c: ChildView, o: { parentId: string; at: number }): st
 const COUNTED = ["idle", "failed", "stopped", "deleted"] as const;
 
 export function createSubagents(deps: SubagentDeps) {
-  const gatherMs = deps.gatherMs ?? (Number(process.env.PIAYN_SUBAGENT_GATHER_MS) > 0 ? Number(process.env.PIAYN_SUBAGENT_GATHER_MS) : GATHER_MS);
+  const gatherMs = deps.gatherMs ?? (Number(stubEnv("PIAYN_SUBAGENT_GATHER_MS")) > 0 ? Number(stubEnv("PIAYN_SUBAGENT_GATHER_MS")) : GATHER_MS);
   const changed = (id: unknown) => { try { deps.onChange?.(String(id)); } catch {} };
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
   // (no owner's list given, a bare createSubagents: the parent's model only)

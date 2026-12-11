@@ -73,6 +73,7 @@ import { ProjectError, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { stubEnv } from "../stub-env.ts";
 
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 
@@ -159,10 +160,10 @@ export class BackgroundTasks {
     this.file = join(this.dir, "tasks.json");
     this.settingsFile = join(deps.dataDir, "background.json");
     // (tests make them small: PIAYN_BG_LOG_BYTES, PIAYN_BG_RUNAWAY_BYTES)
-    this.logBytes = Number(process.env.PIAYN_BG_LOG_BYTES) > 0 ? Number(process.env.PIAYN_BG_LOG_BYTES) : BG_LOG_BYTES;
-    this.runawayBytes = Number(process.env.PIAYN_BG_RUNAWAY_BYTES) > 0 ? Number(process.env.PIAYN_BG_RUNAWAY_BYTES) : BG_RUNAWAY_BYTES;
-    this.gatherMs = Number(process.env.PIAYN_BG_GATHER_MS) >= 0 && process.env.PIAYN_BG_GATHER_MS ? Number(process.env.PIAYN_BG_GATHER_MS) : BG_GATHER_MS;
-    this.quietUnitMs = Number(process.env.PIAYN_BG_QUIET_UNIT_MS) > 0 ? Number(process.env.PIAYN_BG_QUIET_UNIT_MS) : 60_000;
+    this.logBytes = Number(stubEnv("PIAYN_BG_LOG_BYTES")) > 0 ? Number(stubEnv("PIAYN_BG_LOG_BYTES")) : BG_LOG_BYTES;
+    this.runawayBytes = Number(stubEnv("PIAYN_BG_RUNAWAY_BYTES")) > 0 ? Number(stubEnv("PIAYN_BG_RUNAWAY_BYTES")) : BG_RUNAWAY_BYTES;
+    this.gatherMs = Number(stubEnv("PIAYN_BG_GATHER_MS")) >= 0 && stubEnv("PIAYN_BG_GATHER_MS") ? Number(stubEnv("PIAYN_BG_GATHER_MS")) : BG_GATHER_MS;
+    this.quietUnitMs = Number(stubEnv("PIAYN_BG_QUIET_UNIT_MS")) > 0 ? Number(stubEnv("PIAYN_BG_QUIET_UNIT_MS")) : 60_000;
     mkdirSync(this.logsDir, { recursive: true, mode: 0o700 });
     try {
       const s = JSON.parse(readFileSync(this.settingsFile, "utf8"));

@@ -45,6 +45,7 @@ import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./addresses.
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
 import { Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
+import { stubEnv } from "./stub-env.ts";
 
 export { isEndpointId } from "./registry.ts";
 
@@ -60,7 +61,7 @@ export const ENDPOINT_LIMITS = {
   minContextWindow: 1024,
   minMaxTokens: 256,
   maxPrice: 10_000,
-  discoverMs: Number(process.env.PIAYN_ENDPOINT_TIMEOUT_MS) || 10_000,
+  discoverMs: Number(stubEnv("PIAYN_ENDPOINT_TIMEOUT_MS")) || 10_000,
   discoverBytes: 5 * 1024 * 1024,
   dnsMs: DNS_TIMEOUT_MS,
 };

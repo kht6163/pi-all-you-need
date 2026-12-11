@@ -24,8 +24,8 @@ export const HEAD_FRESH_MS = 2_000;
  * of ms) for a stub server only (tests; `stub`: PIAYN_STUB=1) — a real server never reads the variable.
  */
 export function headFreshMs(stub: boolean, env: Record<string, string | undefined> = process.env): number {
-  const v = Number(env.PIAYN_HEAD_FRESH_MS);
-  return stub && Number.isInteger(v) && v > 0 ? v : HEAD_FRESH_MS;
+  const v = Number(stub ? env.PIAYN_HEAD_FRESH_MS : undefined);
+  return Number.isInteger(v) && v > 0 ? v : HEAD_FRESH_MS;
 }
 /** How long a view waits for a head (/state, the SSE hub's first state): a cold or busy helper pool must not hold up
  * opening a session; a head that comes later reaches the browser with the next SSE state. */

@@ -49,6 +49,7 @@ import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
 import { heldCount } from "./held.ts";
 import { NUM_ID } from "./ids.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders): on by default. Off: the panel is hidden and
  * PiP's conversation takes no message (send gate pip_off), so reports and its own schedules wait. */
@@ -460,14 +461,14 @@ export function sessionRef(raw: unknown): string | undefined {
 }
 const errCode = (e: any): string => (typeof e?.code === "string" ? e.code : "");
 /** A positive whole number from the environment (tests lower the caps), else `def`. */
-const envCap = (name: string, def: number) => (Number.isInteger(Number(process.env[name])) && Number(process.env[name]) > 0 ? Number(process.env[name]) : def);
+const envCap = (name: string, def: number) => (Number.isInteger(Number(stubEnv(name))) && Number(stubEnv(name)) > 0 ? Number(stubEnv(name)) : def);
 /** A task that has not ended (pi-durable task states). */
 // (Stage 6.1q) "sleeping": a follow that waits for its message by notify holds no invocation, and is still live
 const liveTask = (t: any) => { const st = t?.state?.status; return st === "pending" || st === "running" || st === "waiting" || st === "sleeping"; };
 
 export function createPip(deps: PipDeps) {
   const now = deps.now ?? Date.now;
-  const gatherMs = deps.gatherMs ?? (Number(process.env.PIAYN_PIP_GATHER_MS) > 0 ? Number(process.env.PIAYN_PIP_GATHER_MS) : GATHER_MS);
+  const gatherMs = deps.gatherMs ?? (Number(stubEnv("PIAYN_PIP_GATHER_MS")) > 0 ? Number(stubEnv("PIAYN_PIP_GATHER_MS")) : GATHER_MS);
   let attachServer!: (s: PipServer) => void;
   const serverP = new Promise<PipServer>((r) => { attachServer = r; });
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);

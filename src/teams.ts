@@ -45,6 +45,7 @@ import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 import { heldCount } from "./held.ts";
 import { sameFileHook, sameFileTracker } from "./team-same-file.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, team-lead 41, teams 42). Off by default: it lets
  * one session start runs in others. */
@@ -338,7 +339,7 @@ export function createTeams(deps: TeamDeps) {
   const changed = (id: unknown) => { try { deps.onChange?.(String(id)); } catch {} };
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
   const alive = (m: any) => !!m?.createdAt && !m.deletedAt;
-  const waitMs = deps.gateWaitMs ?? (Number(process.env.PIAYN_TEAM_GATE_MS) > 0 ? Number(process.env.PIAYN_TEAM_GATE_MS) : GATE_WAIT_MS);
+  const waitMs = deps.gateWaitMs ?? (Number(stubEnv("PIAYN_TEAM_GATE_MS")) > 0 ? Number(stubEnv("PIAYN_TEAM_GATE_MS")) : GATE_WAIT_MS);
   // (no owner's list given, a bare createTeams: the lead's model only)
   const models: LinkedModelDeps = deps.models ?? { allowed: () => [], problem: async () => "no model checks here", known: () => false, pinned: () => undefined, clampThinking: deps.clampThinking, levels: deps.levels };
   const paused = `The team sent ${MAX_RELAYED} messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue).${DONT}`;

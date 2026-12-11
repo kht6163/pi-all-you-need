@@ -476,7 +476,7 @@ describe("Settings > General > Restart server (POST /api/restart under --supervi
     const r = standIn("1.0.0", "1.0.0");
     writeFileSync(join(r, ".env"), "PIAYN_TEST_NOTE_A=first-a\nPIAYN_TEST_NOTE_B=same-b\n");
     const home = join(r, "home");
-    const s = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), cwd: r, args: ["--supervise"], env: { PIAYN_STUB: undefined, PIAYN_SUPERVISE_BACKOFF_MS: "50" } });
+    const s = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), cwd: r, args: ["--supervise"], env: { PIAYN_STUB: undefined } }); // (not a stub: no tests' knob is read)
     try {
       await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
       const first = (await me(s.base))!;

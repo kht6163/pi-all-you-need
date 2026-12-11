@@ -28,6 +28,7 @@ import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { absolute, address, answers, checkServe, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceCwd, serviceLookMs, selfOf } from "./service.ts";
 import { type CtlResult, CTL_JOB_MS, CTL_QUERY_MS, LAUNCHD_LABEL, LAUNCHD_LABEL_RE, type LaunchctlCall, launchctlArgs, ownLaunchctl, runLaunchctl } from "./service-ctl.ts";
+import { stubEnv } from "./stub-env.ts";
 
 export { LAUNCHD_LABEL };
 /** A check's label (the smoke's): the only ones PIAYN_SERVICE_LABEL takes. */
@@ -42,8 +43,8 @@ export const THROTTLE_S = 10;
  * never reads the variable.
  */
 export function throttleS(env: Record<string, string | undefined>): number {
-  const v = Number(env.PIAYN_SERVICE_THROTTLE_S);
-  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v >= 1 && v <= THROTTLE_S ? v : THROTTLE_S;
+  const v = Number(stubEnv("PIAYN_SERVICE_THROTTLE_S", env));
+  return Number.isInteger(v) && v >= 1 && v <= THROTTLE_S ? v : THROTTLE_S;
 }
 /** How long a bootout may take before piayn gives up waiting for the job to be gone (ExitTimeOut 30 s, and more). */
 export const BOOTOUT_WAIT_MS = 40_000;
@@ -552,7 +553,7 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
   if (o.port === 0) { say(`port 0: the server takes a port the system picks; its log says which (${selfOf(io)} service logs)`); return true; }
   const addr = address(o.host, o.port);
   say(`waiting for piayn at ${addr} ...`);
-  const ms = Number(io.env.PIAYN_SERVICE_WAIT_MS) > 0 ? Number(io.env.PIAYN_SERVICE_WAIT_MS) : SERVICE_WAIT_MS;
+  const ms = Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) > 0 ? Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) : SERVICE_WAIT_MS;
   const until = Date.now() + ms, every = serviceLookMs(io.env), lock = join(o.home, "data", "piayn.lock");
   let good = 0, other = false, why = "";
   let job: LaunchdJob | undefined;

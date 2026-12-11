@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { readSeen } from "./reap.ts";
 import { treeOf } from "./ssh/remote-tree.ts";
 import { psCpuAsync, type CpuTable } from "./platform/proc.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /** The longest time between two looks (ms; pi-pocket's CPU_LOOK_MS). */
 export const BG_CPU_LOOK_MS = 15_000;
@@ -41,9 +42,10 @@ export const BG_CPU_FRESH_MS = 1000;
  * the machine gives it; the table, the groups and the .seen stay ps' own. A file that does not read adds nothing.
  */
 export function stubCpu(r: CpuTable | { why: string }, env: NodeJS.ProcessEnv = process.env): CpuTable | { why: string } {
-  if (env.PIAYN_STUB !== "1" || !env.PIAYN_BG_CPU_ADD || "why" in r) return r;
+  const file = stubEnv("PIAYN_BG_CPU_ADD", env);
+  if (!file || "why" in r) return r;
   let add: Record<string, unknown>;
-  try { add = JSON.parse(readFileSync(env.PIAYN_BG_CPU_ADD, "utf8")); } catch { return r; }
+  try { add = JSON.parse(readFileSync(file, "utf8")); } catch { return r; }
   for (const [pid, s] of Object.entries(add ?? {})) {
     const was = r.cpu.get(Number(pid));
     if (was !== undefined && typeof s === "number") r.cpu.set(Number(pid), was + s);

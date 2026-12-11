@@ -39,6 +39,7 @@ import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Log } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID as ID } from "../ids.ts";
+import { stubEnv } from "../stub-env.ts";
 
 export type SubagentRouteDeps = {
   log: Log; agent: Agent;
@@ -134,7 +135,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     },
   });
   // every PROGRESS_MS while a linked session works: its parent's (or lead's) progress again; once more when it stops
-  const progressMs = Number(process.env.PIAYN_SUBAGENT_PROGRESS_MS) > 0 ? Number(process.env.PIAYN_SUBAGENT_PROGRESS_MS) : PROGRESS_MS;
+  const progressMs = Number(stubEnv("PIAYN_SUBAGENT_PROGRESS_MS")) > 0 ? Number(stubEnv("PIAYN_SUBAGENT_PROGRESS_MS")) : PROGRESS_MS;
   /** A session's parent or lead (meta.parent), or null: kept for the sessions seen at work (bounded). */
   const linkOf = new Map<string, string | null>();
   let progressTimer: ReturnType<typeof setInterval> | undefined;

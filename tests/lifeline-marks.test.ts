@@ -44,7 +44,7 @@ async function standIn(kind: string, names: string[], env: Record<string, string
   const run = join(tmp, `${kind}-${Object.keys(env).length}`, "run");
   wanted.push(...names);
   const p = Bun.spawn([process.execPath, join(ROOT, "tests", "fixtures", "lifeline-stand-in.ts"), kind, run, TAG], {
-    env: { PATH: "/usr/bin:/bin", HOME: tmp, ...env }, stdout: "pipe", stderr: "pipe",
+    env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_STUB: "1", ...env }, stdout: "pipe", stderr: "pipe", // (the switch is read with PIAYN_STUB=1 only)
   });
   procs.push(p.pid);
   const reader = p.stdout.getReader();
@@ -185,19 +185,25 @@ describe("(SR5 O8) the tests' switch in the server's own environment", () => {
     const { startLifeline } = await import("../src/lifeline.ts");
     const js = join(tmp, "o8-life.js");
     writeFileSync(js, "await Bun.stdin.text();\n");
-    const said = (on: boolean) => {
+    const said = (on: boolean, stub = "1") => {
       const lines: string[] = [];
-      const was = process.env.PIAYN_LIFELINE_NO_MARKS;
+      const was = process.env.PIAYN_LIFELINE_NO_MARKS, wasStub = process.env.PIAYN_STUB;
       if (on) process.env.PIAYN_LIFELINE_NO_MARKS = "1"; else delete process.env.PIAYN_LIFELINE_NO_MARKS;
+      if (stub) process.env.PIAYN_STUB = stub; else delete process.env.PIAYN_STUB;
       try {
         const dir = join(tmp, `o8-${on}`);
         const l = startLifeline({ js, dir, pgids: join(dir, "pgids"), log: (x) => lines.push(x) });
         if (l.pid) procs.push(l.pid);
         l.stop();
-      } finally { if (was === undefined) delete process.env.PIAYN_LIFELINE_NO_MARKS; else process.env.PIAYN_LIFELINE_NO_MARKS = was; }
+      } finally {
+        if (was === undefined) delete process.env.PIAYN_LIFELINE_NO_MARKS; else process.env.PIAYN_LIFELINE_NO_MARKS = was;
+        if (wasStub === undefined) delete process.env.PIAYN_STUB; else process.env.PIAYN_STUB = wasStub;
+      }
       return lines.filter((x) => x.includes("PIAYN_LIFELINE_NO_MARKS"));
     };
     expect(said(true)).toEqual([expect.stringContaining("PIAYN_LIFELINE_NO_MARKS=1 (a tests' switch) is set: the marker sweep is off")]);
     expect(said(false)).toEqual([]);
+    // (Stage 11.8m, FX7) a tests' switch: without PIAYN_STUB=1 (a real server) it is not read — nothing said, the sweep stays on
+    expect([said(true, ""), said(true, "true")]).toEqual([[], []]);
   });
 });

@@ -18,6 +18,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { isSecretEnvName, LoginError } from "./credentials.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { headerLooksSecret, PROVIDER_ID as CLIPROXY_ID } from "./models.ts";
+import { stubEnv } from "./stub-env.ts";
 
 type Log = (...a: unknown[]) => void;
 type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -367,8 +368,8 @@ export const DIRECTORY_CACHE_MS = 5000;
  * real server never reads the variable.
  */
 export function directoryCacheMs(env: Record<string, string | undefined>): number {
-  const v = Number(env.PIAYN_DIRECTORY_CACHE_MS);
-  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : DIRECTORY_CACHE_MS;
+  const v = Number(stubEnv("PIAYN_DIRECTORY_CACHE_MS", env));
+  return Number.isInteger(v) && v > 0 ? v : DIRECTORY_CACHE_MS;
 }
 
 export type DirectoryOptions = {

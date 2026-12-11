@@ -20,6 +20,7 @@ import { maskClip } from "../mask.ts";
 import { FIG_LIMITS, FigError, type FigLimits } from "./fig.ts";
 import type { FigJob } from "./fig-worker.ts";
 import type { FigTokens } from "./scan-fig.ts";
+import { stubEnv } from "../stub-env.ts";
 
 export const FIG_RUN = {
   /** Past the decoder's own time limit (FigLimits.ms) before the worker is terminated: its start, tokens, the answer. */
@@ -46,7 +47,7 @@ export const figRunState = () => ({ waiting });
 export function readFigIsolated(bytes: Uint8Array, file: string, limits: FigLimits = FIG_LIMITS, test: { spin?: boolean } = {}): Promise<FigTokens> {
   if (waiting >= FIG_RUN.queue) return Promise.reject(new FigError("the server is reading other Figma files: scan again in a moment"));
   waiting++;
-  const spin = test.spin ?? process.env.PIAYN_FIG_TEST_SPIN === "1";
+  const spin = test.spin ?? stubEnv("PIAYN_FIG_TEST_SPIN") === "1";
   const run = chain.then(() => runOne(bytes, file, limits, spin)).finally(() => { waiting--; });
   chain = run.catch(() => {});
   return run;

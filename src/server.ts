@@ -154,6 +154,7 @@ import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 import { badRequestId, isJsonObject, refusalBody } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
+import { stubEnv } from "./stub-env.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -248,7 +249,7 @@ function installCrashHandlers() {
 
 /** This process's id in /api/me (boot): the web UI's restart waits for a different one. */
 const BOOT_ID = crypto.randomUUID();
-const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
+const RATE_WINDOW_MS = Math.max(1000, Number(stubEnv("PIAYN_RATE_WINDOW_MS")) || 60_000);
 
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
@@ -273,7 +274,7 @@ export async function serve(opts: ServeOptions) {
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
   // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned.
   // (Stage 8.8b, D431) PIAYN_WEB_EXTRA (tests only: the e2e's fixture feature folder) is read here, once
-  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), extra: process.env.PIAYN_WEB_EXTRA || undefined, log }).catch((e): WebBuild => {
+  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), extra: stubEnv("PIAYN_WEB_EXTRA") || undefined, log }).catch((e): WebBuild => {
     log(`web: ${errLine(e)}`);
     return { ok: false, error: errLine(e), from: "none", ms: 0, compressed: Promise.resolve() };
   });
@@ -423,7 +424,7 @@ export async function serve(opts: ServeOptions) {
   };
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
   let goalChanged = (_id: string) => {};
-  const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
+  const goalTimeoutMs = Number(stubEnv("PIAYN_GOAL_TIMEOUT_MS")) > 0 ? Number(stubEnv("PIAYN_GOAL_TIMEOUT_MS")) : undefined; // tests
   // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
   let schedulesChanged = (_id: string) => {};
   // a session's plan progress changed (Stage 5.2d, D274): its row numbers in the next `sessions` event, its open streams' state
@@ -481,7 +482,7 @@ export async function serve(opts: ServeOptions) {
   }
   clock.mark("gh wait");
   // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
-  const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING), simulate: process.env.PIAYN_LIMIT_SIMULATE }); // (3.9u2) simulated limits armed at start
+  const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(stubEnv("PIAYN_LIMIT_TUNING")), simulate: stubEnv("PIAYN_LIMIT_SIMULATE") }); // (3.9u2) simulated limits armed at start
   // (Stage 9.5g2, D449) the rows of deleted sessions the trash finished go now, before the Harness opens (it caches
   // them while open); never throws, never stops the start (src/purge.ts)
   await startupPurge({ dbPath, dataDir: paths.data, log, now: Date.now() + clockOffset });

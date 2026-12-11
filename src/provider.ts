@@ -19,8 +19,9 @@ import {
 } from "./models.ts";
 import { Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
+import { stubEnv } from "./stub-env.ts";
 
-export const PROVIDER_TIMEOUT_MS = Number(process.env.PIAYN_PROVIDER_TIMEOUT_MS) || 15_000;
+export const PROVIDER_TIMEOUT_MS = Number(stubEnv("PIAYN_PROVIDER_TIMEOUT_MS")) || 15_000;
 /** Byte caps for the two list responses. Measured: plain /v1/models 8 KB (109 models); ?client_version=pi 979 KB
  * (base_instructions / model_messages per model). Generous headroom, still bounded. */
 export const PLAIN_CAP = 1 << 20, RICH_CAP = 8 << 20;

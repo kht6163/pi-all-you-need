@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { SSH_FAILED_REASONS, SSH_LIMITS, type SshEvent, type SshHostState, type SshHostStatus, type SshReason } from "./types.ts";
+import { stubEnv } from "../stub-env.ts";
 
 /** A failed reason (retried after a backoff) — anything else latches. */
 export const isFailedReason = (r: SshReason): boolean => (SSH_FAILED_REASONS as readonly string[]).includes(r);
@@ -18,8 +19,8 @@ export const backoffMs = (n: number, first: number = SSH_LIMITS.backoffMs.first)
  * next one. Read nowhere else: a server that is not a stub keeps 2 s whatever the variable says (D409's rule).
  */
 export function sshBackoffFirstMs(env: Record<string, string | undefined> = process.env): number {
-  const v = Number(env.PIAYN_SSH_BACKOFF_MS);
-  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : SSH_LIMITS.backoffMs.first;
+  const v = Number(stubEnv("PIAYN_SSH_BACKOFF_MS", env));
+  return Number.isInteger(v) && v > 0 ? v : SSH_LIMITS.backoffMs.first;
 }
 
 export type HostStatusFull = SshHostStatus & {

@@ -80,6 +80,7 @@ import type { BackgroundTasks } from "./background.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { stubEnv } from "../stub-env.ts";
 
 export const AGY_KIND = "antigravity";
 /** A stop (the agent's, a person's, the server's) asks agy to end (SIGINT) and kills it after this long. */
@@ -372,7 +373,7 @@ export class AntigravityService {
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const st = lstatSync(cwd);
     if (!st.isDirectory() || st.isSymbolicLink()) throw new AgyLookupError("failed", "The lookups' folder is not a folder.");
-    const ms = Number(this.env.PIAYN_AGY_LOOKUP_MS);
+    const ms = Number(stubEnv("PIAYN_AGY_LOOKUP_MS", this.env));
     const timeoutMs = Number.isSafeInteger(ms) && ms >= 100 && ms <= AGY_LOOKUP_MS ? ms : AGY_LOOKUP_MS;
     const r = await hostRun({ argv: agyQueryArgv(bin, what), env: { ...hostToolEnv(this.deps.hostHome, this.env), ...agyQueryEnv(this.env) }, cwd, pgids: this.deps.pgids, tag: "antigravity", timeoutMs, maxBytes: AGY_LOOKUP_BYTES });
     const name = `agy ${what}`;

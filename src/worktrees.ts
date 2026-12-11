@@ -26,6 +26,7 @@ import { anyPartKey, projectKeyOs, topIsKey } from "./platform/path-key.ts";
 import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
+import { stubEnv } from "./stub-env.ts";
 
 export type Worktree = {
   /** The worktree's folder (<root>/.piayn/worktrees/<sessionId>, a real path). */
@@ -518,7 +519,7 @@ export async function previewCopy(runner: WtBackend, root: string, plan: Worktre
   })();
   try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
-export const COPY_PREVIEW_MS = Number(process.env.PIAYN_COPY_PREVIEW_MS) > 0 ? Number(process.env.PIAYN_COPY_PREVIEW_MS) : 5_000;
+export const COPY_PREVIEW_MS = Number(stubEnv("PIAYN_COPY_PREVIEW_MS")) > 0 ? Number(stubEnv("PIAYN_COPY_PREVIEW_MS")) : 5_000;
 /** (Stage 10.4v) How long a finished copy preview answers again GETs for the same project and rule. */
 export const COPY_PREVIEW_KEEP_MS = 10_000;
 /** (Stage 10.4v) Previews kept at most (the oldest dropped first). */
@@ -644,7 +645,7 @@ export type WorktreeMakeStep = "fetch" | "add" | "copy";
 /** What a make tells its caller as it goes: a fetch that failed (its line for the log), each step as it starts (Stage 10.3f). */
 type MakeHear = { fetchFailed?: (line: string) => void; step?: (s: WorktreeMakeStep) => void };
 /** A fetch's time (design 03 §1: 20 s; PIAYN_WORKTREE_FETCH_MS: tests' shorter one). */
-export const WORKTREE_FETCH_MS = Number(process.env.PIAYN_WORKTREE_FETCH_MS) > 0 ? Number(process.env.PIAYN_WORKTREE_FETCH_MS) : 20_000;
+export const WORKTREE_FETCH_MS = Number(stubEnv("PIAYN_WORKTREE_FETCH_MS")) > 0 ? Number(stubEnv("PIAYN_WORKTREE_FETCH_MS")) : 20_000;
 const FETCH_MAX_BYTES = 64 * 1024;
 const shortRef = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, "");
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

@@ -32,6 +32,7 @@ import { runOutput, SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellComman
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { badRequestId, isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { stubEnv } from "../stub-env.ts";
 
 export type ShellRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -73,7 +74,7 @@ type Running = {
 };
 
 export function registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState, refreshState }: ShellRouteDeps): void {
-  const timeoutMs = Number(process.env.PIAYN_SHELL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_SHELL_TIMEOUT_MS) : SHELL_TIMEOUT_MS;
+  const timeoutMs = Number(stubEnv("PIAYN_SHELL_TIMEOUT_MS")) > 0 ? Number(stubEnv("PIAYN_SHELL_TIMEOUT_MS")) : SHELL_TIMEOUT_MS;
   /** By the conversation's numeric id ("07" and "7" are one session). */
   const running = new Map<string, Running>();
   /** (Stage 5.0v) By session: the request ids of its commands that ended, the newest last (SHELL_REQUESTS at most). */

@@ -60,7 +60,7 @@ export function resolvePaths(home = piaynHome()) {
     /** The old default project's folder (legacy.ts reads it; nothing creates it any more). */
     legacyWorkspace: join(root, "workspace"),
     /** The UI files (index.html, app.js, ...). PIAYN_PUBLIC_DIR (tests only: tests/e2e.test.ts serves a copy with fragments) replaces it. */
-    public: process.env.PIAYN_PUBLIC_DIR ? resolve(process.env.PIAYN_PUBLIC_DIR) : join(import.meta.dir, "..", "public"),
+    public: process.env.PIAYN_STUB === "1" && process.env.PIAYN_PUBLIC_DIR ? resolve(process.env.PIAYN_PUBLIC_DIR) : join(import.meta.dir, "..", "public"),
   };
 }
 export type Paths = ReturnType<typeof resolvePaths>;

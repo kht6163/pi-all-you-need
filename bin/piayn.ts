@@ -234,7 +234,7 @@ async function superviseServe(): Promise<never> {
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
   // (Stage 10.9u) so a restart made here says when a .env changed since (its keys only; src/env-files.ts)
   const envNote = await envFilesWatch();
-  process.exit(await supervise({ onRestart: envNote, cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
+  process.exit(await supervise({ onRestart: envNote, cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_STUB === "1" && process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_STUB === "1" && process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
 }
 
 /** (Stage 10.9u) The .env files of this folder as bun read them at this start; at a restart, the line naming what changed. */

@@ -23,6 +23,7 @@ import { NO_ENV_FILE } from "./bun-env.ts";
 import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRunWithin, psTable, readPidfile, type ProcTable } from "./platform/proc.ts";
 import { inGroupWindow, mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
 import { groupOk, treeOf } from "./ssh/remote-tree.ts";
+import { stubEnv } from "./stub-env.ts";
 
 const NONCE = /^[0-9a-f]{32}$/;
 /** data/run/lifeline */
@@ -36,7 +37,7 @@ const NO_MARKS = "PIAYN_LIFELINE_NO_MARKS";
  * does not finish), passed on only by a stub server (PIAYN_STUB=1) — the looks run the real one.
  */
 const TEST_PS = "PIAYN_LIFELINE_PS";
-const testPs = (): string | undefined => { const v = process.env[TEST_PS]; return process.env.PIAYN_STUB === "1" && v?.startsWith("/") ? v : undefined; };
+const testPs = (): string | undefined => { const v = stubEnv(TEST_PS); return v?.startsWith("/") ? v : undefined; };
 /** (Stage 11.6m, RV5 #3) With it, the time that ps is given in the reap's first try (psRun's 5 s; tests: 1 s), passed on with it only. */
 const TEST_PS_MS = "PIAYN_LIFELINE_PS_MS";
 /** The markers not swept yet (this run's and a previous run's that died). */
@@ -69,7 +70,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
     starts.push(now);
     const p = Bun.spawn([process.execPath, NO_ENV_FILE, o.js, o.pgids, o.dir], {
       stdin: "pipe", stdout: "ignore", stderr: "ignore", detached: true,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}), ...(testPs() ? { [TEST_PS]: testPs()!, ...(process.env[TEST_PS_MS] ? { [TEST_PS_MS]: process.env[TEST_PS_MS] } : {}) } : {}) },
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(stubEnv(NO_MARKS) === "1" ? { [NO_MARKS]: "1" } : {}), ...(testPs() ? { [TEST_PS]: testPs()!, ...(stubEnv(TEST_PS_MS) ? { [TEST_PS_MS]: stubEnv(TEST_PS_MS)! } : {}) } : {}) },
     });
     proc = p;
     try { writeFileSync(join(o.dir, "pid"), `${p.pid} ${process.pid}\n`, { mode: 0o600 }); } catch {}
@@ -81,7 +82,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
   };
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   // (Stage 10.5r, SR5 O8) a tests' switch read from the server's own environment: said at the start, never silent
-  if (process.env[NO_MARKS] === "1") o.log(`lifeline: ${NO_MARKS}=1 (a tests' switch) is set: the marker sweep is off, what the server leaves is found by its pidfiles only; unset it unless this is a test`);
+  if (stubEnv(NO_MARKS) === "1") o.log(`lifeline: ${NO_MARKS}=1 (a tests' switch) is set: the marker sweep is off, what the server leaves is found by its pidfiles only; unset it unless this is a test`);
   if (testPs()) o.log(`lifeline: ${TEST_PS} (a tests' switch, PIAYN_STUB=1) is set: its reap runs ${testPs()} for ps`);
   spawn();
   return {

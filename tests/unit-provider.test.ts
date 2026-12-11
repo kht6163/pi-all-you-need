@@ -420,7 +420,7 @@ describe("Stage 2.2 provider", () => {
   test("server: starts without models.json, provider routes, save, model change and new address apply without restart, key never leaks", async () => {
     const h = join(tmp, "s22-srv");
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "", PIAYN_PROVIDER_TIMEOUT_MS: "3000" } });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "" } });
     const bodies: string[] = [];
     const call = async (path: string, init: RequestInit = {}) => { const r = await fetch(`${s.base}${path}`, init); const t = await r.text(); bodies.push(t); let j: any = {}; try { j = JSON.parse(t); } catch {} return { status: r.status, j }; };
     const O = { origin: s.base }, OJ = { ...O, ...J };

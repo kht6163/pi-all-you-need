@@ -28,6 +28,7 @@ import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
 import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, serviceUnit, type ShowProp, showValues, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
+import { stubEnv } from "./stub-env.ts";
 
 export const SERVICE_NAME = "piayn";
 const UNIT = SERVICE_UNIT;
@@ -446,8 +447,8 @@ export const SERVICE_LOOK_MS = 250;
  * PIAYN_STUB=1 only (tests) — a real install never reads the variable.
  */
 export function serviceLookMs(env: Record<string, string | undefined>): number {
-  const v = Number(env.PIAYN_SERVICE_LOOK_MS);
-  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : SERVICE_LOOK_MS;
+  const v = Number(stubEnv("PIAYN_SERVICE_LOOK_MS", env));
+  return Number.isInteger(v) && v > 0 ? v : SERVICE_LOOK_MS;
 }
 
 /** `piayn service ...`: the exit code (0 done, 1 refused or failed, 2 usage). */
@@ -689,7 +690,7 @@ async function comeUp(o: { unit: string; host: string; port: number; home: strin
   if (o.port === 0) { say(`port 0: the server takes a port the system picks; its log says which (${selfOf(io)} service logs)`); return true; }
   const addr = address(o.host, o.port);
   say(`waiting for piayn at ${addr} ...`);
-  const ms = Number(io.env.PIAYN_SERVICE_WAIT_MS) > 0 ? Number(io.env.PIAYN_SERVICE_WAIT_MS) : SERVICE_WAIT_MS;
+  const ms = Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) > 0 ? Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) : SERVICE_WAIT_MS;
   const up = await waitUp({ unit: o.unit, host: o.host, port: o.port, lock: join(o.home, "data", "piayn.lock"), ms, env: io.env });
   if (up.ok) return true;
   io.err(`piayn: piayn did not come up at ${addr}: ${up.why}\n`);

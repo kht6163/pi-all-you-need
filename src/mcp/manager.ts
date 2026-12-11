@@ -69,6 +69,7 @@ import {
   MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_MODERN, MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
   type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
+import { stubEnv } from "../stub-env.ts";
 
 /**
  * The switch (Settings > Extensions): MCP runs nothing while it is off; config can still be edited. (Stage 10.5f, D518)
@@ -345,8 +346,8 @@ export const STOP_START_WAIT_MS = 5000;
  * keeps 5 s whatever the variable says (D409's rule, sshBackoffFirstMs's shape).
  */
 export function mcpStopWaitMs(env: Record<string, string | undefined> = process.env): number {
-  const v = Number(env.PIAYN_MCP_STOP_WAIT_MS);
-  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : STOP_START_WAIT_MS;
+  const v = Number(stubEnv("PIAYN_MCP_STOP_WAIT_MS", env));
+  return Number.isInteger(v) && v > 0 ? v : STOP_START_WAIT_MS;
 }
 /** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
 const RING_LINES = 400, RING_BYTES = 128 * 1024, TAIL_LINES = 40, TAIL_BYTES = 8 * 1024;

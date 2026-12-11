@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openNodeSqliteDatabase, type NodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { errLine } from "./mask.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /**
  * What the purge's SQL was written against. A pi-durable upgrade that changes any of it skips the purge (logged) until
@@ -186,8 +187,7 @@ export type RowsResult = { purged: string[]; kept: string[]; conversations: numb
 
 /** A test server's failure inside the purge's transaction (PIAYN_PURGE_FAIL_AT=entries|kill, read only with PIAYN_STUB). */
 function failAt(point: string): void {
-  if (!process.env.PIAYN_STUB) return;
-  const at = process.env.PIAYN_PURGE_FAIL_AT;
+  const at = stubEnv("PIAYN_PURGE_FAIL_AT");
   if (at === "kill" && point === "entries") process.kill(process.pid, "SIGKILL");
   if (at === point) throw new Error(`test failure at ${point}`);
 }

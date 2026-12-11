@@ -127,8 +127,14 @@ describe("heavy tasks: on a project runner", () => {
 
   test("a waiting one with a short quiet limit is not stopped as quiet: its clock starts at its spawn", async () => {
     process.env.PIAYN_BG_QUIET_UNIT_MS = "200";
-    let t: any;
-    try { t = make("four"); } finally { delete process.env.PIAYN_BG_QUIET_UNIT_MS; }
+    let t: any, real: any;
+    try {
+      real = make("four-real"); // (Stage 11.8m, FX7) without PIAYN_STUB=1 the tests' knob is not read
+      process.env.PIAYN_STUB = "1";
+      t = make("four");
+    } finally { delete process.env.PIAYN_BG_QUIET_UNIT_MS; delete process.env.PIAYN_STUB; }
+    expect([real.quietUnitMs, t.quietUnitMs]).toEqual([60_000, 200]);
+    await real.close();
     const a = await t.start("7", "echo a-on; sleep 30", false, 0, true);
     const b = await t.start("7", "echo b-on; sleep 2; echo b-done", false, 2, true);
     expect(b.waiting).toBe(true);

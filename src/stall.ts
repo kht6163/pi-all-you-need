@@ -13,6 +13,7 @@ import { lineTidy } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { parked } from "./live-now.ts";
 import { maskClip } from "./mask.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /** The default: 30 minutes. */
 export const STALLED_MINUTES = 30;
@@ -179,7 +180,7 @@ export function stallSettings(dataDir: string): StallSettings {
   const file = join(dataDir, STALL_FILE);
   let minutes = STALLED_MINUTES;
   try { const s = JSON.parse(readFileSync(file, "utf8")); if (validStalledMinutes(s?.stalledMinutes)) minutes = s.stalledMinutes; } catch {}
-  const test = Number(process.env.PIAYN_SUBAGENT_STALLED_MS);
+  const test = Number(stubEnv("PIAYN_SUBAGENT_STALLED_MS"));
   return {
     minutes: () => minutes,
     ms: () => (test > 0 ? test : minutes * 60_000),

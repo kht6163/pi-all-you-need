@@ -18,6 +18,7 @@ import { REMOTE_NAME } from "./worktree-settings.ts";
 import type { Head } from "./branch.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
+import { stubEnv } from "./stub-env.ts";
 
 /**
  * A refusal with an HTTP status and a code for the UI: branch_unavailable {reason: not_git} (the folder is not the top
@@ -151,7 +152,7 @@ function splitTrack(name: string, remotes: string[]): { remote: string; branch: 
 /** (Stage 11.1n) The most remotes one fetch asks, in git's order (the rest: `skipped`). */
 export const MAX_FETCH_REMOTES = 8;
 /** One remote's fetch time (PIAYN_BRANCH_FETCH_MS: tests'), and the whole fetch's. */
-export const BRANCH_FETCH_MS = Number(process.env.PIAYN_BRANCH_FETCH_MS) > 0 ? Number(process.env.PIAYN_BRANCH_FETCH_MS) : 60_000;
+export const BRANCH_FETCH_MS = Number(stubEnv("PIAYN_BRANCH_FETCH_MS")) > 0 ? Number(stubEnv("PIAYN_BRANCH_FETCH_MS")) : 60_000;
 const BRANCH_FETCH_TOTAL_MS = 2 * BRANCH_FETCH_MS;
 /** The repositories a picker's fetch runs in now (their callers' keys: project id and root). */
 const fetching = new Set<string>();

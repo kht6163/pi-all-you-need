@@ -30,6 +30,7 @@ import { SubagentsDoc, type ChildRecord, type StallNews } from "../subagents.ts"
 import { TeamDoc, type TeamMember } from "../teams.ts";
 import type { Log } from "./route.ts";
 import { NUM_ID as ID } from "../ids.ts";
+import { stubEnv } from "../stub-env.ts";
 
 const own = (o: Record<string, any> | undefined, k: string) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 
@@ -39,7 +40,7 @@ type Watched = StallItem & { kind: "subagent" | "team"; parent: string; name: st
 export type StallWatchDeps = { agent: Agent; log: Log; stall: StallSettings; lookMs?: number };
 
 export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps): { look: () => Promise<void>; marks: () => readonly { key: string; since: number }[] } {
-  const every = lookMs ?? (Number(process.env.PIAYN_STALL_LOOK_MS) > 0 ? Number(process.env.PIAYN_STALL_LOOK_MS) : STALL_LOOK_MS);
+  const every = lookMs ?? (Number(stubEnv("PIAYN_STALL_LOOK_MS")) > 0 ? Number(stubEnv("PIAYN_STALL_LOOK_MS")) : STALL_LOOK_MS);
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
   let seen: StallSeen = {};
   let marks: { key: string; since: number }[] = [];
