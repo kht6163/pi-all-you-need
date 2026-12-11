@@ -102,7 +102,7 @@
   "tests/unit-mask.test.ts": 4,
   "tests/unit-provider.test.ts": 2,
   "tests/unit-sessions.test.ts": 14,
-  "tests/unit-ui-lib.test.ts": 19,
+  "tests/unit-ui-lib.test.ts": 14,
   "tests/web-agent-defs.test.tsx": 5,
   "tests/web-app-shell.test.tsx": 4,
   "tests/web-composer.test.tsx": 5,
