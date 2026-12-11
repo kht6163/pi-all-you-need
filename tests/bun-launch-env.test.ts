@@ -14,7 +14,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { AskpassRelay } from "../src/ssh/askpass.ts";
 import { mayName, parsed } from "./helpers/ast-cache.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-bun-launch-");
@@ -126,7 +126,7 @@ test("(Stage 10.6bb) over a tree the lint still finds what the cut before parsin
     found: ["bin/p.ts", "src/a.ts", "src/c.ts", "src/ok.ts", "src/sub/b.mjs"],
     bad: ["bin/p.ts:2", "src/a.ts:1", "src/c.ts:2", "src/sub/b.mjs:2"],
   });
-});
+}, TREE_LINT_MS);
 
 test("lint: every launch of this bun in src/ and bin/ loads no .env (NO_ENV_FILE or noEnvFileArgs with it)", () => {
   const { found, bad } = lintTree(ROOT);
@@ -135,4 +135,4 @@ test("lint: every launch of this bun in src/ and bin/ loads no .env (NO_ENV_FILE
   // piayn tab since Stage 10.5h; a new
   // one is checked too)
   expect(found).toEqual(expect.arrayContaining(["bin/piayn.ts", "src/features/archify.ts", "src/fs-pool.ts", "src/ssh/askpass.ts"]));
-});
+}, TREE_LINT_MS);

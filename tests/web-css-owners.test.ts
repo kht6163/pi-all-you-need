@@ -13,7 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cssFiles, cssParts } from "../src/web-build.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 /** The frame: the app's columns, the sidebar's and top bar's boxes, the log, the composer's box, the empty view. */
 const FRAME_CLASSES = new Set(["app", "brand", "col", "composer", "composer-wrap", "drawer-open", "empty", "empty-sub", "host-part", "log", "log-drawn", "logo", "main", "scrim", "side-actions", "side-foot", "side-head", "sidebar", "topbar", "view-chat", "view-empty"]);
@@ -89,5 +89,5 @@ describe("stylesheet owners (Stage 9.8b, D457)", () => {
     // (the kept ones are still in a stylesheet and still unused: the list is not stale)
     const named = new Set(sources.flatMap((s) => rules(s.parts).flatMap((r) => [...r.sel.matchAll(/\.(-?[A-Za-z_][\w-]*)/g)].map((m) => m[1]!))));
     expect([...UNUSED_KEPT].filter((n) => !named.has(n) || words.has(n))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

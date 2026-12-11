@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cssParts } from "../src/web-build.ts";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
@@ -89,5 +90,5 @@ describe("shared parts v2 (Stage 9.8c, D458)", () => {
     const tsx = (d: string): string[] => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? tsx(join(d, e.name)) : e.name.endsWith(".tsx") ? [join(d, e.name)] : []));
     const both = tsx("web").filter((f) => /btn-primary[^"`]*\bdanger\b|\bdanger\b[^"`]*btn-primary/.test(read(f))).map((f) => relative(ROOT, join(ROOT, f)));
     expect(both).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

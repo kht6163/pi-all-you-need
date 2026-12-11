@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extensions } from "../src/features/extensions.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { declaredHooks, freeBands, freeOrders, GUARD_CALL, orderTables, ordersReport, ranges, RETIRED, searchEnd, SECTION_CALL, serverCallCount, STATE_CALL } from "./helpers/orders.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
@@ -51,7 +51,7 @@ describe("bun run orders (Stage 5.1d)", () => {
     const calls = (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).reduce((n, f) => n + (readFileSync(join(ROOT, "src", f), "utf8").match(/^registerExtension\(/gm)?.length ?? 0), 0);
     expect(extensions.list().length).toBe(calls);
     expect(table("view-items id").used.map((u) => u.order)).toEqual(expect.arrayContaining([1, 240, 340]));
-  });
+  }, TREE_LINT_MS);
 
   test("no number is held twice in one registry (two tracks given the same one)", () => {
     for (const t of tables) if (t.kind === "order") { const n = t.used.map((u) => u.order); expect([t.registry, new Set(n).size]).toEqual([t.registry, n.length]); }

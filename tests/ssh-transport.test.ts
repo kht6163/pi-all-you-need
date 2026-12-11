@@ -434,7 +434,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     const f2 = fakeSsh(tmp, { config: `Host x\n  HostName 192.0.2.62\nInclude ${bin}/\${USER}.conf\n` });
     writeFileSync(join(bin, `${me}.conf`), 'Match exec "true"\n');
     expect((await rig({}, { f: f2 }).t.resolve({ dest: "x" })).summary.matchExec).toBe(true);
-  });
+  }, 30_000); // (Stage 11.8w, FX11: its own config's masters, scans and -G runs, 0.9 s alone, past 5 s at load 37; nothing waits on a short timer)
 
   test("(Stage 6.6d, D359) ssh (-V, -G, the scan, a master, -O, a channel; sftp takes the same env) and what the config runs get the server's PATH (its absolute entries, each once, then /usr/bin and /bin): a ProxyCommand named without its folder connects; the made env's other values stay", async () => {
     // (until 6.6d PATH was /usr/bin:/bin: such a ProxyCommand was "not found", the master failed unreachable)

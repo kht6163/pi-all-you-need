@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { I18N_LOCALES, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
-import { ROOT, tmpHome } from "./helpers/env.ts";
+import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { libText, pageScripts, uiCode, uiScripts, uiSources, unservedPublicFiles } from "./helpers/source.ts";
 
 const PUBLIC = join(ROOT, "public");
@@ -33,7 +33,7 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     expect([...listed].sort()).toEqual(all);
     expect(listed.slice(0, 5).map((f) => f.slice(ROOT.length + 1))).toEqual(["web/styles/tokens.css", "web/styles/base.css", "web/styles/shell.css", "web/styles/parts.css", "web/styles/glass.css"]);
     expect(cssFiles(ROOT).slice(5).every((f) => f.file === join(ROOT, "web/features", f.feature, `${f.feature}.css`))).toBe(true);
-  });
+  }, TREE_LINT_MS);
 
   test("the dictionaries on disk (public/i18n/*.js) are exactly I18N_LOCALES", () => {
     const onDisk = readdirSync(join(PUBLIC, "i18n")).filter((f) => f.endsWith(".js") && !f.startsWith(".")).map((f) => f.slice(0, -3));

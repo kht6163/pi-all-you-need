@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, restartOwnUnit, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, showValues, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
-import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, TAG, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { NO_SESSION, NO_SYSTEMCTL, piaynCli, serverEnv } from "./helpers/server.ts";
 import { fakeSystemd } from "./helpers/systemctl.ts";
 import { fnNode, namesIn } from "./helpers/fn-ast.ts";
@@ -202,7 +202,7 @@ describe("the nets: no test reaches the user's systemd manager", () => {
     for (const f of testFiles()) for (const _ of values(readFileSync(join(ROOT, "tests", f), "utf8"))) where.set(f, (where.get(f) ?? 0) + 1);
     expect([...where.keys()].filter((f) => f !== SELF).sort()).toEqual(["helpers/server.ts", FAKE_HELPER]);
     expect(where.get("helpers/server.ts")).toBe(2); // NO_SYSTEMCTL itself
-  });
+  }, TREE_LINT_MS);
 
   test("lint: no test spawns systemctl or journalctl itself (only the fake's wrappers name them); in scripts/ only service-check.sh runs them; in src/ and bin/ only src/service-ctl.ts", () => {
     // a string that is the program's name or a path to it, or a shell's -c script that runs it
@@ -226,5 +226,5 @@ describe("the nets: no test reaches the user's systemd manager", () => {
     walk("src");
     walk("bin");
     expect(src.filter((f) => f !== "src/service-ctl.ts" && (program.test(readFileSync(join(ROOT, f), "utf8")) || shell.test(readFileSync(join(ROOT, f), "utf8"))))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

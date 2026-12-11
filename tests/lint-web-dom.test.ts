@@ -14,7 +14,7 @@ import ts from "typescript";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tsFiles } from "./helpers/ast-names.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const DIALOGS = new Set(["confirm", "alert", "prompt"]);
 const GLOBALS = new Set(["window", "globalThis", "self"]);
@@ -59,5 +59,5 @@ describe("Stage 11.7t: no style attribute, no window dialog in web/ (D587)", () 
     expect(files).toEqual(expect.arrayContaining(["web/core/Shell.tsx", "web/lib/core.ts", "web/features/mcp/actions.ts", "public/theme.js"]));
     const found = files.flatMap((f) => domUses(f, readFileSync(join(ROOT, f), "utf8")));
     expect(found).toEqual([]);
-  }, 30_000); // (web/ parsed once, 0.4 s alone; a whole-tree lint under load, JR2)
+  }, TREE_LINT_MS); // (web/ parsed once, 0.4 s alone; a whole-tree lint under load, JR2)
 });

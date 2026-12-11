@@ -7,6 +7,14 @@ import { join } from "node:path";
 /** The repository root (tests/helpers/../..). */
 export const ROOT = join(import.meta.dir, "..", "..");
 
+/**
+ * (Stage 11.8w, FX11) The time limit of a test that reads (and parses) a whole area of the checkout: bun's default 5 s
+ * is a net for a test that hangs, and a lint's fixed work (0.5-2 s alone) reaches it when the run fills every core
+ * (load 37-38 on 12: 6-7 s). Only for tests whose assertions do not depend on time; tests/lint-tests.test.ts asks it of
+ * the tests that list a folder in a file with a `// related: whole-tree` mark of a top-level area.
+ */
+export const TREE_LINT_MS = 30_000;
+
 // Provider credentials in the caller's environment (pi-ai's env-api-keys names, AWS/Google/Azure ambient auth) would mark
 // built-in providers configured in every spawned server and CLI; CLIProxyAPI's own variables are managed by the tests.
 export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;

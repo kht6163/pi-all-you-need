@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { steps } from "../scripts/test-run.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 /** --parallel (bun 1.4: it includes --isolate) or --isolate. */
 const isolating = (a: string) => a === "--isolate" || a.startsWith("--parallel");
@@ -40,7 +40,7 @@ describe("Stage 11.3a: several test files in one run are --parallel or --isolate
     }
     expect(seen).toBeGreaterThan(0);
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("scripts/*.ts: every argv array with \"test\" (bun's subcommand) has a literal --parallel... or --isolate", () => {
     const bad: string[] = [];
@@ -67,7 +67,7 @@ describe("Stage 11.3a: several test files in one run are --parallel or --isolate
     }
     expect(seen).toBeGreaterThan(2);
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("scripts/test-run.ts: every step's argv (serial, e2e apart, shards) has --parallel or --isolate", () => {
     const envs = [{}, { PIAYN_TEST_E2E_APART: "1" }, { PIAYN_TEST_SHARD: "1/2,2/2" }, { PIAYN_TEST_PART: "e2e", PIAYN_TEST_E2E_APART: "1" }];

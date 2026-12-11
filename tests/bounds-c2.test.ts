@@ -31,7 +31,7 @@ import "../src/features/push.ts";
 import "../src/features/design.ts";
 import "../src/lsp/tool.ts";
 import "../src/pr-comment.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 
 cleanEnv();
 const ROOT = join(import.meta.dir, "..");
@@ -80,7 +80,7 @@ describe("the listen registry (B9)", () => {
     }
     expect(found).toEqual(Object.fromEntries(Object.entries(LISTENS).map(([f, v]) => [f, v.n])));
     for (const [f, v] of Object.entries(LISTENS)) expect([f, v.check?.(read(f)) ?? true]).toEqual([f, true]);
-  });
+  }, TREE_LINT_MS);
 
   test("src/mcp/fetch.ts and src/bind.ts read no /proc", () => {
     for (const f of ["src/mcp/fetch.ts", "src/bind.ts", "src/platform/path-key.ts"]) expect([f, /(?<![\w.])\/proc(?![\w.])/.test(read(f))]).toEqual([f, false]); // (src/platform/proc.ts is a module, not /proc)

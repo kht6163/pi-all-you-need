@@ -35,7 +35,7 @@ import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import type { Project } from "../src/projects.ts";
 import { mayName, parsed } from "./helpers/ast-cache.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture } from "./helpers/lsp.ts";
@@ -368,11 +368,11 @@ test("(Stage 10.6bb) over a tree the two lints still find what the cut before pa
   writeFileSync(join(root, "bin", "p.ts"), 'execFileSync("node", ["-v"]);\n');
   expect(bareSpawns(root)).toEqual(["bin/p.ts:1", "src/a.ts:2", "src/c.ts:2", "src/sub/b.ts:1", "src/sub/b.ts:3"]);
   expect(userCommandFiles(root)).toEqual({ marked: ["src/c.ts", "src/d.ts"], named: ["src/c.ts", "src/d.ts", "src/e.ts"] });
-});
+}, TREE_LINT_MS);
 
 test("lint: piayn's own spawns in src/ and bin/ never name a program without a folder (an absolute path, or one found in PATH's absolute entries)", () => {
   expect(bareSpawns(ROOT)).toEqual([]);
-});
+}, TREE_LINT_MS);
 
 // A new place that marks a command the user's must be one (D351): a server's own command left unmarked is the safe side.
 test("lint: only the user's own commands keep the login PATH (userCommand: !cmd, a goal's check, a background task, the bash tool)", () => {
@@ -381,4 +381,4 @@ test("lint: only the user's own commands keep the login PATH (userCommand: !cmd,
   expect(marked).toEqual(["src/features/background.ts", "src/features/shell.ts", "src/server.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
   // and the plumbing alone besides them: the options' types and the run params (src/ssh/helper-client.ts runParams)
   expect(named).toEqual(["src/backend.ts", "src/features/background.ts", "src/features/shell.ts", "src/project-runner.ts", "src/server.ts", "src/ssh/helper-client.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
-});
+}, TREE_LINT_MS);

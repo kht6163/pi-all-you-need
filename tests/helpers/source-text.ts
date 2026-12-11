@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
+import { parsed } from "./ast-cache.ts";
 import { tsFiles } from "./ast-names.ts";
 import { ROOT } from "./env.ts";
 
@@ -34,7 +35,7 @@ const holdsRead = (n: ts.Node): boolean => isRead(n) || !!ts.forEachChild(n, (c)
 /** The lines of `text` (a test file) where an app file's text goes into an assertion, as "line: code". */
 export function sourceTextAsserts(file: string, text: string): string[] {
   if (!text.includes("expect(")) return [];
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sf = parsed(`/${file}`, text); // (textAsserts' program takes the same parse: FX11)
   const out: string[] = [];
   const hit = (n: ts.Node) => out.push(`${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${n.getText().split("\n")[0]!.slice(0, 120)}`);
   const visit = (n: ts.Node): void => {
@@ -89,7 +90,8 @@ export function textAsserts(files: Map<string, string>): Hit[] {
   const options: ts.CompilerOptions = { noResolve: true, noLib: true, types: [], target: ts.ScriptTarget.Latest, jsx: ts.JsxEmit.Preserve, allowJs: false };
   const host = ts.createCompilerHost(options);
   const own = (f: string) => files.get(f.replace(/^\//, ""));
-  host.getSourceFile = (f, v) => (own(f) === undefined ? undefined : ts.createSourceFile(f, own(f)!, v, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+  // (one parse per file and text in this process: sourceTextAsserts' of the same file is the same SourceFile — FX11)
+  host.getSourceFile = (f) => (own(f) === undefined ? undefined : parsed(f, own(f)!));
   host.fileExists = (f) => own(f) !== undefined;
   host.readFile = own;
   host.getCurrentDirectory = () => "";

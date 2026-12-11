@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { LINUX_PATH } from "../src/platform/path-env.ts";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
-import { ACCOUNT_DIR_VARS, cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
+import { ACCOUNT_DIR_VARS, cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SKILLS, NO_SSH, NO_UPDATE, piaynCli, serverEnv, spawnServe, startServer, TEST_PATH, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -190,13 +190,13 @@ describe("source", () => {
     expect(bad).toEqual([]);
     expect(loadLib()).toBe(loadLib()); // one object
     expect(typeof loadLib().heldItems).toBe("function"); // a feature module's export
-  });
+  }, TREE_LINT_MS);
 
   test("missingKeys (Stage 5.4m): the keys the source dictionary lacks; no test file compares the languages' placeholders itself (tests/unit-ui-lib.test.ts parity does, for the whole dictionary)", () => {
     expect(missingKeys(["rename.failed", "sample.nokey", "stop"])).toEqual(["sample.nokey"]);
     const bad = testSources(".test.ts").filter((f) => /^\s*const holes = /m.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("(Stage 8.9c, D439) no test reads the page as source text: the three shims are gone, and no test file names them (the TypeScript parser's identifiers: comments and strings do not count)", async () => {
     const S = await import("./helpers/source.ts");
@@ -215,7 +215,7 @@ describe("source", () => {
       visit(sf);
     }
     expect(used).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("missingFrom: the wanted entries not found in order (an ordered subsequence: extras anywhere pass, a reorder or a removal fails)", () => {
     expect(missingFrom(["a", "x", "b", "c", "y"], ["a", "b", "c"])).toEqual([]);
@@ -270,7 +270,7 @@ describe("source", () => {
       readFileSync(join(ROOT, "tests", f), "utf8").split("\n").forEach((line, i) => { if (switches(line)) bad.push(`${f}:${i + 1}`); });
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });
 
 describe("server", () => {
@@ -349,7 +349,7 @@ describe("parallel runs (Stage 3.0c)", () => {
       if (/function (startServer|spawnServe|freePort|pickFreePort)\b/.test(src)) bad.push(`${f}: own server helper`);
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("no test file keeps its own wait loop or session helper copies (Stage 5.4i): tests/helpers/poll.ts poll / steady, http.ts stateOf / pollState / newSession, server.ts waitLog", () => {
     // a named function whose body waits for a deadline (Date.now() + ...), sleeps in a loop and throws once time is up:
@@ -396,7 +396,7 @@ describe("parallel runs (Stage 3.0c)", () => {
       if (/^\s*(?:const|let) newSession = |^\s*(?:async )?function newSession\b/m.test(src)) bad.push(`${f}: a copy of newSession`);
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("no test file keeps its own SSE reader, git, client, CLI runner or storage (Stage 5.4k): http.ts sseState / sseEvents / client, git.ts hostGitFor, server.ts piaynCli, fakedom.ts MemStorage", () => {
     const bad: string[] = [];
@@ -411,14 +411,14 @@ describe("parallel runs (Stage 3.0c)", () => {
       if (/^class MemStorage\b/m.test(src)) bad.push(`${f}: a copy of MemStorage`);
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("no test file reads a server's log once for a line it expects (Stage 5.4j): the line can come after the answer, so waitLog polls for it; a line that must not be there is read as it is", () => {
     const ONCE = /expect\(\w+\.log\(\)\)\.(?:toContain|toMatch)\(/;
     expect([ONCE.test('expect(s.log()).toContain("x");'), ONCE.test('expect(s.log()).not.toContain("x");'), ONCE.test('await waitLog(s, "x");')]).toEqual([true, false, false]);
     const bad = testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/") && ONCE.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
@@ -470,7 +470,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
     expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_PRICES and the price test's fixture URL: the scan reaches tests/helpers
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_UPDATE (Stage 10.9o, D548): every test server and CLI run gets PIAYN_UPDATE_SOURCE=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_UPDATE).toEqual({ PIAYN_UPDATE_SOURCE: "off" });
@@ -495,7 +495,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
     expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_UPDATE and the update test's fake: the scan reaches tests/helpers
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_SKILLS (Stage 11.1c, D560): every test server and CLI run fetches skills from loopback addresses only, checks no update by itself and runs no npx skills CLI; no test names another value", () => {
     expect(NO_SKILLS).toEqual({ PIAYN_SKILLS_GIT: "loopback", PIAYN_SKILLS_CHECK: "off", PIAYN_SKILLS_CLI: "off" });
@@ -506,7 +506,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_SKILLS_(?:GIT|CHECK)["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/server.ts", "skills-git.test.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_MCP (Stage 3.7a): every test server's MCP runtimes do not exist, remote MCP is loopback only, no registry; a test names only /usr/local/bin/bun or a committed fake, loopback, off or a loopback http: registry", () => {
     expect(NO_MCP).toEqual({
@@ -551,7 +551,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     for (const f of sources) for (const kv of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(kv)) bad.push(`${f}: PIAYN_MCP_${kv[0]} ${kv[1]}`); }
     expect(seen).toBeGreaterThanOrEqual(Object.keys(NO_MCP).length); // the helper's own NO_MCP is read, so the scan reaches tests/helpers
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_PUSH (Stage 3.5e, D116): every test server's PIAYN_PUSH_REMOTE is unset unless the test names a loopback git-http-backend, http://127.0.0.1:<port>/ written out in full", () => {
     expect(NO_PUSH).toEqual({ PIAYN_PUSH_REMOTE: undefined });
@@ -589,7 +589,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(own).toBe(1);
     expect(seen).toBeGreaterThanOrEqual(3); // NO_PUSH, the push HTTP test's and the e2e module's remotes: the scan reaches them
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_SSH (Stage 3.9a, D167): every test server's ssh and sftp do not exist and it gets no agent socket; only tests/helpers/ssh.ts gives a server an ssh, a config or PIAYN_SSH_SELF", () => {
     expect(NO_SSH).toEqual({ PIAYN_SSH: "/nonexistent/piayn-test-ssh", PIAYN_SFTP: "/nonexistent/piayn-test-sftp", PIAYN_SSH_CONFIG: undefined, PIAYN_SSH_SELF: undefined, SSH_AUTH_SOCK: undefined });
@@ -622,7 +622,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     };
     for (const d of ["bin", "public", "src"]) walk(d);
     expect(named.filter((p) => !p.startsWith("src/ssh/"))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_LSP (Stage 3.9p, D176): every test server runs no language server; only tests/helpers/lsp.ts names a fixture of fake ones", () => {
     expect(NO_LSP).toEqual({ PIAYN_LSP_DIR: "off" });
@@ -630,7 +630,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const where = sources.filter((f) => /PIAYN_LSP_DIR["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/lsp.ts", "helpers/server.ts"]);    // the rust-analyzer download (Stage 3.9s): a manifest only from tests/helpers/lsp.ts rustRelease (loopback; lsp.test.ts sets its value for the hash check)
     expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("hostHomeEnv (Stage 4.7c, D220; Stage 6.3a): a test server's HOME and its host-mode commands' are <home>/test-host-home, writable, never the developer's; no test names its own PIAYN_HOST_HOME (tests/host-mode.test.ts did until Stage 11.7q)", () => {
     const home = join(tmp, "host-home-env", "home");
@@ -645,7 +645,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/server.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("NO_PI_DIR (Stage 6.4t, D352): a test server's Pi folder is its own HOME's (the server reads it for the masking), never one the developer's PI_CODING_AGENT_DIR names", () => {
     expect(NO_PI_DIR).toEqual({ PI_CODING_AGENT_DIR: undefined });
@@ -663,7 +663,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_ENDPOINT_NET["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["endpoints.test.ts", "helpers/server.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("(Stage 6.3e) no test names the production server's address or port: nothing keeps a test's command or request off the host's network (no sandbox from wave 6.3 on), so none may point at it", () => {
     // AGENTS.md section 3: the production server listens on that address and port (auth off). Built here, so this file's
@@ -693,7 +693,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(seen).toBeGreaterThan(300); // (the scan reaches tests/helpers, e2e.d and the fixtures)
     expect(files.filter((f) => f.endsWith("helpers/server.ts") || f.includes("/e2e.d/") || f.includes("/fixtures/")).length).toBeGreaterThan(50);
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("(Stage 7.1l) every ProjectRunners a test builds gets a hostHome: without one its commands' HOME is os.homedir(), the real one (git reads the real ~/.gitconfig)", () => {
     // AGENTS.md section 3: tests give the server and its commands no real HOME (6.3a-6.3e). Built here, so this file's
@@ -726,7 +726,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     }
     expect(seen).toBeGreaterThan(5); // (the scan reaches tests/helpers and the fixtures)
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   // (Stage 7.8g) package.json test runs scripts/test-run.ts: its steps are checked in tests/related-tests.test.ts
 });
@@ -1347,7 +1347,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
     // (Stage 8.8b, D431) the fragment server builds the test feature folder in (no fragments in a copy of public/ any more)
     expect([existsSync(join(E2E_FEATURE, "index.ts")), E2E_FEATURE_ENV.PIAYN_WEB_EXTRA, E2E_FEATURE_ENV.PIAYN_WEB_CACHE === TEST_WEB_CACHE.PIAYN_WEB_CACHE]).toEqual([true, E2E_FEATURE, false]);
-  });
+  }, TREE_LINT_MS);
 
   test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {
     let n = 0;

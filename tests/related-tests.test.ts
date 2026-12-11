@@ -14,7 +14,7 @@ import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { TEST_WEB_CACHE as HELPER_WEB_CACHE } from "./helpers/server.ts";
 import { matrixJobs, mean, merge, osOfJob, partsIn, reportFiles } from "../scripts/ci-timings.ts";
 import { tRuns } from "../scripts/test-files.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { setupLog } from "./helpers/setup-log.ts";
 
 cleanEnv();
@@ -175,7 +175,7 @@ describe("scripts/related-tests.ts", () => {
       if (hits.length) unmarked.push(`tests/${f}: ${hits[0]}`);
     }
     expect(unmarked).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("pick: a fixture, script or vendored file picks the tests that name it", () => {
     expect(names(pick(base({ changed: ["tests/fixtures/fake-ssh"] })))).toEqual(["tests/ssh.test.ts"]);
@@ -272,7 +272,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));
     expect(t.version).toBe(1);
     for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && /\.test\.tsx?$/.test(f), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
-  });
+  }, TREE_LINT_MS);
 
   // (Stage 10.6aw, D530) CI's jobs split the suite: the e2e part, the main part's shards, the serial step in one of them
   const bare = (s: { argv: string[] }[]) => s.map((x) => x.argv.slice(2).filter((a) => !a.startsWith("--timings") && !a.startsWith("--reporter=")));

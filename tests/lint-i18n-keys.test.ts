@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDict } from "../src/web-build.ts";
 import { tsFiles } from "./helpers/ast-names.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const TRANSLATORS = new Set(["t", "tt", "tr", "tNow"]);
 /** The literal keys `src` (named `file`) asks the translators for: [key, "<file>:<line>"]. */
@@ -54,5 +54,5 @@ describe("Stage 11.7k: every key web/ asks a text for is in the dictionary (D587
     const keys = files.flatMap((f) => keysOf(f, readFileSync(join(ROOT, f), "utf8")));
     expect(keys.length).toBeGreaterThan(2000); // (the tree is read: 3,7xx at Stage 11.7k)
     expect(keys.filter(([k]) => typeof KO[k] !== "string").map(([k, at]) => `${at}: ${k}`)).toEqual([]);
-  }, 30_000); // (Stage 11.7t: web/ parsed once, 0.35 s alone; a whole-tree lint under load, JR2)
+  }, TREE_LINT_MS); // (Stage 11.7t: web/ parsed once, 0.35 s alone; a whole-tree lint under load, JR2)
 });

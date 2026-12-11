@@ -13,6 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { callsOf, code, pageFiles, tsFiles } from "./helpers/code-ast.ts";
 import { loadLib } from "./helpers/source.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 const lib = loadLib();
 // (Stage 8.9d) the page's overlays as the page registers them (its own and the React layers': one registry), at runtime
@@ -94,7 +95,7 @@ describe("the page's registrations (at runtime: tests/helpers/web-registries.ts;
     expect(code(pageFiles()).names.has("overlaysClose")).toBe(false);
     // no close list left in openSettings / showSettings (web/core/page/me.ts): only the occasion
     expect(["closeMenu", "closeProjectMenu", "closeModelMenu"].flatMap((n) => callsOf(code(["web/core/page/me.ts"]), n))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("every occasion closes what its place closed before the registry, in the same order", () => {
     for (const [occasion, want] of Object.entries(TODAY)) {
@@ -113,5 +114,5 @@ describe("the page's registrations (at runtime: tests/helpers/web-registries.ts;
     expect(Object.keys(TODAY).filter((o) => !called.has(o))).toEqual([]); // (a feature's new occasion is free: no exact list)
     // where each place calls its occasion: the hashchange handler first (tests/web-page-sessions.test.ts "closeOverlays",
     // "hashchange"), the openers in their features' web tests (web-frame, web-find, web-fork, web-ctx, web-launcher, web-settings)
-  });
+  }, TREE_LINT_MS);
 });

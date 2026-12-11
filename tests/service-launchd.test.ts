@@ -14,7 +14,7 @@ import { agentsDir, THROTTLE_S, throttleS, launchdLabel, launchdService, launchd
 import { ROTATE_MS, supervise } from "../src/supervise.ts";
 import { LAUNCHCTL, launchctlArgs, launchctlProgram } from "../src/service-ctl.ts";
 import { acquireLock } from "../src/lock.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { fakeLaunchd, type FakeLaunchd } from "./helpers/launchctl.ts";
 import { NO_SYSTEMCTL } from "./helpers/server.ts";
 
@@ -396,14 +396,14 @@ describe("lint", () => {
   test("only tests/helpers/launchctl.ts and tests/helpers/server.ts (NO_LAUNCHCTL) give PIAYN_LAUNCHCTL a value (and this file, to launchctlProgram)", () => {
     const giving = new RegExp(`PIAYN_${"LAUNCHCTL"}\\s*[:=](?!=)|\\["PIAYN_${"LAUNCHCTL"}"\\]\\s*=(?!=)`);
     expect(files("tests", /\.(ts|tsx)$/).filter((f) => f !== "tests/service-launchd.test.ts" && giving.test(readFileSync(join(ROOT, f), "utf8"))).sort()).toEqual(["tests/helpers/launchctl.ts", "tests/helpers/server.ts"]);
-  });
+  }, TREE_LINT_MS);
   test("in src/ and bin/ only src/service-ctl.ts names /bin/launchctl, and nothing spawns a launchctl", () => {
     const named = /["'`]\/bin\/launchctl["'`]/, spawned = /spawn(Sync)?\(\s*\[\s*["'`][^"'`]*launchctl/;
     const all = [...files("src", /\.(ts|mjs)$/), ...files("bin", /\.ts$/)];
     expect(all.filter((f) => named.test(readFileSync(join(ROOT, f), "utf8")))).toEqual(["src/service-ctl.ts"]);
     expect(all.filter((f) => spawned.test(readFileSync(join(ROOT, f), "utf8")))).toEqual([]);
     expect(SERVICE_ENV as readonly string[]).not.toContain("PIAYN_LAUNCHCTL");
-  });
+  }, TREE_LINT_MS);
 });
 
 describe("(c2) the supervisor as the launchd agent's main process", () => {

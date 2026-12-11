@@ -18,7 +18,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import ts from "typescript";
 import { cached, mayName, parsed } from "./helpers/ast-cache.ts";
-import { ROOT, tmpHome } from "./helpers/env.ts";
+import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 
 const WORDS = ["defineTask", "admit"];
 type Found = { hits: string[]; phases: number; admits: number };
@@ -97,7 +97,7 @@ describe("(Stage 11.6u, D582) durable phases make progress; admissions read the 
     expect(hits).toEqual([]);
     expect(phases).toBeGreaterThan(30);
     expect(admits).toBeGreaterThanOrEqual(5);
-  });
+  }, TREE_LINT_MS);
 
   test("planted: the code before Stage 11.6a fails it (teams' send, the Interrupt's admit and others); the fixed forms, sleeps and other phases pass", () => {
     const root = join(tmp, "tree");
@@ -159,5 +159,5 @@ describe("(Stage 11.6u, D582) durable phases make progress; admissions read the 
       phases: 7,
       admits: 5,
     });
-  });
+  }, TREE_LINT_MS);
 });

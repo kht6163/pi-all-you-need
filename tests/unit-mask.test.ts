@@ -10,7 +10,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { testRunner } from "./helpers/runner.ts";
 import { tokenScanWorst } from "./helpers/timing-cases.ts";
 import { codeOnly, maskCalls, slicedAfter } from "./helpers/mask-lexer.ts"; // (Stage 5.6q's lexer, D297)
@@ -801,7 +801,7 @@ describe("Stage 5.6q: no raw cut inside a masking call (src/)", () => {
     }
     expect(calls).toBeGreaterThan(100); // (the lexer sees the calls)
     expect(found).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });
 
 // Stage 5.6t (D297): no new copy of the old cut. In src/ (mask.ts aside) a masking call is never followed by .slice(
@@ -821,7 +821,7 @@ describe("Stage 5.6t: no mask(...).slice( in src/ (maskClip instead), its except
       }
     }
     expect(found.sort()).toEqual(EXCEPTIONS);
-  });
+  }, TREE_LINT_MS);
   test("the chain check: .slice( after the call or after .replace / .trim, not after something else", () => {
     // (on code only, as maskCalls gives it: the literals blanked)
     const after = (code: string) => slicedAfter(codeOnly(code));
@@ -970,7 +970,7 @@ describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPE
     }
     expect(cuts).toBeGreaterThan(50); // (the lexer sees the calls)
     expect(found).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });
 
 // Stage 6.2m (D345; D327's candidate 9, D93.8): PR watch's composeReport cut each value from GitHub raw on its
@@ -1297,7 +1297,7 @@ describe("Stage 6.2l: no raw cut of an error's message in src/ (errLine instead)
       for (const m of code.matchAll(RAW_MESSAGE_CUT)) found.add(`src/${f}`);
     }
     expect([...found].sort()).toEqual(EXCEPTIONS);
-  });
+  }, TREE_LINT_MS);
 });
 
 // (Stage 5.9q) Last in the file: its second test registers 2,500 known values (every later masking call loops over the

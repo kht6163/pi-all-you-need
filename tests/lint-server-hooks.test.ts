@@ -12,7 +12,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import ts from "typescript";
 import { cached, mayName, parsed } from "./helpers/ast-cache.ts";
-import { ROOT, tmpHome } from "./helpers/env.ts";
+import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 
 const STARTERS = ["startServer", "spawnServe"];
 type Hook = { line: number; via: string; limited: boolean };
@@ -81,7 +81,7 @@ describe("(Stage 10.8b) a beforeAll that starts a server gives a time limit", ()
     const { unlimited, limited } = lint(ROOT, true);
     expect(unlimited).toEqual([]);
     expect(limited.length).toBeGreaterThan(50);
-  });
+  }, TREE_LINT_MS);
 
   test("planted: direct, through a function or a const of the file (in turn), by name, a \\u escape; a limit, another describe's hook, no server", () => {
     const root = join(tmp, "tree");
@@ -107,5 +107,5 @@ describe("(Stage 10.8b) a beforeAll that starts a server gives a time limit", ()
       unlimited: ["tests/a.test.ts:1 startServer", "tests/a.test.ts:5 again", "tests/a.test.ts:6 up", "tests/a.test.ts:7 spawnServe", "tests/b.test.tsx:1 startServer", "tests/helpers/h.ts:1 startServer"],
       limited: ["tests/a.test.ts:2 startServer"],
     });
-  });
+  }, TREE_LINT_MS);
 });

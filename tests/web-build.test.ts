@@ -14,7 +14,7 @@ import { vendorPackages } from "../src/vendor.ts";
 import { buildWeb, cssFiles, cssLoaders, extraEntry, specificity, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { callsIn } from "./helpers/fn-ast.ts";
-import { ROOT, tmpHome } from "./helpers/env.ts";
+import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
 /**
@@ -422,7 +422,7 @@ describe("src/static.ts with a web build", () => {
     writeFileSync(join(pub, "index.html"), readFileSync(join(ROOT, "public/index.html"), "utf8").replace("{{WEB_MODULES}}\n", ""));
     const b: WebBundle = { hash: "x", files: [{ name: "main-a.js", body: new Uint8Array() }], main: "main-a.js", preload: [], css: { features: {} } };
     expect(() => loadStatic(pub, { web: b })).toThrow("no {{WEB_MODULES}} line");
-  });
+  }, TREE_LINT_MS);
 });
 
 /** The HTML-parsing and code-from-text uses in a web/ source (TypeScript's AST: comments and strings are not code). */
@@ -680,5 +680,5 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     expect(texts.some(([n, s]) => !firstNames.has(n) && s.includes(grammar))).toBe(true);
     expect([inFirst(join(ROOT, "web/lib/core-highlight.ts")), inFirst(join(ROOT, "web/lib/core-highlight-langs.ts"))]).toEqual([true, false]);
     expect(inFirst(join(ROOT, "web/lib/core-ui.ts"))).toBe(true);
-  });
+  }, TREE_LINT_MS);
 });

@@ -15,6 +15,7 @@ import { tsFiles } from "./helpers/ast-names.ts";
 import { fileNode } from "./helpers/fn-ast.ts";
 import { callSites, keysOf, lit, nodesIn, propOf } from "./helpers/ts-calls.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -63,7 +64,7 @@ test("one copy each: the short clock, the day names, the full date's options; MC
   expect(where).toEqual({ clock: ["web/lib/core-sessions.ts"], full: ["web/lib/core-sessions.ts"], days: ["web/lib/core-composer.ts"], wave: ["web/lib/workflows-first.ts"], running: ["web/lib/workflows-first.ts"] });
   // (MCP's tools line: tests/web-mcp.test.tsx "Stage 9.6f (D453): the protocol switch ..."; a webhook's card:
   // tests/web-webhooks.test.tsx "a card's line: its last post as fullTime")
-});
+}, TREE_LINT_MS);
 
 // (wfProgress's line after a head — done, then at work and failed when there are — through runningWorkflowText:
 // tests/ui-workflows.test.ts "runningWorkflows and their text …" (en) and "wfProgressText …" below (every language))

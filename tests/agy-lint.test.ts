@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_AGY } from "./helpers/agy.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { serverEnv } from "./helpers/server.ts";
 
 const files = (dir: string, pattern = "**/*.{ts,tsx,js,mjs,sh}") => [...new Bun.Glob(pattern).scanSync({ cwd: join(ROOT, dir), dot: false })].map((f) => `${dir}/${f}`);
@@ -29,7 +29,7 @@ describe("agy lint (Stage 9.5i)", () => {
     const named = new RegExp(`["'\`](?:/[^"'\`\\s]*)?/?${NAME}["'\`]`);
     const where = [...files("src"), ...files("bin")].filter((f) => named.test(read(f)));
     expect(where.sort()).toEqual(["src/agy.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("no test or script spawns a program named agy (the fake is tests/fixtures/fake-agy, through PIAYN_AGY)", () => {
     const spawned = new RegExp(`(?:spawn(?:Sync)?|\\$)\\s*\\(?\\s*\\[?\\s*["'\`]${NAME}["'\`\\s]|\\bexec(?:Sync|File)?\\(\\s*["'\`]${NAME}\\b`);
@@ -37,7 +37,7 @@ describe("agy lint (Stage 9.5i)", () => {
     expect(where).toEqual([]);
     // (the pattern does catch one)
     expect(spawned.test(`Bun.spawn(["${NAME}", "models"])`)).toBe(true);
-  });
+  }, TREE_LINT_MS);
 
   test("no Google address agy talks to, and no ~/.gemini through homedir(), in src, bin, web, tests or scripts", () => {
     const google = new RegExp(`https?://[^\\s"'\`]*(?:${"antigravity"}\\.google|google${"apis"}\\.com|cloudcode-pa)`, "i");
@@ -46,5 +46,5 @@ describe("agy lint (Stage 9.5i)", () => {
     const gemini = "." + "gemini";
     expect(all.filter((f) => { const t = read(f); return t.includes(gemini) && /\bhomedir\(\)/.test(t); })).toEqual([]);
     expect(google.test(`fetch("https://cloudcode-pa.google${"apis"}.com/v1")`)).toBe(true);
-  });
+  }, TREE_LINT_MS);
 });
