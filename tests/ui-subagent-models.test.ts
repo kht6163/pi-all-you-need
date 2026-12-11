@@ -1,13 +1,13 @@
 // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r, D111) in the UI —
 // lib.d/subagent-models.js (the tab after "models"; the add card's rows: the model list's groups with a checkbox each,
-// listed keys gone from the model list, the full list locking the unchecked rows; the chips and the tab's count; where
-// the focus goes once a chip is removed; the error code), the texts in the i18n section linked-models of every
-// dictionary, index.html's tab, the Models tab's link and fold, and app.js's fold of the default model card. The tab
-// itself is React since Stage 8.2g: tests/web-subagent-models.test.tsx. Browser-less (tests/e2e.d/agent-models-tab.ts
+// listed keys gone from the model list, the full list locking the unchecked rows; the chips and the tab's count; the
+// error code) and the texts in the i18n section linked-models of every dictionary. The tab itself is React since Stage
+// 8.2g: tests/web-subagent-models.test.tsx (where the focus goes once a chip is removed); its place right after Models,
+// its icon and badge: tests/web-settings.test.tsx. Browser-less (tests/e2e.d/agent-models-tab.ts
 // clicks it in Chrome). Run: bun test tests/ui-subagent-models.test.ts
 import { describe, expect, test } from "bun:test";
 import { fakeDoc } from "./helpers/fakedom.ts";
-import { loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -18,12 +18,6 @@ const M = (provider: string, id: string, name?: string, providerName?: string) =
 const MODELS = [M("stub-key", "stub-key-model", "Stub Key model", "Stub Key"), M("stub-key", "stub-key-text", "Stub Key text model", "Stub Key"), M("piayn-stub", "stub", "stub", "Piayn Stub")];
 
 describe("lib.d/subagent-models.js", () => {
-  test("the tab: right after models (registerSettingsTab's after), its route", () => {
-    const tabs = UI.SETTINGS_TABS;
-    expect([tabs[tabs.indexOf("models") + 1], tabs.at(-1), UI.settingsRoute("settings/agent-models")]).toEqual(["agent-models", "general", "agent-models"]);
-    // (its registerSettingsTab("agent-models", "models"), Stage 8.8v: the order just above, as web/lib registered it)
-  });
-
   test("subagentModelRows: provider groups (no Favorites group), checked rows, gone keys apart, the query, a full list locks the rest", () => {
     const v = UI.subagentModelRows(MODELS, ["stub-key/stub-key-text", "openai/gone", 7], "", 50);
     expect(v.groups.map((g: any) => [g.label, g.rows.map((r: any) => [r.key, r.name, r.on, r.locked])])).toEqual([
@@ -59,9 +53,6 @@ describe("lib.d/subagent-models.js", () => {
     expect(UI.subagentModelChips(null, null, 50)).toEqual({ chips: [], count: 0, full: false });
   });
 
-  test("subagentChipFocus: the next chip (same index), the one before for the last, none (-1) when it was the only one", () => {
-    expect([UI.subagentChipFocus(0, 3), UI.subagentChipFocus(1, 3), UI.subagentChipFocus(2, 3), UI.subagentChipFocus(0, 1), UI.subagentChipFocus(0, 0)]).toEqual([0, 1, 1, -1, -1]);
-  });
 
   test("the error code: bad_subagent_models shows sml.err.bad in every language; unknown_model keeps its text", () => {
     for (const loc of ["ko", "en", "ja", "zh-CN"]) {
@@ -97,16 +88,4 @@ describe("i18n section linked-models", () => {
       expect([I18N.t("sml.badge", { count: 1 }), I18N.t("sml.badge", { count: 3 }), I18N.t("sml.showAll", { count: 113 })]).toEqual(["1 allowed model", "3 allowed models", "Show all models (113)"]);
     });
   });
-});
-
-describe("index.html", () => {
-  test("the tab after Models (users icon, the badge hidden from the name, described by the count's words), its pane (React draws it), the sprite's users", () => {
-    const tabs = settingsTabs();
-    expect(tabs.slice(tabs.indexOf("models"), tabs.indexOf("models") + 2)).toEqual(["models", "agent-models"]);
-    expect(settingsTabIcon("agent-models")).toBe("users"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
-    // (no #st-agent-models in the page, Stage 8.7g, D426 — the settings dialog draws the tab's section: tests/web-ui-css.test.tsx
-    // "ui-subagent-models"; the users icon once in the sprite: tests/icons.test.ts "each id once")
-  });
-
-  // (the Models tab's fold and its link: web/features/models-tab since Stage 8.7h, tests/web-models-tab.test.tsx)
 });

@@ -7,7 +7,6 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
 import { loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -178,8 +177,8 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
   });
   test("wiring: every model menu groups with the favorites; i18n", () => {
     // (the chip menu, its star, its saves and their merge: web/core/models.ts and web/features/model-chip since Stage 8.7d,
-    // tests/web-model-chip.test.tsx; Settings > Models and Projects: React, Stage 8.7h)
-    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("groupModelRows(rows, ");
+    // tests/web-model-chip.test.tsx; Settings > Models and Projects: React, Stage 8.7h) — the Favorites group first, run in
+    // each: web-model-chip "a star shows at once …", web-models-tab "the default model: …", web-projects "the model list: …"
     expect(code(pageFiles()).calls.filter((c) => c.name === "groupModelRows" && c.args.length === 1)).toEqual([]); // (AST: never without the favorites)
     // (the star's icon is a symbol of the sprite: tests/icons.test.ts "every icon name … is a symbol of the sprite")
     // (resend's "other model" list, favorites first: tests/web-fork.test.tsx "Resend: this model …")
@@ -192,21 +191,13 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   // (Stage 11.7c, D585) the frame's ids — #chip-host in the composer, #model-menu-host, none of the old vanilla ids — at
   // runtime: tests/web-app-shell.test.tsx "drawn at once …" (every [id] in order, the hosts empty); the icons, each once and
   // every name used a symbol: tests/icons.test.ts
-  test("Settings > Providers (web/features/providers): answers and the key are cleared once sent and never stored; a closed card / left page / closed tab cancels the sign-in", () => {
+  test("Settings > Providers (web/features/providers): no typed value logged or stored; no markup written", () => {
+    // (run in tests/web-providers.test.tsx: the key and a secret answer cleared once sent, a password field with
+    // new-password, the key never in the page; providersBusy; the dialog closed or the page going (pagehide, keepalive)
+    // cancels a running sign-in)
     const dir = join(ROOT, "web/features/providers");
     const store = readFileSync(join(dir, "store.ts"), "utf8") + readFileSync(join(dir, "state.ts"), "utf8"), flow = readFileSync(join(dir, "Flow.tsx"), "utf8"), pane = readFileSync(join(dir, "ProvidersPane.tsx"), "utf8");
-    expect(store).toContain('if (input) input.value = ""; // gone from the page once the server has it');
-    expect(store).toContain('if (key) key.value = ""; // the key is gone from the page once the server has it');
-    expect(flow).toContain('type={ev.type === "secret" ? "password" : "text"} autoComplete={ev.type === "secret" ? "new-password" : "off"}');
-    // the key field is uncontrolled (no value= written), its value read only for the POST body
-    const key = pane.slice(pane.indexOf('<input id="pv-key"'), pane.indexOf("/>", pane.indexOf('<input id="pv-key"')));
-    expect(key).toContain('type="password"');
-    expect(key).not.toMatch(/\bvalue=/);
     for (const src of [store, flow, pane]) for (const line of src.split("\n").filter((l) => /localStorage|sessionStorage|console\.|notice\(/.test(l))) expect(line).not.toMatch(/\bvalue\b|answer|apiKey|key\.current/);
-    expect(store).toMatch(/addEventListener\("pagehide", \(\) => \{ const f = get\(\)\.flow; if \(f && f\.id && f\.state === "running"\) cancelFlowId\(f\.id, true\); \}\)/);
-    expect(store).toContain("keepalive: true"); // (Stage 11.6g: only the pagehide cancel is a keepalive fetch; the others api())
-    expect(store).toContain("closeFlow(); // leaving the page cancels a running sign-in");
-    expect(store).toContain("export const providersBusy = (): boolean => !!get().busy || get().modelBusy || flowActive();"); // (no catching up then: web/features/settings asks)
     for (const src of [store, flow, pane]) expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/);
   });
   // (Stage 11.7c) sending is gated on the next model's state (the open session's, its project's default, the global one):
@@ -283,18 +274,12 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
     expect(UI.CODE_MODES).toEqual(["off", "on", "only", "auto"]);
   });
 
-  test("wiring: settings select, the code icon, the script card", () => {
-    // (the select and its save: tests/web-models-tab.test.tsx "code mode: …"; the code icon a symbol: tests/icons.test.ts)
-    // over 256 calls the "N more" line goes into the gap after the server's first rows, not after the list: the card draws
-    // it after row 50 (tests/web-items.test.tsx "a script card: … the gap after the server's first 50 …"), the server's head
-    expect(CALL_ROWS_HEAD).toBe(50);
-    const rows = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, name: "read", args: { path: `f${i}.txt` }, status: "ok" }));
-    const r = codemodeCalls("x", undefined, { calls: rows }, true);
-    expect([r.calls.length, r.callsDropped, r.calls[CALL_ROWS_HEAD - 1]!.target, r.calls[CALL_ROWS_HEAD]!.target]).toEqual([MAX_CALL_ROWS, 44, "f49.txt", "f94.txt"]);
-    for (const m of UI.CODE_MODES) for (const l of ["ko", "en", "ja", "zh-CN"]) {
-      expect(I18N.has(`settings.codeMode.${m}`)).toBe(true);
-      expect(withLocale(l, () => I18N.t(`settings.codeMode.hint.${m}`)).length).toBeGreaterThan(10);
-    }
+  test("the code modes' names and hints exist (keys built from the mode: no literal-key check sees them)", () => {
+    // (the select and its save: tests/web-models-tab.test.tsx "code mode: …"; the code icon a symbol: tests/icons.test.ts;
+    // the script card's 256-row cut with the "N more" gap after row 50: tests/codemode.test.ts "bounds 256 rows",
+    // tests/web-items.test.tsx "a script card: …")
+    // (in ko, the source dictionary; every other one has ko's keys: tests/unit-ui-lib.test.ts "parity")
+    for (const m of UI.CODE_MODES) expect([m, I18N.has(`settings.codeMode.${m}`), I18N.has(`settings.codeMode.hint.${m}`)]).toEqual([m, true, true]);
   });
 });
 
@@ -332,9 +317,8 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     // "an expired sign-in: …" (its env makes the page's composer part, as the page does)
     // a send, a command, a plan approval or a "!" command (Stage 3.1c) clears the notice line but not a standing sign-in notice
     // (Stage 8.7a: web/core/composer.ts clearNotice asks the page's keepNotice; the line itself: tests/web-composer.test.tsx)
-    // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
-    // (Stage 8.7c: a command's run and a !cmd's: web/features/composer/commands.ts, web/features/shell)
-    for (const f of ["web/features/composer/commands.ts", "web/features/shell/index.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes("cp?.clearNotice();")]).toEqual([f, true]);
+    // (a command's run and a !cmd's, run: tests/web-commands.test.tsx "a known name runs its runner …" and
+    // tests/web-shell.test.tsx "a \"!\" text runs …" count the composer's clearNotice)
     // a message's send: tests/web-composer.test.tsx "a send clears the notice line …"; a plan approval: tests/web-cards.test.tsx
     // "the bar: …"; the other plain notice("") callers: the link's click (web-composer "an error by default, …"), the archive
     // undo's timer, only its own notice, Stage 2.5q (web-menus "archive: … the timer clears only its own notice")

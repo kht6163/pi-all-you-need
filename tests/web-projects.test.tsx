@@ -26,7 +26,7 @@ const page = {
   log: [] as unknown[][],
   answer: true,
   confirms: [] as { title: string; body: string[][] }[],
-  current: "", pid: "", pinned: false,
+  current: "", pid: "", pinned: false, favs: null as string[] | null,
 };
 const pane = document.createElement("section");
 pane.id = "st-projects";
@@ -50,7 +50,7 @@ await standInPage({
   openSettings: (tab: string) => { page.log.push(["openSettings", tab]); act(() => { pageStores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); }); },
   loadModels: async () => { page.log.push(["loadModels"]); },
   get modelRows() { return MODELS; }, modelsLoading: false,
-  get meDefault() { return { provider: "stub", modelId: "c" }; }, get mePinned() { return page.pinned; }, favoritesState: null,
+  get meDefault() { return { provider: "stub", modelId: "c" }; }, get mePinned() { return page.pinned; }, get favoritesState() { return page.favs; },
 });
 afterAll(() => { setPage(null); });
 
@@ -99,7 +99,7 @@ beforeEach(async () => {
   setApi(fakeApi);
   answers = { "/api/projects?counts=1": { projects: [proj(), proj({ id: "p2", path: "/w/beta", name: "Beta", colorAuto: false, color: "red", available: false, reason: "project_missing", sessions: undefined })] } };
   calls = [];
-  Object.assign(page, { log: [], answer: true, confirms: [], current: "", pid: "", pinned: false });
+  Object.assign(page, { log: [], answer: true, confirms: [], current: "", pid: "", pinned: false, favs: null });
   act(() => { S.sp.setState({ rows: null, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }); pageStores().ui.setState({ page: "chat" }); });
 });
 
@@ -225,6 +225,14 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     fireEvent.click(row().querySelector('[data-act="model"]')!);
     await flush();
     expect([ins().every((i) => i.disabled), row().querySelector(".pv-banner")!.textContent]).toEqual([true, tt("model.pinned", { model: "stub/c" })]);
+    // the favorites first, as in every model menu (groupModelRows with the favorites)
+    page.pinned = false; page.favs = ["stub/c"];
+    fireEvent.keyDown(ins()[0]!, { key: "Escape" });
+    await flush();
+    fireEvent.click(row().querySelector('[data-act="model"]')!);
+    await flush();
+    const first = row().querySelector(".pv-group")!;
+    expect([first.className, first.getAttribute("aria-label"), [...first.querySelectorAll<HTMLInputElement>('input[name="sp-model"]')].map((i) => i.value)]).toEqual(["pv-group fav", tt("model.favorites"), ["stub/c"]]);
   });
 
   test("delete (settings and the sidebar): the project's worktree look asked first, the counts, #confirm; changed counts ask again; Cancel sends nothing; yes removes with the counts, forgets the deleted sessions", async () => {

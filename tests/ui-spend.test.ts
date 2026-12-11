@@ -9,9 +9,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib, missingFrom, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { loadLib, missingFrom, withLocale } from "./helpers/source.ts";
 import { code } from "./helpers/code-ast.ts";
-import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -185,12 +185,9 @@ describe("the page", () => {
     withLocale("en", () => { expect([I18N.t("spend.estimate"), I18N.t("spend.estimateHint").includes("list prices")]).toEqual(["estimate", true]); });
   });
 
-  test("index.html: the tab between Memory and Webhooks (SETTINGS_TABS' order), its pane; the gauge in the sprite (since Stage 8.7f); CSS; no inline style", () => {
-    expect(settingsTabIcon("spend")).toBe("gauge"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
-    expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("spend"));
-    expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("webhooks"));
-    expect(pageDoc().getElementById("st-spend")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws it since Stage 8.2h)
-    expect(spriteIds()).toContain("i-gauge");
+  test("CSS; no inline style, no other feature's classes, no history moves", () => {
+    // (the tab between Memory and Webhooks, its #i-gauge icon, its section drawn by the dialog: tests/web-settings.test.tsx
+    // "the dialog: …"; every icon used a symbol of the sprite: tests/icons.test.ts)
     // (Stage 11.7e, D585) parsed: no inline style (a .style, a style= prop), no setProperty, no innerHTML; no other
     // feature's classes; no history moves
     expect(["style", "setProperty", "innerHTML"].filter((n) => both.names.has(n))).toEqual([]);

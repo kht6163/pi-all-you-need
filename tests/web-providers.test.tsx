@@ -279,7 +279,22 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
       expect(calls.at(-1)!.path).toBe("/api/providers/login/f1/cancel");
     }
     expect(did.filter((d) => d.startsWith("notice"))).toEqual([`notice info: ${t("prov.cancelFailed", { error: "HTTP 502" })}`]);
-    (await import("../web/features/providers/state.ts")).cancelFlowId("f1", true);
+    // the dialog closed (providersHidden) cancels a running sign-in; the page going (pagehide): a keepalive fetch, only while one runs
+    cancelAnswer = () => ({});
+    const running = async () => {
+      polls.push({ seq: 0, state: "running", pending: "", events: [] });
+      await act(async () => { fireEvent.click(q('.prov-row[data-id="zeta"] .prov-actions button')!); });
+      await waitFor(() => expect(P.flowActive()).toBe(true));
+    };
+    await running();
+    const sent = calls.length;
+    await act(async () => { P.providersHidden(); await new Promise((r) => setTimeout(r, 0)); });
+    expect([P.flowActive(), calls.slice(sent).map((c) => c.path)]).toEqual([false, ["/api/providers/login/f1/cancel"]]);
+    const fetched = did.filter((d) => d.startsWith("fetch:")).length;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(did.filter((d) => d.startsWith("fetch:")).length).toBe(fetched); // (none running: nothing)
+    await running();
+    window.dispatchEvent(new Event("pagehide"));
     expect(did.at(-1)).toBe("fetch:/api/providers/login/f1/cancel keepalive");
   });
 

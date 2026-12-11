@@ -7,8 +7,6 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 import { decls } from "./helpers/sheet.ts";
-import { fileNode } from "./helpers/fn-ast.ts";
-import ts from "typescript";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -122,28 +120,12 @@ describe("file paths and the viewer (lib.js)", () => {
 });
 
 describe("the transcript's paths (the viewer itself is React since Stage 8.3d: tests/web-viewer.test.tsx)", () => {
-  test("tool cards mark their path; #log's own click leaves a path to web/features/rich (its click and keys: tests/web-rich.test.tsx)", () => {
-    // (Stage 8.8j: web/core/page/sessions.ts onLogClick, app.js adds it)
-    // (#log's click is the session's, tests/web-page-app.test.ts "the page's listeners"; a path left alone:
-    // tests/web-page-sessions.test.ts "#log's click leaves a path")
-    // (Stage 8.6e) the tool card and a script's call rows are React (web/features/transcript/items.tsx): a path as data-path
-    // (a read tool's path as data-path, a path with a newline or another tool's left unmarked: tests/web-items.test.tsx
-    // "… a path is marked for the viewer …"; a script call's whole path at its line: "a script card: …" — Stage 11.7i)
-    // (Stage 11.7e) the marked target is a button to the keyboard: by the JSX's AST (the click and keys: tests/web-rich.test.tsx)
-    const targets: Record<string, string | true>[] = [];
-    const v = (n: ts.Node): void => {
-      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && n.tagName.getText() === "code") {
-        const at: Record<string, string | true> = {};
-        for (const a of n.attributes.properties) if (ts.isJsxAttribute(a)) at[a.name.getText()] = !a.initializer ? true : ts.isStringLiteral(a.initializer) ? a.initializer.text : "{}";
-        if (at["data-path"]) targets.push(at);
-      }
-      ts.forEachChild(n, v);
-    };
-    v(fileNode("web/features/transcript/items.tsx"));
-    expect(targets.filter((t) => t.className === "target").map((t) => [t.role, t.tabIndex, t.title])).toEqual([["button", "{}", "{}"]]);
-    // (the hashchange handler closes the viewer first: tests/web-page-sessions.test.ts "the #hash route")
-  });
-
+  // tool cards mark their path (Stage 8.6e, web/features/transcript/items.tsx): a read tool's path as data-path, a button to
+  // the keyboard (role, tabindex, its title), a path with a newline or another tool's left unmarked: tests/web-items.test.tsx
+  // "… a path is marked for the viewer …"; a script call's whole path at its line: "a script card: …"; #log's click is
+  // the session's (tests/web-page-app.test.ts "the page's listeners"), a path left to web/features/rich
+  // (tests/web-page-sessions.test.ts "#log's click leaves a path"; its click and keys: tests/web-rich.test.tsx); the
+  // hashchange handler closes the viewer first: tests/web-page-sessions.test.ts "the #hash route"
   test("app.css: the panel, full screen on phones, path styling", () => {
     // (Stage 11.7e, D585: the stylesheet parsed)
     const panel = decls(".fv-panel"), phone = { wrap: "@media (max-width: 599px)" };

@@ -18,8 +18,8 @@ const { ShellBar, ShellRow } = await import("../web/features/shell/Shell.tsx");
 const S = await import("../web/features/shell/index.ts");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
-let calls: [string, any][], notices: [string, string | undefined][], copied: string[], answer: (path: string) => unknown;
-beforeEach(() => { calls = []; notices = []; copied = []; answer = () => ({}); document.body.replaceChildren(); try { localStorage.clear(); } catch {} });
+let calls: [string, any][], notices: [string, string | undefined][], copied: string[], answer: (path: string) => unknown, cleared = 0;
+beforeEach(() => { calls = []; notices = []; cleared = 0; copied = []; answer = () => ({}); document.body.replaceChildren(); try { localStorage.clear(); } catch {} });
 afterEach(() => { setPage(null); delete g.__piaynPageComposer; });
 
 function page(sid: string | null = "7") {
@@ -32,7 +32,7 @@ function page(sid: string | null = "7") {
   });
   g.__piaynPageComposer = {
     autosize() {}, sync() {}, scheduleDraft() {}, dropDraft() {}, setPastes() {}, texts: new Map(),
-    notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice() {},
+    notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice: () => { cleared++; },
   };
   const ta = document.createElement("textarea");
   ta.id = "text";
@@ -101,7 +101,7 @@ describe("the submit (hook 60)", () => {
     expect(S.submitShell({ value: "hello", full: "hello" })).toBe(false);
     await act(async () => { await S.submitShell({ value: p.ta.value, full: p.ta.value }); });
     expect(calls).toEqual([["/api/sessions/7/shell", { command: "ls -l", context: true, requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) }]]); // (web/core/page-head.ts uuid)
-    expect([p.ta.value, W.lib.readSent(localStorage).at(-1), stores().composer.getState().sending, stores().session.getState().stick]).toEqual(["", "!ls -l", false, true]);
+    expect([p.ta.value, W.lib.readSent(localStorage).at(-1), stores().composer.getState().sending, stores().session.getState().stick, cleared]).toEqual(["", "!ls -l", false, true, 1]); // (the notice line cleared: composer clearNotice)
     await act(async () => { await S.submitShell({ value: "!", full: "!" }); });
     expect(notices.at(-1)).toEqual([T("shell.empty"), "info"]);
     act(() => { stores().composer.setState({ sending: true }); });

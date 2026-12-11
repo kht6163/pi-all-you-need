@@ -41,6 +41,6 @@ describe("goals in the page", () => {
     // a check note's output is folded like a compaction's summary (Stage 8.6e: React; weak — its parts named, not drawn)
     const items = code(["web/features/transcript/items.tsx"]);
     expect([callsOf(items, "t", "note.goal_output").length > 0, items.strings.has("summary-text check-output")]).toEqual([true, true]);
-    expect([hasRule(".goal-chip-text"), hasRule(".progress-chip-goal[data-goal=checking]"), hasRule(".goal-chip", { wrap: null })]).toEqual([true, true, false]);
+    expect([hasRule(".goal-chip-text"), hasRule(".progress-chip-goal[data-goal=checking]"), hasRule(".goal-chip", { wrap: null }), hasRule(".progress-chip")]).toEqual([true, true, false, true]);
   });
 });

@@ -9,7 +9,6 @@ import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callsOf, code } from "./helpers/code-ast.ts";
 import { decls, pageDoc, spriteIds } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -87,14 +86,9 @@ describe("lib.d/session-tags.js", () => {
 });
 
 describe("app.js seams (the page part: web/features/session-tags)", () => {
-  test("renderSessions asks sessionFilter once and filters every view with it; newSession / ensureSession emit sessionCreated", () => {
-    // (the list: React since Stage 8.5d, web/features/sidebar/List.tsx; the filter run: tests/web-sidebar.test.tsx)
-    // (Stage 11.7e, D585) the filter run: tests/web-sidebar.test.tsx "… a feature's filter (hook sessionFilter) in every view"
-    // (weak: it runs the recent view; the grouped and the search views' use of it no longer pinned as text); parsed here:
-    const list = code(["web/features/sidebar/List.tsx"]);
-    expect([callsOf(list, "first", "sessionFilter").length, callsOf(list, "t", "tags.noMatch").length > 0]).toEqual([1, true]);
-    // (ensureSession emits sessionCreated: tests/web-page-sessions.test.ts "ensureSession"; newSession's: web/features/new-session, tests/web-new-session.test.ts)
-  });
+  // (the list asks the hook sessionFilter and filters every view with it — Recent, a search, Archived, Projects — and says
+  // "no session has these tags" when it keeps none: tests/web-sidebar.test.tsx "the search filters as typed …"; ensureSession
+  // emits sessionCreated: tests/web-page-sessions.test.ts "ensureSession"; newSession's: tests/web-new-session.test.ts)
   // (its registrations, the chips, the filter button and strip, the editor, the events and the switch: React since Stage
   // 8.5e, web/features/session-tags, tests/web-session-tags.test.tsx)
   test("index.html: the filter button's place beside the search, the strip, the tag icon; css.d", () => {

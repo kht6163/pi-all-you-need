@@ -8,7 +8,7 @@
 // Run: bun test tests/ui-sheets.test.ts
 import { code, pageFiles } from "./helpers/code-ast.ts";
 import { describe, expect, test } from "bun:test";
-import { focusBack, loggedOut } from "../web/core/page-head.ts";
+import { focusBack } from "../web/core/page-head.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { uiSources } from "./helpers/source.ts";
 
@@ -34,14 +34,7 @@ describe("the page head's sheet helpers (Stage 5.5o; web/core/page-head.ts since
   });
 });
 
-test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), nothing else; the page asks it, no copy of the test left", () => {
-  expect([loggedOut(new Error("unauthorized")), loggedOut(Object.assign(new Error("unauthorized"), { code: "bad_key" })), loggedOut(new Error("Not Found"))]).toEqual([true, false, false]);
-  // (Stage 5.5w) nor in the fragments: the page's scripts have no copy of its test (its one copy: web/core/page-head.ts)
-  // (its one copy, web/core/page-head.ts: the runs above)
-  const bad: string[] = [];
-  for (const { name, src } of uiSources()) for (const s of ['err.message === "unauthorized" && !err.code', 'err.message !== "unauthorized" || err.code']) if (name.endsWith(".js") && src.includes(s)) bad.push(`${name}: ${s}`);
-  expect(bad).toEqual([]);
-});
+// (loggedOut, Stage 5.5v / 5.5w: api's 401 — "unauthorized" with no code — and nothing else: tests/web-page-head.test.ts "api: …")
 
 // (pollLater / pollSoon, Stage 5.5y: the boards' timers moved with them to web/features/running/store.ts in Stage 8.4b: tests/web-running.test.tsx)
 

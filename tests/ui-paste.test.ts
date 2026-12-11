@@ -7,7 +7,6 @@ import { describe, expect, test } from "bun:test";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";
 import { loadLib } from "./helpers/source.ts";
-import { pageRegistries } from "./helpers/web-registries.ts";
 
 const UI = loadLib();
 const LOCALES = ["ko", "en", "ja", "zh-CN"];
@@ -115,17 +114,9 @@ describe("i18n and app.js wiring", () => {
     for (const l of LOCALES) expect(DICT[l]["composer.pasteHint"]).toContain("[Pasted #…]");
   });
   // (Stage 8.7a, D427) the paste, the token's paste kept until the send, the hint: web/core/composer.ts and
-  // web/features/composer (tests/web-composer.test.tsx "long pastes"); a command and a missing #id drop them here
-  test("a command, a forgotten session and a missing #id drop the pastes; no-session ones move in", () => {
-    // (Stage 8.7c: a command's text: web/features/composer/commands.ts clearText, tests/web-commands.test.tsx)
-    // (both its branches drop the pastes, Stage 11.7f: tests/web-commands.test.tsx "a known name runs its runner …")
-    // a forgotten session's pastes go with it (the page's sessionForget handler, as registered at runtime); the open
-    // one's text stays: forgetSession emits sessionForget for any session (tests/web-page-sessions.test.ts "forgetSession")
-    expect(pageRegistries().hooks.sessionForget!.some((h) => h.who.includes("COMPOSER.forgetPastes"))).toBe(true);
-    // (park: typed with no session open, its pastes move in; missing: back to no session — Stage 11.7f:
-    // tests/web-composer.test.tsx "(Stage 11.7f) a no-session paste moves into …"; no #paste-hint in the page, drawn by
-    // web/features/composer: tests/web-ui-css.test.tsx "ui-paste")
-  });
+  // web/features/composer (tests/web-composer.test.tsx "long pastes"; a no-session paste moving in, a missing #id: "(Stage
+  // 11.7f) a no-session paste moves into …"); a command drops them (tests/web-commands.test.tsx "a known name runs its
+  // runner …"), a forgotten session's go with it (tests/web-page-app.test.ts "a forgotten session's pastes go")
   // (Stage 8.6e / 8.6l) every user row is React (web/features/transcript/items.tsx UserBubble; its behaviour:
   // tests/web-items.test.tsx "a long message folds with Show more")
   test("a long user message: folded bubble + Show more, find unfolds it, the text stays whole", () => {

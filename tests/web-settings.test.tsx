@@ -59,6 +59,7 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     const tabs = [...list.querySelectorAll('[role="tab"]')] as HTMLElement[];
     expect(tabs.map((b) => b.dataset.tab)).toEqual([...L.SETTINGS_TABS]);
     expect(missingFrom(L.SETTINGS_TABS, ["providers", "models", "agent-models", "agent-defs", "projects", "extensions", "lsp", "mcp", "memory", "spend", "ssh", "webhooks", "general"])).toEqual([]);
+    expect(L.SETTINGS_TABS[L.SETTINGS_TABS.indexOf("models") + 1]).toBe("agent-models"); // (registerSettingsTab's after: right after models)
     for (const b of tabs) {
       const t = b.dataset.tab!;
       expect([t, b.id, b.className, b.getAttribute("aria-controls"), b.getAttribute("aria-selected"), b.tabIndex, b.querySelector("span")!.textContent])

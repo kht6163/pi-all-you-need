@@ -38,11 +38,6 @@ describe("send keys (lib.d/send-other.js)", () => {
       expect(L.sendKey(ev({ altKey: true }), { mac, touch: true })).toBeNull();
     }
   });
-  test("the other chord is sendKey's \"other\" (Stage 5.3a: sendOtherKey, which only this test called, is gone)", () => {
-    const other = (e: any, env?: object) => L.sendKey(e, env) === "other";
-    expect([other(ev({ ctrlKey: true, shiftKey: true })), other(ev({ ctrlKey: true })), other(ev({ metaKey: true, shiftKey: true }), { mac: true }),
-      other(ev({ ctrlKey: true, shiftKey: true }), { touch: true }), other(undefined)]).toEqual([true, false, true, false, false]);
-  });
   test("listed in the composer's shortcuts", () => {
     const rows = L.SHORTCUTS.find(([s]: any) => s === "keys.composer")[1];
     for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"], ["Alt Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);

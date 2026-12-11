@@ -66,6 +66,8 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect([document.querySelectorAll(".chips, .empty .chip-btn, .composer .hint").length, $("setup-cta").className]).toEqual([0, "btn setup-cta"]);
     expect([".topbar", "#form", "#sidebar"].map((s) => document.querySelector(s)!.classList.contains("glass"))).toEqual([true, true, true]);
     expect([$("aside").hidden, $("aside").className, $("aside").parentElement!.id, $("aside").previousElementSibling!.className]).toEqual([true, "aside", "app", "main"]);
+    // (Stage 8.7b) the @ popup's host: a span in the composer's wrap (before the form: IDS above)
+    expect([$("mention-host").tagName, $("mention-host").className, !!$("mention-host").closest(".composer-wrap")]).toEqual(["SPAN", "host-part", true]);
     // (Stage 9.9c, D466, F16) the composer's attach button is a "+" (the same action)
     expect($("attach").querySelector("use")!.getAttribute("href")!.endsWith("#i-plus")).toBe(true);
     // (Stage 10.1c) the search row's keys only as the launcher button's tooltip (#search-kbd kept for its text); #new-top

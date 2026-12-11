@@ -1,15 +1,11 @@
 // The menus' shared parts (Stage 5.5t, review F3): menuKeys (↑ ↓ round, Home, End; Esc and Tab close with the focus
 // back) and placeUnder (under the opener, above it without room, left or right edge on its, the 8 px margin): app.js's
 // until Stage 8.8e (D429), web/ui/menu-keys.ts since, run on stand-ins; the project chooser, a session's ⋯, a project
-// header's ⋯ and the fork / resend menu import them, and no copy of the ring or the place is left. (worktreeItem, the
+// header's ⋯ and the fork / resend menu use them (run in tests/web-menus.test.tsx and web-fork.test.tsx). (worktreeItem, the
 // "Own git worktree" item app.js kept for a vanilla menu nobody had any more, went with them: the fork menu's is JSX.)
 // Run: bun test tests/ui-menus.test.ts
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { menuKeys, placeUnder } from "../web/ui/menu-keys.ts";
-import { ROOT } from "./helpers/env.ts";
-import { uiSources } from "./helpers/source.ts";
 
 const g = globalThis as any;
 const saved = { document: g.document, innerWidth: g.innerWidth, innerHeight: g.innerHeight };
@@ -53,18 +49,4 @@ describe("menu helpers (Stage 5.5t)", () => {
     helpers().placeUnder(m, r, "left", 300, 100);
     expect([m.style.left, m.style.top]).toEqual(["100px", "84px"]);
   });
-});
-
-test("the four menus import them, and no copy of the ring or the place is left (Stage 5.5t; web/ui/menu-keys.ts since 8.8e)", () => {
-  const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
-  const imp = 'import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";';
-  // the project chooser (Stage 8.5i), the session and project header menus (8.5g), the fork menu (8.6i): React, importing them
-  const chooser = src("web/features/menus/ProjectMenu.tsx"), host = src("web/features/menus/Menus.tsx"), fork = src("web/features/fork/ForkMenu.tsx");
-  for (const [f, s] of [["ProjectMenu", chooser], ["Menus", host], ["ForkMenu", fork]] as const) expect([f, s.includes(imp), /L\(\)\.(menuKeys|placeUnder)/.test(s)]).toEqual([f, true, false]);
-  expect(chooser).toContain('placeUnder(box, r, "left", w, h);');
-  for (const x of ['menuKeys(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'placeUnder(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
-  // the page's scripts lend them no more and keep no copy
-  const bad: string[] = [];
-  for (const { name, src } of uiSources()) for (const s of ["items[(n + items.length) % items.length].focus()", "Math.max(8, r.top - h - 4)", 'el("button", "wt-opt")', "menuKeys(", "placeUnder("]) if (name.endsWith(".js") && src.includes(s)) bad.push(`${name}: ${s}`);
-  expect(bad).toEqual([]);
 });

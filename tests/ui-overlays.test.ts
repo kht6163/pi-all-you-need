@@ -11,18 +11,12 @@
 // Browser-less; tests/e2e.test.ts registers an overlay from a fragment and sees it closed on its occasions.
 import { describe, expect, test } from "bun:test";
 import { callsOf, code, pageFiles, tsFiles } from "./helpers/code-ast.ts";
-import { loadLib, missingFrom } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
 const lib = loadLib();
 // (Stage 8.9d) the page's overlays as the page registers them (its own and the React layers': one registry), at runtime
 const REG = pageRegistries();
-const regs: { name: string; closeOn: Record<string, number> }[] = [];
-for (const [occ, held] of Object.entries(REG.overlays)) for (const h of held) {
-  let r = regs.find((x) => x.name === h.who);
-  if (!r) regs.push((r = { name: h.who, closeOn: {} }));
-  r.closeOn[occ] = h.order;
-}
 
 describe("overlayRegistry", () => {
   test("closes an occasion's overlays by their order in it, not by registration; equal orders in registration order", () => {
@@ -119,27 +113,5 @@ describe("the page's registrations (at runtime: tests/helpers/web-registries.ts;
     expect(Object.keys(TODAY).filter((o) => !called.has(o))).toEqual([]); // (a feature's new occasion is free: no exact list)
     // where each place calls its occasion: the hashchange handler first (tests/web-page-sessions.test.ts "closeOverlays",
     // "hashchange"), the openers in their features' web tests (web-frame, web-find, web-fork, web-ctx, web-launcher, web-settings)
-  });
-
-  test("an overlay registered from outside (a fragment) is closed on its declared occasions only, at its order", () => {
-    // the page's registry with app.js's registrations, plus one more (as a Files tile would add from its fragment)
-    const r = lib.overlayRegistry(), seen: string[] = [];
-    for (const x of regs) r.overlay(x.name, { close: () => seen.push(x.name), closeOn: x.closeOn });
-    // (named so no feature's overlay takes the name: a Files tile's fragment may register "files" itself)
-    r.overlay("outside-test", { close: () => seen.push("outside-test"), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });
-    r.closeOverlays("login");
-    expect(missingFrom(seen, ["confirm", "ctx-dialog", "launcher", "outside-test", "keys", "project-menu"])).toEqual([]);
-    expect(seen.filter((n) => n === "outside-test").length).toBe(1);
-    for (const [occasion, want] of [["hashchange", ["outside-test"]], ["open:overlay", ["outside-test", "session-menu", "project-menu"]]] as const) {
-      seen.length = 0;
-      r.closeOverlays(occasion);
-      expect([occasion, missingFrom(seen, want as unknown as string[])]).toEqual([occasion, []]);
-    }
-    // not on the occasions it did not name
-    for (const occasion of ["settings", "open:menu", "open:ctx-dialog", "open:launcher", "open:picker", "open:settings"]) {
-      seen.length = 0;
-      r.closeOverlays(occasion);
-      expect([occasion, seen.includes("outside-test"), seen.length > 0]).toEqual([occasion, false, true]);
-    }
   });
 });

@@ -6,7 +6,6 @@ import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
-import { hasRule, pageDoc } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -47,12 +46,10 @@ describe("plan progress (Stage 5.2d)", () => {
 
   // (Stage 8.6h) the chip, the popover, the row's mark, the card's line, the row patches: web/features/progress,
   // tests/web-cards.test.tsx
-  test("the chip sits in the head before #sched-chip; the error code; its CSS", () => {
-    // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts)
-    const doc = pageDoc(), chip = doc.getElementById("goal-chip")!;
-    expect([chip.tagName, chip.className, chip.hidden, chip.compareDocumentPosition(doc.getElementById("sched-chip")!) & 4]).toEqual(["SPAN", "work-wrap", true, 4]);
+  test("the error code has its text", () => {
+    // (the chip's place: tests/web-app-shell.test.tsx "drawn at once" (#goal-chip before #sched-chip, empty) and
+    // tests/ui-goals.test.ts "index.html: the work chip's wrapper …" (a hidden span.work-wrap, .progress-chip's rule))
     expect(UI.requestErrorText("bad_progress", "x")).not.toBe("x");
-    expect(hasRule(".progress-chip")).toBe(true);
   });
 
   // (Stage 5.6i, D292) one chip for the work: the progress and the goal (set, checking, met or given up)

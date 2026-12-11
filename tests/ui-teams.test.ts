@@ -73,12 +73,6 @@ describe("the page", () => {
     }
   });
 
-  test("item types: the start card is the subagents' card; the team message is the teams' own view", () => {
-    // (Stage 11.7c) drawn: a team member's start card as the subagents' card, tests/web-subagents.test.tsx "a team member's
-    // card (Stage 3.3g, 3.4w): …"; the team message, tests/web-teams.test.tsx "from (a link to the sender) -> to the lead …"
-    expect([sub.calls.some((c) => c.name === "registerTranscriptView" && c.args[0] === "team-member"), frag.calls.some((c) => c.name === "registerTranscriptView" && c.args[0] === "team-message")]).toEqual([true, true]);
-  });
-
   test("hooks: orders ending in 2 (track 3.3-teams); the subagents' list, pill and entries take the team (no new overlay)", () => {
     // (Stage 8.6j) the open session's members listed (state 192), the bar from the session store (sessionOpen 192,
     // sessionClose 162, relocalize 282: gone), the row marks (slot sessionRow 12), a lead's delete lines (12)
@@ -101,15 +95,6 @@ describe("the page", () => {
 describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confirmation", () => {
   const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
   const T = (k: string, p: any = {}) => (globalThis as any).PiaynI18n.t(k, p);
-
-  test("the users symbol is in the sprite (web/icons.svg) once (Lucide's users), the fragment adds none (Stage 5.3a); every team icon is users", () => {
-    // (Stage 11.7c) the symbol once, every name used one: tests/icons.test.ts; the fragment draws no svg of its own (AST)
-    expect([frag.names.has("createElementNS"), [...frag.strings].some((s) => s.includes("svg.sprite"))]).toEqual([false, false]);
-    // the kind's icon (the list's entries: tests/web-subagents.test.tsx, "users"), a member's line under the header (its
-    // #i-users: web-subagents "… parent line") and the paused team's bar (#i-users: tests/web-teams.test.tsx "#tm-bar …")
-    expect([sub.calls.find((c) => c.name === "saIcon") !== undefined || sub.names.has("saIcon"), frag.strings.has("users"), sub.strings.has("users")]).toEqual([true, true, true]);
-    for (const c of [frag, sub]) expect([c.calls.filter((x) => /^(?:icon|iconHref)$/.test(x.name) && x.args.includes("link")), c.strings.has("#i-link")]).toEqual([[], false]);
-  });
 
   test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {
     // (the keys: tests/lint-i18n-keys.test.ts, Stage 11.7k)

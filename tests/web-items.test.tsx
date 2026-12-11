@@ -252,7 +252,9 @@ describe("folding cards", () => {
     const item = { type: "tool", id: "c", name: "read", args: { path: "src/a.ts" }, status: "done", output: "tail", truncated: true, resultEntryId: 12 };
     const d = draw([["t:c", item]]);
     const b = d.col.querySelector(".tool-full") as HTMLButtonElement & { __load?: () => Promise<void> };
-    expect([d.col.querySelector("code.target")!.getAttribute("data-path"), b.dataset.entry, typeof b.__load]).toEqual(["src/a.ts", "12", "function"]);
+    const target = d.col.querySelector("code.target") as HTMLElement;
+    expect([target.getAttribute("data-path"), b.dataset.entry, typeof b.__load]).toEqual(["src/a.ts", "12", "function"]);
+    expect([target.getAttribute("role"), target.tabIndex, target.title]).toEqual(["button", 0, W.I18N.t("viewer.open", { path: "src/a.ts" })]); // (a button to the keyboard)
     await act(async () => { await b.__load!(); });
     expect([d.col.querySelector(".term")!.textContent, !!d.col.querySelector(".tool-full")]).toEqual(["full of /api/sessions/2/entry/12", false]);
     expect(seen[0]).toBe("DETAILS:done:tool-body");

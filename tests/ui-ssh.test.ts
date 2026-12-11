@@ -17,7 +17,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
 
@@ -45,11 +45,6 @@ const summary = (o: Record<string, any> = {}) => ({
 const texts = (rows: string[][]) => rows.map((r) => r[1]);
 
 describe("lib.d/ssh.js: the tab, the error codes, the mirrored rules", () => {
-  test("the tab sits between spend and webhooks, before general, and opens by its URL", () => {
-    expect(missingFrom(UI.SETTINGS_TABS, ["spend", "ssh", "webhooks", "general"])).toEqual([]);
-    expect(UI.settingsRoute("settings/ssh")).toBe("ssh");
-  });
-
   test("every SSH_ERRORS code is registered with its own text in every language, its params filled", () => {
     expect([...UI.SSH_ERROR_CODES].sort()).toEqual(Object.keys(T.SSH_ERRORS).sort());
     for (const l of I18N_LOCALES) withLocale(l, () => {

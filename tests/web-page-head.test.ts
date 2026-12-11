@@ -159,6 +159,8 @@ describe("pageHead", () => {
       expect([bad.message, bad.code, bad.params, head.loggedOut(bad)]).toEqual(["nope", "x_y", { n: 2 }, false]);
       const text = await head.api("/text").catch((e: any) => e);
       expect([text.code, head.loggedOut(text)]).toEqual(["bad_json", false]);
+      // only the 401's own error: the same message with a code, or another failure with none, is not logged out
+      expect([head.loggedOut(Object.assign(new Error("unauthorized"), { code: "bad_key" })), head.loggedOut(new Error("Not Found"))]).toEqual([false, false]);
     } finally { g.fetch = fetch0; }
   });
 
