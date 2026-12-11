@@ -7,14 +7,18 @@ import { join } from "node:path";
 import { tsFiles } from "./ast-names.ts";
 import { ROOT } from "./env.ts";
 
-const CODE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+export const CODE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
 const RAISERS = /(?:Error|Refused|Refusal|Invalid)$|^(?:refuse|refusal|fail|objectRequired)$/;
-const parse = (file: string, src: string) => ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-const lits = (e: ts.Node): string[] =>
+export const parse = (file: string, src: string) => ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+export const lits = (e: ts.Node): string[] =>
   ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) ? [e.text]
   : ts.isConditionalExpression(e) ? [...lits(e.whenTrue), ...lits(e.whenFalse)]
   : ts.isParenthesizedExpression(e) ? lits(e.expression) : [];
-const nameOf = (n: ts.Node | undefined) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : "");
+export const nameOf = (n: ts.Node | undefined) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : "");
+
+/** (Stage 11.8h, D590) src/refusal.ts's refuse(Cls, "code", message, o?): its code is the second argument, the only one read. */
+export const isRefuse = (n: ts.Node): n is ts.CallExpression =>
+  ts.isCallExpression(n) && nameOf(n.expression) === "refuse" && n.arguments.length >= 3 && ts.isIdentifier(n.arguments[0]!) && /^[A-Z]/.test(n.arguments[0]!.text);
 
 /** The error codes `src` (a server file) sends, each with its first "<file>:<line>". */
 export function codesOf(file: string, src: string): [string, string][] {
@@ -27,7 +31,8 @@ export function codesOf(file: string, src: string): [string, string][] {
       let table: ts.Expression = n.initializer;
       while (ts.isAsExpression(table) || ts.isSatisfiesExpression(table) || ts.isParenthesizedExpression(table)) table = table.expression;
       if (ts.isObjectLiteralExpression(table)) for (const p of table.properties) add([nameOf(p.name)], p);
-    } else if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && RAISERS.test(ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : nameOf(n.expression))) {
+    } else if (isRefuse(n)) add(lits(n.arguments[1]!), n);
+    else if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && RAISERS.test(ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : nameOf(n.expression))) {
       for (const a of n.arguments ?? []) add(lits(a), n);
     }
     ts.forEachChild(n, visit);

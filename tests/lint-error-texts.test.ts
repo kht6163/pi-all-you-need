@@ -3,7 +3,8 @@
 // - the codes: under src/, the keys of a `*_ERRORS` table (MCP_ERRORS, SSH_ERRORS), a `code: "x"` property (the routes'
 //   json(…, {error, code})), a class's `code = "x"` field, and the literal arguments (both sides of a ternary) of
 //   `new <X>Error | <X>Refused | <X>Refusal | <X>Invalid(…)`, `refuse(…)`, `refusal(…)`, `fail(…)` and `objectRequired(…)` (src/refusal.ts's
-//   400 for a body that is no object) — those that look like a code (`a_b`);
+//   400 for a body that is no object) — those that look like a code (`a_b`); of src/refusal.ts's refuse(Cls, "code",
+//   message, o?) (Stage 11.8h, D590) only the second argument;
 // - its text, as web/lib/core-errors.ts requestErrorText finds it: a `REQUEST_ERRORS` / `registerErrors({…})` entry under
 //   web/ (a lazy chunk's too) naming a key of public/i18n/ko.js, else an UPLOAD_ERRORS code's `upload.err.<code>`, else
 //   `err.<code>` in ko. Every language has ko's keys: tests/unit-ui-lib.test.ts "parity".
@@ -32,8 +33,9 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
       class E extends Error { readonly code = "e_field"; }
       throw new PushError(409, "push_x", "a message with words");
       refuse("words", "r_x", 409); fail("f_x", 400, "m"); this.refusal = new BgRefused("m", "bg_x"); throw new TagsInvalid("m", "t_x"); json(400, objectRequired("o_x"));
+      throw refuse(McpRefused, "rf_x", "not_the_code", { status: 409 });
       other("not_a_code"); const code = "plain"; x.code = "busy"; new Error("one_word_is_no_code yet");`;
-    expect(codesOf("src/a.ts", src).map(([c]) => c)).toEqual(["x_one", "x_two", "a_on", "a_off", "e_field", "push_x", "r_x", "f_x", "bg_x", "t_x", "o_x"]);
+    expect(codesOf("src/a.ts", src).map(([c]) => c)).toEqual(["x_one", "x_two", "a_on", "a_off", "e_field", "push_x", "r_x", "f_x", "bg_x", "t_x", "o_x", "rf_x"]);
     const t = textsOf([["web/a.ts", `export const REQUEST_ERRORS = { a_on: "send.x" };\nregisterErrors({ a_off: "y.err", f_x: "nope" });\nexport const UPLOAD_ERRORS = new Set(["too_large", "up_x"]);`]]);
     const dict = { "send.x": "", "y.err": "", "err.x_one": "", "upload.err.up_x": "", "err.f_x": "" };
     expect(["a_on", "a_off", "x_one", "up_x", "f_x", "x_two"].filter((c) => hasText(c, dict, t))).toEqual(["a_on", "a_off", "x_one", "up_x"]); // (f_x: its entry names no key)

@@ -10,6 +10,7 @@
  */
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project } from "../projects.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 import type { SystemFileRow, SystemFilesAnswer } from "../shared/system-files.ts";
 import { pickSystemFiles, SYSTEM_KINDS, type SystemFile, type SystemFiles, type SystemFilesSource } from "../system-files.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -50,7 +51,7 @@ export function registerSystemFileRoutes(d: SystemFileRouteDeps): void {
     let p: Project | undefined;
     if (v) {
       p = PROJECT_ID.test(v) ? projects.get(v) : undefined;
-      if (!p) return json(404, { error: "no such project", code: "no_such_project" });
+      if (!p) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
     }
     return json(200, maskDeep(await systemFilesAnswer(p, d)));
   });

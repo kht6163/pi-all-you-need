@@ -34,6 +34,7 @@ import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted,
 import { linkKind } from "../links.ts";
 import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { within } from "../projects.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -269,7 +270,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (body?.action !== "resume") return json(400, { error: 'action must be "resume"', code: "bad_team_action" });
+    if (body?.action !== "resume") return json(...refusalReply(refuse(Refusal, "bad_team_action", 'action must be "resume"', { status: 400 }), "none"));
     const lead = await leadOf(String(Number(conv.id)));
     if (!lead) return json(200, { ok: true, changed: false });
     return json(200, { ok: true, changed: await resume(lead, `Continue in session ${id}`) });

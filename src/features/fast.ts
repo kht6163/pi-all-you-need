@@ -10,7 +10,7 @@
  */
 import { context, SessionGone, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { isSpeed } from "../fast.ts";
-import { isJsonObject } from "../refusal.ts";
+import { isJsonObject, refuse, Refusal, refusalReply } from "../refusal.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 
 export type FastRouteDeps = { sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent };
@@ -26,7 +26,7 @@ export function registerFastRoutes({ sessionRoute, json, log, agent }: FastRoute
     const { body, error } = await smallJson(256);
     if (error) return error;
     const speed = isJsonObject(body) ? body.speed : undefined;
-    if (speed !== "standard" && !isSpeed(speed)) return json(400, { error: "speed must be standard, fast or ultrafast", code: "bad_speed" });
+    if (speed !== "standard" && !isSpeed(speed)) return json(...refusalReply(refuse(Refusal, "bad_speed", "speed must be standard, fast or ultrafast", { status: 400 }), "none"));
     try {
       await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
         const m = await tx.doc(SessionMeta, conv.id);

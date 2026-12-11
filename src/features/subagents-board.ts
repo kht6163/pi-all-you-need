@@ -39,6 +39,7 @@ import { context, SessionMeta, type Agent } from "../agent.ts";
 import { LINK_NAME } from "../links.ts";
 import { boardNow, callArgsIn, clip, runProgress, type BoardNow, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 import { childNeedsYou, childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
 import { runActive, WorkflowDoc } from "../workflows.ts";
@@ -253,10 +254,10 @@ export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: 
     const { body, error } = await smallJson(4 * 1024);
     if (error) return error;
     const parent = typeof body?.parent === "string" ? body.parent : "", name = typeof body?.name === "string" ? body.name : "", at = body?.at;
-    if (!ID.test(parent) || !LINK_NAME.test(name) || !Number.isSafeInteger(at) || at <= 0) return json(400, { error: "parent (a session id), name and at (the failure's answeredAt) are required", code: "bad_dismiss" });
+    if (!ID.test(parent) || !LINK_NAME.test(name) || !Number.isSafeInteger(at) || at <= 0) return json(...refusalReply(refuse(Refusal, "bad_dismiss", "parent (a session id), name and at (the failure's answeredAt) are required", { status: 400 }), "none"));
     const r = await dismissFailure(agent, parent, name, at);
-    if (r === "missing") return json(404, { error: "no such subagent", code: "no_such_subagent" });
-    if (r === "not_failed") return json(409, { error: "the subagent did not fail", code: "subagent_not_failed" });
+    if (r === "missing") return json(...refusalReply(refuse(Refusal, "no_such_subagent", "no such subagent", { status: 404 }), "none"));
+    if (r === "not_failed") return json(...refusalReply(refuse(Refusal, "subagent_not_failed", "the subagent did not fail", { status: 409 }), "none"));
     if (r === "ok") { log(`session ${Number(parent)}: subagent ${name}'s failure dismissed`); noteSubagentsChanged(parent); }
     return json(200, r === "ok" ? { dismissed: true } : { dismissed: false, newer: true });
   });
@@ -268,7 +269,7 @@ export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: 
     const { body, error } = await smallJson(4 * 1024);
     if (error) return error;
     const n = body?.stalledMinutes;
-    if (!validStalledMinutes(n)) return json(400, { error: `stalledMinutes is a whole number from 1 to ${MAX_STALLED_MINUTES}`, code: "bad_stall_setting", params: { max: MAX_STALLED_MINUTES } });
+    if (!validStalledMinutes(n)) return json(...refusalReply(refuse(Refusal, "bad_stall_setting", `stalledMinutes is a whole number from 1 to ${MAX_STALLED_MINUTES}`, { status: 400, params: { max: MAX_STALLED_MINUTES } }), "none"));
     stall.set(n);
     log(`subagents: stalled after ${n} min`);
     return json(200, { stalledMinutes: n });

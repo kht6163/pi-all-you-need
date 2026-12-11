@@ -53,7 +53,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../home.ts";
 import { errLine } from "../mask.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
-import { isJsonObject, Refusal, refusalBody } from "../refusal.ts";
+import { isJsonObject, refuse, Refusal, refusalReply } from "../refusal.ts";
 import { hostOs, type Os } from "../platform/index.ts";
 
 /** An id: lower case, digits and "-", at most 40 characters (the i18n keys and the stored file use it). */
@@ -121,7 +121,7 @@ export type ExtensionSettings = {
 
 /** A request the settings refuse: {error, code} with this status. */
 export class ExtensionRefused extends Refusal {
-  constructor(message: string, code: string, status: number) { super(code, status, message); }
+  static override mask = "none" as const;
 }
 
 /**
@@ -144,7 +144,7 @@ export function extensionSettings({ file, log, table = extensions, os = hostOs()
   }
   const spec = (id: string) => {
     const s = table.get(id);
-    if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
+    if (!s) throw refuse(ExtensionRefused, "unknown_extension", "no such extension", { status: 404 });
     return s;
   };
   const runs = (s: ExtensionSpec) => !s.platforms || (os !== undefined && s.platforms.includes(os));
@@ -158,7 +158,7 @@ export function extensionSettings({ file, log, table = extensions, os = hostOs()
     isEnabled: (id) => view(spec(id)).on,
     set: (id, on) => {
       const s = spec(id);
-      if (on === true && !runs(s)) throw new ExtensionRefused(platformUnsupported(os), "platform_unsupported", 409);
+      if (on === true && !runs(s)) throw refuse(ExtensionRefused, "platform_unsupported", platformUnsupported(os), { status: 409 });
       const changed = on === null ? chosen.has(id) : chosen.get(id) !== on;
       const next = new Map(chosen);
       if (on === null) next.delete(id); else next.set(id, on);
@@ -183,7 +183,7 @@ export function extensionSettings({ file, log, table = extensions, os = hostOs()
 export const extensionDefaults: Pick<ExtensionSettings, "isEnabled"> = {
   isEnabled: (id) => {
     const s = extensions.get(id);
-    if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
+    if (!s) throw refuse(ExtensionRefused, "unknown_extension", "no such extension", { status: 404 });
     const os = hostOs();
     return s.default && (!s.platforms || (os !== undefined && s.platforms.includes(os)));
   },
@@ -215,14 +215,14 @@ export function registerExtensionRoutes({ route, json, log, settings, notify }: 
     const { body, error } = await smallJson(1024);
     if (error) return error;
     if (!isJsonObject(body) || typeof body.id !== "string" || !(typeof body.on === "boolean" || body.on === null)) {
-      return json(400, { error: "send {id, on: true | false | null}", code: "bad_extension" });
+      return json(...refusalReply(refuse(ExtensionRefused, "bad_extension", "send {id, on: true | false | null}", { status: 400 })));
     }
     try {
       const extension = settings.set(body.id, body.on);
       log(`extension ${extension.id}: ${body.on === null ? "follows its default" : body.on ? "on" : "off"}`);
       return json(200, { ok: true, extension, extensions: settings.list(), rev: settings.rev(), boot: settings.boot });
     } catch (e) {
-      if (e instanceof ExtensionRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ExtensionRefused) return json(...refusalReply(e));
       throw e;
     }
   });

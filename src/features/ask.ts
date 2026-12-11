@@ -31,6 +31,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, onPersonMessage, type Agent } from "../agent.ts";
 import { ASK_EXTENSION, AskAnswer, askCards, askingOf, askSlots, cardView, checkAnswers, type AskOutcome, type AskToolDeps } from "../ask.ts";
 import { errLine, maskExec } from "../mask.ts";
+import { refuse, Refusal, refusalReply } from "../refusal.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -102,13 +103,13 @@ export function registerAskRoutes({ sessionRoute, json, log, agent, extensions, 
     const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     const cardId = typeof b.id === "string" && b.id.length <= 200 ? b.id : "";
     const card = cardId ? (await cardsOf(conv)).find((c) => c.id === cardId) : undefined;
-    const gone = () => json(409, { error: "no such question waits in this session", code: "ask_gone" });
+    const gone = () => json(...refusalReply(refuse(Refusal, "ask_gone", "no such question waits in this session", { status: 409 }), "none"));
     if (!card) return gone();
     let outcome: AskOutcome;
     if (b.decline === true) outcome = { kind: "declined" };
     else {
       const r = checkAnswers(card, b.answers);
-      if ("error" in r) return json(400, { error: r.error, code: "bad_ask_answer" });
+      if ("error" in r) return json(...refusalReply(refuse(Refusal, "bad_ask_answer", r.error, { status: 400 }), "none"));
       // the person's own words execution-masked before they are stored (the signal's value is kept in the call's task),
       // as everything a person sends is (the reply masks them again)
       outcome = { kind: "answered", answers: r.answers.map((a) => (a.other ? { ...a, other: maskExec(a.other) } : a)) };

@@ -1,0 +1,13 @@
+src/features/ssh.ts
+src/fs-pool.ts
+src/ssh/errors.ts
+src/ssh/frames.ts
+src/ssh/helper-client.ts
+src/ssh/relay-client.ts
+src/ssh/remote-fs.ts
+src/ssh/remote-helper.ts
+src/ssh/remote-keys.ts
+src/ssh/remote-mcp.ts
+src/ssh/remote-run.ts
+src/ssh/remote-worktree.ts
+src/ssh/remote.ts

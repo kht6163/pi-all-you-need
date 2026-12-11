@@ -2,6 +2,8 @@
 // its own constructor's argument order and defaults (three orders: message first, status first, code first); the
 // bodies a route answers with refusalBody are the ones it spelled out before ("all", "message", "none"); the request
 // checks (isJsonObject, objectRequired, looseRequestId, badRequestId) answer as the routes' own checks did.
+// (Stage 11.8h, D590) refuse(Cls, code, message, o?) makes them, a moved class a marker with no constructor (the
+// classes still listed in tests/lint-error-makers.todo keep theirs until their area moves); refusalReply answers them.
 import { describe, expect, test } from "bun:test";
 import { registerSecret } from "../src/mask.ts";
 import { AgentDefError } from "../src/agent-defs.ts";
@@ -22,7 +24,7 @@ import { PrCommentRefused } from "../src/pr-comment.ts";
 import { PrWatchRefused } from "../src/pr-lookup.ts";
 import { PriceError } from "../src/prices.ts";
 import { ProviderError } from "../src/provider.ts";
-import { badRequestId, isJsonObject, looseRequestId, objectRequired, Refusal, refusalBody } from "../src/refusal.ts";
+import { badRequestId, isJsonObject, looseRequestId, objectRequired, refuse, Refusal, refusalBody, refusalReply } from "../src/refusal.ts";
 import { ScheduleRefused } from "../src/schedules.ts";
 import { ShellRefused } from "../src/shell.ts";
 import { TreeError } from "../src/tree.ts";
@@ -51,7 +53,7 @@ describe("refusals", () => {
       ["AgentDefError", new AgentDefError("m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
       ["SendRefused", new SendRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
       ["ForkRefused", new ForkRefused("m", "c", 404), { code: "c", status: 404, message: "m", params: undefined }],
-      ["ExtensionRefused", new ExtensionRefused("m", "c", 400), { code: "c", status: 400, message: "m", params: undefined }],
+      ["ExtensionRefused", refuse(ExtensionRefused, "c", "m", { status: 400 }), { code: "c", status: 400, message: "m", params: undefined }],
       ["ContinueRefused", new ContinueRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
       // status, code, message, params
       ["PushError", new PushError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
@@ -87,6 +89,26 @@ describe("refusals", () => {
     expect(refusalBody(e, "none")).toEqual({ error: `a ${secret}`, code: "c", params: { why: secret } });
     expect(JSON.stringify(refusalBody(new ViewError(404, "no_such_file", "gone"), "none"))).toBe('{"error":"gone","code":"no_such_file"}');
     expect(JSON.stringify(refusalBody(new GoalRefused("m", "c", 400, { a: 1 }), "all"))).toBe('{"error":"m","code":"c","params":{"a":1}}');
+  });
+
+  test("(Stage 11.8h, D590) refuse: the code second; the status the site's, else the table's, else the class's; extra fields; refusalReply", () => {
+    class Tabled extends Refusal { static override statuses = { t_one: { status: 404 }, t_none: {} }; static override status = 409; static override mask = "none" as const; until?: Promise<void>; }
+    class Bare extends Refusal {}
+    const until = Promise.resolve();
+    const e = refuse(Tabled, "t_one", "m", { params: P, extra: { until } });
+    expect([e instanceof Tabled, e instanceof Refusal, e.constructor.name, fields(e), e.until]).toEqual([true, true, "Tabled", { code: "t_one", status: 404, message: "m", params: P }, until]);
+    expect([refuse(Tabled, "t_one", "m", { status: 400 }).status, refuse(Tabled, "t_none", "m").status, refuse(Tabled, "other_code", "m").status]).toEqual([400, 409, 409]);
+    expect(refuse(Bare, "b_x", "m", { status: 413 }).status).toBe(413);
+    expect(() => refuse(Bare, "b_x", "m")).toThrow("refuse: Bare has no status for b_x");
+    // the reply: the class's mask unless the route gives one; extra keys beside the body (limit_soon's retryAt)
+    const secret = `piayn-refusal-secret-${"y".repeat(24)}`;
+    registerSecret(secret);
+    expect(refusalReply(refuse(Tabled, "t_one", `a ${secret}`, { params: { s: secret } }))).toEqual([404, { error: `a ${secret}`, code: "t_one", params: { s: secret } }]);
+    expect(refusalReply(refuse(Bare, "b_x", `a ${secret}`, { status: 409, params: { s: secret } }))).toEqual([409, { error: "a [REDACTED]", code: "b_x", params: { s: "[REDACTED]" } }]);
+    expect(refusalReply(refuse(Bare, "b_x", `a ${secret}`, { status: 409, params: { s: secret } }), "message")).toEqual([409, { error: "a [REDACTED]", code: "b_x", params: { s: secret } }]);
+    expect(JSON.stringify(refusalReply(refuse(Refusal, "limit_x", "m", { status: 429 }), "none", { retryAt: 5 }))).toBe('[429,{"error":"m","code":"limit_x","retryAt":5}]');
+    // a moved class: its answer is the body it answered before (ExtensionRefused, "none")
+    expect(JSON.stringify(refusalReply(refuse(ExtensionRefused, "bad_extension", "send {id, on: true | false | null}", { status: 400 })))).toBe('[400,{"error":"send {id, on: true | false | null}","code":"bad_extension"}]');
   });
 
   test("the request checks", () => {
