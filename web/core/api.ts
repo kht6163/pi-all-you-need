@@ -50,6 +50,10 @@ export function latest(): { ask(): () => boolean; bump(): void } {
 
 /** GET (or init's method) path: the parsed JSON (null: an empty 204); throws on a failure ("unauthorized" on 401, code "bad_json" for a 2xx that is not JSON). */
 export function api(path: string, init?: RequestInit): Promise<unknown> {
+  // (Stage 11.7v) not to the session this tab deletes (but its delete): a state or event heard before its `gone` (the
+  // changes count, a panel's reload) would land after the delete, a 404 - the code says so without asking
+  const del = page.deletingNow();
+  if (del && path.startsWith(`/api/sessions/${del}/`) && path !== `/api/sessions/${del}/delete`) return Promise.reject(Object.assign(new Error("the session is being deleted"), { code: "session_deleting" }));
   const f = own ?? (page.has("api") ? page.api : undefined) ?? base;
   return f(path, init);
 }

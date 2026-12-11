@@ -17,6 +17,7 @@ const { act, waitFor } = W;
 const g = globalThis as any;
 
 const page = {
+  deleting: null as string | null,
   hooks: [] as [string, number][],
   hookFns: new Map<string, (...a: any[]) => any>(),
   overlays: [] as [string, Record<string, number>, () => void][],
@@ -58,6 +59,7 @@ setPage({
   },
   closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
   currentSession: () => page.current,
+  deletingNow: () => page.deleting,
   focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
   syncInert: () => page.log.push(["syncInert"]),
   leaveSettings: () => page.log.push(["leaveSettings"]),
@@ -385,6 +387,11 @@ describe("the count after a run", () => {
     await act(async () => { state({ busy: false, items: [{ entryId: 5, type: "tool" }] }); });
     expect(W.calls).toEqual([URL7]);
     await waitFor(() => expect(changeLooks.size).toBe(0));
+    // (Stage 11.7v) a run's end heard while this tab deletes the session: not asked (it would land after the delete: a 404)
+    page.deleting = "7";
+    try { await act(async () => { state({ busy: false, items: [{ entryId: 6, type: "tool" }] }); }); } finally { page.deleting = null; }
+    await waitFor(() => expect(changeLooks.size).toBe(0));
+    expect(W.calls).toEqual([URL7]);
     await enter("7", { [URL7]: LIST });
     await waitFor(() => expect(changeLooks.size).toBe(0));
     W.calls.length = 0;

@@ -145,6 +145,12 @@ describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/brid
     expect(await api("/a")).toBe("fake /a");
     setApi(null);
     expect(await withPage({ api: async (p: string) => `page ${p}` }, () => api("/b"))).toBe("page /b");
+    // (Stage 11.7v) the session this tab deletes: nothing asked but its delete (another session's, a longer id's go)
+    const asked: string[] = [];
+    const del = { api: async (p: string) => { asked.push(p); return "ok"; }, deletingNow: () => "5" };
+    const err = await withPage(del, () => api("/api/sessions/5/changes").catch((e) => e.code));
+    expect([err, await withPage(del, () => Promise.all(["/api/sessions/5/delete", "/api/sessions/50/changes", "/api/sessions/6/ask"].map((p) => api(p)))), asked])
+      .toEqual(["session_deleting", ["ok", "ok", "ok"], ["/api/sessions/5/delete", "/api/sessions/50/changes", "/api/sessions/6/ask"]]);
     await expect(api("/c")).rejects.toThrow("no fake api for /c"); // (tests/helpers/web.ts: never the network)
     setApiBase(null);
     const realFetch = g.fetch;
