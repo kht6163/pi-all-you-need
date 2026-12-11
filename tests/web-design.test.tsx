@@ -376,4 +376,83 @@ describe("design mode (web/features/design)", () => {
     hookOf("sessionForget", 61)(SID);
     expect(store.seen.has(SID)).toBe(false);
   });
+
+  // (Stage 11.7i: J2a2 left this to the e2e's restore only — web/features/panels designOk/waitState) A session's
+  // recorded canvas waits while neither the switch nor the session's design count is known: a state that tells them
+  // (state 194), or the 250 ms tick when the switch comes without a state, opens it quietly; off with no designs, or
+  // another session meanwhile, lets it go; never under 900 px. (Imported here, last: its hooks join the page's.)
+  test("(Stage 11.7i) web/features/panels: the recorded canvas waits for the switch or the session's designs, then opens quietly or is let go", async () => {
+    serve();
+    const panels = await import("../web/features/panels/index.ts");
+    const { stores } = await import("../web/core/store.ts");
+    const { PANELS_KEY, panelsPut } = await import("../web/lib/panels.ts");
+    const at = (sid: string) => { page.current = sid; stores().session.setState({ sid }); };
+    const known = async (on: boolean | null, count?: number) => {
+      await act(async () => {
+        dz.setState({ on });
+        if (count === undefined) store.seen.delete(SID); else store.seen.set(SID, { count, rev: 1 } as any);
+      });
+    };
+    sessionStorage.setItem(PANELS_KEY, panelsPut(null, SID, { d: 1 }, false));
+    expect([hookOf("sessionOpen", 194), hookOf("state", 194)]).toEqual([panels.pnlRestore, panels.waitState]);
+    page.log.length = 0;
+    // nothing known: it waits; the switch off with no count yet still waits; the session's designs arrive with a state
+    at(SID);
+    await known(null);
+    await act(async () => { panels.pnlRestore(SID); });
+    await settle();
+    expect(store.cv).toBe(null);
+    await known(false);
+    await act(async () => { panels.waitState(); });
+    await settle();
+    expect(store.cv).toBe(null);
+    await known(false, 2);
+    await act(async () => { panels.waitState(); });
+    await waitFor(() => { if (!store.cv) throw new Error("not open"); });
+    expect([store.cv!.sid, page.log.filter((l) => l[0] === "pnlNote")]).toEqual([SID, []]); // (quiet: not recorded)
+    await shut();
+    // the switch comes without a state: the 250 ms tick opens it
+    serve();
+    await known(null);
+    await act(async () => { panels.pnlRestore(SID); });
+    await known(true);
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await waitFor(() => { if (!store.cv) throw new Error("not open"); });
+    await shut();
+    // off and the session has no designs: let go (a later switch on does not open it)
+    serve();
+    await known(null);
+    await act(async () => { panels.pnlRestore(SID); });
+    await known(false, 0);
+    await act(async () => { panels.waitState(); });
+    await known(true, 2);
+    await act(async () => { panels.waitState(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await settle();
+    expect(store.cv).toBe(null);
+    // another session meanwhile: let go
+    await known(null);
+    await act(async () => { panels.pnlRestore(SID); });
+    at("6");
+    await act(async () => { panels.waitState(); });
+    at(SID);
+    await known(true);
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await settle();
+    expect(store.cv).toBe(null);
+    // never under 900 px (the record stays)
+    const w = innerWidth;
+    (globalThis as any).innerWidth = 899;
+    try {
+      await act(async () => { panels.pnlRestore(SID); });
+      await settle();
+      expect([store.cv, panels.panelsOf(SID)]).toEqual([null, { d: 1 }]);
+    } finally { (globalThis as any).innerWidth = w; }
+    // the switch already on: opened at once
+    await act(async () => { panels.pnlRestore(SID); });
+    await waitFor(() => { if (!store.cv) throw new Error("not open"); });
+    await shut();
+    sessionStorage.removeItem(PANELS_KEY);
+    await known(true);
+  });
 });

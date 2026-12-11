@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { headSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { callCount, callWith, names, pageFiles } from "./helpers/ast-names.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -222,7 +222,7 @@ describe("the page's back stack wiring", () => {
     // (a popstate goes to the head's stack, at runtime: tests/web-page-head.test.ts "(Stage 11.7c) the back stack: …"; the
     // stack is there before any hook: pageHead returns it made, tests/web-page-head.test.ts "one per page: …")
     expect(callWith(pageFiles(), "addEventListener", "popstate")).toBe(1);
-    expect(headSource()).toContain("go: (n: number) => history.go(n)");
+    // (its history writes — open pushes, close steps back with history.go(-1): the same web-page-head test, Stage 11.7i)
     expect(names(pageFiles()).ids.has("pickerPopWait")).toBe(false);
   });
 

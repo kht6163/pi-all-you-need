@@ -5,9 +5,6 @@
 // board is React since Stage 8.4b (web/features/running): tests/web-running.test.tsx; in Chrome tests/e2e.d/subagents-board.ts.
 // Run: bun test tests/ui-subagents-board.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
 import { missingKeys, loadLib, withLocale } from "./helpers/source.ts";
 import { decls } from "./helpers/sheet.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
@@ -19,7 +16,6 @@ require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4b) the board is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
 const BOARD_FILES = ["store.ts", "Board.tsx"].map((f) => `web/features/running/${f}`);
-const frag = ["store.ts", "Board.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");
 
 const ag = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ name: `n${id}`, id, state, ...extra });
 const answer = {
@@ -69,9 +65,8 @@ describe("lib.d/subagents-board.js", () => {
     expect([rows[0].agents.map((a: any) => a.id), rows[0].counts]).toEqual([["3", "4", "2", "5"], { failed: 0, working: 2, queued: 1, stopped: 0, done: 1 }]);
     expect(UI.boardBar(UI.boardCounts(rows)).map((s: any) => s.state)).toEqual(["working", "queued", "done"]);
     expect(rows[0].agents.filter((a: any) => UI.boardMatches(a, "queued", "")).map((a: any) => a.id)).toEqual(["2"]);
-    // the elapsed time and its tick count from the run's start (a steer moves askedAt, not that)
-    expect(frag).toContain("const since = (a: any): number => (a.progress && a.progress.since) || a.askedAt;");
-    expect(frag).toContain("{working ? (since(a) ? <Elapsed at={since(a)} offset={s.offset} /> : \"—\")");
+    // (the card's elapsed time counts from the run's start — a steer moves askedAt, not that: tests/web-running.test.tsx
+    // "the board: …", Stage 11.7i)
     for (const s of ["cell", "mark", "seg"]) expect([s, decls(`.sb-${s}[data-state="queued"]`)?.background]).toEqual([s, "var(--fg-muted)"]); // (Stage 11.7e: parsed)
   });
 

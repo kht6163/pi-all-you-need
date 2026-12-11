@@ -34,12 +34,25 @@ describe("pageHead", () => {
     expect(["open", "close", "has", "onPop"].every((k) => typeof head.backStack[k] === "function")).toBe(true);
   });
 
-  test("(Stage 11.7c) the back stack: a popstate goes to it (was ui-back's and ui-projects' source checks)", () => {
+  test("(Stage 11.7c) the back stack: a popstate goes to it (was ui-back's and ui-projects' source checks)", async () => {
     const real = head.backStack.onPop;
     let pops = 0;
     head.backStack.onPop = () => { pops++; };
     try { window.dispatchEvent(new PopStateEvent("popstate")); } finally { head.backStack.onPop = real; }
     expect(pops).toBe(1);
+    // (Stage 11.7i: was ui-back's text check of go) the stack writes the page's history: a layer's open pushes an entry
+    // (deferred: setTimeout 0), its close steps back with history.go(-1)
+    const go = history.go, went: number[] = [];
+    history.go = (n?: number) => { went.push(n ?? 0); };
+    try {
+      const len = history.length;
+      head.backStack.open("jr-layer", () => {});
+      await new Promise((r) => setTimeout(r, 10));
+      const pushed = [history.length - len, history.state && history.state.piaynLayers];
+      void head.backStack.close("jr-layer");
+      await new Promise((r) => setTimeout(r, 10));
+      expect([pushed, went]).toEqual([[1, 1], [-1]]);
+    } finally { history.go = go; }
   });
 
   test("App: the declared hooks run in order, an unknown hook throws; App.tick is gone", () => {

@@ -98,7 +98,7 @@ const ag = (id: string, st: string, more: Record<string, unknown> = {}) => ({ na
 const BOARD = (now = Date.now()) => ({
   now,
   sessions: [
-    { id: "7", title: "Busy one", agents: [ag("70", "working", { askedAt: now - 5000, now: { tool: "bash", arg: "sleep 9" } }), ag("71", "done", { answeredAt: now - 1000 })], older: {} },
+    { id: "7", title: "Busy one", agents: [ag("70", "working", { askedAt: now - 5000, progress: { turns: 2, tools: 3, since: now - 65_000 }, now: { tool: "bash", arg: "sleep 9" } }), ag("71", "done", { answeredAt: now - 1000 })], older: {} },
     { id: "9", title: "Broken", agents: [ag("90", "failed", { answeredAt: now - 50, error: "model said no", needs: true })], older: {} },
   ],
 });
@@ -288,7 +288,8 @@ describe("the tabs and the subagents board", () => {
 
   test("the board: its rows and squares, Needs you, the sub-tile, the filter and the search; a pick's card; the arrows move the selection and the focus; Esc in the search clears its words", async () => {
     await fresh();
-    holdApi((path) => (path === "/api/subagents/board" ? BOARD() : path === "/api/running" ? RUNNING() : undefined));
+    const BOARD_NOW = Date.now();
+    holdApi((path) => (path === "/api/subagents/board" ? BOARD(BOARD_NOW) : path === "/api/running" ? RUNNING() : undefined));
     await act(async () => { S.openBoard(); });
     await waitFor(() => expect(q('#sb-main .sb-cell[data-id="70"]')).not.toBeNull());
     expect(document.activeElement === q('#sb-board [data-ui-key="sb-q"]')).toBe(true); // (a wide screen: the search)
@@ -317,6 +318,10 @@ describe("the tabs and the subagents board", () => {
     cell("71").focus();
     await act(async () => { fireEvent.keyDown(cell("71"), { key: "ArrowLeft" }); });
     expect([cell("70").getAttribute("aria-pressed"), document.activeElement === cell("70"), q("#sb-detail .sb-now").textContent]).toEqual(["true", true, "bash sleep 9"]);
+    // (Stage 5.2b, D273; restored 11.7i: was ui-subagents-board's text check) a working one's time runs from its run's start
+    // (progress.since — a steer moves askedAt, not that), by the server's clock
+    const when = q("#sb-detail .sb-when"), at = Number(when.dataset.at);
+    expect([at === Number(BOARD_NOW) - 65_000, [65, 66].map((sec) => W.lib.fmtElapsed(sec * 1000)).includes(when.textContent)]).toEqual([true, true]);
     // Enter on a square: its preview over the board
     await act(async () => { fireEvent.keyDown(cell("70"), { key: "Enter" }); });
     expect([P.peekStore.getState().open, P.peekStore.getState().id, P.peekStore.getState().label, rec.opened]).toEqual([true, "70", "n70", ["peek:70"]]);

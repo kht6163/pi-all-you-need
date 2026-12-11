@@ -199,6 +199,10 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     confirmAnswer = true;
     await act(async () => { fireEvent.click(q('.prov-row[data-id="alpha"] .btn-ghost')!); });
     expect([calls.at(-1)!.path, $("prov-msg").textContent, did.at(-1)]).toEqual(["/api/providers/alpha/logout", t("prov.logged_out", { name: "Alpha" }), "changed"]);
+    // (restored 11.7i: J2a left the id unchecked) #prov-check, beside the search: checks them all (POST), says so
+    expect($("prov-check").parentElement === $("prov-q").closest(".prov-tools")).toBe(true);
+    await act(async () => { $("prov-check").click(); });
+    expect([calls.at(-1)!.path, calls.at(-1)!.method, $<HTMLButtonElement>("prov-check").disabled, $("prov-msg").textContent]).toEqual(["/api/providers/check", "POST", false, t("prov.checked")]);
   });
 
   test("a sign-in: the card in its row; links checked (new tab, no opener), the device code copied; a secret answered then cleared; done refreshes; Esc and closing cancel it", async () => {

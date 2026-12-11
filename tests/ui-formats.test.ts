@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // The time formats and the workflow progress the parts share (Stage 5.5x, review F5): lib.js fmtClock (MCP's "stops at"
 // and SSH's "next try" times, their two identical clock copies before), dayNames exported (the schedule editor's day
 // buttons made the same names itself), fullTime for MCP's and webhooks' dates (the same options written out), and
@@ -8,7 +9,11 @@
 // Run: bun test tests/ui-formats.test.ts
 import { expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
+import ts from "typescript";
 import { callsOf, code } from "./helpers/code-ast.ts";
+import { tsFiles } from "./helpers/ast-names.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import { callSites, keysOf, lit, nodesIn, propOf } from "./helpers/ts-calls.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -37,8 +42,25 @@ test("dayNames: exported, the names the schedule editor's day buttons had (Sunda
 });
 
 test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
-  // (Stage 11.7f, D585: what each gives runs above and below; that no copy of their bodies is left elsewhere is no longer
-  // counted in the text)
+  // (what each gives runs above and below. Stage 11.7i, restored by the parser — J2a2 had dropped the text counts: no copy
+  // of their bodies is left elsewhere in the web code — the short clock's {timeStyle: "short"} and the full date's
+  // {dateStyle: "medium", timeStyle: "short"} options (fmtClock, fullTime), the day names' Date.UTC(2026, 9, …) (dayNames),
+  // a workflow's wave and running words (wfProgressText))
+  const where: Record<string, string[]> = { clock: [], full: [], days: [], wave: [], running: [] };
+  for (const f of tsFiles("web")) {
+    const root = fileNode(f);
+    for (const o of nodesIn(root, ts.isObjectLiteralExpression)) {
+      const k = keysOf(o).sort().join(","), time = lit(propOf(o, "timeStyle"));
+      if (k === "timeStyle" && time === "short") where.clock!.push(f);
+      if (k === "dateStyle,timeStyle" && time === "short" && lit(propOf(o, "dateStyle")) === "medium") where.full!.push(f);
+    }
+    for (const c of callSites(root)) {
+      if (c.callee === "Date.UTC" && c.args.length === 3 && c.args[0]!.getText() === "2026") where.days!.push(f);
+      if (lit(c.args[0]) === "wf.wave") where.wave!.push(f);
+      if (lit(c.args[0]) === "wf.running") where.running!.push(f);
+    }
+  }
+  expect(where).toEqual({ clock: ["web/lib/core-sessions.ts"], full: ["web/lib/core-sessions.ts"], days: ["web/lib/core-composer.ts"], wave: ["web/lib/workflows-first.ts"], running: ["web/lib/workflows-first.ts"] });
   // (MCP's tools line: tests/web-mcp.test.tsx "Stage 9.6f (D453): the protocol switch ..."; a webhook's card:
   // tests/web-webhooks.test.tsx "a card's line: its last post as fullTime")
 });

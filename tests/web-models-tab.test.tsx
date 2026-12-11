@@ -77,6 +77,18 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
     expect($("sm-pick").hidden).toBe(false);
     me({ provider: "p", modelId: "a" }, true);
     expect([$("sm-pick").hidden, $<HTMLButtonElement>("sm-change").disabled, $("sm-lock").hidden, $("sm-lock").textContent]).toEqual([true, true, false, t("model.pinned", { model: "p/a" })]);
+    // (restored 11.7i: J2a left the id unchecked) more than 8 models: the list has its search, #sm-q, and [Change] puts the
+    // keyboard there; it filters the rows
+    const more = Array.from({ length: 6 }, (_, i) => ({ provider: "r", id: `m${i}`, name: `M${i}` }));
+    rows.push(...more);
+    try {
+      me({ provider: "p", modelId: "a" });
+      act(() => { M.mt.setState((x) => ({ smOpen: false, rev: x.rev + 1 })); });
+      act(() => $("sm-change").click());
+      expect([$("sm-search").hidden, document.activeElement === $("sm-q"), $("sm-q").getAttribute("type")]).toEqual([false, true, "search"]);
+      fireEvent.change($("sm-q"), { target: { value: "M3" } });
+      expect([...document.querySelectorAll<HTMLInputElement>('input[name="sm-model"]')].map((i) => i.value)).toEqual(["r/m3"]);
+    } finally { rows.splice(3); }
   });
 
   test("thinking: the default model's levels; arrows only move, a click saves; none for a model without levels", async () => {

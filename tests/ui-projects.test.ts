@@ -4,10 +4,7 @@
 // new-session target, the topbar chip, the folder picker and settings > projects.
 import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
 import { loadLib, missingFrom, uiCode, withLocale } from "./helpers/source.ts";
 
@@ -15,8 +12,6 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-/** (Stage 8.5d) the sidebar's list, React: web/features/sidebar/List.tsx (drawn: tests/web-sidebar.test.tsx) */
-const LIST_TSX = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
 const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, available: true, ...o });
 
 describe("project helpers (lib.js)", () => {
@@ -298,8 +293,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
     // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
-    expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
-    expect(LIST_TSX).toContain("busy={!!page.newBusy(pid)}");
+    // (the header's "+" busy while page.newBusy(pid): tests/web-sidebar.test.tsx "a header per project …", Stage 11.7i)
     // (the chooser's busy row: tests/web-menus.test.tsx "in #sidebar, hidden while closed; ...", Stage 8.5i)
     // every POST of a new session goes through newOnce (ensureSession: tests/web-page-sessions.test.ts; postSession is called nowhere else, AST)
     expect(callsOf(code(pageFiles()), "postSession")).toEqual([]);

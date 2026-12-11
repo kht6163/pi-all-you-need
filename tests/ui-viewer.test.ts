@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { decls } from "./helpers/sheet.ts";
 import { fileNode } from "./helpers/fn-ast.ts";
 import ts from "typescript";
@@ -127,10 +127,8 @@ describe("the transcript's paths (the viewer itself is React since Stage 8.3d: t
     // (#log's click is the session's, tests/web-page-app.test.ts "the page's listeners"; a path left alone:
     // tests/web-page-sessions.test.ts "#log's click leaves a path")
     // (Stage 8.6e) the tool card and a script's call rows are React (web/features/transcript/items.tsx): a path as data-path
-    // (a read tool's path as data-path: tests/web-items.test.tsx "… a path is marked for the viewer …" - weak: a path with
-    // a newline left unmarked is not run there; Stage 11.7e, D585)
-    const items = itemsSource();
-    expect(items).toContain("(c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut (no runtime check of a script call's path yet)
+    // (a read tool's path as data-path, a path with a newline or another tool's left unmarked: tests/web-items.test.tsx
+    // "… a path is marked for the viewer …"; a script call's whole path at its line: "a script card: …" — Stage 11.7i)
     // (Stage 11.7e) the marked target is a button to the keyboard: by the JSX's AST (the click and keys: tests/web-rich.test.tsx)
     const targets: Record<string, string | true>[] = [];
     const v = (n: ts.Node): void => {

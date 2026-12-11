@@ -16,6 +16,7 @@ const W = await webEnv();
 const { act, render } = W;
 const { stores } = await import("../web/core/store.ts");
 const C = await import("../web/core/composer.ts");
+const { SEND_IDS_KEY, sendFingerprint } = await import("../web/lib/send-id.ts");
 const { ComposerBox, EscHint, NoticeLine, SendStop } = await import("../web/features/composer/Composer.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
@@ -427,6 +428,10 @@ describe("(Stage 11.7f, D585) what ui-paste, ui-quote-reply and ui-commands read
     await p.type("reply");
     await act(async () => { p.form.requestSubmit(); });
     expect([sent().map(([, b]) => b.text), heard]).toEqual([["> q\n\nreply"], []]);
+    // (Stage 5.0t, restored 11.7i) the quotes are in the request id's fingerprint (4.9d, D248): the id kept while the
+    // answer is on its way is the one of the words that went, quotes and all — a retry with them is one message
+    const [, b] = sent()[0]!;
+    expect([b.requestId, JSON.parse(storage.getItem(SEND_IDS_KEY)!)]).toEqual(["req-1", [{ sid: "s1", fp: sendFingerprint(["messages", "> q\n\nreply", [], b.whenBusy]), id: "req-1" }]]);
     await act(async () => { take({}); });
     await p.settle();
     expect(heard).toEqual(["s1"]);

@@ -258,6 +258,10 @@ describe("folding cards", () => {
     expect(seen[0]).toBe("DETAILS:done:tool-body");
     legacy.handlers = () => [];
     d.done();
+    // (restored 11.7i: J3 left this weak) a path with a line break, or another tool's path, is not marked
+    const d2 = draw([["t:n", { ...item, id: "n", args: { path: "src/a.ts\nb" }, truncated: false }], ["t:b", { ...item, id: "b", name: "bash", args: { path: "src/a.ts", command: "ls" }, truncated: false }]]);
+    expect([d2.col.querySelectorAll("details.tool").length, d2.col.querySelectorAll("[data-path]").length]).toEqual([2, 0]);
+    d2.done();
   });
 
   test("(Stage 11.7f) an edit's card: its arguments' hunk, drawn again with the real diff (its line numbers) once it comes (was ui-diff's source checks)", async () => {
@@ -294,11 +298,14 @@ describe("folding cards", () => {
   });
 
   test("a script card: its calls in rows, the gap after the server's first 50, an error folded behind its first line", () => {
-    const calls = Array.from({ length: 52 }, (_, i) => ({ id: i + 1, name: "read", target: `f${i}`, path: `f${i}`, status: i === 51 ? "error" : "ok", error: i === 51 ? "bad\nmore" : undefined }));
+    const calls = Array.from({ length: 52 }, (_, i) => ({ id: i + 1, name: i === 2 ? "bash" : "read", target: `f${i}`, path: `f${i}`, line: i === 0 ? 12 : i === 1 ? 1 : undefined, status: i === 51 ? "error" : "ok", error: i === 51 ? "bad\nmore" : undefined }));
     const d = draw([["t:s", { type: "tool", id: "s", name: "codemode", args: { code: "await read('x')" }, status: "done", calls, callsDropped: 9, output: "" }]]);
     const lis = [...d.col.querySelectorAll("ol.calls > li")];
     expect([lis.length, lis[50]!.className, lis[50]!.textContent, d.col.querySelector(".codeblock.script") !== null || d.col.querySelector(".tool-body > div")!.className.includes("codeblock")]).toEqual([53, "calls-more", W.I18N.t("tool.callsDropped", { count: 9 }), true]);
     expect([lis[52]!.querySelector("details.call-err summary")!.textContent, lis[52]!.dataset.status]).toEqual(["bad", "error"]);
+    // (restored 11.7i: was ui-viewer's text check) a read / write / edit call opens its whole path, at a read's line past
+    // the first (codemode.ts callPath); another tool's path is not marked
+    expect(lis.slice(0, 3).map((li) => li.querySelector("[data-path]")?.getAttribute("data-path") ?? null)).toEqual(["f0:12", "f1", null]);
     d.done();
   });
 

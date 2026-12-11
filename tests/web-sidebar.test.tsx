@@ -154,6 +154,21 @@ describe("the list", () => {
     try {
       await act(() => draw());
       expect(rows().map((r) => r.dataset.id)).toEqual(["2"]);
+      // (restored 11.7i: J3 left the other views to List.tsx's text) while searching: what the search found, filtered; it
+      // finds one the filter drops: "no session has these tags", not "no match"
+      search.value = "first";
+      await act(() => { search.dispatchEvent(new Event("input")); });
+      expect([rows().length, nav.textContent]).toEqual([0, T("tags.noMatch")]);
+      search.value = "";
+      await act(() => { search.dispatchEvent(new Event("input")); });
+      // Archived: filtered too
+      await set({ view: "archived", archived: [{ ...A, archived: true }, { ...B, archived: true }] });
+      expect(kids()).toEqual([`group:${T("group.archived")}`, "row:2"]);
+      // Projects: only the groups with a session it keeps (p2's none: no header); it keeps none at all: "no session has these tags"
+      await set({ view: "projects", sessions: [A, { ...B, projectId: "p1" }, { id: "3", title: "x", updatedAt: now - 500, projectId: "p2" }], projects: [{ id: "p1", name: "app", path: "/w/app", available: true }, { id: "p2", name: "other", path: "/w/other", available: true }] });
+      expect([[...nav.querySelectorAll<HTMLElement>(".proj-head")].map((h) => h.dataset.project), rows().map((r) => r.dataset.id)]).toEqual([["p1"], ["2"]]);
+      await set({ sessions: [A] });
+      expect([nav.querySelectorAll(".proj-head").length, nav.textContent]).toEqual([0, T("tags.noMatch")]);
     } finally { on.filter = false; }
   });
 
@@ -284,6 +299,12 @@ describe("the Projects view and the tree", () => {
     fireEvent.click(down.querySelector(".proj-plus")!);
     fireEvent.click(h.querySelector(".proj-more")!);
     expect([rec.news, rec.heads.map((x) => x[0])]).toEqual([["p1"], ["p1"]]);
+    // (restored 11.7i: ui-projects' and J2a's text checks) ⋯ says it opens a menu; "+" busy while page.newBusy(pid) — one
+    // new session at a time per project (Stage 6.8g; the stand-in's newBusy is true for "busy")
+    expect([h.querySelector(".proj-more")!.getAttribute("aria-haspopup"), h.querySelector(".proj-plus")!.getAttribute("aria-busy")]).toEqual(["menu", null]);
+    await set({ projects: [{ id: "p1", name: "app", path: "/w/app", available: true }, { id: "busy", name: "busy", path: "/w/busy", available: true }, P2] });
+    expect(["p1", "busy"].map((pid) => nav.querySelector(`.proj-head[data-project="${pid}"] .proj-plus`)!.getAttribute("aria-busy"))).toEqual([null, "true"]);
+    await set({ projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true }, P2] });
     const fold = h.querySelector(".proj-fold") as HTMLElement;
     await act(() => { fireEvent.click(fold); });
     expect([fold.getAttribute("aria-expanded"), rows().length, JSON.parse(mem.get("piayn.closedProjects")!), nav.querySelector('.proj-head[data-project="p1"] .proj-fold') === fold]).toEqual(["false", 0, ["p1"], true]);
