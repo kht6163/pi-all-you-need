@@ -212,7 +212,7 @@ exec /bin/ps "$@"
     const names = [`sleep 6021.${TAG}`, `sleep 6022.${TAG}`];
     marks.push(...names);
     const p = Bun.spawn([process.execPath, join(ROOT, "tests", "fixtures", "lifeline-stand-in.ts"), "hostrun", run, TAG], {
-      env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_STUB: "1", PIAYN_LIFELINE_PS: fake, PIAYN_LIFELINE_NO_MARKS: "1" }, stdout: "pipe", stderr: "pipe",
+      env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_STUB: "1", PIAYN_LIFELINE_PS: fake, PIAYN_LIFELINE_PS_MS: "1000", PIAYN_LIFELINE_NO_MARKS: "1" }, stdout: "pipe", stderr: "pipe",
     });
     procs.push(p.pid);
     const first = await Promise.race([p.stdout.getReader().read(), Bun.sleep(30_000).then(() => undefined)]);

@@ -37,6 +37,8 @@ const NO_MARKS = "PIAYN_LIFELINE_NO_MARKS";
  */
 const TEST_PS = "PIAYN_LIFELINE_PS";
 const testPs = (): string | undefined => { const v = process.env[TEST_PS]; return process.env.PIAYN_STUB === "1" && v?.startsWith("/") ? v : undefined; };
+/** (Stage 11.6m, RV5 #3) With it, the time that ps is given in the reap's first try (psRun's 5 s; tests: 1 s), passed on with it only. */
+const TEST_PS_MS = "PIAYN_LIFELINE_PS_MS";
 /** The markers not swept yet (this run's and a previous run's that died). */
 export function readNonces(dir: string): string[] {
   try { return readFileSync(join(dir, "nonces"), "utf8").split("\n").filter((n) => NONCE.test(n)); } catch { return []; }
@@ -67,7 +69,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
     starts.push(now);
     const p = Bun.spawn([process.execPath, NO_ENV_FILE, o.js, o.pgids, o.dir], {
       stdin: "pipe", stdout: "ignore", stderr: "ignore", detached: true,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}), ...(testPs() ? { [TEST_PS]: testPs()! } : {}) },
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}), ...(testPs() ? { [TEST_PS]: testPs()!, ...(process.env[TEST_PS_MS] ? { [TEST_PS_MS]: process.env[TEST_PS_MS] } : {}) } : {}) },
     });
     proc = p;
     try { writeFileSync(join(o.dir, "pid"), `${p.pid} ${process.pid}\n`, { mode: 0o600 }); } catch {}
@@ -236,7 +238,8 @@ function lifeline(pgids: string, dir: string): void {
       for (const pid of held.pids.keys()) { try { process.kill(pid, "SIGSTOP"); } catch {} }
       const marks = process.env[NO_MARKS] !== "1";
       const ps = process.env[TEST_PS];
-      const o = { ...(marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {}), ...(ps ? { ps } : {}) };
+      const psMs = Number(process.env[TEST_PS_MS]);
+      const o = { ...(marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {}), ...(ps ? { ps, ...(psMs > 0 ? { run: psRunWithin(psMs) } : {}) } : {}) };
       const files = pidfiles(pgids), written = new Map(files.map((f) => [f, readPidfile(f)?.mtimeMs]));
       let r = reapAll(pgids, { ...o, held }, files);
       if (r.kept) {
