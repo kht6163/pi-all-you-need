@@ -25,11 +25,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import ts from "typescript";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { LINUX_PATH } from "../src/platform/path-env.ts";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
 import { ACCOUNT_DIR_VARS, cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SKILLS, NO_SSH, NO_UPDATE, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
+import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SKILLS, NO_SSH, NO_UPDATE, piaynCli, serverEnv, spawnServe, startServer, TEST_PATH, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -249,6 +250,14 @@ describe("source", () => {
 });
 
 describe("server", () => {
+  test("(Stage 11.6o) serverEnv's PATH: bun's folder, git's, then the system's (none of the caller's), unless the test gives one", () => {
+    const sys = process.platform === "darwin" ? ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] : LINUX_PATH.split(":");
+    const git = Bun.which("git");
+    expect(TEST_PATH.split(":")).toEqual([...new Set([dirname(process.execPath), ...(git ? [dirname(git)] : []), ...sys])]);
+    expect(serverEnv(join(tmp, "path")).PATH).toBe(TEST_PATH);
+    expect(serverEnv(join(tmp, "path"), { PATH: "/own" }).PATH).toBe("/own");
+  });
+
   test("freePort: a loopback port nothing listens on", () => {
     const p = freePort();
     expect(p).toBeGreaterThan(0);

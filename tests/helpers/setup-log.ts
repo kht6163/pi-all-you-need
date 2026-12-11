@@ -29,6 +29,12 @@ export function setupLog(what: string, ms: number, on = SETUP_LOG): string | und
   return line;
 }
 
+/**
+ * (Stage 11.6o) The fault lines this file's test servers logged (tests/helpers/server.ts FAULT_LINE, noted when a server's
+ * output ends): the preload's afterAll fails the file with them.
+ */
+export const serverFaults: string[] = [];
+
 export type StartInFlight = { what: string; home: string; port: number; since: number; out: () => string };
 
 /** The server starts of this file still waiting (registered by startServer while it waits for "piayn listening"). */

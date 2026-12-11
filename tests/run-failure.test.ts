@@ -11,7 +11,7 @@ import { CONTINUABLE, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, reportLine, runFailu
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { FAULT_LINE, startServer, type Srv } from "./helpers/server.ts";
 import { missingKeys, publicSource } from "./helpers/source.ts";
 
 cleanEnv();
@@ -52,6 +52,19 @@ describe("pure parts", () => {
     expect(reportLine({ kind: "task_interrupted", task, reason: "restart_limit", restarts: 1, error: undefined })).toBe("task_interrupted: session 4 pi.generation task 12 (restart_limit, cut off 1 time)");
     expect(reportLine({ kind: "listener_error", error: new Error("boom") })).toBe("listener_error: boom");
     expect(reportLine({ kind: "host_error", error: `key sk-ant-api03-${"B".repeat(90)}` })).toContain("[REDACTED]");
+  });
+
+  test("(Stage 11.6o) the lines that fail a test server's file (tests/helpers/server.ts FAULT_LINE): a piayn task's task_faulted, an unhandled rejection", () => {
+    const at = "2026-12-11T00:00:00.000Z";
+    const durable = (r: any) => `${at} pi-durable: ${reportLine(r)}`;
+    const lines = [
+      durable({ kind: "task_faulted", task: { id: 3, kind: "piayn.teams.send", conversationId: 4 }, error: new Error("boom") }),
+      durable({ kind: "task_faulted", task: { id: 5, kind: "pi.generation", conversationId: 4 }, error: new Error("boom") }),
+      durable({ kind: "task_interrupted", task: { id: 6, kind: "piayn.teams.send", conversationId: 4 }, reason: "interrupted", restarts: 1 }),
+      `${at} unhandledRejection: Error: lost`,
+      `${at} piayn listening on http://127.0.0.1:1`,
+    ];
+    expect(lines.join("\n").match(FAULT_LINE)).toEqual([lines[0], lines[3]]);
   });
 
   test("the UI: its item type, Continue's route, the limit wait's Stop, the error code", () => {

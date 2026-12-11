@@ -15,7 +15,7 @@ import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { poll } from "./helpers/poll.ts";
-import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, TEST_PATH, type Srv } from "./helpers/server.ts";
 import { hidePaths, LspInstance } from "../src/lsp/manager.ts";
 import { lspPackagesDir } from "../src/lsp/bundle.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
@@ -34,10 +34,10 @@ const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = (dir = root) => JSON.parse(readFileSync(join(dir, ".fake-lsp-state.json"), "utf8"));
 // (Stage 11.5a) Whether rust-analyzer finds cargo is the test's to say, not the host's: since Stage 11.1q (D573) the
-// commands' PATH starts with the server's, and a CI runner's holds ~/.cargo/bin. This server's PATH is the test's
-// without the folders holding a cargo; a second server has a fake one in front.
+// commands' PATH starts with the server's, and a CI runner's holds ~/.cargo/bin. This server's PATH is a test server's
+// (TEST_PATH, Stage 11.6o) without the folders holding a cargo; a second server has a fake one in front.
 const isExe = (f: string) => { try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; } };
-const NO_CARGO_PATH = (process.env.PATH ?? "").split(":").filter((d) => !isExe(join(d, "cargo"))).join(":");
+const NO_CARGO_PATH = TEST_PATH.split(":").filter((d) => !isExe(join(d, "cargo"))).join(":");
 /** The PATH a server started with `server` gives its commands (src/host-shell.ts HOST_PATH: hostPath as it reads it). */
 function commandsPath(server: string): string {
   const was = process.env.PATH;

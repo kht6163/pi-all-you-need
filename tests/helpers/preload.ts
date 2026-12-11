@@ -10,7 +10,7 @@
 // setup hook that ran out of time: bun says "(unnamed)" alone). tests/helpers/setup-log.ts.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { recreatedFolders, removeLeftFolders } from "./env.ts";
-import { SETUP_LOG, setupLog, startsLeft } from "./setup-log.ts";
+import { serverFaults, SETUP_LOG, setupLog, startsLeft } from "./setup-log.ts";
 
 const loaded = performance.now();
 if (SETUP_LOG) {
@@ -25,4 +25,6 @@ afterAll(() => {
   removeLeftFolders();
   const back = recreatedFolders();
   if (back.length) throw new Error(`temp folders written again after the file's teardown removed them (a server or child of this file still running?): ${back.join(", ")}`);
+  // (Stage 11.6o) a test server of this file logged a faulted durable task or an unhandled rejection (tests/helpers/server.ts FAULT_LINE)
+  if (serverFaults.length) throw new Error(`a test server logged a fault (a durable task's phase threw, or a promise went unhandled; a test that means it: startServer allowFaults):\n${serverFaults.join("\n")}`);
 });

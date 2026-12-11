@@ -1,12 +1,13 @@
 // A real piayn server for HTTP tests (Stage 3.0a): `bin/piayn.ts serve` in a child process, PIAYN_STUB=1 by default,
 // on a free loopback port. Replaces the per-file startServer / freePort copies.
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { LINUX_PATH } from "../../src/platform/path-env.ts";
 import { reapHostSessions, type Reaped } from "../../src/reap.ts";
 import { NO_AGY } from "./agy.ts";
 import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
-import { setupLog, startsInFlight } from "./setup-log.ts";
+import { serverFaults, setupLog, startsInFlight } from "./setup-log.ts";
 
 /**
  * A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output.
@@ -49,7 +50,7 @@ export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
   /**
-   * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
+   * Extra environment over serverEnv's (process.env, PATH TEST_PATH, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
    * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL, NO_UPDATE, NO_SKILLS); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
@@ -84,7 +85,24 @@ export type ServerOptions = {
    * <time>` line in log() (the browser e2e servers: a failing step says whether its server stalled).
    */
   lagProbe?: boolean;
+  /**
+   * (Stage 11.6o) A test that makes a durable task fault or a promise go unhandled on purpose: its server's log may have
+   * such lines (else the file fails at its end, serverFaults).
+   */
+  allowFaults?: boolean;
 };
+
+/**
+ * (Stage 11.6o) The lines of a server's log that fail its test file: a piayn durable task that faulted (src/agent.ts
+ * reportLine through onReport: a phase threw) or a promise nobody handled (src/server.ts installCrashHandlers). The
+ * server logs both and goes on, so a test that went through such a path was green.
+ */
+export const FAULT_LINE = /^.*(?:pi-durable: task_faulted:.*\bpiayn\.|unhandledRejection:).*$/gm;
+function noteFaults(o: Pick<ServerOptions, "home" | "allowFaults">, out: string): void {
+  if (o.allowFaults) return;
+  const lines = out.match(FAULT_LINE);
+  if (lines) serverFaults.push(`server of home ${o.home}:\n${lines.join("\n")}`);
+}
 
 const ATTEMPTS = 3;
 
@@ -304,13 +322,23 @@ export const TEST_TRANSPILER_CACHE = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(R
 export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || join(ROOT, "node_modules", ".cache", "piayn-web") } as const;
 
 /**
- * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1, the stub's speed (STUB_FAST:
+ * (Stage 11.6o) Every test server's and CLI run's PATH unless the test gives its own: the bun's folder, git's, then the
+ * system's (Linux LINUX_PATH, macOS its base folders) — never the developer's or the runner's ~/.cargo/bin, ~/.local/bin,
+ * nvm: a tool there changed what the server did (a runner's git-lfs, 10.6b; macOS /etc/profile, 10.6e; a runner's
+ * cargo, 11.5a), seen only on CI. A test that needs a tool puts its folder (a fake's, or Bun.which's) in front.
+ */
+const gitBin = Bun.which("git");
+export const TEST_PATH = [...new Set([dirname(process.execPath), ...(gitBin ? [dirname(gitBin)] : []),
+  ...(process.platform === "darwin" ? "/usr/bin:/bin:/usr/sbin:/sbin" : LINUX_PATH).split(":")])].join(":");
+
+/**
+ * The environment of a test server (startServer, spawnServe): process.env, PATH TEST_PATH, PIAYN_STUB=1, the stub's speed (STUB_FAST:
  * at once, Stage 7.8a), the NO_* defaults, the shared transpiler cache and web build cache, then the test's `env` (undefined unsets a
  * variable).
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -376,10 +404,11 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
     const err = await new Response(p.stderr as any).text().catch(() => "");
     return { code: ended ? code : null, out, err };
   }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
+  // (Stage 11.6o) its whole output read: its fault lines noted (however it ended); stop() waits for it
+  const read = (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} noteFaults(o, out); })();
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
   // (stop: SIGCONT first, Stage 6.0f: a server a test left stopped with SIGSTOP would never take the SIGTERM)
-  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; await reaped; } } };
+  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; await reaped; await Promise.race([read, Bun.sleep(5000)]); } } };
 }
 
 export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };
@@ -413,7 +442,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
 
 /**
  * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
- * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI; Stage 6.7a: NO_SYSTEMCTL), in `cwd`. Returns the exit code,
+ * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI; Stage 6.7a: NO_SYSTEMCTL; Stage 11.6o: PATH TEST_PATH), in `cwd`. Returns the exit code,
  * stdout + stderr, and stderr alone.
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string; err: string } {
@@ -428,6 +457,6 @@ export async function piaynCliAsync(args: string[], env: Record<string, string |
 }
 function cliEnv(env: Record<string, string | undefined>): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
