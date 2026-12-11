@@ -33,7 +33,7 @@ import { registerExtension } from "./features/extensions.ts";
 import { CLIPPED, unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, maskClip, registerSecret } from "./mask.ts";
-import { isJsonObject, Refusal } from "./refusal.ts";
+import { isJsonObject, Refusal, refuse } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
 
@@ -95,7 +95,7 @@ export type HookMade = { hook: HookView; secret: string; path: string };
 
 /** A request the store refuses: {error, code, params?} with this status. */
 export class WebhookRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 
 /** A hook's name as one line without brackets: it labels every message the hook sends (`[via webhook <name>]`). */
@@ -137,21 +137,21 @@ function readHook(x: any): Hook | undefined {
 /** A name as the store keeps it: one line, no brackets; 400 bad_webhook_name {max} when empty or past MAX_NAME. */
 export function hookName(v: unknown): string {
   const name = typeof v === "string" ? hookLabel(v) : "";
-  if (!name) throw new WebhookRefused("give the webhook a name", "bad_webhook_name", 400, { max: MAX_NAME });
-  if (name.length > MAX_NAME) throw new WebhookRefused(`a webhook's name is at most ${MAX_NAME} characters`, "bad_webhook_name", 400, { max: MAX_NAME });
+  if (!name) throw refuse(WebhookRefused, "bad_webhook_name", "give the webhook a name", { status: 400, params: { max: MAX_NAME } });
+  if (name.length > MAX_NAME) throw refuse(WebhookRefused, "bad_webhook_name", `a webhook's name is at most ${MAX_NAME} characters`, { status: 400, params: { max: MAX_NAME } });
   return name;
 }
 /** Instructions, trimmed ("" or none: DEFAULT_INSTRUCTIONS at send); 400 bad_webhook when not text, 413 webhook_too_long {max} past MAX_INSTRUCTIONS. */
 export function hookInstructions(v: unknown): string {
-  if (v !== undefined && typeof v !== "string") throw new WebhookRefused("instructions must be text", "bad_webhook", 400);
+  if (v !== undefined && typeof v !== "string") throw refuse(WebhookRefused, "bad_webhook", "instructions must be text", { status: 400 });
   const instructions = (v ?? "").trim();
-  if (instructions.length > MAX_INSTRUCTIONS) throw new WebhookRefused(`instructions are at most ${MAX_INSTRUCTIONS} characters`, "webhook_too_long", 413, { max: MAX_INSTRUCTIONS });
+  if (instructions.length > MAX_INSTRUCTIONS) throw refuse(WebhookRefused, "webhook_too_long", `instructions are at most ${MAX_INSTRUCTIONS} characters`, { status: 413, params: { max: MAX_INSTRUCTIONS } });
   return instructions;
 }
 /** A session id as text ("07" -> "7"); 400 bad_webhook when it is not 1–15 digits. */
 export function hookSessionId(v: unknown): string {
   const session = typeof v === "string" || typeof v === "number" ? String(v) : "";
-  if (!NUM_ID.test(session)) throw new WebhookRefused("choose the session its posts go to", "bad_webhook", 400);
+  if (!NUM_ID.test(session)) throw refuse(WebhookRefused, "bad_webhook", "choose the session its posts go to", { status: 400 });
   return String(Number(session));
 }
 
@@ -162,28 +162,28 @@ export function hookSessionId(v: unknown): string {
  * names only ping (nothing would be left, and an empty list is every event).
  */
 export function hookEvents(v: unknown, kind: HookKind): string[] {
-  const refuse = (why: string) => new WebhookRefused(why, "bad_webhook_events", 400, { max: MAX_EVENTS });
-  if (!Array.isArray(v)) throw refuse("events is a list of GitHub event names");
+  const badEvents = (why: string) => refuse(WebhookRefused, "bad_webhook_events", why, { status: 400, params: { max: MAX_EVENTS } });
+  if (!Array.isArray(v)) throw badEvents("events is a list of GitHub event names");
   const out: string[] = [];
   for (const x of v) {
     const e = typeof x === "string" ? x.trim().toLowerCase() : "";
-    if (!HOOK_EVENT.test(e)) throw refuse('an event is "<event>" or "<event>.<action>", such as push or issues.opened');
+    if (!HOOK_EVENT.test(e)) throw badEvents('an event is "<event>" or "<event>.<action>", such as push or issues.opened');
     if (e === "ping" || e.startsWith("ping.") || out.includes(e)) continue;
     out.push(e);
-    if (out.length > MAX_EVENTS) throw refuse(`at most ${MAX_EVENTS} events`);
+    if (out.length > MAX_EVENTS) throw badEvents(`at most ${MAX_EVENTS} events`);
   }
-  if (kind === "generic" && v.length) throw refuse("a generic webhook takes every post: events are for GitHub webhooks");
+  if (kind === "generic" && v.length) throw badEvents("a generic webhook takes every post: events are for GitHub webhooks");
   // a filter of ping only would be stored as [] = every event: the narrowest ask quietly the widest
-  if (v.length && !out.length) throw refuse("ping is always answered pong; name the events to take");
+  if (v.length && !out.length) throw badEvents("ping is always answered pong; name the events to take");
   return out;
 }
 
 /** A create request's fields, checked: the name (one line, no brackets), the kind, the instructions (trimmed), the events. */
 export function hookRequest(body: any): { name: string; kind: HookKind; instructions: string; session: string; events: string[] } {
-  if (!isJsonObject(body)) throw new WebhookRefused("send {name, session, kind, instructions?, events?}", "bad_webhook", 400);
+  if (!isJsonObject(body)) throw refuse(WebhookRefused, "bad_webhook", "send {name, session, kind, instructions?, events?}", { status: 400 });
   const name = hookName(body.name);
   const kind = body.kind === undefined ? "github" : body.kind;
-  if (!HOOK_KINDS.includes(kind)) throw new WebhookRefused('kind is "github" or "generic"', "bad_webhook", 400);
+  if (!HOOK_KINDS.includes(kind)) throw refuse(WebhookRefused, "bad_webhook", 'kind is "github" or "generic"', { status: 400 });
   const instructions = hookInstructions(body.instructions);
   const events = body.events === undefined ? [] : hookEvents(body.events, kind);
   return { name, kind, instructions, session: hookSessionId(body.session), events };
@@ -197,14 +197,14 @@ export type HookEdit = { name?: string; instructions?: string; session?: string;
  * nothing to change is 400 bad_webhook. `instructions: ""` is a change: back to DEFAULT_INSTRUCTIONS.
  */
 export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
-  if (!isJsonObject(body)) throw new WebhookRefused("send {name?, instructions?, session?, events?}", "bad_webhook", 400);
-  if (body.kind !== undefined && body.kind !== current.kind) throw new WebhookRefused("a webhook's kind cannot change; make a new one", "bad_webhook", 400);
+  if (!isJsonObject(body)) throw refuse(WebhookRefused, "bad_webhook", "send {name?, instructions?, session?, events?}", { status: 400 });
+  if (body.kind !== undefined && body.kind !== current.kind) throw refuse(WebhookRefused, "bad_webhook", "a webhook's kind cannot change; make a new one", { status: 400 });
   const patch: HookEdit = {};
   if (body.name !== undefined) patch.name = hookName(body.name);
   if (body.instructions !== undefined) patch.instructions = hookInstructions(body.instructions);
   if (body.session !== undefined) patch.session = hookSessionId(body.session);
   if (body.events !== undefined) patch.events = hookEvents(body.events, current.kind);
-  if (!Object.keys(patch).length) throw new WebhookRefused("nothing to change", "bad_webhook", 400);
+  if (!Object.keys(patch).length) throw refuse(WebhookRefused, "bad_webhook", "nothing to change", { status: 400 });
   return patch;
 }
 
@@ -249,7 +249,7 @@ export class WebhookStore {
   get(id: string): Hook | undefined { return HOOK_ID.test(id) ? this.hooks.find((h) => h.id === id) : undefined; }
   /** Makes a hook for `req.session` (the caller checked that the session exists). */
   add(req: ReturnType<typeof hookRequest>): HookMade {
-    if (this.hooks.length >= MAX_HOOKS) throw new WebhookRefused(`at most ${MAX_HOOKS} webhooks`, "too_many_webhooks", 409, { max: MAX_HOOKS });
+    if (this.hooks.length >= MAX_HOOKS) throw refuse(WebhookRefused, "too_many_webhooks", `at most ${MAX_HOOKS} webhooks`, { status: 409, params: { max: MAX_HOOKS } });
     let id = "";
     do id = randomBytes(6).toString("base64url"); while (this.hooks.some((h) => h.id === id));
     const hook: Hook = { id, secret: this.newSecret(), name: req.name, kind: req.kind, session: req.session, instructions: req.instructions, events: [...req.events], createdAt: this.now(), count: 0 };
@@ -259,7 +259,7 @@ export class WebhookStore {
   /** A new secret: the old one lets nothing in from now on. */
   rotate(id: string): HookMade {
     const old = this.get(id);
-    if (!old) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+    if (!old) throw refuse(WebhookRefused, "no_such_webhook", "no such webhook", { status: 404 });
     const hook = { ...old, secret: this.newSecret() };
     this.save(this.hooks.map((h) => (h.id === id ? hook : h)));
     return { hook: view(hook), secret: hook.secret, path: hookPath(hook) };
@@ -267,7 +267,7 @@ export class WebhookStore {
   /** Changes a hook's name, instructions, session (the caller checked it) or events: its id, secret, kind, counts and address stay. */
   edit(id: string, patch: HookEdit): HookView {
     const old = this.get(id);
-    if (!old) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+    if (!old) throw refuse(WebhookRefused, "no_such_webhook", "no such webhook", { status: 404 });
     const hook: Hook = {
       ...old,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -280,7 +280,7 @@ export class WebhookStore {
   }
   remove(id: string): HookView {
     const hook = this.get(id);
-    if (!hook) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+    if (!hook) throw refuse(WebhookRefused, "no_such_webhook", "no such webhook", { status: 404 });
     this.save(this.hooks.filter((h) => h.id !== id));
     return view(hook);
   }

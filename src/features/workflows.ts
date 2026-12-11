@@ -17,10 +17,11 @@
  * done in its own session (Open), not here.
  */
 import { context, getSession, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
-import { maskAll, maskClip } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
 import { deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID } from "../ids.ts";
 
@@ -59,7 +60,7 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
     if (req.method === "GET" && verb === undefined) {
       const { doc, defs } = await docs(conv.id);
       const run = workflowsView(doc, defs).find((r) => r.id === rid);
-      if (!run) return json(404, { error: `no workflow ${rid}`, code: "no_such_workflow" });
+      if (!run) return json(...refusalReply(refuse(Refusal, "no_such_workflow", `no workflow ${rid}`, { status: 404 }), "none"));
       const briefs: Record<string, string> = {};
       for (const n of defs?.runs?.[rid]?.def?.nodes ?? []) briefs[n.id] = maskClip(String(n.brief ?? ""), MAX_BRIEF_SHOWN);
       return json(200, { run, briefs });
@@ -68,7 +69,7 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
     const { body, error } = await smallJson(8192);
     if (error) return error;
     const r = verb === "retry" ? await agent.workflows.retry(conv, rid, body?.nodes) : await agent.workflows.cancel(conv, rid, body?.nodes);
-    if (!r.ok) return json(r.status, { error: maskAll(r.text), code: r.code });
+    if (!r.ok) return json(...refusalReply(r.refusal));
     return json(200, { ok: true, text: r.text });
   });
   // (Stage 5.2i) a parent deleted: its nodes' earlier attempts go with it (src/features/subagents.ts deletes the children

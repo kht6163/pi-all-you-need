@@ -31,7 +31,7 @@ import { ProjectError, type ProjectStore } from "../projects.ts";
 import { runOutput, SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { badRequestId, isJsonObject, objectRequired, refusalBody, refuse } from "../refusal.ts";
+import { badRequestId, isJsonObject, OBJECT_REQUIRED, Refusal, refusalBody, refusalReply, refuse } from "../refusal.ts";
 import { stubEnv } from "../stub-env.ts";
 
 export type ShellRouteDeps = {
@@ -167,7 +167,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     const key = String(conv.id);
     if (req.method === "GET" && sub !== undefined && sub !== "stop") {
       const out = await shellEntryOutput(conv, Number(sub));
-      return out ? json(200, out) : json(404, { error: "no such command entry", code: "no_such_entry" });
+      return out ? json(200, out) : json(...refusalReply(refuse(Refusal, "no_such_entry", "no such command entry", { status: 404 }), "none"));
     }
     if (req.method !== "POST") return;
     if (sub === "stop") {
@@ -175,7 +175,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const { body, error } = await smallJson(1024);
       if (error) return error;
       const want = body !== null && typeof body === "object" && !Array.isArray(body) ? body.id : undefined;
-      if (want !== undefined && typeof want !== "string") return json(400, { error: "id must be a string", code: "bad_shell" });
+      if (want !== undefined && typeof want !== "string") return json(...refusalReply(refuse(Refusal, "bad_shell", "id must be a string", { status: 400 }), "none"));
       const r = running.get(key);
       if (!r || (want !== undefined && want !== r.id)) return json(200, { ok: true, stopped: false });
       if (stop(r)) log(`session ${id} command stopped`);
@@ -184,13 +184,13 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     if (sub !== undefined) return;
     const { body, error } = await smallJson(4096 + 6 * 4000);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, objectRequired("bad_shell"));
-    if (body.context !== undefined && typeof body.context !== "boolean") return json(400, { error: "context must be true or false", code: "bad_shell" });
-    if (badRequestId(body.requestId)) return json(400, { error: "requestId must be 1-100 characters", code: "bad_request_id" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_shell", OBJECT_REQUIRED, { status: 400 }), "none"));
+    if (body.context !== undefined && typeof body.context !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_shell", "context must be true or false", { status: 400 }), "none"));
+    if (badRequestId(body.requestId)) return json(...refusalReply(refuse(Refusal, "bad_request_id", "requestId must be 1-100 characters", { status: 400 }), "none"));
     const rid: string | undefined = body.requestId;
     let command: string;
     try { command = shellCommand(body.command); } catch (e) {
-      if (e instanceof ShellRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ShellRefused) return json(...refusalReply(e));
       throw e;
     }
     // Not while the agent works: its tools and the command would act on the same folder at once, and the outcome would
@@ -206,9 +206,9 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
         if (now && now.requestId === rid) return json(202, { ok: true, repeat: true, run: { id: now.id, command: maskAll(now.command), context: now.context, at: now.at } });
         if (endedIds.get(key)?.includes(rid) || await conv.commit((tx: any) => tx.submissionByRequest(conv.id, shellRequest(rid)), context).catch(() => undefined)) return json(200, { ok: true, repeat: true });
       }
-      if (running.has(key)) return json(409, { error: "a command already runs in this session: stop it first", code: "shell_running" });
+      if (running.has(key)) return json(...refusalReply(refuse(Refusal, "shell_running", "a command already runs in this session: stop it first", { status: 409 }), "none"));
       if (!(await getSession(agent, key))) return gone(); // (deleted meanwhile: the delete held the lock)
-      if (await sessionWorking(conv)) return json(409, { error: "the session is working: stop it first", code: "session_busy" });
+      if (await sessionWorking(conv)) return json(...refusalReply(refuse(Refusal, "session_busy", "the session is working: stop it first", { status: 409 }), "none"));
       // a session with no usable project (its folder gone, PiP's made-up one, Stage 3.3h) is refused here, as the other
       // project-bound verbs are, rather than taken and failed in its card (execute checks again: the folder may go)
       try { projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); } catch (e) {

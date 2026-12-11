@@ -39,6 +39,7 @@ import type { PendingReport, SubagentsState } from "./subagents.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
 import { ONE_LINE, oneLine } from "./fence.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
 export const MAX_ACTIVE_WORKFLOWS = 4;
@@ -736,11 +737,11 @@ export function createWorkflows(deps: WorkflowDeps) {
   const toolIo = (api: any, context: any): Io => ({ parentId: api.conversationId, commit: (fn) => api.commit(fn, context), snapshot: (doc, id) => api.snapshot(doc, id, context).catch(() => undefined) });
   const convIo = (conv: any, context: any): Io => ({ parentId: conv.id, commit: (fn) => conv.commit(fn, context), snapshot: (doc, id) => deps.harness().snapshot(doc, id, context).catch(() => undefined) });
   /** An operation's result: done (its text for the model), or refused with a code (the routes' status). */
-  type OpResult = { ok: true; text: string } | { ok: false; code: string; status: number; text: string };
+  type OpResult = { ok: true; text: string } | { ok: false; refusal: Refusal };
   const done = (text: string): OpResult => ({ ok: true, text });
-  const refused = (code: string, status: number, text: string): OpResult => ({ ok: false, code, status, text });
-  const noRun = (rid: string) => refused("no_such_workflow", 404, `no_such_workflow: no workflow ${String(rid).slice(0, 40)} (op status lists them).`);
-  const noNode = (rid: string, id: string) => refused("no_such_node", 404, `no_such_node: workflow ${rid} has no node ${String(id).slice(0, 40)}.`);
+  const no = (refusal: Refusal): OpResult => ({ ok: false, refusal });
+  const noRun = (rid: string) => no(refuse(Refusal, "no_such_workflow", `no_such_workflow: no workflow ${String(rid).slice(0, 40)} (op status lists them).`, { status: 404 }));
+  const noNode = (rid: string, id: string) => no(refuse(Refusal, "no_such_node", `no_such_node: workflow ${rid} has no node ${String(id).slice(0, 40)}.`, { status: 404 }));
   const nodeList = (v: unknown): string[] | undefined | false => (v === undefined ? undefined : Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === "string") ? [...new Set(v as string[])] : false);
   /** A node ready to start again: a new attempt, pending (a retry's new session, or a revive's message in the same). */
   const restart = (n: WorkflowNode, now: number) => {
@@ -782,13 +783,13 @@ export function createWorkflows(deps: WorkflowDeps) {
   /** op start: checks the whole definition, chooses the nodes' models, and starts the run (one commit). */
   const start = async (w: any, io: Io, parent: any, meta: any): Promise<OpResult & { run?: string }> => {
     const r = compileWorkflow({ name: w?.name, nodes: w?.nodes }, { levels: deps.levels });
-    if (!r.ok) return refused("bad_workflow", 400, `The workflow was not started:\n${graphErrorsText(r.errors)}\n${FIX}`);
+    if (!r.ok) return no(refuse(Refusal, "bad_workflow", `The workflow was not started:\n${graphErrorsText(r.errors)}\n${FIX}`, { status: 400 }));
     const g = r.graph;
-    if (planBlocks(meta, g.nodes)) return refused("plan_mode", 409, PLAN_MODE);
-    if (!deps.projectOf(meta)) return refused("bad_workflow", 400, "This session belongs to no project: a workflow could not work.");
-    if (!parent?.model) return refused("bad_workflow", 400, "This session has no model yet: a workflow could not run.");
+    if (planBlocks(meta, g.nodes)) return no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 }));
+    if (!deps.projectOf(meta)) return no(refuse(Refusal, "bad_workflow", "This session belongs to no project: a workflow could not work.", { status: 400 }));
+    if (!parent?.model) return no(refuse(Refusal, "bad_workflow", "This session has no model yet: a workflow could not run.", { status: 400 }));
     const { models, bad } = await chooseModels(parent, g.nodes);
-    if (bad.length) return refused("bad_model", 400, `The workflow was not started:\n${bad.join("\n")}\n${FIX}`);
+    if (bad.length) return no(refuse(Refusal, "bad_model", `The workflow was not started:\n${bad.join("\n")}\n${FIX}`, { status: 400 }));
     const now = Date.now();
     const rid: string = await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
@@ -817,7 +818,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       }
       return id;
     });
-    if (!rid) return refused("too_many_workflows", 409, `too_many_workflows: ${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`);
+    if (!rid) return no(refuse(Refusal, "too_many_workflows", `too_many_workflows: ${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`, { status: 409 }));
     changed(io.parentId);
     deps.log(`session ${io.parentId}: workflow ${rid} started (${g.nodes.length} nodes, ${g.depth} waves)`);
     const first = g.nodes.filter((n) => g.waves[n.id] === 1).map((n) => n.id);
@@ -849,7 +850,7 @@ export function createWorkflows(deps: WorkflowDeps) {
    */
   const retry = async (io: Io, rid: string, nodes: unknown, by?: "user"): Promise<OpResult> => {
     const list = nodeList(nodes);
-    if (list === false) return refused("bad_workflow", 400, "nodes is a list of node ids.");
+    if (list === false) return no(refuse(Refusal, "bad_workflow", "nodes is a list of node ids.", { status: 400 }));
     let out: OpResult = noRun(rid);
     await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
@@ -857,11 +858,11 @@ export function createWorkflows(deps: WorkflowDeps) {
       const run = own(doc.runs, rid), d = own(defs.runs, rid);
       if (!run || !d) return;
       const pick = list ?? Object.entries(run.nodes).filter(([, n]) => n.state === "failed" || n.state === "stopped" || n.state === "cancelled").map(([id]) => id);
-      if (!pick.length) { out = refused("node_not_retryable", 409, `node_not_retryable: no node of ${rid} failed, stopped or was cancelled.`); return; }
+      if (!pick.length) { out = no(refuse(Refusal, "node_not_retryable", `node_not_retryable: no node of ${rid} failed, stopped or was cancelled.`, { status: 409 })); return; }
       for (const id of pick) {
         const n = own(run.nodes, id);
         if (!n) { out = noNode(rid, id); return; }
-        if (!["failed", "stopped", "cancelled", "skipped"].includes(n.state)) { out = refused("node_not_retryable", 409, `node_not_retryable: node ${id} is ${n.state}; only failed, stopped, cancelled or skipped nodes are retried${n.state === "completed" ? " (send it more work, or amend it)" : ""}.`); return; }
+        if (!["failed", "stopped", "cancelled", "skipped"].includes(n.state)) { out = no(refuse(Refusal, "node_not_retryable", `node_not_retryable: node ${id} is ${n.state}; only failed, stopped, cancelled or skipped nodes are retried${n.state === "completed" ? " (send it more work, or amend it)" : ""}.`, { status: 409 })); return; }
       }
       await poke(tx, io.parentId, doc);
       const now = Date.now();
@@ -882,14 +883,14 @@ export function createWorkflows(deps: WorkflowDeps) {
    */
   const cancel = async (io: Io, rid: string, nodes: unknown, by?: "user"): Promise<OpResult> => {
     const list = nodeList(nodes);
-    if (list === false) return refused("bad_workflow", 400, "nodes is a list of node ids.");
+    if (list === false) return no(refuse(Refusal, "bad_workflow", "nodes is a list of node ids.", { status: 400 }));
     let out: OpResult = noRun(rid);
     const stop: string[] = [];
     await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
       const run = own(doc.runs, rid);
       if (!run) return;
-      if (!runActive(run)) { out = refused("workflow_ended", 409, `workflow_ended: ${rid} is over (${run.status}).`); return; }
+      if (!runActive(run)) { out = no(refuse(Refusal, "workflow_ended", `workflow_ended: ${rid} is over (${run.status}).`, { status: 409 })); return; }
       const ids = list ?? Object.keys(run.nodes);
       for (const id of ids) if (!own(run.nodes, id)) { out = noNode(rid, id); return; }
       await poke(tx, io.parentId, doc);
@@ -925,9 +926,9 @@ export function createWorkflows(deps: WorkflowDeps) {
    * (node_has_dependents: amend it instead). A node that just finished is waited for a moment, then revived.
    */
   const send = async (io: Io, rid: string, id: unknown, message: unknown, steerId: string, context: any): Promise<OpResult> => {
-    if (typeof id !== "string" || !id) return refused("bad_workflow", 400, "send needs node and message.");
-    if (typeof message !== "string" || !message.trim()) return refused("bad_workflow", 400, "send needs a message.");
-    if (message.length > 100_000) return refused("bad_workflow", 400, "The message is longer than 100000 characters; send less.");
+    if (typeof id !== "string" || !id) return no(refuse(Refusal, "bad_workflow", "send needs node and message.", { status: 400 }));
+    if (typeof message !== "string" || !message.trim()) return no(refuse(Refusal, "bad_workflow", "send needs a message.", { status: 400 }));
+    if (message.length > 100_000) return no(refuse(Refusal, "bad_workflow", "The message is longer than 100000 characters; send less.", { status: 400 }));
     for (let look = 0; look < 2; look++) {
       const doc: WorkflowsState | undefined = await io.snapshot(WorkflowDoc, io.parentId);
       const run = own(doc?.runs, rid);
@@ -942,10 +943,10 @@ export function createWorkflows(deps: WorkflowDeps) {
           } catch (e: any) {
             // a refusal as the tool's text, as a team send's (src/teams.ts deliver)
             const code = typeof e?.code === "string" ? e.code : "";
-            if (code === "queue_full") return refused(code, 409, `Node ${id}'s queue of messages is full; wait for it, then send again.`);
-            if (code === "shell_running") return refused(code, 409, `A command runs in node ${id}'s session; send again once it is done.`);
+            if (code === "queue_full") return no(refuse(Refusal, "queue_full", `Node ${id}'s queue of messages is full; wait for it, then send again.`, { status: 409 }));
+            if (code === "shell_running") return no(refuse(Refusal, "shell_running", `A command runs in node ${id}'s session; send again once it is done.`, { status: 409 }));
             deps.log(`session ${io.parentId}: workflow ${rid} message to node ${id} not sent: ${errLine(e)}`);
-            return refused(code || "send_failed", 409, `The message to node ${id} could not be sent (${code || "error"}).`);
+            return no(refuse(Refusal, code || "send_failed", `The message to node ${id} could not be sent (${code || "error"}).`, { status: 409 }));
           }
           return done(`Sent to node ${id} of ${rid}: it takes it at its next pause. Its answer stays the node's; the run's report comes by itself.`);
         }
@@ -957,17 +958,17 @@ export function createWorkflows(deps: WorkflowDeps) {
         }
         continue;
       }
-      if (n.state === "held") return refused("node_not_retryable", 409, `The user stopped node ${id}: its brief waits in its session, held, until the user sends or withdraws it.`);
-      if (n.state === "pending" || n.state === "queued") return refused("node_not_retryable", 409, `Node ${id} has not started yet: amend its brief instead.`);
-      if (n.state === "cancelled" || n.state === "skipped") return refused("node_not_retryable", 409, `Node ${id} was ${n.state}: retry it instead.`);
+      if (n.state === "held") return no(refuse(Refusal, "node_not_retryable", `The user stopped node ${id}: its brief waits in its session, held, until the user sends or withdraws it.`, { status: 409 }));
+      if (n.state === "pending" || n.state === "queued") return no(refuse(Refusal, "node_not_retryable", `Node ${id} has not started yet: amend its brief instead.`, { status: 409 }));
+      if (n.state === "cancelled" || n.state === "skipped") return no(refuse(Refusal, "node_not_retryable", `Node ${id} was ${n.state}: retry it instead.`, { status: 409 }));
       let out: OpResult = noRun(rid);
       await io.commit(async (tx: any) => {
         const doc2: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
         const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, io.parentId);
         const r2 = own(doc2.runs, rid), d = own(defs.runs, rid), m = r2 ? own(r2.nodes, id) : undefined;
         if (!r2 || !d || !m) return;
-        if (m.state !== n.state || m.attempt !== n.attempt) { out = refused("node_not_retryable", 409, `Node ${id} changed meanwhile (${m.state}): look at op status and send again.`); return; }
-        if (usedAfter(r2, d.def, id)) { out = refused("node_has_dependents", 409, `node_has_dependents: nodes after ${id} already used its result. Amend the workflow instead (the changed node and those after it run again).`); return; }
+        if (m.state !== n.state || m.attempt !== n.attempt) { out = no(refuse(Refusal, "node_not_retryable", `Node ${id} changed meanwhile (${m.state}): look at op status and send again.`, { status: 409 })); return; }
+        if (usedAfter(r2, d.def, id)) { out = no(refuse(Refusal, "node_has_dependents", `node_has_dependents: nodes after ${id} already used its result. Amend the workflow instead (the changed node and those after it run again).`, { status: 409 })); return; }
         await poke(tx, io.parentId, doc2);
         const now = Date.now();
         restart(m, now);
@@ -979,7 +980,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (out.ok) changed(io.parentId);
       return out;
     }
-    return refused("node_not_retryable", 409, `Node ${id} is finishing: look at op status in a moment.`);
+    return no(refuse(Refusal, "node_not_retryable", `Node ${id} is finishing: look at op status in a moment.`, { status: 409 }));
   };
 
   /**
@@ -994,23 +995,23 @@ export function createWorkflows(deps: WorkflowDeps) {
     const old = own(snapDefs?.runs, rid);
     if (!old || !own(snapDoc?.runs, rid)) return noRun(rid);
     const r = compileWorkflow({ name: w?.name ?? old.def.name, nodes: w?.nodes }, { levels: deps.levels });
-    if (!r.ok) return refused("bad_workflow", 400, `The workflow was not amended:\n${graphErrorsText(r.errors)}\n${FIX}`);
+    if (!r.ok) return no(refuse(Refusal, "bad_workflow", `The workflow was not amended:\n${graphErrorsText(r.errors)}\n${FIX}`, { status: 400 }));
     const g = r.graph;
-    if (planBlocks(meta, g.nodes)) return refused("plan_mode", 409, PLAN_MODE);
+    if (planBlocks(meta, g.nodes)) return no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 }));
     const diff = diffFingerprints(old.fp, g.fp);
     const scope = downstream(g, [...diff.changed, ...diff.added]);
-    if (!parent?.model) return refused("bad_workflow", 400, "This session has no model yet: a workflow could not run.");
+    if (!parent?.model) return no(refuse(Refusal, "bad_workflow", "This session has no model yet: a workflow could not run.", { status: 400 }));
     const fresh = await chooseModels(parent, g.nodes.filter((n) => scope.includes(n.id) || !own(old.models, n.id)));
-    if (fresh.bad.length) return refused("bad_model", 400, `The workflow was not amended:\n${fresh.bad.join("\n")}\n${FIX}`);
+    if (fresh.bad.length) return no(refuse(Refusal, "bad_model", `The workflow was not amended:\n${fresh.bad.join("\n")}\n${FIX}`, { status: 400 }));
     let out: OpResult = noRun(rid);
     await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
       const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, io.parentId);
       const run = own(doc.runs, rid), d = own(defs.runs, rid);
       if (!run || !d) return;
-      if (d.gen !== old.gen) { out = refused("bad_workflow", 409, `${rid} was amended meanwhile: look at op status and amend again.`); return; }
+      if (d.gen !== old.gen) { out = no(refuse(Refusal, "bad_workflow", `${rid} was amended meanwhile: look at op status and amend again.`, { status: 409 })); return; }
       const busy = [...scope, ...diff.removed].filter((id) => run.nodes[id]?.state === "running" || run.nodes[id]?.state === "held");
-      if (busy.length) { out = refused("amend_running_node", 409, `amend_running_node: ${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} at work and would change. Wait for ${busy.length === 1 ? "it" : "them"}, or cancel ${busy.length === 1 ? "it" : "them"} first.`); return; }
+      if (busy.length) { out = no(refuse(Refusal, "amend_running_node", `amend_running_node: ${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} at work and would change. Wait for ${busy.length === 1 ? "it" : "them"}, or cancel ${busy.length === 1 ? "it" : "them"} first.`, { status: 409 })); return; }
       await poke(tx, io.parentId, doc);
       const models: Record<string, NodeModel> = {};
       for (const n of g.nodes) models[n.id] = own(fresh.models, n.id) ?? own(d.models, n.id)!;
@@ -1049,7 +1050,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       await io.commit(async (tx: any) => { const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId); if (doc.guide !== WORKFLOW_GUIDE_VERSION) doc.guide = WORKFLOW_GUIDE_VERSION; });
       return reply(WORKFLOW_GUIDE, false, { action: "workflow", workflow: { op: "guide", version: WORKFLOW_GUIDE_VERSION } });
     }
-    if ((op === "start" || op === "amend") && await guideFirst(io)) r = refused("guide_first", 409, "guide_first: read the workflow guide first (op guide), then send this again.");
+    if ((op === "start" || op === "amend") && await guideFirst(io)) r = no(refuse(Refusal, "guide_first", "guide_first: read the workflow guide first (op guide), then send this again.", { status: 409 }));
     else if (op === "start") r = await start(w, io, await api.agent(context), meta);
     else if (op === "status") r = await status(w, io);
     else if (op === "retry") r = await retry(io, rid, w?.nodeIds ?? w?.nodes);
@@ -1057,7 +1058,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     else if (op === "send") r = await send(io, rid, w?.node, w?.message, `workflow:${String(api.conversationId)}:${rid}:${String(w?.node ?? "")}:steer:${String(api.taskId)}`, context);
     else if (op === "amend") r = await amend(w, io, await api.agent(context), meta);
     else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: guide, start, status, send, retry, cancel or amend.`, true);
-    return reply(r.text, !r.ok, { action: "workflow", workflow: { op, ...(r.run ?? rid ? { run: r.run ?? rid } : {}), ...(r.ok ? {} : { code: r.code }) } });
+    return reply(r.ok ? r.text : r.refusal.message, !r.ok, { action: "workflow", workflow: { op, ...(r.run ?? rid ? { run: r.run ?? rid } : {}), ...(r.ok ? {} : { code: r.refusal.code }) } });
   };
   /** Whether a start or amend is refused once: the session never read this version of the guide (the refusal is kept). */
   const guideFirst = async (io: Io): Promise<boolean> => {

@@ -44,10 +44,13 @@ export type WorkflowNodeInput = {
 export type WorkflowDef = { name?: string; nodes: WorkflowNodeInput[] };
 
 /** A definition's problem codes (the tool's answer and the routes use the same words). */
-export type GraphErrorCode =
-  | "bad_workflow" | "empty_workflow" | "too_many_nodes" | "bad_node_id" | "duplicate_node" | "unknown_dependency"
-  | "self_dependency" | "cycle" | "brief_too_long" | "definition_too_long" | "writes_required" | "writes_on_read_only"
-  | "bad_glob" | "bad_toolset" | "bad_model" | "bad_thinking";
+/** (Stage 11.8q, D590) A definition's problems: the workflow tool's text for the model (graphErrorsText), never the page's. */
+export const GRAPH_ERRORS = {
+  bad_workflow: {}, empty_workflow: {}, too_many_nodes: {}, bad_node_id: {}, duplicate_node: {}, unknown_dependency: {},
+  self_dependency: {}, cycle: {}, brief_too_long: {}, definition_too_long: {}, writes_required: {}, writes_on_read_only: {},
+  bad_glob: {}, bad_toolset: {}, bad_model: {}, bad_thinking: {},
+} as const;
+export type GraphErrorCode = keyof typeof GRAPH_ERRORS;
 export type GraphError = { code: GraphErrorCode; node?: string; message: string };
 
 /** A checked definition: its nodes (normalized, in the order given), their waves, fingerprints and dependents. */

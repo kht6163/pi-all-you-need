@@ -17,7 +17,7 @@ import { registerExtension } from "./features/extensions.ts";
 import { checkSecrets, clipMasked, errLine, maskClip, maskExec, StreamMasker } from "./mask.ts";
 import { ONE_LINE } from "./fence.ts";
 import { stripAnsi } from "./shell.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The switch (Settings > Extensions, order 53, on by default). */
 export const BACKGROUND_EXTENSION = "background";
@@ -188,17 +188,17 @@ export class BgLines {
 
 /** A refused start or call (the tool's text; a route's code and status). */
 export class BgRefused extends Refusal {
-  constructor(message: string, code: string, status = 409, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override status = 409;
 }
 
 /** The command to start: trimmed; empty, too long, NUL, unscannable or holding a known secret is refused. */
 export function bgCommand(raw: unknown): string {
-  if (typeof raw !== "string" || !raw.trim()) throw new BgRefused("start needs a command (a bash command line).", "bad_background", 400);
+  if (typeof raw !== "string" || !raw.trim()) throw refuse(BgRefused, "bad_background", "start needs a command (a bash command line).", { status: 400 });
   const t = raw.trim();
-  if (t.length > MAX_BG_COMMAND) throw new BgRefused(`A command can have ${MAX_BG_COMMAND} characters at most.`, "text_too_long", 413, { max: MAX_BG_COMMAND });
-  if (t.includes("\0")) throw new BgRefused("The command holds a NUL character.", "bad_background", 400);
+  if (t.length > MAX_BG_COMMAND) throw refuse(BgRefused, "text_too_long", `A command can have ${MAX_BG_COMMAND} characters at most.`, { status: 413, params: { max: MAX_BG_COMMAND } });
+  if (t.includes("\0")) throw refuse(BgRefused, "bad_background", "The command holds a NUL character.", { status: 400 });
   const s = checkSecrets(t);
-  if (s !== "ok") throw new BgRefused(s === "secret" ? "The command holds a secret value." : "The command cannot be scanned for secrets.", "bad_background", 400);
+  if (s !== "ok") throw refuse(BgRefused, "bad_background", s === "secret" ? "The command holds a secret value." : "The command cannot be scanned for secrets.", { status: 400 });
   return t;
 }
 

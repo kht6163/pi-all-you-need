@@ -26,6 +26,8 @@ import type { DrainCounts, DrainKind, DrainView } from "./shared/drain.ts";
 export type { DrainCounts, DrainKind, DrainView };
 /** The update or restart itself (the route's own, as for "now"): ok means the process restarts. */
 export type DrainRun = () => Promise<{ ok: true } | { ok: false; code: string; error: string }>;
+/** (Stage 11.8q, D590) The drain's own code: its run threw (drain.failed shows the run's words). */
+export const DRAIN_ERRORS = { drain_failed: {} } as const;
 
 /** The longest wait (agent turns of 30–90 minutes are common): then it stops and the person chooses. */
 export const DRAIN_MAX_MS = 60 * 60_000;

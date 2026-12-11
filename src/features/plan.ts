@@ -55,7 +55,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       let goal: string | undefined;
       if (approve && body.goal !== undefined) {
         goal = goalCommand(body.goal);
-        if (goal.includes("[REDACTED]")) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
+        if (goal.includes("[REDACTED]")) throw refuse(GoalRefused, "goal_masked", "the command keeps hidden ([REDACTED]) parts", { status: 400 });
       }
       if (!approve) {
         const r = await setPlanMode(conv, body.on, agent);

@@ -33,7 +33,6 @@ import { errLine, maskAll, maskClip } from "../mask.ts";
 import { ABOUT_MAX, aboutContext, PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
 import type { ProjectRunners } from "../project-runner.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
-import { refuse } from "../refusal.ts";
 import { scheduleRequest } from "../schedules.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { MAX_MODEL_IMAGES, Uploads } from "../upload.ts";
@@ -41,7 +40,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID } from "../ids.ts";
-import { refuse } from "../refusal.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type PipRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -196,7 +195,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
   // ---- the tools' server part ----
   const sessionOf = async (id: string) => {
     const conv = await getSession(agent, id);
-    if (!conv) throw Object.assign(new Error(`no session #${id}`), { code: "no_session" });
+    if (!conv) throw refuse(Refusal, "no_session", `no session #${id}`, { status: 404 });
     return conv;
   };
   const server: PipServer = {
@@ -252,7 +251,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     }
     if (url.pathname === "/api/pip/open") {
       if (req.method !== "POST") return json(405, { error: "method not allowed" });
-      if (!enabled()) return json(409, { error: "PiP is turned off in Settings > Extensions", code: "pip_off" });
+      if (!enabled()) return json(...refusalReply(refuse(Refusal, "pip_off", "PiP is turned off in Settings > Extensions", { status: 409 }), "none"));
       return json(200, { id: await ensure(), enabled: true });
     }
     return json(404, { error: "not found" });
@@ -270,14 +269,14 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     const one = !!raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 1;
     const ids: string[] | null = !one ? null : "session" in raw ? (id(raw.session) ? [raw.session] : null)
       : Array.isArray(raw.sessions) && raw.sessions.length >= 1 && raw.sessions.length <= ABOUT_MAX && raw.sessions.every(id) ? raw.sessions.slice() : null;
-    if (!ids || !text.trim()) return { refuse: json(400, { error: `about must be {"session": "<id>"} or {"sessions": ["<id>", …]} (1 to ${ABOUT_MAX}) with a message`, code: "bad_about" }) };
+    if (!ids || !text.trim()) return { refuse: json(...refusalReply(refuse(Refusal, "bad_about", `about must be {"session": "<id>"} or {"sessions": ["<id>", …]} (1 to ${ABOUT_MAX}) with a message`, { status: 400 }), "none")) };
     const self: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
-    if (self?.pip !== true) return { refuse: json(400, { error: "only PiP's messages take about", code: "about_not_pip" }) };
+    if (self?.pip !== true) return { refuse: json(...refusalReply(refuse(Refusal, "about_not_pip", "only PiP's messages take about", { status: 400 }), "none")) };
     const titles = new Map<string, string>();
     for (const sid of ids) {
       if (titles.has(sid)) continue;
       const m: any = await agent.harness.snapshot(SessionMeta, Number(sid), context).catch(() => undefined);
-      if (!m?.createdAt || m.deletedAt || m.pip) return { refuse: json(404, { error: "no such session", code: "no_such_session", params: { session: sid } }) };
+      if (!m?.createdAt || m.deletedAt || m.pip) return { refuse: json(...refusalReply(refuse(Refusal, "no_such_session", "no such session", { status: 404, params: { session: sid } }), "none")) };
       titles.set(sid, maskAll(String(m.title ?? "")));
     }
     return { part: aboutContext(ids, titles) };

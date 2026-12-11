@@ -7,7 +7,7 @@ import { addSchedule, cancelSchedule, InputRejected, pauseSchedule, SessionGone,
 import { scheduleEdit, scheduleKind, ScheduleRefused, scheduleRequest } from "../schedules.ts";
 import { ID_SUB, type Json, type Log, type SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type ScheduleRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -36,8 +36,8 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
   //   bad_schedule, 404 no_such_schedule.
   // Neither the text nor the time is logged (only the schedule's id and kind).
   const refused = (e: unknown, gone: () => Response): Response => {
-    if (e instanceof ScheduleRefused) return json(e.status, refusalBody(e, "none"));
-    if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
+    if (e instanceof ScheduleRefused) return json(...refusalReply(e));
+    if (e instanceof InputRejected) return json(...refusalReply(refuse(Refusal, e.code, e.message, { status: 400 }), "none"));
     if (e instanceof SessionGone) return gone();
     throw e;
   };
@@ -45,7 +45,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
     if (req.method === "POST" && sub === undefined) {
       const { body, error } = await smallJson(4096 + 4 * 4000);
       if (error) return error;
-      if (!isJsonObject(body)) return json(400, objectRequired("bad_schedule"));
+      if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_schedule", OBJECT_REQUIRED, { status: 400 }), "none"));
       try {
         const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
         log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);
@@ -67,7 +67,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
     if (req.method === "POST" && sub !== undefined) {
       const { body, error } = await smallJson(1024);
       if (error) return error;
-      if (typeof body?.paused !== "boolean") return json(400, { error: "say paused: true or false", code: "bad_schedule" });
+      if (typeof body?.paused !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_schedule", "say paused: true or false", { status: 400 }), "none"));
       const sid = String(Number(sub));
       try {
         const r = await pauseSchedule(agent, conv, sid, body.paused);
@@ -78,7 +78,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
     }
     if (req.method === "DELETE" && sub !== undefined) {
       if (len > 1024) return json(413, { error: "request too large" });
-      if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(404, { error: "no such scheduled message", code: "no_such_schedule" });
+      if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(...refusalReply(refuse(Refusal, "no_such_schedule", "no such scheduled message", { status: 404 }), "none"));
       log(`session ${id} scheduled message ${Number(sub)} cancelled`);
       await pushSchedules(id);
       return json(200, { ok: true, ...await sessionSchedules(agent, conv) });

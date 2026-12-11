@@ -6,7 +6,7 @@ import { clearGoal, SessionGone, sessionGoal, setGoal, type Agent } from "../age
 import { goalCommand, GoalRefused } from "../goals.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type GoalRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -30,7 +30,7 @@ export function registerGoalRoutes({ sessionRoute, json, log, agent, registerSta
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, objectRequired("bad_goal"));
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_goal", OBJECT_REQUIRED, { status: 400 }), "none"));
     try {
       if (body.clear === true) {
         const r = await clearGoal(conv, agent);
@@ -44,7 +44,7 @@ export function registerGoalRoutes({ sessionRoute, json, log, agent, registerSta
       await pushGoal(id);
       return json(200, { ok: true, goal: r.goal, session: r.row });
     } catch (e) {
-      if (e instanceof GoalRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof GoalRefused) return json(...refusalReply(e));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

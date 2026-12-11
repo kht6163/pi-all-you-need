@@ -15,6 +15,7 @@ import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import { rssTreesKbAsync } from "../platform/proc.ts";
 import type { LongProc } from "../project-runner.ts";
+import { refuse } from "../refusal.ts";
 import { lspPackage, lspPackagesDir, LSP_PACKAGES, type LspPackage } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
 import { LspClient, LspError } from "./client.ts";
@@ -35,7 +36,13 @@ export type LspStatus = {
   error?: LspFault;
 };
 /** A last error's code (err.<code> on the page) and its values: detail (the program's own words), command, code (an exit code). */
-export type LspFault = { code: string; params?: Record<string, string | number> };
+export type LspFault = { code: LspErrorCode; params?: Record<string, string | number> };
+/** (Stage 11.8q, D590) A last error's codes: the page's lsp.err.* (web/features/lsp/LspPane.tsx). */
+export const LSP_ERRORS = {
+  lsp_not_here: {}, lsp_not_installed: {}, lsp_prepare_failed: {}, lsp_start_failed: {}, lsp_protocol: {}, lsp_init_failed: {},
+  lsp_not_found: {}, lsp_killed: {}, lsp_exited: {},
+} as const;
+export type LspErrorCode = keyof typeof LSP_ERRORS;
 
 /** How long initialize may take (a big workspace: rust-analyzer, tsserver on a large repository). */
 const INIT_TIMEOUT_MS = 120_000;
@@ -106,14 +113,14 @@ export class LspInstance {
     if (this.state === "running" && this.client && !this.client.closed) return this.client;
     if (this.starting) { await this.starting; return this.ready(); }
     const now = Date.now();
-    if (this.state === "unavailable" && now - this.failedAt < UNAVAILABLE_RETRY_MS) throw new LspError("unavailable", this.lastError ?? `${this.def.name} is not available`);
+    if (this.state === "unavailable" && now - this.failedAt < UNAVAILABLE_RETRY_MS) throw refuse(LspError, "unavailable", this.lastError ?? `${this.def.name} is not available`);
     if (this.state === "failed") {
       const wait = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.min(this.crashes, 6)) - (now - this.failedAt);
-      if (wait > 0) throw new LspError("restarting", `${this.def.name} stopped (${this.lastError ?? "crashed"}); it starts again in ${Math.ceil(wait / 1000)} s`);
+      if (wait > 0) throw refuse(LspError, "restarting", `${this.def.name} stopped (${this.lastError ?? "crashed"}); it starts again in ${Math.ceil(wait / 1000)} s`);
     }
     this.starting = this.start().finally(() => { this.starting = undefined; });
     await this.starting;
-    if (this.state !== "running" || !this.client) throw new LspError(this.state === "unavailable" ? "unavailable" : "failed", this.lastError ?? `${this.def.name} did not start`);
+    if (this.state !== "running" || !this.client) throw refuse(LspError, this.state === "unavailable" ? "unavailable" : "failed", this.lastError ?? `${this.def.name} did not start`);
     return this.client;
   }
 
@@ -324,7 +331,7 @@ export class LspInstance {
     const run = this.chain.then(async () => {
       const client = await this.ready();
       const r: any = await this.backend.fs.call("readTextFile", [path]);
-      if (!r?.ok) throw new LspError("read_failed", `cannot read ${path}: ${String(r?.error?.message ?? r?.error?.code ?? "error")}`);
+      if (!r?.ok) throw refuse(LspError, "read_failed", `cannot read ${path}: ${String(r?.error?.message ?? r?.error?.code ?? "error")}`);
       const text = String(r.value), hash = sha(text), uri = fileUri(path);
       const seq = this.publishSeq;
       const doc = this.docs.get(uri);

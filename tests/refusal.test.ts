@@ -41,17 +41,17 @@ describe("refusals", () => {
   test("every class: a Refusal, its own argument order and defaults", () => {
     const made: [string, Error, object][] = [
       // message, code, status, params
-      ["ScheduleRefused", new ScheduleRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
-      ["WebhookRefused", new WebhookRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
+      ["ScheduleRefused", refuse(ScheduleRefused, "c", "m", { status: 400, params: P }), { code: "c", status: 400, message: "m", params: P }],
+      ["WebhookRefused", refuse(WebhookRefused, "c", "m", { status: 400, params: P }), { code: "c", status: 400, message: "m", params: P }],
       ["PrWatchRefused", refuse(PrWatchRefused, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
-      ["MemoryRefused", new MemoryRefused("m", "c", 404, P), { code: "c", status: 404, message: "m", params: P }],
+      ["MemoryRefused", refuse(MemoryRefused, "c", "m", { status: 404, params: P }), { code: "c", status: 404, message: "m", params: P }],
       ["PrCommentRefused", refuse(PrCommentRefused, "c", "m", { status: 502, params: P }), { code: "c", status: 502, message: "m", params: P }],
-      ["ShellRefused", new ShellRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
-      ["GoalRefused", new GoalRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
+      ["ShellRefused", refuse(ShellRefused, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
+      ["GoalRefused", refuse(GoalRefused, "c", "m", { status: 400, params: P }), { code: "c", status: 400, message: "m", params: P }],
       ["ContextRefused", refuse(ContextRefused, "c", "m", { status: 409, params: P }), { code: "c", status: 409, message: "m", params: P }],
       ["McpRefused", refuse(McpRefused, "mcp_busy", "m", { params: P }), { code: "mcp_busy", status: 409, message: "m", params: P }],
-      ["BgRefused", new BgRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
-      ["AgentDefError", new AgentDefError("m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
+      ["BgRefused", refuse(BgRefused, "c", "m"), { code: "c", status: 409, message: "m", params: undefined }],
+      ["AgentDefError", refuse(AgentDefError, "bad_agent_def", "m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
       ["SendRefused", refuse(SendRefused, "c", "m"), { code: "c", status: 409, message: "m", params: undefined }],
       ["ForkRefused", refuse(ForkRefused, "c", "m", { status: 404 }), { code: "c", status: 404, message: "m", params: undefined }],
       ["ExtensionRefused", refuse(ExtensionRefused, "c", "m", { status: 400 }), { code: "c", status: 400, message: "m", params: undefined }],
@@ -94,7 +94,7 @@ describe("refusals", () => {
     expect(refusalBody(e, "message")).toEqual({ error: "a [REDACTED]", code: "c", params: { why: secret } });
     expect(refusalBody(e, "none")).toEqual({ error: `a ${secret}`, code: "c", params: { why: secret } });
     expect(JSON.stringify(refusalBody(refuse(ViewError, "no_such_file", "gone", { status: 404 }), "none"))).toBe('{"error":"gone","code":"no_such_file"}');
-    expect(JSON.stringify(refusalBody(new GoalRefused("m", "c", 400, { a: 1 }), "all"))).toBe('{"error":"m","code":"c","params":{"a":1}}');
+    expect(JSON.stringify(refusalBody(refuse(GoalRefused, "c", "m", { status: 400, params: { a: 1 } }), "all"))).toBe('{"error":"m","code":"c","params":{"a":1}}');
   });
 
   test("(Stage 11.8h, D590) refuse: the code second; the status the site's, else the table's, else the class's; extra fields; refusalReply", () => {

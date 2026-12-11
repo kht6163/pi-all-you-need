@@ -19,7 +19,7 @@ import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { SUBAGENTS_EXTENSION } from "../subagents.ts";
 import type { CodedError, Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
-import { refusalBody } from "../refusal.ts";
+import { refusalReply, refuse } from "../refusal.ts";
 
 export type AgentDefRouteDeps = {
   route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -36,8 +36,8 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
   const scopeOf = (url: URL): string => {
     const s = url.searchParams.get("scope") ?? "";
     if (s === "global") return s;
-    if (!PROJECT_ID.test(s)) throw new AgentDefError("scope is global or a project id", "bad_agent_scope");
-    if (!projects.get(s)) throw new AgentDefError("no such project", "no_such_project", 404);
+    if (!PROJECT_ID.test(s)) throw refuse(AgentDefError, "bad_agent_scope", "scope is global or a project id");
+    if (!projects.get(s)) throw refuse(AgentDefError, "no_such_project", "no such project", { status: 404 });
     return s;
   };
   const whereOf = (scope: string) => {
@@ -46,7 +46,7 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
     return `${p.host ? `${p.host}:` : ""}${p.path}/.piayn/agents`;
   };
   const fail = (e: unknown): Response => {
-    if (e instanceof AgentDefError) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof AgentDefError) return json(...refusalReply(e));
     if (e instanceof ProjectError) return codedError(e);
     throw e;
   };

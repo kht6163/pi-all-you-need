@@ -28,7 +28,7 @@ import {
 import { RollingWindow } from "../rate.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
-import { refusalBody } from "../refusal.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export type WebhookRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -104,7 +104,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const answer = async (extra: Record<string, unknown> = {}) =>
     ({ ok: true, enabled: enabled(), limits: WEBHOOK_LIMITS, hooks: maskDeep(await withTitles(store.list())), ...extra });
   const refused = (e: unknown): Response => {
-    if (e instanceof WebhookRefused) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof WebhookRefused) return json(...refusalReply(e));
     throw e;
   };
 
@@ -135,7 +135,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         if (error) return error;
         const r = hookRequest(body);
         const made = await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));
-        if (!made) return json(404, { error: "no such session", code: "webhook_no_session" });
+        if (!made) return json(...refusalReply(refuse(Refusal, "webhook_no_session", "no such session", { status: 404 }), "none"));
         // (how many events, not which: the log keeps to ids, kinds and counts)
         log(`webhook ${made.hook.id} (${made.hook.kind}) made for session ${made.hook.session}${made.hook.events.length ? `, events: ${made.hook.events.length}` : ""}`);
         // (the secret is in the answer on purpose: the browser shows it once; json() does not mask)
@@ -153,11 +153,11 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         const { body, error } = await smallJson(SETTINGS_BODY);
         if (error) return error;
         const cur = store.get(id);
-        if (!cur) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+        if (!cur) throw refuse(WebhookRefused, "no_such_webhook", "no such webhook", { status: 404 });
         const patch = hookEdit(body, cur);
         const hook = patch.session === undefined ? store.edit(id, patch)
           : await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });
-        if (!hook) return json(404, { error: "no such session", code: "webhook_no_session" });
+        if (!hook) return json(...refusalReply(refuse(Refusal, "webhook_no_session", "no such session", { status: 404 }), "none"));
         // (field names and session ids only: never the name or the instructions)
         const moved = patch.session !== undefined && patch.session !== cur.session ? `; session ${cur.session} -> ${patch.session}` : "";
         log(`webhook ${id} edited (${Object.keys(patch).join(", ")}${moved})`);

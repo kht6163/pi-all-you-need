@@ -49,7 +49,7 @@ import { unfence as unfenceTag } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20). */
@@ -97,7 +97,7 @@ export const MEMORY_LIMITS: MemoryLimits = { text: MAX_NOTE, approved: MAX_APPRO
 
 /** A request the store refuses: {error, code, params?} with this status. */
 export class MemoryRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 
 /**
@@ -116,12 +116,12 @@ export const flat = (text: string): string => text.replace(/\s+/g, " ").replace(
  * masked key's "[REDACTED]" is what counts). bad_memory: not a string, or nothing left; memory_too_long {max}.
  */
 export function noteText(raw: unknown): string {
-  if (typeof raw !== "string") throw new MemoryRefused("the note must be text", "bad_memory", 400);
+  if (typeof raw !== "string") throw refuse(MemoryRefused, "bad_memory", "the note must be text", { status: 400 });
   // a long paste is refused before the masking scans it all
-  if (raw.length > MAX_NOTE * 8) throw new MemoryRefused(`a note is ${MAX_NOTE} characters at most`, "memory_too_long", 400, { max: MAX_NOTE });
+  if (raw.length > MAX_NOTE * 8) throw refuse(MemoryRefused, "memory_too_long", `a note is ${MAX_NOTE} characters at most`, { status: 400, params: { max: MAX_NOTE } });
   const text = flat(maskAll(flat(raw)));
-  if (!text) throw new MemoryRefused("the note is empty", "bad_memory", 400);
-  if ([...text].length > MAX_NOTE) throw new MemoryRefused(`a note is ${MAX_NOTE} characters at most`, "memory_too_long", 400, { max: MAX_NOTE });
+  if (!text) throw refuse(MemoryRefused, "bad_memory", "the note is empty", { status: 400 });
+  if ([...text].length > MAX_NOTE) throw refuse(MemoryRefused, "memory_too_long", `a note is ${MAX_NOTE} characters at most`, { status: 400, params: { max: MAX_NOTE } });
   return text;
 }
 
@@ -175,7 +175,7 @@ export class MemoryStore {
   constructor(private o: MemoryStoreOptions) {}
   private now() { return this.o.now?.() ?? Date.now(); }
   private file(pid: string): string {
-    if (!PROJECT_ID.test(pid)) throw new MemoryRefused("no such project", "no_such_project", 404);
+    if (!PROJECT_ID.test(pid)) throw refuse(MemoryRefused, "no_such_project", "no such project", { status: 404 });
     return join(this.o.dir, `${pid}.json`);
   }
   private read(pid: string): FileDoc {
@@ -214,14 +214,14 @@ export class MemoryStore {
   }
   private find(doc: FileDoc, id: unknown): MemoryNote {
     const n = doc.notes.find((x) => x.id === Number(id) && Number.isSafeInteger(Number(id)));
-    if (!n) throw new MemoryRefused("no such note", "no_such_memory", 404);
+    if (!n) throw refuse(MemoryRefused, "no_such_memory", "no such note", { status: 404 });
     return n;
   }
   private room(doc: FileDoc, status: NoteStatus): void {
     const max = status === "approved" ? MAX_APPROVED : MAX_PENDING;
     // (a change proposed to a note in force waits too: it takes a proposal's room)
     if (doc.notes.filter((n) => (status === "approved" ? n.status === "approved" : waits(n))).length >= max) {
-      throw new MemoryRefused(status === "approved" ? `a project keeps ${max} notes at most` : `${max} proposals wait already`, status === "approved" ? "too_many_memories" : "too_many_proposals", 409, { max });
+      throw refuse(MemoryRefused, status === "approved" ? "too_many_memories" : "too_many_proposals", status === "approved" ? `a project keeps ${max} notes at most` : `${max} proposals wait already`, { status: 409, params: { max } });
     }
   }
 
@@ -254,7 +254,7 @@ export class MemoryStore {
   }
   /** Refuses `text` when another note of the project has it (a project's texts are unique: no note twice in the prompt). */
   private unique(doc: FileDoc, text: string, self?: MemoryNote): void {
-    if (doc.notes.some((x) => x !== self && x.text === text)) throw new MemoryRefused("the project has this note already", "memory_exists", 409);
+    if (doc.notes.some((x) => x !== self && x.text === text)) throw refuse(MemoryRefused, "memory_exists", "the project has this note already", { status: 409 });
   }
   /**
    * The owner's own note: approved at once. The text of a waiting proposal approves that proposal (`approvedPending`:
@@ -264,7 +264,7 @@ export class MemoryStore {
     const text = noteText(raw);
     return this.change(pid, (d) => {
       const same = d.notes.find((n) => n.text === text);
-      if (same?.status === "approved") throw new MemoryRefused("the project has this note already", "memory_exists", 409);
+      if (same?.status === "approved") throw refuse(MemoryRefused, "memory_exists", "the project has this note already", { status: 409 });
       this.room(d, "approved");
       if (same) { same.status = "approved"; same.updatedAt = this.now(); return { ...view(same), approvedPending: true as const }; }
       const n: MemoryNote = { id: d.nextId++, text, status: "approved", by: "user", createdAt: this.now() };
@@ -278,7 +278,7 @@ export class MemoryStore {
     const forget = n.status === "approved" && n.proposal?.forget === true;
     const text = forget ? undefined : n.status === "approved" && n.proposal?.text !== undefined ? n.proposal.text : n.text;
     // (the browser saw the text masked again: a value that became a known secret after it was stored)
-    if ((expect.forget === true) !== forget || (!forget && expect.text !== text && expect.text !== maskAll(text!))) throw new MemoryRefused("this note changed since you looked: check it again", "memory_changed", 409);
+    if ((expect.forget === true) !== forget || (!forget && expect.text !== text && expect.text !== maskAll(text!))) throw refuse(MemoryRefused, "memory_changed", "this note changed since you looked: check it again", { status: 409 });
   }
   /**
    * A proposal approved (with the owner's edited text when given); an approved note answers as it is. The text another
@@ -292,7 +292,7 @@ export class MemoryStore {
       const n = this.find(d, id), at = this.now();
       this.expected(n, expect);
       if (n.status === "approved" && n.proposal) {
-        if (text !== undefined) throw new MemoryRefused("a proposed change is approved as it is: edit the note instead", "bad_memory", 400);
+        if (text !== undefined) throw refuse(MemoryRefused, "bad_memory", "a proposed change is approved as it is: edit the note instead", { status: 400 });
         if (n.proposal.forget) { d.notes = d.notes.filter((x) => x !== n); return { ...view(n), forgotten: true as const }; }
         const next = n.proposal.text!;
         this.unique(d, next, n);
@@ -318,7 +318,7 @@ export class MemoryStore {
   discard(pid: string, id: unknown, expect?: Expect): NoteView & { rejected: "note" | "change" } {
     return this.change(pid, (d) => {
       const n = this.find(d, id);
-      if (!waits(n)) throw new MemoryRefused("nothing waits for this note", "memory_changed", 409);
+      if (!waits(n)) throw refuse(MemoryRefused, "memory_changed", "nothing waits for this note", { status: 409 });
       this.expected(n, expect);
       if (n.status === "pending") { d.notes = d.notes.filter((x) => x !== n); return { ...view(n), rejected: "note" as const }; }
       delete n.proposal;
@@ -362,7 +362,7 @@ export class MemoryStore {
     } else if (text !== undefined && text === cur.text) return { note: view(cur), outcome: "same" };
     return this.change(pid, (d) => {
       const n = this.find(d, id);
-      if (text !== undefined && d.notes.some((x) => x !== n && (x.text === text || x.proposal?.text === text))) throw new MemoryRefused("the project has this note already", "memory_exists", 409);
+      if (text !== undefined && d.notes.some((x) => x !== n && (x.text === text || x.proposal?.text === text))) throw refuse(MemoryRefused, "memory_exists", "the project has this note already", { status: 409 });
       if (n.status === "pending") {
         if (text === undefined) { d.notes = d.notes.filter((x) => x !== n); return { note: view(n), outcome: "withdrawn" as const }; }
         n.text = text;

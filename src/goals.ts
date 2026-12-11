@@ -10,7 +10,7 @@
  * dismissed are left out (piayn clears the goal and writes a transcript note instead).
  */
 import { checkSecrets, clipMasked, maskExec } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** How many checks a goal gets before the agent stops trying (pi-pocket's MAX_CHECKS). */
 export const MAX_CHECKS = 5;
@@ -61,7 +61,7 @@ export function goalEndField(end: unknown): { goalEnd?: GoalEnd } {
 
 /** A goal command the server refuses (POST /goal): {error, code, params?} with this status. */
 export class GoalRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 /**
  * The command of POST /goal {command}, trimmed. Refused: not text or empty (400 bad_goal), longer than MAX_GOAL_COMMAND
@@ -69,13 +69,13 @@ export class GoalRefused extends Refusal {
  * would run after every answer, as a tool call holding one is refused).
  */
 export function goalCommand(raw: unknown): string {
-  if (typeof raw !== "string" || raw.trim() === "") throw new GoalRefused("say which command has to pass, such as bun test", "bad_goal", 400);
+  if (typeof raw !== "string" || raw.trim() === "") throw refuse(GoalRefused, "bad_goal", "say which command has to pass, such as bun test", { status: 400 });
   const t = raw.trim();
-  if (t.length > MAX_GOAL_COMMAND) throw new GoalRefused(`check commands are limited to ${MAX_GOAL_COMMAND} characters`, "text_too_long", 413, { max: MAX_GOAL_COMMAND });
-  if (t.includes("\0")) throw new GoalRefused("the command holds a NUL character", "bad_goal", 400);
+  if (t.length > MAX_GOAL_COMMAND) throw refuse(GoalRefused, "text_too_long", `check commands are limited to ${MAX_GOAL_COMMAND} characters`, { status: 413, params: { max: MAX_GOAL_COMMAND } });
+  if (t.includes("\0")) throw refuse(GoalRefused, "bad_goal", "the command holds a NUL character", { status: 400 });
   const s = checkSecrets(t);
-  if (s === "unscannable") throw new GoalRefused("the command cannot be scanned for secrets", "input_unscannable", 400);
-  if (s === "secret") throw new GoalRefused("the command holds a secret value", "goal_secret", 400);
+  if (s === "unscannable") throw refuse(GoalRefused, "input_unscannable", "the command cannot be scanned for secrets", { status: 400 });
+  if (s === "secret") throw refuse(GoalRefused, "goal_secret", "the command holds a secret value", { status: 400 });
   return t;
 }
 
@@ -123,8 +123,9 @@ export function goalEntryText(event: GoalEvent, command: string, tries: number, 
 
 // what goalContinue writes, read back (pi-pocket web/transcript.js's pattern, with piayn's two kinds)
 const CHECK_TEXT = /^\[goal\] `([\s\S]*?)` (still fails|was cut off by a server restart) \((?:exit code (-?\d+), )?check (\d+) of (\d+)\)\. ([\s\S]*)$/;
-/** The note codes goalCheckNote gives (src/transcript.ts declares them on the pi.user entry view). */
-export const GOAL_CHECK_NOTES = ["goal_failed", "goal_cut_off"] as const;
+/** The note codes goalCheckNote gives (src/transcript.ts declares them on the pi.user entry view): the page's note.*. */
+export const GOAL_NOTE_ERRORS = { goal_failed: {}, goal_cut_off: {} } as const;
+export const GOAL_CHECK_NOTES = Object.keys(GOAL_NOTE_ERRORS) as (keyof typeof GOAL_NOTE_ERRORS)[];
 /**
  * A check's user message as a transcript note: {code: goal_failed | goal_cut_off, params, output?} (output: the end of
  * the check's output, shown folded), or undefined for any other text.

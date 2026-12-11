@@ -28,7 +28,7 @@ import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
 import { LINK_NAME } from "./links.ts";
 import { pathsOf } from "./path-flavor.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { errLine, maskClip } from "./mask.ts";
 
 export const DEF_USES = ["subagent", "team"] as const;
@@ -55,11 +55,12 @@ export const DEF_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "
 
 /** Why a definition is refused (the routes answer it as 400 bad_agent_def {field}). */
 export class AgentDefError extends Refusal {
-  constructor(message: string, code: string = "bad_agent_def", status = 400, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override status = 400;
+  static override mask = "none" as const;
 }
 
 const oneLine = (s: string) => !/[\r\n\u2028\u2029]/.test(s);
-const bad = (field: string, message: string) => new AgentDefError(message, "bad_agent_def", 400, { field });
+const bad = (field: string, message: string) => refuse(AgentDefError, "bad_agent_def", message, { status: 400, params: { field } });
 
 /** A definition from anything (a route's body, a parsed file): checked and normalized, or AgentDefError. */
 export function checkDef(x: any): AgentDef {
@@ -187,7 +188,7 @@ export function globalPlace(dir: string): DefPlace {
 }
 
 const okValue = (r: any) => (r && r.ok ? r.value : undefined);
-const fsErr = (r: any, what: string) => new AgentDefError(`${what}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, "agent_def_io", 500);
+const fsErr = (r: any, what: string) => refuse(AgentDefError, "agent_def_io", `${what}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, { status: 500 });
 
 /**
  * <root>/.piayn/agents of a project, through its backend (the file helper: the server's for a local project, the host's
@@ -227,7 +228,7 @@ export function projectPlace(b: ProjectBackend): DefPlace {
     },
     async write(d) {
       const { dir } = await where(true);
-      if (!dir) throw new AgentDefError(".piayn/agents is not inside the project", "agent_def_io", 409);
+      if (!dir) throw refuse(AgentDefError, "agent_def_io", ".piayn/agents is not inside the project", { status: 409 });
       const ignore = P.join(dir, ".gitignore");
       if (okValue(await b.fs.call("exists", [ignore])) !== true) {
         const r: any = await b.fs.call("writeFile", [ignore, "*\n"]);
@@ -237,7 +238,7 @@ export function projectPlace(b: ProjectBackend): DefPlace {
       // (a link planted at the file's name is refused, not followed: safe() of an existing path is its real path)
       if (okValue(await b.fs.call("exists", [target])) === true) {
         const real = await (async () => { try { return await (await b.locate()).safe(target); } catch { return undefined; } })();
-        if (real !== target) throw new AgentDefError(`${fileName(d.name)} is not a plain file in .piayn/agents`, "agent_def_io", 409);
+        if (real !== target) throw refuse(AgentDefError, "agent_def_io", `${fileName(d.name)} is not a plain file in .piayn/agents`, { status: 409 });
       }
       const r: any = await b.fs.call("writeFile", [target, formatDef(d)]);
       if (!r?.ok) throw fsErr(r, `cannot write ${fileName(d.name)}`);
@@ -297,10 +298,10 @@ export function createAgentDefs(d: AgentDefsDeps) {
     },
     async save(scope: string, def: unknown, was?: string): Promise<AgentDef> {
       const place = placeOf(scope);
-      if (!place) throw new AgentDefError("no such project", "no_such_project", 404);
+      if (!place) throw refuse(AgentDefError, "no_such_project", "no such project", { status: 404 });
       const x = checkDef(def);
       const have = (await place.read()).defs;
-      if (x.name !== was && have.some((h) => h.name === x.name)) throw new AgentDefError(`an agent named ${x.name} exists already`, "agent_def_exists", 409, { name: x.name });
+      if (x.name !== was && have.some((h) => h.name === x.name)) throw refuse(AgentDefError, "agent_def_exists", `an agent named ${x.name} exists already`, { status: 409, params: { name: x.name } });
       await place.write(x);
       if (was && was !== x.name && LINK_NAME.test(was)) await place.remove(was);
       changed(scope);
@@ -308,7 +309,7 @@ export function createAgentDefs(d: AgentDefsDeps) {
     },
     async remove(scope: string, name: string): Promise<boolean> {
       const place = placeOf(scope);
-      if (!place) throw new AgentDefError("no such project", "no_such_project", 404);
+      if (!place) throw refuse(AgentDefError, "no_such_project", "no such project", { status: 404 });
       if (!LINK_NAME.test(name)) throw bad("name", "no such agent");
       const gone = await place.remove(name);
       changed(scope);

@@ -9,7 +9,7 @@
 // running state and the run itself: src/features/shell.ts; the entry's view: src/agent.ts.
 import { fence } from "./export.ts";
 import { checkSecrets, clipMasked, knownEndAt, longestKnownSecret, maskExec, TOKEN_LENGTH } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The transcript entry kind of a command's outcome (a durable contract: never renamed). */
 export const SHELL_ENTRY_KIND = "piayn.shell";
@@ -27,19 +27,19 @@ export const SHELL_STATUSES: readonly ShellStatus[] = ["done", "timeout", "stopp
 
 /** A refused command: status and code for the JSON answer. */
 export class ShellRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 
 /** What follows the "!" / "!!": trimmed; empty, too long, NUL, unscannable or holding a known secret is refused. */
 export function shellCommand(raw: unknown): string {
-  if (typeof raw !== "string" || raw.trim() === "") throw new ShellRefused("say which command to run, such as !git status", "bad_shell", 400);
+  if (typeof raw !== "string" || raw.trim() === "") throw refuse(ShellRefused, "bad_shell", "say which command to run, such as !git status", { status: 400 });
   const t = raw.trim();
-  if (t.length > MAX_SHELL_COMMAND) throw new ShellRefused(`commands are limited to ${MAX_SHELL_COMMAND} characters`, "text_too_long", 413, { max: MAX_SHELL_COMMAND });
-  if (t.includes("\0")) throw new ShellRefused("the command holds a NUL character", "bad_shell", 400);
+  if (t.length > MAX_SHELL_COMMAND) throw refuse(ShellRefused, "text_too_long", `commands are limited to ${MAX_SHELL_COMMAND} characters`, { status: 413, params: { max: MAX_SHELL_COMMAND } });
+  if (t.includes("\0")) throw refuse(ShellRefused, "bad_shell", "the command holds a NUL character", { status: 400 });
   // the command runs as typed but is stored and shown masked: a known secret in it would run one thing and record another
   const s = checkSecrets(t);
-  if (s === "unscannable") throw new ShellRefused("the command cannot be scanned for secrets", "input_unscannable", 400);
-  if (s === "secret") throw new ShellRefused("the command holds a secret value", "shell_secret", 400);
+  if (s === "unscannable") throw refuse(ShellRefused, "input_unscannable", "the command cannot be scanned for secrets", { status: 400 });
+  if (s === "secret") throw refuse(ShellRefused, "shell_secret", "the command holds a secret value", { status: 400 });
   return t;
 }
 

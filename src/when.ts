@@ -9,6 +9,7 @@
  * web UI can say it in its own language (lib.js REQUEST_ERRORS). The window: after pi-pocket (MIT) 0.29.0 #324
  * 64b30ca8, 5b1478d1; piayn refuses one on a repeat of a day or more (when_window_long: it would mean a clock time).
  */
+import { Refusal, refuse } from "./refusal.ts";
 
 /** How often a schedule may repeat, at most: a runaway loop of model calls costs money. */
 export const MIN_INTERVAL_MINUTES = 10;
@@ -36,8 +37,8 @@ export type When = { next: number; every?: Repeat };
  * when_window_same (it ends when it starts), when_window_days (`on` without days), when_window_clock (a window on a
  * repeat at a clock time), when_window_long (on a repeat of a day or more).
  */
-export class WhenError extends Error {
-  constructor(message: string, readonly code: string, readonly params?: Record<string, unknown>) { super(message); }
+export class WhenError extends Refusal {
+  static override status = 400;
 }
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -196,17 +197,17 @@ function duration(words: readonly string[]): { minutes: number; used: number } |
 }
 
 export const WHEN_HELP = "Say when: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, or every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays.";
-const help = () => new WhenError(WHEN_HELP, "bad_when");
+const help = () => refuse(WhenError, "bad_when", WHEN_HELP);
 
 /** `between 9:00 and 17:00`, maybe `on weekdays`, at the start of `words`: the window, and how many words it took. */
 function windowOf(words: readonly string[]): { window: RepeatWindow; used: number } {
   const from = clockTime(words[1] ?? "");
   const to = clockTime(words[3] ?? "");
-  if (from === undefined || words[2] !== "and" || to === undefined) throw new WhenError("Say a window as: every 30m between 9:00 and 17:00, and maybe on weekdays.", "when_window_bad");
-  if (from === to) throw new WhenError("A window must end at another time than it starts.", "when_window_same");
+  if (from === undefined || words[2] !== "and" || to === undefined) throw refuse(WhenError, "when_window_bad", "Say a window as: every 30m between 9:00 and 17:00, and maybe on weekdays.");
+  if (from === to) throw refuse(WhenError, "when_window_same", "A window must end at another time than it starts.");
   if (words[4] !== "on") return { window: { from, to }, used: 4 };
   const days = dayList(words[5] ?? "");
-  if (days === undefined) throw new WhenError("Say the window's days as weekdays, weekends, mon,wed, or day.", "when_window_days");
+  if (days === undefined) throw refuse(WhenError, "when_window_days", "Say the window's days as weekdays, weekends, mon,wed, or day.");
   return { window: days === "every" ? { from, to } : { from, to, days }, used: 6 };
 }
 /** Whether `words` go on with a window: `between` and a time (`every 30m between us` stays the message). */
@@ -224,21 +225,21 @@ export function parseWhen(text: string, now: number, zone: string): When & { res
   if (lower[0] === "every") {
     const interval = duration(lower.slice(1));
     if (interval !== undefined) {
-      if (interval.minutes < MIN_INTERVAL_MINUTES) throw new WhenError(`A schedule can repeat at most every ${MIN_INTERVAL_MINUTES} minutes.`, "when_too_often", { min: MIN_INTERVAL_MINUTES });
-      if (interval.minutes * 60_000 > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+      if (interval.minutes < MIN_INTERVAL_MINUTES) throw refuse(WhenError, "when_too_often", `A schedule can repeat at most every ${MIN_INTERVAL_MINUTES} minutes.`, { params: { min: MIN_INTERVAL_MINUTES } });
+      if (interval.minutes * 60_000 > MAX_AHEAD_MS) throw refuse(WhenError, "when_too_far", "A message can be scheduled up to a year ahead.");
       // "every 2 days 8:00" would repeat every two days from now, with "8:00" in the message.
       const next = lower[1 + interval.used] ?? "";
-      if (next === "at" || clockTime(next) !== undefined) throw new WhenError("Repeat after a time (every 2 days) or at a clock time (every day 8:00), not both.", "when_ambiguous");
+      if (next === "at" || clockTime(next) !== undefined) throw refuse(WhenError, "when_ambiguous", "Repeat after a time (every 2 days) or at a clock time (every day 8:00), not both.");
       const window = windowNext(lower, 1 + interval.used) ? windowOf(lower.slice(1 + interval.used)) : undefined;
       // a window on a repeat of a day or more would run once a day at its start: that is a clock time (every day 9:00)
-      if (window !== undefined && interval.minutes >= 1440) throw new WhenError("A window is for repeats under a day; say a clock time instead: every day 9:00.", "when_window_long");
+      if (window !== undefined && interval.minutes >= 1440) throw refuse(WhenError, "when_window_long", "A window is for repeats under a day; say a clock time instead: every day 9:00.");
       const every: Repeat = window === undefined ? { minutes: interval.minutes } : { minutes: interval.minutes, window: window.window };
       return { next: nextRepeat(every, now, zone), every, rest: rest(1 + interval.used + (window?.used ?? 0)) };
     }
     const days = dayList(lower[1] ?? "");
     const at = clockTime(lower[days === undefined ? 1 : 2] ?? "");
     if (at === undefined) throw help();
-    if (windowNext(lower, days === undefined ? 2 : 3)) throw new WhenError("Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00.", "when_window_clock");
+    if (windowNext(lower, days === undefined ? 2 : 3)) throw refuse(WhenError, "when_window_clock", "Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00.");
     const every: Repeat = days === undefined || days === "every" ? { at } : { at, days };
     return { next: nextRepeat(every, now, zone), every, rest: rest(days === undefined ? 2 : 3) };
   }
@@ -247,7 +248,7 @@ export function parseWhen(text: string, now: number, zone: string): When & { res
     const delay = duration(lower.slice(1));
     if (delay === undefined) throw help();
     const next = now + delay.minutes * 60_000;
-    if (next - now > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+    if (next - now > MAX_AHEAD_MS) throw refuse(WhenError, "when_too_far", "A message can be scheduled up to a year ahead.");
     return { next, rest: rest(1 + delay.used) };
   }
 
@@ -257,7 +258,7 @@ export function parseWhen(text: string, now: number, zone: string): When & { res
     const clock = wallClock(now, zone);
     const [hour = 0, minute = 0] = at.split(":").map(Number);
     const next = zonedMoment(clock.year, clock.month, clock.day + (lower[0] === "tomorrow" ? 1 : 0), hour, minute, zone);
-    if (next <= now) throw new WhenError(`${at} today has passed.`, "when_passed", { at });
+    if (next <= now) throw refuse(WhenError, "when_passed", `${at} today has passed.`, { params: { at } });
     return { next, rest: rest(2) };
   }
 
@@ -279,20 +280,20 @@ export function parseWhen(text: string, now: number, zone: string): When & { res
  * (when_too_far). Returns it rounded to a whole millisecond.
  */
 export function checkMoment(given: unknown, now: number, zone: string): number {
-  if (typeof given !== "number" || !Number.isFinite(given)) throw new WhenError("Say when it goes out.", "bad_when");
+  if (typeof given !== "number" || !Number.isFinite(given)) throw refuse(WhenError, "bad_when", "Say when it goes out.");
   if (given <= now) {
     const c = wallClock(given, zone);
-    throw new WhenError("That time has passed.", "when_passed", { at: `${String(c.hour).padStart(2, "0")}:${String(c.minute).padStart(2, "0")}` });
+    throw refuse(WhenError, "when_passed", "That time has passed.", { params: { at: `${String(c.hour).padStart(2, "0")}:${String(c.minute).padStart(2, "0")}` } });
   }
-  if (given - now > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+  if (given - now > MAX_AHEAD_MS) throw refuse(WhenError, "when_too_far", "A message can be scheduled up to a year ahead.");
   return Math.round(given);
 }
 
 /** `HH:MM` given as data (`9:05` too), as clockTime writes it; undefined for anything else. */
 const givenTime = (given: unknown): string | undefined => typeof given === "string" && /^\d{1,2}:\d{2}$/.test(given) ? clockTime(given) : undefined;
-/** Days of the week given as data: a non-empty list of 0..6, sorted, once each; undefined for all seven. Throws `code` otherwise. */
-function givenDays(days: unknown, code: string, message: string): number[] | undefined {
-  if (!Array.isArray(days) || !days.length || days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw new WhenError(message, code);
+/** Days of the week given as data: a non-empty list of 0..6, sorted, once each; undefined for all seven; null for anything else (the caller refuses it). */
+function givenDays(days: unknown): number[] | undefined | null {
+  if (!Array.isArray(days) || !days.length || days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return null;
   const sorted = [...new Set(days as number[])].sort((a, b) => a - b);
   return sorted.length === 7 ? undefined : sorted;
 }
@@ -308,22 +309,24 @@ export function checkRepeat(given: unknown): Repeat {
   const value = (typeof given === "object" && given !== null && !Array.isArray(given) ? given : {}) as Record<string, unknown>;
   if ("minutes" in value) {
     const minutes = value.minutes;
-    if (typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes < 1) throw new WhenError("A repeat needs a whole number of minutes.", "bad_when");
-    if (minutes < MIN_INTERVAL_MINUTES) throw new WhenError(`A schedule can repeat at most every ${MIN_INTERVAL_MINUTES} minutes.`, "when_too_often", { min: MIN_INTERVAL_MINUTES });
-    if (minutes * 60_000 > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+    if (typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes < 1) throw refuse(WhenError, "bad_when", "A repeat needs a whole number of minutes.");
+    if (minutes < MIN_INTERVAL_MINUTES) throw refuse(WhenError, "when_too_often", `A schedule can repeat at most every ${MIN_INTERVAL_MINUTES} minutes.`, { params: { min: MIN_INTERVAL_MINUTES } });
+    if (minutes * 60_000 > MAX_AHEAD_MS) throw refuse(WhenError, "when_too_far", "A message can be scheduled up to a year ahead.");
     if (value.window === undefined || value.window === null) return { minutes };
     const w = (typeof value.window === "object" && !Array.isArray(value.window) ? value.window : {}) as Record<string, unknown>;
     const from = givenTime(w.from), to = givenTime(w.to);
-    if (from === undefined || to === undefined) throw new WhenError("A window needs a start and an end time, such as 09:00 and 17:00.", "when_window_bad");
-    if (from === to) throw new WhenError("A window must end at another time than it starts.", "when_window_same");
-    if (minutes >= 1440) throw new WhenError("A window is for repeats under a day; say a clock time instead: every day 9:00.", "when_window_long");
-    const days = w.days === undefined ? undefined : givenDays(w.days, "when_window_days", "Pick at least one day for the window.");
+    if (from === undefined || to === undefined) throw refuse(WhenError, "when_window_bad", "A window needs a start and an end time, such as 09:00 and 17:00.");
+    if (from === to) throw refuse(WhenError, "when_window_same", "A window must end at another time than it starts.");
+    if (minutes >= 1440) throw refuse(WhenError, "when_window_long", "A window is for repeats under a day; say a clock time instead: every day 9:00.");
+    const days = w.days === undefined ? undefined : givenDays(w.days);
+    if (days === null) throw refuse(WhenError, "when_window_days", "Pick at least one day for the window.");
     return { minutes, window: days === undefined ? { from, to } : { from, to, days } };
   }
-  if (value.window !== undefined && value.window !== null) throw new WhenError("Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00.", "when_window_clock");
+  if (value.window !== undefined && value.window !== null) throw refuse(WhenError, "when_window_clock", "Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00.");
   const at = givenTime(value.at);
-  if (at === undefined) throw new WhenError("A repeat needs a time of day, such as 08:00.", "bad_when");
-  const days = value.days === undefined ? undefined : givenDays(value.days, "bad_when", "Pick at least one day for the repeat.");
+  if (at === undefined) throw refuse(WhenError, "bad_when", "A repeat needs a time of day, such as 08:00.");
+  const days = value.days === undefined ? undefined : givenDays(value.days);
+  if (days === null) throw refuse(WhenError, "bad_when", "Pick at least one day for the repeat.");
   return days === undefined ? { at } : { at, days };
 }
 

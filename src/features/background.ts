@@ -72,6 +72,7 @@ import type { ProjectBackend } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { stubEnv } from "../stub-env.ts";
 
@@ -269,7 +270,7 @@ export class BackgroundTasks {
   }
   /** A folder inside the session's (relative to it): its realpath inside the session folder's, a folder; else 400 bad_folder. */
   private folderIn(base: string, folder: string): string {
-    const bad = () => new BgRefused("folder is a folder inside the session's folder.", "bad_folder", 400);
+    const bad = () => refuse(BgRefused, "bad_folder", "folder is a folder inside the session's folder.", { status: 400 });
     if (typeof folder !== "string" || folder.includes("\0") || isAbsolute(folder) || folder.length > 4096) throw bad();
     let root: string, real: string;
     try { root = realpathSync(base); real = realpathSync(resolve(base, folder)); } catch { throw bad(); }
@@ -280,31 +281,31 @@ export class BackgroundTasks {
   }
   /** Where the session's task runs (refused: the server stopping, the switch off, no session, no project, an SSH host's). */
   protected async place(conversationId: string): Promise<BgPlace> {
-    if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
-    if (!this.enabled()) throw new BgRefused("Background tasks are off (Settings > Extensions).", "background_off");
+    if (this.closing) throw refuse(BgRefused, "background_off", "The server is stopping.");
+    if (!this.enabled()) throw refuse(BgRefused, "background_off", "Background tasks are off (Settings > Extensions).");
     const agent = this.deps.agent();
     const sid = String(Number(conversationId));
     const conv = await getSession(agent, sid);
-    if (!conv) throw new BgRefused("Background tasks run only in a piayn session.", "session_gone", 404);
+    if (!conv) throw refuse(BgRefused, "session_gone", "Background tasks run only in a piayn session.", { status: 404 });
     const pid = await sessionProject(agent, conv);
-    if (!pid) throw new BgRefused("This session belongs to no project.", "no_project");
+    if (!pid) throw refuse(BgRefused, "no_project", "This session belongs to no project.");
     let p;
     try { p = this.deps.projects.resolveChecked(pid); } catch (e) {
-      if (e instanceof ProjectError) throw new BgRefused(maskAll(e.message), e.code, e.status);
+      if (e instanceof ProjectError) throw refuse(BgRefused, e.code, maskAll(e.message), { status: e.status });
       throw e;
     }
-    if (p.host) throw new BgRefused("Background tasks are not available for a project on an SSH host: their processes would run on the host, where piayn cannot stop them. Run the command with bash instead (with a timeout), or start it on the host yourself.", "background_remote");
+    if (p.host) throw refuse(BgRefused, "background_remote", "Background tasks are not available for a project on an SSH host: their processes would run on the host, where piayn cannot stop them. Run the command with bash instead (with a timeout), or start it on the host yourself.");
     const b = this.deps.backends.get(p);
-    if (!b.spawn) throw new BgRefused("This project cannot run background tasks.", "background_remote");
+    if (!b.spawn) throw refuse(BgRefused, "background_remote", "This project cannot run background tasks.");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
     return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}) };
   }
   private async launch(place: BgPlace, o: Launch): Promise<BgRecord> {
     const { sid, cwd } = place, { command, notify, quietMinutes } = o;
-    if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
+    if (this.closing) throw refuse(BgRefused, "background_off", "The server is stopping.");
     // (no await from the key's look and the count to the record: two starts at once cannot both pass them)
     if (o.key) { const had = this.findKey(sid, o.key); if (had) return had; }
-    if (this.running(sid).length >= this.limit) throw new BgRefused(`A session can run ${this.limit} background tasks at once. Stop one first.`, "background_limit", 409, { limit: this.limit });
+    if (this.running(sid).length >= this.limit) throw refuse(BgRefused, "background_limit", `A session can run ${this.limit} background tasks at once. Stop one first.`, { status: 409, params: { limit: this.limit } });
     // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
     const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
     const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}) };
@@ -700,17 +701,17 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
       if (sub === undefined) return json(200, { enabled: tasks.enabled(), limit: tasks.limit, tasks: views(sid) });
       if (sub === "stop") return;
       const r = tasks.find(sid, sub);
-      if (!r) return json(404, { error: "no such background task", code: "no_such_task" });
+      if (!r) return json(...refusalReply(refuse(Refusal, "no_such_task", "no such background task", { status: 404 }), "none"));
       const f = url.searchParams.get("from");
-      if (f !== null && !/^\d{1,15}$/.test(f)) return json(400, { error: "from is a byte offset", code: "bad_background" });
+      if (f !== null && !/^\d{1,15}$/.test(f)) return json(...refusalReply(refuse(Refusal, "bad_background", "from is a byte offset", { status: 400 }), "none"));
       return json(200, { task: tasks.view(r), ...tasks.output(r, f === null ? undefined : Number(f)) });
     }
     if (req.method !== "POST" || sub !== "stop") return;
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const want = body !== null && typeof body === "object" && !Array.isArray(body) ? body.id : undefined;
-    if (typeof want !== "string" || !TASK_ID.test(want)) return json(400, { error: "id is a background task's id", code: "bad_background" });
-    if (!tasks.find(sid, want)) return json(404, { error: "no such background task", code: "no_such_task" });
+    if (typeof want !== "string" || !TASK_ID.test(want)) return json(...refusalReply(refuse(Refusal, "bad_background", "id is a background task's id", { status: 400 }), "none"));
+    if (!tasks.find(sid, want)) return json(...refusalReply(refuse(Refusal, "no_such_task", "no such background task", { status: 404 }), "none"));
     log(`session ${id} background task ${want}: a person's stop`);
     const r = await tasks.stop(sid, want, "person");
     return json(200, { ok: true, task: r ? tasks.view(r) : null });
@@ -727,9 +728,9 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
     // {limit} and / or (Stage 4.9k) {quietMinutes} and / or (Stage 10.9g, D542) {heavy}
     const has = (k: string) => body !== null && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, k);
     const n = body?.limit, q = body?.quietMinutes, h = body?.heavy;
-    if ((has("limit") || !(has("quietMinutes") || has("heavy"))) && !validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
-    if (has("quietMinutes") && !validQuietMinutes(q)) return json(400, { error: `quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}`, code: "bad_background_quiet", params: { max: MAX_BG_QUIET_MINUTES } });
-    if (has("heavy") && !validHeavy(h)) return json(400, { error: `heavy is a whole number from 1 to ${MAX_BG_HEAVY}`, code: "bad_background_heavy", params: { max: MAX_BG_HEAVY } });
+    if ((has("limit") || !(has("quietMinutes") || has("heavy"))) && !validLimit(n)) return json(...refusalReply(refuse(Refusal, "bad_background_limit", `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, { status: 400, params: { max: MAX_BG_LIMIT } }), "none"));
+    if (has("quietMinutes") && !validQuietMinutes(q)) return json(...refusalReply(refuse(Refusal, "bad_background_quiet", `quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}`, { status: 400, params: { max: MAX_BG_QUIET_MINUTES } }), "none"));
+    if (has("heavy") && !validHeavy(h)) return json(...refusalReply(refuse(Refusal, "bad_background_heavy", `heavy is a whole number from 1 to ${MAX_BG_HEAVY}`, { status: 400, params: { max: MAX_BG_HEAVY } }), "none"));
     tasks.setSettings({ ...(has("limit") ? { limit: n } : {}), ...(has("quietMinutes") ? { quietMinutes: q } : {}), ...(has("heavy") ? { heavy: h } : {}) });
     if (has("limit")) log(`background: up to ${n} running tasks per session`);
     if (has("quietMinutes")) log(`background: a task with no output for ${q} min is stopped${q ? "" : " (never)"}`);

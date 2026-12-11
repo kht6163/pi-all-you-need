@@ -1,2 +1,0 @@
-src/features/plan.ts
-src/session-meta.ts

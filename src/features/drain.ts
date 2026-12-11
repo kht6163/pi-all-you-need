@@ -7,7 +7,7 @@
  * goes to every open stream as `event: drain` (src/server.ts), so another tab or a reload shows it. Counts and times only.
  */
 import { Drain, type DrainCounts, type DrainView } from "../drain.ts";
-import { isJsonObject, refuse } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { registerSendGate, SendRefused } from "../session-send.ts";
 import type { RestartGate } from "./about.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -37,9 +37,9 @@ export function registerDrainRoutes({ route, json, drain }: { route: RouteFn; js
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(256);
     if (error) return error;
-    if (!isJsonObject(body) || (body.action !== "now" && body.action !== "cancel")) return json(400, { error: "send {action: \"now\" | \"cancel\"}", code: "drain_bad_body" });
+    if (!isJsonObject(body) || (body.action !== "now" && body.action !== "cancel")) return json(...refusalReply(refuse(Refusal, "drain_bad_body", "send {action: \"now\" | \"cancel\"}", { status: 400 }), "none"));
     const ok = body.action === "now" ? drain.goNow() : drain.cancel();
-    if (!ok) return json(409, { error: "nothing waits for the work to end", code: "drain_none" });
+    if (!ok) return json(...refusalReply(refuse(Refusal, "drain_none", "nothing waits for the work to end", { status: 409 }), "none"));
     return json(200, { ok: true, drain: drain.view() });
   });
 }

@@ -14,7 +14,7 @@ import { type Expect, MEMORY_LIMITS, MemoryRefused, type MemoryStore, type NoteV
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { NUM_ID as NOTE_SUB } from "../ids.ts";
 
 export type MemoryRouteDeps = {
@@ -64,11 +64,11 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
   }
 
   const refused = (e: unknown): Response => {
-    if (e instanceof MemoryRefused) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof MemoryRefused) return json(...refusalReply(e));
     throw e;
   };
   const project = (pid: string) => {
-    if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw new MemoryRefused("no such project", "no_such_project", 404);
+    if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw refuse(MemoryRefused, "no_such_project", "no such project", { status: 404 });
     return pid;
   };
   const answer = (pid: string, extra: Record<string, unknown> = {}) => maskDeep({ ok: true, ...extra, projectId: pid, enabled: enabled(), limits: MEMORY_LIMITS, notes: store.list(pid) });
@@ -103,7 +103,7 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
         if (method !== "POST") return json(405, { error: "method not allowed" });
         const { body, error } = await smallJson(4096);
         if (error) return error;
-        if (!isJsonObject(body)) return json(400, { error: "send {text}", code: "bad_memory" });
+        if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_memory", "send {text}", { status: 400 }), "none"));
         const { approvedPending, ...note } = store.add(pid, body.text);
         log(`project ${pid}: memory note ${note.id} ${approvedPending ? "approved (the owner added its text)" : "added by the owner"}`);
         changed(pid);
@@ -120,10 +120,10 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
       const { body, error } = await smallJson(4096);
       if (error) return error;
       if (!isJsonObject(body) || !["approve", "edit", "discard"].includes(body.action) || (body.action === "edit" && body.text === undefined)) {
-        return json(400, { error: 'send {action: "approve", text?, expect?}, {action: "edit", text} or {action: "discard", expect?}', code: "bad_memory" });
+        return json(...refusalReply(refuse(Refusal, "bad_memory", 'send {action: "approve", text?, expect?}, {action: "edit", text} or {action: "discard", expect?}', { status: 400 }), "none"));
       }
       const expect = expectOf(body.expect);
-      if (expect === null) return json(400, { error: "expect is {text} or {forget: true}", code: "bad_memory" });
+      if (expect === null) return json(...refusalReply(refuse(Refusal, "bad_memory", "expect is {text} or {forget: true}", { status: 400 }), "none"));
       let note: NoteView;
       if (body.action === "approve") {
         const { forgotten, ...n } = store.approve(pid, id, body.text, expect);

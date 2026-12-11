@@ -68,7 +68,7 @@ import { str } from "@earendil-works/pi-schema";
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
-import { isJsonObject, Refusal } from "./refusal.ts";
+import { isJsonObject, Refusal, refuse } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
 import { checkSendable, context, SessionGone, SessionMeta, withSessionLock } from "./session-base.ts"; // a session's schedules (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's schedules (Stage 9.0d, D440: moved from src/agent.ts)
@@ -127,7 +127,7 @@ export const ScheduleDoc = defineDoc<{ items: Record<string, ScheduleItem>; next
 
 /** A schedule the server refuses (POST /schedules): {error, code, params?} with this status. */
 export class ScheduleRefused extends Refusal {
-  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 
 /** What POST /schedules asks for, read and checked (scheduleRequest). compactBefore (Stage 6.0p): a repeat's only. */
@@ -135,34 +135,34 @@ export type ScheduleRequest = { next: number; every?: Repeat; zone: string; text
 /** (Stage 6.0p) `compactBefore` as a body gives it: true, false or absent (anything else: 400 bad_schedule). */
 function compactOf(body: any): { compactBefore?: boolean } {
   if (body?.compactBefore === undefined) return {};
-  if (typeof body.compactBefore !== "boolean") throw new ScheduleRefused("compactBefore must be true or false", "bad_schedule", 400);
+  if (typeof body.compactBefore !== "boolean") throw refuse(ScheduleRefused, "bad_schedule", "compactBefore must be true or false", { status: 400 });
   return { compactBefore: body.compactBefore };
 }
 /** A WhenError as the refusal the routes answer with (400, its code and params). */
 function whenRefused<T>(f: () => T): T {
   try { return f(); } catch (e) {
-    if (e instanceof WhenError) throw new ScheduleRefused(e.message, e.code, 400, e.params);
+    if (e instanceof WhenError) throw refuse(ScheduleRefused, e.code, e.message, { status: 400, params: e.params });
     throw e;
   }
 }
 const zoneOf = (body: any): string | undefined => {
-  if (body.zone !== undefined && (typeof body.zone !== "string" || body.zone.length > 100 || !knownZone(body.zone))) throw new ScheduleRefused("unknown time zone", "bad_zone", 400);
+  if (body.zone !== undefined && (typeof body.zone !== "string" || body.zone.length > 100 || !knownZone(body.zone))) throw refuse(ScheduleRefused, "bad_zone", "unknown time zone", { status: 400 });
   return body.zone;
 };
 /** A schedule's message checked: text, not empty (schedule_text_required), at most MAX_SCHEDULE_TEXT (413 text_too_long). */
 function textOf(given: unknown): string {
-  if (typeof given !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
+  if (typeof given !== "string") throw refuse(ScheduleRefused, "bad_schedule", "text must be text", { status: 400 });
   const text = given.trim();
-  if (text === "") throw new ScheduleRefused("say what the agent should get, after when", "schedule_text_required", 400);
-  if (text.length > MAX_SCHEDULE_TEXT) throw new ScheduleRefused(`scheduled messages are limited to ${MAX_SCHEDULE_TEXT} characters`, "text_too_long", 413, { max: MAX_SCHEDULE_TEXT });
+  if (text === "") throw refuse(ScheduleRefused, "schedule_text_required", "say what the agent should get, after when", { status: 400 });
+  if (text.length > MAX_SCHEDULE_TEXT) throw refuse(ScheduleRefused, "text_too_long", `scheduled messages are limited to ${MAX_SCHEDULE_TEXT} characters`, { status: 413, params: { max: MAX_SCHEDULE_TEXT } });
   return text;
 }
 /** A time given as data (Stage 5.0l): {next?, every?} with `every` checked (when.ts checkRepeat); `next` a number when given. */
 export type ScheduleTimeData = { next?: number; every?: Repeat };
 function timeData(body: any): ScheduleTimeData {
-  if (body.next !== undefined && (typeof body.next !== "number" || !Number.isFinite(body.next))) throw new ScheduleRefused("next must be a moment (ms)", "bad_when", 400);
+  if (body.next !== undefined && (typeof body.next !== "number" || !Number.isFinite(body.next))) throw refuse(ScheduleRefused, "bad_when", "next must be a moment (ms)", { status: 400 });
   const every = body.every === undefined ? undefined : whenRefused(() => checkRepeat(body.every));
-  if (every === undefined && body.next === undefined) throw new ScheduleRefused("say when", "bad_when", 400);
+  if (every === undefined && body.next === undefined) throw refuse(ScheduleRefused, "bad_when", "say when", { status: 400 });
   return { ...(body.next !== undefined ? { next: body.next } : {}), ...(every ? { every } : {}) };
 }
 /**
@@ -191,11 +191,11 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
     const text = textOf(body.text);
     return { ...timeOfData(timeData(body), now, zone), zone, text, ...compact };
   }
-  if (typeof body?.when !== "string" || !body.when.trim() || body.when.length > MAX_SCHEDULE_TEXT + 200) throw new ScheduleRefused("say when, then the message: in 30m check the build", "bad_schedule", 400);
-  if (body.text !== undefined && typeof body.text !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
+  if (typeof body?.when !== "string" || !body.when.trim() || body.when.length > MAX_SCHEDULE_TEXT + 200) throw refuse(ScheduleRefused, "bad_schedule", "say when, then the message: in 30m check the build", { status: 400 });
+  if (body.text !== undefined && typeof body.text !== "string") throw refuse(ScheduleRefused, "bad_schedule", "text must be text", { status: 400 });
   const zone = zoneOf(body) ?? serverZone;
   const parsed = whenRefused(() => parseWhen(body.when, now, zone));
-  if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskClip(parsed.rest, 200)}" is not part of a time`, "bad_when", 400);
+  if (body.text !== undefined && parsed.rest !== "") throw refuse(ScheduleRefused, "bad_when", `"${maskClip(parsed.rest, 200)}" is not part of a time`, { status: 400 });
   const text = textOf(body.text ?? parsed.rest);
   return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}), zone, text, ...compact };
 }
@@ -208,24 +208,24 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
 export type ScheduleEdit = { text?: string; time?: { when: string } | ScheduleTimeData; zone?: string; revision?: number; compactBefore?: boolean };
 /** PUT /schedules/<id>'s body {text?, when? | next?, every?, zone?, revision?, compactBefore?}, checked (nothing to change: bad_schedule). */
 export function scheduleEdit(body: any): ScheduleEdit {
-  if (!isJsonObject(body)) throw new ScheduleRefused("a JSON object is required", "bad_schedule", 400);
+  if (!isJsonObject(body)) throw refuse(ScheduleRefused, "bad_schedule", "a JSON object is required", { status: 400 });
   const compact = compactOf(body);
   const text = body.text === undefined ? undefined : textOf(body.text);
-  if (body.revision !== undefined && !(Number.isSafeInteger(body.revision) && body.revision >= 0)) throw new ScheduleRefused("revision must be a whole number", "bad_schedule", 400);
+  if (body.revision !== undefined && !(Number.isSafeInteger(body.revision) && body.revision >= 0)) throw refuse(ScheduleRefused, "bad_schedule", "revision must be a whole number", { status: 400 });
   const zone = zoneOf(body);
   let time: ScheduleEdit["time"];
   if (body.when !== undefined) {
-    if (typeof body.when !== "string" || !body.when.trim() || body.when.length > 200 || body.next !== undefined || body.every !== undefined) throw new ScheduleRefused("say when, as words (when) or as data (next, every), not both", "bad_schedule", 400);
+    if (typeof body.when !== "string" || !body.when.trim() || body.when.length > 200 || body.next !== undefined || body.every !== undefined) throw refuse(ScheduleRefused, "bad_schedule", "say when, as words (when) or as data (next, every), not both", { status: 400 });
     time = { when: body.when };
   } else if (body.next !== undefined || body.every !== undefined) time = timeData(body);
-  if (text === undefined && time === undefined && compact.compactBefore === undefined) throw new ScheduleRefused("say what changes: text, or when", "bad_schedule", 400);
+  if (text === undefined && time === undefined && compact.compactBefore === undefined) throw refuse(ScheduleRefused, "bad_schedule", "say what changes: text, or when", { status: 400 });
   return { ...(text !== undefined ? { text } : {}), ...(time ? { time } : {}), ...(zone !== undefined ? { zone } : {}), ...(body.revision !== undefined ? { revision: body.revision } : {}), ...compact };
 }
 /** An edit's new time in `zone` at `now`: the words (nothing may follow the time: bad_when) or the data (timeOfData). */
 export function editTime(time: NonNullable<ScheduleEdit["time"]>, now: number, zone: string): { next: number; every?: Repeat } {
   if ("when" in time) {
     const parsed = whenRefused(() => parseWhen(time.when, now, zone));
-    if (parsed.rest !== "") throw new ScheduleRefused(`"${maskClip(parsed.rest, 200)}" is not part of a time`, "bad_when", 400);
+    if (parsed.rest !== "") throw refuse(ScheduleRefused, "bad_when", `"${maskClip(parsed.rest, 200)}" is not part of a time`, { status: 400 });
     return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}) };
   }
   return timeOfData(time, now, zone);
@@ -233,7 +233,7 @@ export function editTime(time: NonNullable<ScheduleEdit["time"]>, now: number, z
 /** A schedule by the id someone gave: only one of its own, never an object's built-in (`__proto__`, `constructor`). */
 export const ownItem = (items: Record<string, ScheduleItem>, id: string): ScheduleItem | undefined => Object.hasOwn(items, id) ? items[id] : undefined;
 /** The refusal for an id the session has no schedule of (404), or one sent just now that goes out once (409). */
-export const noSuchSchedule = (status = 404) => new ScheduleRefused("no such scheduled message", "no_such_schedule", status);
+export const noSuchSchedule = (status = 404) => refuse(ScheduleRefused, "no_such_schedule", "no such scheduled message", { status: status });
 
 /** A schedule's request id for its sending number `runs` by task `taskId`: one per sending, so a rerun sends once. */
 export const sendingRequest = (taskId: number | string, runs: number) => `schedule:${taskId}-${runs}`;
@@ -630,7 +630,7 @@ export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, co
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const doc = await tx.doc(ScheduleDoc, conv.id);
-    if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw new ScheduleRefused(`a session can have ${MAX_SCHEDULES} scheduled messages at most`, "too_many_schedules", 409, { max: MAX_SCHEDULES });
+    if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw refuse(ScheduleRefused, "too_many_schedules", `a session can have ${MAX_SCHEDULES} scheduled messages at most`, { status: 409, params: { max: MAX_SCHEDULES } });
     const id = String(Number(doc.nextId) || 1);
     const taskId = await tx.createTask(agent.scheduleTask, { scheduleId: id }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
     // (Stage 6.0p, D335) compactBefore: a repeat's only (a one-time message has no run before it)
@@ -677,7 +677,7 @@ export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" |
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
     if (item === undefined) throw noSuchSchedule();
-    if (edit.revision !== undefined && edit.revision !== (Number(item.revision) || 0)) throw new ScheduleRefused("this scheduled message was changed meanwhile", "schedule_changed", 409, { revision: Number(item.revision) || 0 });
+    if (edit.revision !== undefined && edit.revision !== (Number(item.revision) || 0)) throw refuse(ScheduleRefused, "schedule_changed", "this scheduled message was changed meanwhile", { status: 409, params: { revision: Number(item.revision) || 0 } });
     const now = agent.now();
     const zone = edit.zone ?? item.zone;
     const time = edit.time ? editTime(edit.time, now, zone) : undefined;

@@ -328,7 +328,7 @@ export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "p
     const before = typeof m.goal?.command === "string" ? m.goal.command : "";
     const shown = maskAll(before);
     if (before && command === shown) g.command = before;
-    else if (shown !== before && redactions(command) > redactions(before)) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
+    else if (shown !== before && redactions(command) > redactions(before)) throw refuse(GoalRefused, "goal_masked", "the command keeps hidden ([REDACTED]) parts", { status: 400 });
     replaced = before;
     m.goal = g;
     delete m.goalEnd; // (Stage 5.6h: a new goal, no old end shown)

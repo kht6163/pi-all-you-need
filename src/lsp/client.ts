@@ -6,6 +6,7 @@
 // then restarted by its manager): a confused server never makes this process hold an unbounded buffer.
 
 import { maskClip } from "../mask.ts";
+import { Refusal, refuse } from "../refusal.ts";
 
 /** The largest message read from a server (a workspace's symbols or a big file's diagnostics stay well under it). */
 export const MAX_MESSAGE = 64 * 1024 * 1024;
@@ -17,8 +18,8 @@ export type LspPipe = {
   /** Ends the server's stdin (the exit notification was sent). */
   end(): void;
 };
-export class LspError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+export class LspError extends Refusal {
+  static override status = 502;
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
@@ -85,7 +86,7 @@ export class LspClient {
   /** The server is gone: every waiting request fails with `why`. */
   close(why: string): void {
     if (this.closedWith) return;
-    this.closedWith = new LspError("server_gone", why);
+    this.closedWith = refuse(LspError, "server_gone", why);
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(this.closedWith); }
     this.pending.clear();
   }
@@ -98,9 +99,9 @@ export class LspClient {
       const timer = setTimeout(() => {
         done();
         this.notify("$/cancelRequest", { id });
-        reject(new LspError("timeout", `${method}: no answer within ${Math.round(timeoutMs / 1000)} s`));
+        reject(refuse(LspError, "timeout", `${method}: no answer within ${Math.round(timeoutMs / 1000)} s`));
       }, timeoutMs);
-      const onAbort = () => { clearTimeout(timer); done(); this.notify("$/cancelRequest", { id }); reject(new LspError("aborted", "aborted")); };
+      const onAbort = () => { clearTimeout(timer); done(); this.notify("$/cancelRequest", { id }); reject(refuse(LspError, "aborted", "aborted")); };
       signal?.addEventListener("abort", onAbort);
       this.pending.set(id, { resolve: (v) => { done(); resolve(v); }, reject: (e) => { done(); reject(e); }, timer });
       this.send({ jsonrpc: "2.0", id, method, params });
@@ -135,7 +136,7 @@ export class LspClient {
     if (!p) return;
     clearTimeout(p.timer);
     // (Stage 5.9p) the server's message masked whole (exec) before its cut: the lsp tool gives it to the model as it is
-    if (msg.error) p.reject(new LspError("server_error", maskClip(String(msg.error?.message ?? "error"), 2000, { exec: true })));
+    if (msg.error) p.reject(refuse(LspError, "server_error", maskClip(String(msg.error?.message ?? "error"), 2000, { exec: true })));
     else p.resolve(msg.result);
   }
 }

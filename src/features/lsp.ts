@@ -17,6 +17,7 @@ import { LSP_EXTENSION, type LspToolDeps } from "../lsp/tool.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { Refusal, refusalReply, refuse } from "../refusal.ts";
 
 export function lspService(deps: { projects: ProjectStore; backends: Backends; extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">; log: Log; agent: () => Agent }) {
   const manager = new LspManager({ log: (l) => deps.log(l), enabled: () => deps.extensions.isEnabled(LSP_EXTENSION) });
@@ -49,9 +50,9 @@ export function registerLspRoutes({ route, json, log, manager, enabled }: { rout
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const action = body?.action, key = body?.key;
-    if ((action !== "restart" && action !== "stop") || typeof key !== "string") return json(400, { error: "action is restart or stop, with a server's key", code: "bad_request" });
+    if ((action !== "restart" && action !== "stop") || typeof key !== "string") return json(...refusalReply(refuse(Refusal, "bad_request", "action is restart or stop, with a server's key", { status: 400 }), "none"));
     const inst = manager.get(key);
-    if (!inst) return json(404, { error: "no such language server", code: "no_such_server" });
+    if (!inst) return json(...refusalReply(refuse(Refusal, "no_such_server", "no such language server", { status: 404 }), "none"));
     log(`lsp: ${action} of ${inst.def.name} for project ${maskAll(inst.project.id)} (a person's request)`);
     // a stop waits for the server to go (a few seconds at most); a restart answers at once (a big project's start can
     // take minutes): the list shows it starting
