@@ -10,7 +10,8 @@
 //   shells' answer to the family probe;
 // - sshEnv's refusals (the one way a test server gets an ssh);
 // - tests/helpers/sshd.ts: a private sshd with the system ssh (the fake remote home, no ~/.ssh read, a mux channel with
-//   no config and a dummy destination, a ProxyJump through a second sshd, a first sight of a host key, sftp).
+//   no config and a dummy destination; its ProxyJump chain, a first sight of a host key and sftp: tests/ssh-transport.test.ts
+//   "with the private sshd" and tests/ssh-hostkeys.test.ts "a host seen for the first time").
 // No network beyond 127.0.0.1, never ~/.ssh.
 // Run:
 //   bun test tests/ssh-fixtures.test.ts
@@ -18,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
+import { FAMILY_PROBE, parseFamily } from "../src/ssh/helper-client.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -417,18 +419,22 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     expect(noForce.code).toBe(255);
   });
 
-  test("the login shell family (§6.2, Q5): the probe's echo as sh, cmd and PowerShell answer it", async () => {
-    const probe = 'echo piayn-probe "$SHELL" "%COMSPEC%" "$PSVersionTable"';
+  test("the login shell family (§6.2, Q5): the probe's echo as sh, bash, cmd and PowerShell answer it, and the family it gives", async () => {
+    const probe = FAMILY_PROBE;
     const want: Record<string, string> = {
       sh: "piayn-probe /bin/sh %COMSPEC% \n", // the empty last word keeps its blank
       cmd: 'piayn-probe "$SHELL" "C:\\Windows\\system32\\cmd.exe" "$PSVersionTable"\r\n',
       powershell: "piayn-probe\r\n\r\n%COMSPEC%\r\nSystem.Management.Automation.PSVersionHashTable\r\n",
     };
-    for (const shell of ["sh", "cmd", "powershell"] as const) {
+    // (the family read from each answer: was tests/ssh-helper-os.test.ts "the family probe through the fake ssh's accounts")
+    const family = { sh: "posix", bash: "posix", cmd: "cmd", powershell: "powershell" } as const;
+    for (const shell of ["sh", "bash", "cmd", "powershell"] as const) {
       const s = fakeSsh(tmp, { shell });
       const ctl = join(s.dir, "s.sock");
       await master(s, ctl, "win");
-      expect([shell, (await fake(s, [...chanArgs(ctl), probe])).out]).toEqual([shell, want[shell]!]);
+      const out = (await fake(s, [...chanArgs(ctl), probe])).out;
+      if (shell !== "bash") expect([shell, out]).toEqual([shell, want[shell]!]);
+      expect([shell, parseFamily(out)]).toEqual([shell, family[shell]]);
       // anything else runs with the local sh (the fake is Linux)
       expect((await fake(s, [...chanArgs(ctl), "printf ok"])).out).toBe("ok");
     }
@@ -462,13 +468,9 @@ describe("sshEnv: the one way a test server gets an ssh", () => {
 });
 
 describe.skipIf(!sshdAvailable)("the private sshd (tests/helpers/sshd.ts) with the system ssh", () => {
-  let s: PrivateSshd, hop: PrivateSshd, through: PrivateSshd;
-  beforeAll(async () => {
-    s = await privateSshd(tmp, { motd: true });
-    hop = await privateSshd(tmp);
-    through = await privateSshd(tmp, { via: hop });
-  }, 30_000);
-  afterAll(async () => { for (const x of [s, hop, through]) await x?.stop(); });
+  let s: PrivateSshd;
+  beforeAll(async () => { s = await privateSshd(tmp, { motd: true }); }, 30_000);
+  afterAll(async () => { await s?.stop(); });
 
   test("a session gets the fake remote home (HOME, cwd, SHELL); the config names every file ssh would take from ~/.ssh", async () => {
     const r = await s.ssh(["--", s.alias, 'printf "%s|%s|%s" "$HOME" "$(pwd)" "$SHELL"']);
@@ -498,21 +500,5 @@ describe.skipIf(!sshdAvailable)("the private sshd (tests/helpers/sshd.ts) with t
     await m.exited;
     const gone = await call(REAL_SSH, [...chanArgs(ctl), "echo should-not-run"], { env });
     expect([gone.code, gone.out]).toEqual([255, ""]);
-  }, 20_000);
-
-  test("a ProxyJump through a second sshd; a host key seen for the first time is refused under StrictHostKeyChecking=yes; sftp lands in the fake home", async () => {
-    const r = await through.ssh(["--", through.alias, "echo via the hop"]);
-    expect([r.code, r.out]).toEqual([0, "via the hop\n"]);
-    for (const x of [hop, through]) await waitLog(x, "Accepted publickey"); // the hop logged in too (sshd does not log a -W target)
-    const fresh = await privateSshd(tmp, { knownHost: false });
-    try {
-      const strict = await fresh.ssh(["-o", "StrictHostKeyChecking=yes", "--", fresh.alias, "true"]);
-      expect([strict.code, strict.err.includes("Host key verification failed")]).toEqual([255, true]);
-    } finally { await fresh.stop(); }
-    const put = join(s.dir, "put.txt");
-    writeFileSync(put, "sftp body");
-    const p = Bun.spawn(["/usr/bin/sftp", "-F", s.config, "-o", "BatchMode=yes", "-b", "-", s.alias], { cwd: s.dir, env: sshCallEnv(join(s.dir, "client-home")), stdin: new TextEncoder().encode(`put ${put} .landed\n`), stdout: "pipe", stderr: "pipe" });
-    expect(await p.exited).toBe(0);
-    expect(readFileSync(join(s.home, ".landed"), "utf8")).toBe("sftp body");
   }, 20_000);
 });

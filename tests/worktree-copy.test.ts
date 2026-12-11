@@ -101,12 +101,7 @@ describe("ignored files into a new worktree (Stage 10.3b, D486)", () => {
     } finally { writeFileSync(join(P, ".worktreeinclude"), inc); }
   }, 60_000);
 
-  test("custom patterns; at most 1000 files", async () => {
-    await setCopy({ use: "custom", patterns: ["many/*"] });
-    const r = await make();
-    expect(r.copied).toEqual({ count: 1000, skipped: 0, more: true });
-    expect(readdirSync(join(wtPath(r.id), "many")).length).toBe(1000);
-  }, 60_000);
+  // (custom patterns, at most 1000 files copied (on disk too), more: "security review SR3 > O4: long paths …")
 
   test("confined: a base branch's tracked link never leads outside; a file there is never replaced", async () => {
     await setCopy({ use: "custom", patterns: ["cfg/.env", "/.env"] });
@@ -195,6 +190,7 @@ describe("security review SR3 (Stage 10.3s)", () => {
       await setCopy({ use: "custom", patterns: ["deep/**"] });
       const r = await make();
       expect(r.copied).toEqual({ count: 1000, skipped: 0, more: true });
+      expect(readdirSync(join(wtPath(r.id), deep)).length).toBe(1000); // (was "custom patterns; at most 1000 files")
     } finally { writeFileSync(exclude, ex); rmSync(join(P, "deep"), { recursive: true, force: true }); await setCopy(null); }
   }, 60_000);
 });

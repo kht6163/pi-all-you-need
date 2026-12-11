@@ -10,7 +10,6 @@
 //   (Windows) or execvp (posix) looks, over a fake file system, and runCommand taking the host OS's rules;
 // - the cmd and PowerShell probes and their parser (Windows paths with blanks, cmd's \r\n), the platform and the bash
 //   tool's shell choice (Git bash, never WSL's; pwsh; Windows PowerShell), PowerShell's -EncodedCommand;
-// - the family probe through the fake ssh's sh / bash / cmd / PowerShell accounts;
 // - the sftp install (the fixed batch, run by the real sftp against the private sshd when this machine has one, and by
 //   a fake runner), the cat fallback, a Windows host without sftp;
 // - authorize (posix modes, the same key once, refusals, a Windows administrator);
@@ -22,7 +21,7 @@ import { dirname, join, win32 } from "node:path";
 import { confineWith, folderOf, POSIX, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
 import { createRemoteFs, rootState } from "../src/ssh/remote-fs.ts";
 import {
-  authorizeRemote, buildRemoteHelper, encodePowerShell, ensureHelper, FAMILY_PROBE, flavorOf, parseFamily, parseProbe, platformOf,
+  authorizeRemote, buildRemoteHelper, encodePowerShell, ensureHelper, flavorOf, parseProbe, platformOf,
   probeCommandWindows, remoteFsPool, remoteFsSpawn, sftpInstallBatch, windowsShell, windowsShellArgv, HelperError,
   type HelperBundle, type HelperHost,
 } from "../src/ssh/helper-client.ts";
@@ -34,7 +33,7 @@ import { absoluteWin32PathEntries } from "../src/search-path.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
-import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
+import { helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -43,10 +42,8 @@ const HOST = hostAdapter();
 const tmp = tmpHome("piayn-ssh-helper-os-");
 const BUN = "/usr/local/bin/bun";
 const chans: LocalChannels[] = [];
-const procs: { kill: (s?: number) => void }[] = [];
 afterAll(() => {
   for (const c of chans) for (const p of c.procs) try { p.kill(9); } catch {}
-  for (const p of procs) try { p.kill(9); } catch {}
 });
 const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
 function host(name: string) {
@@ -545,22 +542,8 @@ describe("Windows: the probes, the platform, the bash tool's shell, -EncodedComm
     expect(windowsShellArgv("bash", "C:\\Program Files\\Git\\bin\\bash.exe", "ls")).toEqual(["C:\\Program Files\\Git\\bin\\bash.exe", "-c", "ls"]);
     expect(() => windowsShellArgv("bash", "C:\\a&b.exe", "ls")).toThrow();
   });
-
-  test("the family probe through the fake ssh's accounts: sh, bash, cmd, PowerShell", async () => {
-    for (const [shell, want] of [["sh", "posix"], ["bash", "posix"], ["cmd", "cmd"], ["powershell", "powershell"]] as const) {
-      const f = fakeSsh(tmp, { shell, config: "Host w\n  HostName 10.0.0.7\n" });
-      const ctl = join(f.dir, "m.sock");
-      const m = Bun.spawn([f.bin, "-F", f.config, "-o", "BatchMode=yes", "-o", "SessionType=none", "-o", `ControlPath=${ctl}`, "-M", "-o", "ControlMaster=yes", "--", "w"],
-        { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      procs.push(m);
-      for (let i = 0; i < 500 && !existsSync(`${ctl}.fake`); i++) await Bun.sleep(10);
-      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/usr/bin/false", "-T", "--", "piayn", FAMILY_PROBE],
-        { cwd: tmp, env: sshCallEnv(f.clientHome), stdout: "pipe", stderr: "pipe" });
-      const out = await new Response(p.stdout as ReadableStream).text();
-      expect([shell, parseFamily(out)]).toEqual([shell, want]);
-      m.kill("SIGTERM");
-    }
-  });
+  // (the family probe through the fake ssh's sh / bash / cmd / PowerShell accounts: tests/ssh-fixtures.test.ts "the login
+  // shell family …" reads each answer with parseFamily)
 });
 
 // ---- install over sftp -------------------------------------------------------------------------------------------------

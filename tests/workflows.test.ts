@@ -484,24 +484,8 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
   }, 60_000);
 });
 
-describe("Stage 5.2i: a stalled node is told once per run", () => {
-  test("its parent gets one workflow report naming the node, not a subagent's", async () => {
-    const h = join(tmp, "home-stall");
-    const s3 = await startServer({ home: h, seedProject: true, env: { ...ENV, PIAYN_SUBAGENT_STALLED_MS: "600", PIAYN_STALL_LOOK_MS: "100" } }); // (Stage 7.9e: stall-watch's; was 1.5 s, 300 ms; Stage 10.7d: 600 ms as stall-watch's since 10.6ay)
-    try {
-      const c3 = client(s3.base);
-      const parent = await newSession(c3);
-      await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
-      await pollState(c3, parent, (g) => !g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done"), { ms: 20_000, what: "the guide" });
-      await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_CALLS:${JSON.stringify([["bash", { command: `sleep 6.${TAG}` }]])}`, writes: ["scratch/**"] }] })) });
-      const all = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report").map((r: any) => String(r.text ?? ""));
-      const st = await pollState(c3, parent, (s) => all(s).some((t: string) => t.startsWith("[workflow wf1: node slow stalled")) && s, { ms: 30_000, every: 100, what: "the stall report" });
-      expect(all(st).find((t: string) => t.startsWith("[workflow wf1: node slow stalled"))).toMatch(/^\[workflow wf1: node slow stalled: no progress for \d+ s, waiting on .+ since \d\d:\d\d UTC\. Nothing was stopped and the run's report still comes by itself: wait, send the node more \(op send\), or cancel it\]/);
-      expect(all(st).some((t: string) => t.startsWith("[subagent wf1-slow"))).toBe(false);
-      await c3.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {});
-    } finally { await s3.stop(); }
-  }, 60_000);
-});
+// (Stage 5.2i: a stalled node is told once per run, its parent gets one workflow report naming the node: in
+// tests/stall-watch.test.ts "over HTTP (stub server)", on its server with the short stall times)
 
 describe("Stage 5.2j: the guide on demand", () => {
   test("op guide returns the guide; a start before it is refused once (guide_first); a node cannot start a workflow", async () => {

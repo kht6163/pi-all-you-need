@@ -5,8 +5,7 @@
 // fullTime as the tooltip). Browser-less: summarize, lib.js / i18n under no DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
-import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
+import { summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 
@@ -16,44 +15,10 @@ const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
 const T0 = 1_760_000_000_000;
-const pick = (s: any) => s.items.map((i: any) => [i.type, i.code ?? null, i.entryId ?? null, i.at ?? null]);
 
 describe("summarize: entryId and at on items", () => {
-  test("every entry-backed item carries its entry id and message time; tool results keep the call's", () => {
-    const entries = [
-      { id: 3, kind: "pi.user", model: [{ role: "user", content: "hi", timestamp: T0 }] },
-      { id: 4, kind: "pi.assistant", byTaskId: 1, model: [{ role: "assistant", timestamp: T0 + 1000, stopReason: "toolUse", content: [
-        { type: "thinking", thinking: "hmm" }, { type: "text", text: "looking" }, { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
-      ] }] },
-      { id: 5, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "a.txt" }], isError: false, timestamp: T0 + 2000 }] },
-      { id: 6, kind: "pi.assistant", byTaskId: 1, model: [{ role: "assistant", timestamp: T0 + 3000, stopReason: "error", errorMessage: "boom", content: [] }] },
-      { id: 7, kind: ATTACH_ENTRY_KIND, data: { userText: 1, attachments: [{ name: "a.png", display: "a.png", size: 3, mime: "image/png", image: true }] }, model: [{ role: "user", content: [{ type: "text", text: "see" }], timestamp: T0 + 4000 }] },
-      { id: 8, kind: "pi.compaction", head: 7, model: [{ role: "user", content: [{ type: "text", text: "sum" }], timestamp: T0 + 5000 }] },
-      { id: 9, kind: "pi.reset", head: 9, model: [{ role: "user", content: "handoff", timestamp: T0 + 6000 }] },
-      { id: 10, kind: "pi.reset", head: 10 }, // a plain reset: no message, so no time
-      { id: 11, kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: "piayn/1", at: T0 + 7000 } },
-      { id: 12, kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: "piayn/1" } }, // written before Stage 2.3c
-      { id: 13, kind: "pi.assistant", byTaskId: 2, model: [{ role: "assistant", timestamp: T0 + 8000, stopReason: "aborted", content: [{ type: "text", text: "par" }] }] },
-    ];
-    const s: any = summarize({ entries, docs: {} }, { full: true }); // (every entry: the state itself shows only the active transcript, activeEntries)
-    expect(pick(s)).toEqual([
-      ["user", null, 3, T0],
-      ["thinking", null, 4, T0 + 1000], ["assistant", null, 4, T0 + 1000], ["tool", null, 4, T0 + 1000],
-      ["note", "model_error", 6, T0 + 3000],
-      ["user", null, 7, T0 + 4000],
-      ["note", "compaction", 8, T0 + 5000],
-      ["note", "reset", 9, T0 + 6000],
-      ["note", "reset", 10, null],
-      ["note", "worktree_created", 11, T0 + 7000],
-      ["note", "worktree_removed", 12, null],
-      ["assistant", null, 13, T0 + 8000], ["note", "cut_off", 13, T0 + 8000],
-    ]);
-    expect(s.items[3]).toMatchObject({ status: "done", output: "a.txt" }); // the result still lands on the call's item
-    expect(s.items[5].attachments).toHaveLength(1);
-    // the full export view carries them too
-    expect(pick(summarize({ entries, docs: {} }, { full: true }))).toEqual(pick(s));
-  });
-
+  // (every entry-backed item's entryId and at, tool items the call's, a display entry without data.at none: the whole
+  // items of every kind in tests/fixtures/view-items.json, tests/entry-views.test.ts "every kind and branch converts ...")
   test("the live answer has a time but no entry; queued inputs have neither; odd values are left out", () => {
     const s: any = summarize({ entries: [
       { id: "x", kind: "pi.user", model: [{ role: "user", content: "a", timestamp: "soon" }] },

@@ -246,4 +246,17 @@ describe("over HTTP (stub server)", () => {
     expect((await c.get("/api/running")).j.sessions.find((r: any) => r.id === mate).stalled).toBe(mrow.stalled);
     expect((await c.post(`/api/sessions/${mate}/abort`, {})).status).toBe(200);
   }, 60_000);
+  // (Stage 5.2i, was tests/workflows.test.ts' own server with these stall times) a workflow's node
+  test("a stalled workflow node is told once per run: its parent gets one workflow report naming the node, not a subagent's", async () => {
+    const parent = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const wf = (op: string, extra: Record<string, unknown> = {}) => `STUB_TOOL:subagent ${JSON.stringify({ action: "workflow", workflow: { op, ...extra } })}`;
+    await c.post(`/api/sessions/${parent}/messages`, { text: wf("guide") });
+    await until(parent, (g) => !g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done"));
+    await c.post(`/api/sessions/${parent}/messages`, { text: wf("start", { nodes: [{ id: "slow", brief: bash(`sleep 6.${TAG}`), writes: ["scratch/**"] }] }) });
+    const all = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "subagent-report").map((r: any) => String(r.text ?? ""));
+    const st = await until(parent, (s) => all(s).some((t) => t.startsWith("[workflow wf1: node slow stalled")) && s, 30_000);
+    expect(all(st).find((t) => t.startsWith("[workflow wf1: node slow stalled"))).toMatch(/^\[workflow wf1: node slow stalled: no progress for \d+ s, waiting on .+ since \d\d:\d\d UTC\. Nothing was stopped and the run's report still comes by itself: wait, send the node more \(op send\), or cancel it\]/);
+    expect(all(st).some((t) => t.startsWith("[subagent wf1-slow"))).toBe(false);
+    await c.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {});
+  }, 60_000);
 });

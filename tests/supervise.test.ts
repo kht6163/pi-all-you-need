@@ -227,7 +227,7 @@ const restart = (base: string, headers: Record<string, string> = { origin: base,
   fetch(`${base}/api/restart`, { method, headers, body: method === "POST" ? "{}" : undefined }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
 
 describe("serve --supervise", () => {
-  test("POST /api/restart, a SIGKILL and SIGTERM", async () => {
+  test("POST /api/restart, a SIGKILL, SIGUSR2 to the supervisor and SIGTERM", async () => {
     const s = await serveProc(join(tmp, "home-sv"), ["--supervise"], { PIAYN_SUPERVISE_BACKOFF_MS: "50" });
     try {
       await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
@@ -252,9 +252,16 @@ describe("serve --supervise", () => {
       const pid3 = listening(s.out())[2];
       await poll("the new process to answer", async () => !!(await me(s.base)), { ms: 30_000, every: 50 });
 
+      s.p.kill("SIGUSR2"); // to the supervisor: a restart
+      await poll("the restart by SIGUSR2", () => listening(s.out()).length === 4, { ms: 30_000, every: 50 });
+      const pid4 = listening(s.out())[3];
+      expect(pid4).not.toBe(pid3);
+      await poll("the old process to end", () => !alive(pid3), { ms: 30_000, every: 50 });
+      await poll("the new process to answer", async () => !!(await me(s.base)), { ms: 30_000, every: 50 });
+
       s.p.kill("SIGTERM");
       expect(await s.p.exited).toBe(0);
-      expect(alive(pid3)).toBe(false); // the supervisor waited for its child
+      expect(alive(pid4)).toBe(false); // the supervisor waited for its child
     } finally { s.p.kill("SIGKILL"); await s.p.exited; }
   }, 90000);
 
@@ -335,34 +342,14 @@ if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered
     expect(await run("supervised-file", ["--supervise"], { BUN_OPTIONS: `--env-file=${envFile}` })).toEqual({ env: { ...withFile.env, PIAYN_SUPERVISED_UNIT: "" }, service: false });
   }, 60_000);
 
-  test("SIGUSR2 to the supervisor restarts the server", async () => {
-    const s = await serveProc(join(tmp, "home-usr2"), ["--supervise"]);
-    try {
-      await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
-      s.p.kill("SIGUSR2");
-      await poll("the restart", () => listening(s.out()).length === 2, { ms: 30_000, every: 50 });
-      s.p.kill("SIGINT");
-      expect(await s.p.exited).toBe(0);
-    } finally { s.p.kill("SIGKILL"); await s.p.exited; }
-  }, 60000);
-
+  // (SIGUSR2 to the supervisor: in "POST /api/restart, a SIGKILL, SIGUSR2 ..."; SIGINT's exit 0: "Ctrl+C in a terminal")
   test("bad settings exit 2 in the supervisor, before any child", async () => {
     const s = await serveProc(join(tmp, "home-bad"), ["--supervise", "--thinking", "bogus"]);
     expect(await s.p.exited).toBe(2);
     await poll("the usage error", () => s.out().includes("--thinking must be one of"), { ms: 5000, every: 50 });
     expect(s.out()).not.toContain("[supervisor");
   });
-
-  test("a held lock (exit 3) ends supervision", async () => {
-    const home = join(tmp, "home-lock");
-    const a = await serveProc(home, []);
-    try {
-      await poll("the plain server", () => listening(a.out()).length === 1, { ms: 30_000, every: 50 });
-      const b = await serveProc(home, ["--supervise"]);
-      expect(await b.p.exited).toBe(3);
-      await poll("the supervisor's last line", () => b.out().includes("the server cannot start (code 3); exiting"), { ms: 5000, every: 50 });
-    } finally { a.p.kill("SIGTERM"); await a.p.exited; }
-  }, 60000);
+  // (a held lock's exit 3 ends supervision: "serve's default > a held home (exit 3), ..." — the same, the flag's default)
 });
 
 // (Stage 10.9l, D547) serve's default is supervised; --no-supervise is the one process
@@ -469,8 +456,9 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
 });
 
 describe("POST /api/restart without --supervise", () => {
-  test("409 not_supervised; the usual Origin / content-type / method checks", async () => {
-    const s = await serveProc(join(tmp, "home-plain"), []);
+  // (a plain --no-supervise server's supervised false and 409: "serve's default > --no-supervise: ...")
+  test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor) with --no-supervise: not supervised, 409, still running; the usual Origin / content-type / method checks", async () => {
+    const s = await serveProc(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
     try {
       await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
       expect((await me(s.base))!.supervised).toBe(false);
@@ -479,16 +467,6 @@ describe("POST /api/restart without --supervise", () => {
       expect((await restart(s.base, { origin: "http://evil.example", "content-type": "application/json" })).status).toBe(403);
       expect((await restart(s.base, { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
       expect((await restart(s.base, {}, "GET")).status).toBe(405);
-      expect(alive(s.p.pid)).toBe(true);
-    } finally { s.p.kill("SIGTERM"); await s.p.exited; }
-  }, 60000);
-
-  test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor) with --no-supervise: not supervised, 409, still running", async () => {
-    const s = await serveProc(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
-    try {
-      await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
-      expect((await me(s.base))!.supervised).toBe(false);
-      expect(await restart(s.base)).toMatchObject({ status: 409, j: { code: "not_supervised" } });
       expect(alive(s.p.pid)).toBe(true);
     } finally { s.p.kill("SIGTERM"); await s.p.exited; }
   }, 60000);

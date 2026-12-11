@@ -163,14 +163,6 @@ describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktr
     r = await c.get(`/api/cleanup/worktrees?project=${pid}`);
     expect(r.j).toEqual({ worktrees: 2, changes: 2, env: 2, unknown: 0 });
   }, 30000);
-
-  test("the warning does not stop a delete: the session and its worktree go as before (branch kept; Stage 9.5g1: the folder once deleted for good)", async () => {
-    const r = await c.post(`/api/sessions/${dirty}/delete`, {});
-    expect(r.status).toBe(200);
-    expect(Bun.spawnSync(["test", "-e", wt(dirty)]).exitCode).toBe(0);
-    expect((await c.post(`/api/trash/${dirty}/purge`, {})).status).toBe(200);
-    expect((await c.get(`/api/sessions/${dirty}/worktree`)).status).toBe(404);
-    expect(hostGit(P, ["branch", "--list", `piayn/${dirty}`]).trim()).toBe(`piayn/${dirty}`);
-    expect(Bun.spawnSync(["test", "-e", wt(dirty)]).exitCode).toBe(1);
-  }, 30000);
+  // (a worktree with changes is deleted as any other, its branch kept, the folder once deleted for good, then 404:
+  // tests/worktrees.test.ts "deleting a session removes its worktree once deleted for good …", a changed worktree)
 });
