@@ -603,7 +603,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
     try { h = hostSpawn(launch); }
     catch (e: any) { throw refuse(PushError, "push_git_missing", `git could not start: ${errLine(e)}`, { status: 503 }); }
     const p = h.proc;
-    let why: "" | "timeout" | "abort" | "large" | "stop" = "";
+    let why = "" as "" | "timeout" | "abort" | "large" | "stop"; // (set in a callback: tsc must not narrow it to "")
     const stop = (w: typeof why) => { if (!why) why = w; h.kill(); };
     const timer = setTimeout(() => stop("timeout"), o.timeouts?.[step] ?? s.timeoutMs);
     const onAbort = () => stop("abort");

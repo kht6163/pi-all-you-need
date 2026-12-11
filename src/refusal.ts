@@ -24,7 +24,7 @@ export type RefusalBody = { error: string; code: string; params?: Record<string,
 
 export class Refusal extends Error {
   /** a family's codes with their statuses (MCP_ERRORS, SSH_ERRORS): refuse's status when the site gives none */
-  static statuses?: Readonly<Record<string, { readonly status?: number }>>;
+  static statuses?: Readonly<Record<string, { readonly status?: number | null }>>;
   /** the status when neither the site nor the table gives one */
   static status?: number;
   /** how refusalReply masks this family's body unless the route says otherwise */

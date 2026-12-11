@@ -18,6 +18,7 @@
  * object, counts as none (also logged once). No route writes it; the owner edits it, and it applies to the next request.
  */
 import { DEFAULT_COMPACTION_POLICY, type CompactionPolicy, type CompactionSettings } from "@earendil-works/pi-durable";
+export type { CompactionSettings };
 import { readFileSync, statSync } from "node:fs";
 import { errLine } from "./mask.ts";
 

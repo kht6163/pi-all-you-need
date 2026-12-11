@@ -771,7 +771,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
       let p: ReturnType<typeof Bun.spawn>;
       try { p = Bun.spawn([o.path!, ...args], { cwd: o.cwd, env: envUsed, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
       catch (e: any) { throw new GhError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${errLine(e)}`); }
-      let killed: "" | "timeout" | "abort" | "large" = "";
+      let killed = "" as "" | "timeout" | "abort" | "large"; // (set in a callback: tsc must not narrow it to "")
       const kill = (why: typeof killed) => { if (!killed) killed = why; try { p.kill("SIGKILL"); } catch {} };
       const timer = setTimeout(() => kill("timeout"), isLog ? GH_LOG_TIMEOUT_MS : GH_TIMEOUT_MS);
       const onAbort = () => kill("abort");

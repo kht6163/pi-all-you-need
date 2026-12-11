@@ -394,7 +394,7 @@ export function createPrComment(deps: PrCommentDeps) {
         if (!cur || cur.status !== "posting" || cur.boot !== BOOT) return undefined;
         Object.assign(cur, patch);
         if (!patch.errorParams) delete cur.errorParams;
-        if (cur.status === "pending") delete cur.boot;
+        if ((cur.status as PrCommentProposal["status"]) === "pending") delete cur.boot; // (patch may have changed it)
         else cur.decidedAt = now;
         prunePrCommentDoc(doc);
         doc.rev = (Number.isSafeInteger(doc.rev) ? doc.rev : 0) + 1;

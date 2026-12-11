@@ -343,7 +343,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     // 3. per-server rate (the standalone GET stream is not counted at once); a GET with last-event-id that continues a
     //    POST's stream (or names an id never seen) is that request's stream, under its caps (Stage 3.7m)
     const isGet = method === "GET";
-    const resumeId = isGet ? new Headers(init.headers as HeadersInit | undefined).get("last-event-id") : null;
+    const resumeId = isGet ? new Headers(init.headers as Bun.HeadersInit | undefined).get("last-event-id") : null;
     let chain: Chain | undefined;
     if (!isGet) chain = { ids, events: 0, bytes: 0, keys: [] };
     else if (resumeId !== null) chain = postChains.get(resumeId) ?? (standaloneIds.has(resumeId) ? undefined : { ids: [], events: 0, bytes: 0, keys: [] });
@@ -393,7 +393,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       if (s.aborted) f(); else s.addEventListener("abort", f, { once: true });
       return () => s.removeEventListener("abort", f);
     });
-    const headers = egressHeaders(init.headers as HeadersInit | undefined, url);
+    const headers = egressHeaders(init.headers as Bun.HeadersInit | undefined, url);
     if (url.hostname === base.hostname) for (const [k, v] of Object.entries(o.headers ?? {})) headers.set(k, v);
     headers.set("user-agent", "piayn-mcp");
     const target = pinnedTarget(url, ip, port);

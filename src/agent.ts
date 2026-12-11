@@ -435,7 +435,7 @@ export async function openAgent(opts: AgentOptions) {
   const ct = new Map<string, any>(codingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
   // the extension switches (Stage 3.1a, Settings > Extensions); none given (tests): every switch at its default
-  const ext = opts.extensions ?? extensionDefaults;
+  const ext: NonNullable<AgentOptions["extensions"]> = opts.extensions ?? extensionDefaults;
   // ---- the system prompt's sections (Stage 3.0x, src/features/sections.ts) ----
   // One table, built into the piayn extension below (the one durable extension): a feature registers its section next
   // to its own block with an explicit order (the orders are listed in features/sections.ts), instead of editing a list.

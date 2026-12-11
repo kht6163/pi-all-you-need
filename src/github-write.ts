@@ -173,7 +173,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
         catch (e: any) { throw new GhWriteError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${errLine(e)}`, "no"); }
       } catch (e) { giveBack(); throw no(e); }
       // gh runs from here: a failure is "maybe" unless gh says GitHub answered 4xx (or it had no login)
-      let killed: "" | "timeout" | "large" = "";
+      let killed = "" as "" | "timeout" | "large"; // (set in a callback: tsc must not narrow it to "")
       const kill = (why: typeof killed) => { if (!killed) killed = why; try { p.kill("SIGKILL"); } catch {} };
       const timer = setTimeout(() => kill("timeout"), timeoutMs);
       try {

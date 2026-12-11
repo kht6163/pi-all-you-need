@@ -7,7 +7,8 @@
 // On a remote host this is a guard against mistakes, not a boundary: there is no mount namespace, and the account's
 // bash (Q1: no sandbox remotely) reaches every file anyway; a link swapped between the check and the operation is the
 // TOCTOU the local helper's bwrap closed (until Stage 6.4) and the remote one cannot.
-import { posix, win32, type PlatformPath } from "node:path";
+import { posix, win32 } from "node:path";
+type PlatformPath = typeof posix;
 
 /** What confinement asks of the file system (node:fs/promises realpath and lstat). */
 export type ConfineIo = {

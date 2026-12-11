@@ -108,17 +108,18 @@ jobs:
           if [ -d "$dir" ]; then sudo mkdir -p /usr/local/share/fonts/piayn; sudo cp "$dir"/*.ttc /usr/local/share/fonts/piayn/; sudo fc-cache -f /usr/local/share/fonts/piayn; fi
           fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
-      # (Stage 10.6ay, W1) tests/web-types.test.ts runs tsc --incremental with its build info in node_modules/.cache/piayn-tsc:
+      # (Stage 10.6ay, W1) tests/web-types.test.ts runs tsc --incremental with its build info in node_modules/.cache/piayn-tsc
+      # (Stage 11.8x: and tests/src-types.test.ts, src/ and bin/, its own src.tsbuildinfo there):
       # kept between runs (a warm one checks only what changed; tsc itself sees a changed file, so a stale cache hides
-      # nothing), keyed by the system, the lockfile and tsconfig, and web/'s sources (a run of other sources starts from
+      # nothing), keyed by the system, the lockfile and tsconfigs, and the checked sources (a run of other sources starts from
       # the nearest one). In every job: the file is in whichever shard bun gives it.
       - name: tsc's build info
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/piayn-tsc
-          key: piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx') }}
+          key: piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json', 'src/tsconfig.json') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx', 'src/**/*.ts', 'bin/**/*.ts') }}
           restore-keys: |
-            piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-
+            piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json', 'src/tsconfig.json') }}-
       # (Stage 10.9e) The AST lints' per-file results (tests/helpers/ast-cache.ts, node_modules/.cache/piayn-ast; the
       # "bun run test" step turns them on here with PIAYN_AST_CACHE=1): src-modules' "every name" check took 4-36 s on the
       # runners and checks only the files that changed when the cache is warm. Each entry is a result for one file's exact

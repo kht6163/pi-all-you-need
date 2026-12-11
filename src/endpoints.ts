@@ -36,7 +36,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { createProvider, type Model } from "@earendil-works/pi-ai/models";
+import { createProvider } from "@earendil-works/pi-ai/models";
+import type { Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { classifyHost, egressHeaders, isSelfTarget, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "./egress.ts";
 import { writeFileAtomic } from "./home.ts";
@@ -282,7 +283,7 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
       : refuse(EndpointError, "ep_dns_failed", "the endpoint's name did not resolve", { status: 502 }));
     const ip = typeof pinned === "string" ? pinned : await pinned;
     if (isSelfTarget(ip, urlPort(url), await self())) throw refuse(EndpointError, "ep_self_target", "piayn never connects to itself, DevTools, docker or a cloud's service address", { status: 400 });
-    const headers = egressHeaders((init.headers ?? req?.headers) as HeadersInit | undefined, url, ep.noKey ? ["authorization"] : []);
+    const headers = egressHeaders((init.headers ?? req?.headers) as Bun.HeadersInit | undefined, url, ep.noKey ? ["authorization"] : []);
     const res = await baseFetch(pinnedTarget(url, ip, urlPort(url)), {
       method: init.method ?? req?.method ?? "GET", headers, body: init.body, signal: init.signal ?? req?.signal,
       redirect: "manual", proxy: false, credentials: "omit",

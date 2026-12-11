@@ -2,6 +2,8 @@
 // stops and looks again) block this thread, not the server's event loop. One job, one answer.
 import { reapAll, reapHostSessions, type Reaped, type ReapOptions } from "./reap.ts";
 
+declare var self: Worker; // (a worker's global scope; Bun's types have no WebWorker lib)
+
 export type ReapJob = { kind: "all" | "host"; root: string; o: ReapOptions & { one?: boolean } };
 
 self.onmessage = (e: MessageEvent<ReapJob>) => {

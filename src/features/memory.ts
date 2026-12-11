@@ -20,7 +20,7 @@ import { NUM_ID as NOTE_SUB } from "../ids.ts";
 export type MemoryRouteDeps = {
   route: RouteFn; json: Json; log: Log;
   store: MemoryStore;
-  projects: Pick<ProjectStore, "get" | "list" | "knownIds" | "onRemoved" | "unreadable">;
+  projects: Pick<ProjectStore, "get" | "list" | "listAll" | "knownIds" | "onRemoved" | "unreadable">;
   /** The "memory" switch (Settings > Extensions): shown in the tab; the routes work either way. */
   enabled: () => boolean;
   /** A session's project id (src/agent.ts sessionProject; "" when none). */

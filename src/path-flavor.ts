@@ -5,7 +5,8 @@
 // splits or joins a project's paths takes it from there. win32 compares without case (Windows' file names), the way
 // the host's helper confines (src/ssh/confine.ts WIN32). Paths sent to the browser as "relative to the session's
 // folder" keep "/" between their parts on every flavor (rel()).
-import { posix, win32, type PlatformPath } from "node:path";
+import { posix, win32 } from "node:path";
+type PlatformPath = typeof posix;
 
 export type PathFlavor = {
   readonly flavor: "posix" | "win32";

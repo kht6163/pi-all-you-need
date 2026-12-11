@@ -1133,7 +1133,7 @@ export function blockedWrite(name: string, args: any, meta: any): string | undef
   const root = typeof top === "string" ? top.replace(/\/+$/, "") : "";
   let rel = raw.trim();
   if (rel.startsWith("/")) rel = root && (rel === root || rel.startsWith(`${root}/`)) ? rel.slice(root.length + 1) : "";
-  const segs = rel.split("/").filter((x) => x !== "" && x !== ".");
+  const segs = rel.split("/").filter((x: string) => x !== "" && x !== ".");
   const norm = segs.length && !segs.includes("..") ? segs.join("/") : undefined;
   const ok = norm !== undefined && writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
   if (ok) return undefined;

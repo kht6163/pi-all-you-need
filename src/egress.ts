@@ -110,7 +110,7 @@ async function pinName(host: string, net: SavedClass, lookupFn: LookupFn, timeou
  * The request's headers: the caller's without host, cookie, connection, proxy-authorization (and `drop`), then Host the
  * URL's host (the name: the request goes to the checked IP).
  */
-export function egressHeaders(init: HeadersInit | undefined, url: URL, drop: readonly string[] = []): Headers {
+export function egressHeaders(init: Bun.HeadersInit | undefined, url: URL, drop: readonly string[] = []): Headers {
   const headers = new Headers(init);
   for (const h of ["host", "cookie", "connection", "proxy-authorization", ...drop]) headers.delete(h);
   headers.set("host", url.host);

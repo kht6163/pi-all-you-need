@@ -3,7 +3,8 @@
 import { containsKnownSecret, containsKnownSecretDeep, maskEpoch, maskExec, maskExecDeep, maskedStreamingPrefix, StreamingPrefix } from "./mask.ts";
 import { PROVIDER_ID, providerBaseUrls, readProviderIfPresent, resolveHeaders, resolveKey, type RawProvider } from "./models-config.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
+import { calculateCost, createModels, createProvider } from "@earendil-works/pi-ai/models";
+import type { Model } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
