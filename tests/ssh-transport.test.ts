@@ -119,7 +119,7 @@ describe("with the fake ssh", () => {
     const b = rig({}, { channelWaitMs: 150, f: r.f });
     const hid = await b.add("devbox", { channels: 5 });
     const held: SshChannel[] = [];
-    const hold = async (kind: "short" | "long", session?: string) => { const ch = await b.t.channels.open(hid, { command: "cat", kind, ...(session ? { session } : {}) }); held.push(ch); return ch; };
+    const hold = async (kind: "short" | "long", session?: string, on = b, host = hid) => { const ch = await on.t.channels.open(host, { command: "cat", kind, ...(session ? { session } : {}) }); held.push(ch); return ch; };
     // long: 5 - 2 = 3 at most; one session: 3 at most too (here the same)
     await hold("long", "s1"); await hold("long", "s1"); await hold("long", "s2");
     expect(await refusedCode(b.t.channels.open(hid, { command: "cat", kind: "long", session: "s3" }))).toBe("ssh_busy");
@@ -127,19 +127,25 @@ describe("with the fake ssh", () => {
     // the short slots are still there
     await hold("short"); await hold("short");
     expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_busy");
-    // a waiter gets the slot a closed channel gives back
-    const waiting = b.t.channels.open(hid, { command: "echo late", kind: "short" });
+    for (const c of held.splice(0)) c.end();
+    // a waiter gets the slot a closed channel gives back: on the file's host, with the app's own wait
+    // (SSH_LIMITS.channelWaitMs) and one channel, since the slot comes back only once the closed channel's ssh client has
+    // started, run and exited — no fixed time (Stage 11.8t: 150 ms was not enough with the CPU busy: ssh_busy)
+    await r.hosts.edit(id, { channels: 1 });
+    r.t.edited(id);
+    await hold("short", undefined, r, id);
+    const waiting = r.t.channels.open(id, { command: "echo late", kind: "short" });
     held.pop()!.end();
     const late = await waiting;
     expect(await text(late.stdout)).toBe("late\n");
     await late.exited;
-    await hold("short"); // full again
+    await hold("short", undefined, r, id); // full again
     // a reclaim (an idle fs helper, 3.9e) frees a slot instead of waiting
     let asked = 0;
-    b.t.setReclaim(async (h) => { asked++; expect(h).toBe(hid); const c = held.pop()!; c.end(); await c.exited; return true; });
-    const got = await b.t.channels.open(hid, { command: "echo reclaimed", kind: "short" });
+    r.t.setReclaim(async (h) => { asked++; expect(h).toBe(id); const c = held.pop()!; c.end(); await c.exited; return true; });
+    const got = await r.t.channels.open(id, { command: "echo reclaimed", kind: "short" });
     expect([await text(got.stdout), asked]).toEqual(["reclaimed\n", 1]);
-    b.t.setReclaim(undefined);
+    r.t.setReclaim(undefined);
     for (const c of held) c.end();
   });
 
