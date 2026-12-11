@@ -9,11 +9,16 @@
 // No cap, a warning line and the command as it is: without systemd-run (CI, a Mac), without the user manager
 // (no XDG_RUNTIME_DIR, `systemctl --user is-system-running` says nothing a running manager says: "degraded" exits 1
 // but is a manager that answers), or already capped. When the scope ends with Result=oom-kill the run says so
-// ("memory cap") and fails; that failed unit is reset (reset-failed) so none is left. PIAYN_TEST_PEAK=1 prints the
-// scope's "memory peak" from the journal at the end (how DEFAULT_CAP was measured).
+// ("memory cap") and fails; that failed unit is reset (reset-failed) so none is left. At the end a capped run prints
+// its scope's CPU-seconds (Stage 11.6q, wave 11.6 S5: what a run costs the machine, beside its wall time) and, with
+// PIAYN_TEST_PEAK=1, its "memory peak" (how DEFAULT_CAP was measured): both from the journal's line systemd writes as
+// the scope ends, read from its cgroup ("Consumed 1min 2.3s CPU time over ..., 9.8G memory peak."; a scope that ends
+// well is collected then, so `systemctl show -p CPUUsageNSec` no longer has it). A scope of a fraction of a second
+// may get no such line: "(not in the journal)".
 // Only transient piayn-test-* units: never the production piayn service, never a daemon-reload (AGENTS 3).
-// package.json: `bun run test` (scripts/test-run.ts whole), `bun run e2e`, `bun run t <files> [-t ...]`,
-// `bun run capped -- <command>`; scripts/related-tests.ts --run wraps its bun test runs with cappedArgv.
+// package.json: `bun run test` (scripts/test-run.ts whole), `bun run e2e`, `bun run capped -- <command>`;
+// scripts/related-tests.ts --run and scripts/test-files.ts (`bun run t <files> [-t ...]`) wrap their bun test runs with
+// cappedCommand.
 
 import { constants } from "node:os";
 
@@ -92,6 +97,15 @@ export function peakOf(journal: string): string | null {
   return m ? m[1]! : null;
 }
 
+const SPAN: Record<string, number> = { d: 86400, h: 3600, min: 60, s: 1, ms: 1e-3, us: 1e-6 };
+
+/** The CPU-seconds of a journal's lines for the unit ("Consumed 1min 2.345s CPU time ..."), or null. */
+export function cpuOf(journal: string): number | null {
+  const m = [...journal.matchAll(/Consumed ((?:[\d.]+(?:d|h|min|s|ms|us) ?)+) ?CPU time/g)].pop();
+  if (!m) return null;
+  return [...m[1]!.matchAll(/([\d.]+)(d|h|min|s|ms|us)\b/g)].reduce((t, [, n, u]) => t + Number(n) * SPAN[u!]!, 0);
+}
+
 /** The command `argv` (or [`bun`, ...] etc.) as capPlan wraps it, for scripts that spawn tests (related-tests --run). */
 export function cappedCommand(cmd: string[], env: Record<string, string | undefined> = process.env): Plan {
   return capPlan(cmd, env, hostProbe(), { pid: process.pid, rand: Math.random().toString(36).slice(2, 8) });
@@ -149,11 +163,15 @@ export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
       console.error(capFailure(plan.unit, plan.cap));
       if (!code) code = 1;
     }
-    if (plan.env.PIAYN_TEST_PEAK === "1") {
-      await Bun.sleep(300); // (the journal line comes as the scope ends)
-      const peak = peakOf(run(["journalctl", "--user", "-u", `${plan.unit}.scope`, "--no-pager", "-o", "cat"]).out);
-      console.error(`capped: ${plan.unit}.scope memory peak ${peak ?? "(not in the journal)"} (cap ${plan.cap})`);
+    // (the journal line comes as the scope ends: a second at most)
+    let journal = "";
+    for (let i = 0; i < 10 && !journal.includes("Consumed "); i++) {
+      if (i) await Bun.sleep(100);
+      journal = run(["journalctl", "--user", "-u", `${plan.unit}.scope`, "--no-pager", "-o", "cat"]).out;
     }
+    const cpu = cpuOf(journal);
+    console.error(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}`);
+    if (plan.env.PIAYN_TEST_PEAK === "1") console.error(`capped: ${plan.unit}.scope memory peak ${peakOf(journal) ?? "(not in the journal)"} (cap ${plan.cap})`);
   }
   return code;
 }

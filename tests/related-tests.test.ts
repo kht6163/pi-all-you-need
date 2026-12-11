@@ -13,6 +13,7 @@ import { E2E_APART, e2eFiles, e2eOutcome, e2eShort, isReport, isTimings, leftAtE
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { TEST_WEB_CACHE as HELPER_WEB_CACHE } from "./helpers/server.ts";
 import { matrixJobs, mean, merge, osOfJob, partsIn, reportFiles } from "../scripts/ci-timings.ts";
+import { tRuns } from "../scripts/test-files.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { setupLog } from "./helpers/setup-log.ts";
 
@@ -212,11 +213,22 @@ describe("scripts/test-run.ts (bun run test)", () => {
   test("package.json test runs it with the bun that ran `bun run`, inside the memory cap (Stage 8.8y5, D436); related too, e2e and t capped", () => {
     const s = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
     const B = "${npm_execpath:-bun}", CAP = `${B} scripts/capped.ts`;
-    expect([s.test, s.related]).toEqual([`${CAP} ${B} scripts/test-run.ts`, `${B} scripts/related-tests.ts`]);
-    // (Stage 11.3a, D569) t and test:serial run files one after another with --isolate
-    expect([s.e2e, s.t, s["test:serial"], s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test --isolate`, `${CAP} ${B} test --isolate`, CAP]);
+    expect([s.test, s.related, s.t]).toEqual([`${CAP} ${B} scripts/test-run.ts`, `${B} scripts/related-tests.ts`, `${B} scripts/test-files.ts`]);
+    // (Stage 11.3a, D569) test:serial runs files one after another with --isolate (t: scripts/test-files.ts, Stage 11.6q, D580)
+    expect([s.e2e, s["test:serial"], s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test --isolate`, CAP]);
     // (related --run: each of its bun test runs through the cap)
     expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runPlan(cappedCommand([bun, ...argv], env), ROOT)");
+  });
+
+  test("bun run t's runs: the files --parallel with the options, the named serial ones after them --isolate, each passing when -t matches only in the other (Stage 11.6q, D580)", () => {
+    expect(tRuns(["tests/a.test.ts", "-t", "x y", "tests/timing.serial.test.ts", "--timeout=9000", "tests/c.test.tsx"], "3")).toEqual([
+      ["test", "--parallel=3", "--pass-with-no-tests", "-t", "x y", "--timeout=9000", "tests/a.test.ts", "tests/c.test.tsx"],
+      ["test", "--isolate", "--pass-with-no-tests", "-t", "x y", "--timeout=9000", "tests/timing.serial.test.ts"],
+    ]);
+    // (one file is the same run; a serial file alone has only its own; no file: bun's whole suite --parallel)
+    expect(tRuns(["tests/a.test.ts", "-t", "b"])).toEqual([["test", "--parallel=8", "-t", "b", "tests/a.test.ts"]]);
+    expect(tRuns(["./tests/timing.serial.test.ts"])).toEqual([["test", "--isolate", "./tests/timing.serial.test.ts"]]);
+    expect(tRuns([])).toEqual([["test", "--parallel=8"]]);
   });
 
   test("related --run's runs: the files --parallel, the serial ones --isolate, then the e2e modules (Stage 11.3a, D569)", () => {

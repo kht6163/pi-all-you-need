@@ -1,7 +1,7 @@
 // Stage 8.8y5 (D436): scripts/capped.ts, the memory-capped scope test runs go through. Pure functions only: no real
 // systemd-run here (the real check, a runaway killed alone at a small cap, is in the commit's record).
 import { describe, expect, test } from "bun:test";
-import { capFailure, capLimit, capPlan, cappedArgv, DEFAULT_CAP, peakOf, showProps, unitName, type Probe } from "../scripts/capped.ts";
+import { capFailure, capLimit, capPlan, cappedArgv, cpuOf, DEFAULT_CAP, peakOf, showProps, unitName, type Probe } from "../scripts/capped.ts";
 
 const ID = { pid: 4242, rand: "ab12cd" };
 const ENV = { XDG_RUNTIME_DIR: "/run/user/1000", HOME: "/h" };
@@ -58,6 +58,9 @@ describe("scripts/capped.ts (Stage 8.8y5, D436)", () => {
     expect(peakOf("Started x.\nx.scope: Consumed 94ms CPU time over 94ms wall clock time, 256M memory peak.\n")).toBe("256M");
     expect(peakOf("Consumed 1min 2s CPU time, 9.8G memory peak, 0B memory swap peak.")).toBe("9.8G");
     expect(peakOf("-- No entries --")).toBeNull();
+    // (Stage 11.6q) its CPU-seconds, printed at each capped run's end
+    expect(["x.scope: Consumed 951ms CPU time over 4.629s wall clock time, 103.2M memory peak.", "Consumed 21min 39.137s CPU time over 4min 6.661s wall clock time",
+      "Consumed 1h 2min 3.5s CPU time, 9.8G memory peak.", "Consumed 120us CPU time.", "-- No entries --"].map((l) => { const c = cpuOf(l); return c === null ? c : Math.round(c * 1e6) / 1e6; })).toEqual([0.951, 1299.137, 3723.5, 0.00012, null]);
     // systemctl show prints the unit's order, not the -p order asked (LoadState before Result)
     expect(showProps("LoadState=loaded\nResult=oom-kill\nActiveState=failed\n")).toEqual({ LoadState: "loaded", Result: "oom-kill", ActiveState: "failed" });
   });

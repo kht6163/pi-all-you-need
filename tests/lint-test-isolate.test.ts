@@ -5,7 +5,8 @@
 // window, a feature's registrations in the module cache) breaks the files after it (2026-12-10: 23 files serially, 42
 // fail bare, 0 with --isolate). bunfig.toml's `[test] isolate = true` is ignored by bun 1.4.3, so the flag is on each
 // command: package.json's scripts, scripts/*.sh's "$BUN" test, and every [bun, "test", ...] array scripts/*.ts makes
-// (read with the TypeScript parser), plus the argv the runners build (scripts/test-run.ts steps).
+// (read with the TypeScript parser), plus the argv the runners build (scripts/test-run.ts steps). (Stage 11.6q, D580:
+// `bun run t` is scripts/test-files.ts now, its files --parallel — the same fresh context per file, several files at once.)
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ describe("Stage 11.3a: several test files in one run are --parallel or --isolate
     const scripts: Record<string, string> = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
     const runs = Object.entries(scripts).flatMap(([name, cmd]) =>
       [...cmd.matchAll(/(?:\bbun|\$\{npm_execpath:-bun\})\s+test\b([^&|;]*)/g)].map((m) => ({ name, args: m[1]!.trim().split(/\s+/) })));
-    expect(runs.map((r) => r.name)).toContain("t");
+    expect(runs.map((r) => r.name)).toContain("test:serial");
     expect(runs.filter((r) => !r.args.some(isolating)).map((r) => r.name)).toEqual([]);
   });
 

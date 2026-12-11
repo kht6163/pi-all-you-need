@@ -27,7 +27,7 @@
   "scripts": {
     "test": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} scripts/test-run.ts",
     "e2e": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} test --parallel tests/e2e",
-    "t": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} test --isolate",
+    "t": "${npm_execpath:-bun} scripts/test-files.ts",
     "test:serial": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} test --isolate",
     "capped": "${npm_execpath:-bun} scripts/capped.ts",
     "serve": "bun bin/piayn.ts serve",
