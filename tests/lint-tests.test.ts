@@ -64,5 +64,5 @@ describe("Stage 11.7k: no empty test (D587)", () => {
     const bad = tsFiles("tests").flatMap((f) => emptyTests(f, readFileSync(join(ROOT, f), "utf8"), seen));
     expect(seen.n).toBeGreaterThan(3000); // (the tree is read: 5,2xx at Stage 11.7k)
     expect(bad).toEqual([]);
-  });
+  }, 30_000); // (Stage 11.7t: the whole tree parsed once, 0.85 s alone; past 5 s under a loaded related run, JR2)
 });

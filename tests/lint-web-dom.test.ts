@@ -28,7 +28,7 @@ const KNOWN = ["web/features/transcript/more.tsx: style="];
 
 /** The style writes and window dialogs in `src` (named `file`), as "<file>: <what>". */
 export function domUses(file: string, src: string): string[] {
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const bound = new Set<string>(); // (every name the file declares or imports, in any scope: such a confirm is the app's)
   const bind = (n: ts.Node): void => {
     if ((ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) || ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)) && n.name && ts.isIdentifier(n.name)) bound.add(n.name.text);
@@ -67,5 +67,5 @@ describe("Stage 11.7t: no style attribute, no window dialog in web/ (D587)", () 
     const found = files.flatMap((f) => domUses(f, readFileSync(join(ROOT, f), "utf8")));
     expect(found.filter((u) => !KNOWN.includes(u))).toEqual([]);
     expect(found.filter((u) => KNOWN.includes(u))).toEqual(KNOWN); // (one each: a second one is new; its use went: take the line out)
-  });
+  }, 30_000); // (web/ parsed once, 0.4 s alone; a whole-tree lint under load, JR2)
 });

@@ -103,5 +103,5 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
     const stale = known.filter((c) => !codes.has(c) || hasText(c, KO, t));
     expect(stale).toEqual([]); // (gone from src/, or has a text now: take its line out)
     expect(known).toEqual([...known].sort());
-  });
+  }, 30_000); // (src/ and web/ parsed once each, 0.75 s alone; a whole-tree lint under load, JR2)
 });
