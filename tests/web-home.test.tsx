@@ -104,6 +104,28 @@ describe("the home (Stage 10.0b, D469)", () => {
     expect(posts.at(-1)).toEqual(["/api/sessions/1/ask", { id: "c1", answers: [{ picked: ["Fixed"] }] }]);
   });
 
+  test("(Stage 11.7h) drawn, body.hm-on is on and the home's rules read it (not body:has(.empty > .hm-root)); a session open, off", async () => {
+    await list(ROWS.slice(5, 6));
+    await W.waitFor(() => expect(document.getElementById("home")).not.toBeNull());
+    expect(document.body.classList.contains("hm-on")).toBe(true);
+    await act(async () => { stores().session.setState({ sid: "6" } as never); });
+    expect([document.getElementById("home"), document.body.classList.contains("hm-on")]).toEqual([null, false]);
+    await act(async () => { stores().session.setState({ sid: null } as never); });
+    expect(document.body.classList.contains("hm-on")).toBe(true);
+    const { decls, cssMentions } = await import("./helpers/sheet.ts");
+    const F = "features/home/home.css", get = (sel: string, wrap?: string) => decls(sel, { file: F, ...(wrap ? { wrap } : {}) });
+    expect([
+      get("html body.hm-on .empty"), get("html body.hm-on .empty .empty-sub"), get("html body.hm-on .main > .composer-wrap"),
+      get("html body.hm-on .empty", "@media (max-width: 599px)")?.["padding-inline"],
+      get("html[data-view=empty] body.hm-on .topbar > .status-pill", "@media (max-width: 899px)"),
+      get("html body.hm-on .model-chip", "@media (max-width: 599px)")?.["max-width"], get("html body.hm-on .mc-chev", "@media (max-width: 599px)"),
+    ]).toEqual([
+      { display: "block", "place-items": "normal", "align-content": "normal" }, { display: "none" }, { "padding-bottom": "calc(var(--s-4) + env(safe-area-inset-bottom))" },
+      "var(--s-4)", { display: "none" }, "140px", { display: "none" },
+    ]);
+    expect(cssMentions("hm-root)", F)).toBe(false);
+  });
+
   test("a failed run is a card: the cause's code and its tokens; Summarize and send again compacts, then continues", async () => {
     await list(ROWS);
     const card = () => document.querySelector<HTMLElement>('.hm-fail[data-for="2"]')!;

@@ -2,7 +2,7 @@
 import { Suspense, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { useT } from "../../core/i18n.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { asideOpen, asideVersion, closeAside, openAside, subscribeAside, tabs } from "./aside.ts";
+import { asideOpen, asideVersion, closeAside, openAside, showAside, subscribeAside, tabs } from "./aside.ts";
 
 /** #aside's part: the tab row (role tablist) and the open tab's body. */
 export default function AsidePanel({ host }: { host: HTMLElement }) {
@@ -14,7 +14,7 @@ export default function AsidePanel({ host }: { host: HTMLElement }) {
   // React's Suspense retry) often brings the tab's body too, and its passive effects wait for a later task — an
   // animation frame between found the body in a still hidden #aside (store.ts focusDrawn's focus() did nothing).
   useLayoutEffect(() => {
-    if (host.hidden !== !cur) host.hidden = !cur;
+    showAside(host, !!cur);
     if (cur && !host.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }, [host, cur]);
   if (!cur) return null;

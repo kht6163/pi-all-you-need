@@ -1,10 +1,11 @@
 /* The home (Stage 10.0b, D469; mock d2 / p2): the empty view's body (web/features/home/Home.tsx). With it the empty view
    is a column from the top (#empty-sub, the model's name, goes: the composer's chip says it; #setup-cta stays), and the
    composer sits low as in a session (mock d2), not raised. (Stage 10.1c) No session yet: the same, Needs you's quiet
-   line. A lazy file: the first screen is the empty view's #empty-sub until it comes. */
-html body .empty:has(> .hm-root){ display:block; place-items:normal; align-content:normal; } /* (a block's child would take .empty's justify-items: center, shrink-to-fit) */
-html body .empty:has(> .hm-root) .empty-sub{ display:none; }
-html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) + env(safe-area-inset-bottom)); }
+   line. A lazy file: the first screen is the empty view's #empty-sub until it comes. (Stage 11.7h) body.hm-on: the
+   home drawn (Home.tsx homeMark), not a :has(> .hm-root). */
+html body.hm-on .empty{ display:block; place-items:normal; align-content:normal; } /* (a block's child would take .empty's justify-items: center, shrink-to-fit) */
+html body.hm-on .empty .empty-sub{ display:none; }
+html body.hm-on .main > .composer-wrap{ /* (.main >: over :root[data-view=empty] .composer-wrap, as the :has() was) */ padding-bottom:calc(var(--s-4) + env(safe-area-inset-bottom)); }
 .hm-root{ max-width:680px; margin:0 auto; padding:var(--s-5) 0; } /* (Stage 10.1c: from the top now, mock d2's room under the bar) */
 .hm-dot{ display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--proj, var(--fg-subtle)); }
 .hm-dot.hm-none{ background:none; }
@@ -22,9 +23,9 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
 .hm-t:hover{ text-decoration:underline; }
 /* (Stage 10.1a, D472) a phone: a row's title 44 to the touch, the row as before (F7); the cards 16 px from the edges, as
    the log's column (F29, mock p2) */
-@media (max-width: 599px){ .hm-t{ padding-block:10px; margin-block:-10px; } html body .empty:has(> .hm-root){ padding-inline:var(--s-4); } }
+@media (max-width: 599px){ .hm-t{ padding-block:10px; margin-block:-10px; } html body.hm-on .empty{ padding-inline:var(--s-4); } }
 /* (Stage 10.1a, D472, F28; mock p2) a phone's one-row top bar over the home: no state word or dot (no session) */
-@media (max-width: 899px){ html[data-view=empty] .topbar:has(~ .empty > .hm-root) > .status-pill{ display:none; } }
+@media (max-width: 899px){ html[data-view=empty] body.hm-on .topbar > .status-pill{ display:none; } }
 .hm-t:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; border-radius:var(--r-xs); }
 .hm-s2{ grid-column:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px; color:var(--fg-muted); font-size:var(--fs-md); }
 /* (Stage 10.8i, D536, P-a; mock BL p) a running row's newest step under its line: (a child's name,) the verb, the
@@ -58,8 +59,8 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
    has the room (Stage 10.1c: "work…" and "s…" before, mock p2) */
 .hm-env-i{ display:none; }
 @media (max-width:599px){
-  .hm-pick > .btn, html body:has(.empty > .hm-root) .model-chip{ max-width:140px; min-width:44px; padding-inline:8px; justify-content:center; }
+  .hm-pick > .btn, html body.hm-on .model-chip{ max-width:140px; min-width:44px; padding-inline:8px; justify-content:center; }
   .hm-ch .hm-meta{ font-size:var(--fs-xs); }
-  .hm-chev, .hm-el, html body:has(.empty > .hm-root) .mc-chev{ display:none; }
+  .hm-chev, .hm-el, html body.hm-on .mc-chev{ display:none; }
   .hm-env-i{ display:block; }
 }

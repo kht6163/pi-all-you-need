@@ -177,6 +177,11 @@ function Section({ id, head, n, children }: { id: string; head: string; n?: numb
   </section>;
 }
 
+// (Stage 11.7h) body.hm-on while the home is drawn: home.css reads it, not body:has(.empty > .hm-root) (Chrome re-checks a
+// :has() anchor's style on every change under it, here the whole page). A class only this lazy chunk names, so its rules
+// stay in home's lazy stylesheet (src/web-build.ts cssSplit). One function: called on attach and detach only.
+const homeMark = (n: HTMLElement | null) => { document.body.classList.toggle("hm-on", !!n); };
+
 export function Home(): ReactNode {
   const t = useT();
   const l = useStore(stores().list, (s) => s);
@@ -201,7 +206,7 @@ export function Home(): ReactNode {
   for (const s of limited) needs.push(<Row key={s.id} s={s} p={proj(s)} s2={t("home.limited")} end={<RetryNow s={s} />} />);
   const work = (s: any) => { const p = s.progress; return p && p.now ? String(p.now) : p && p.total > 0 ? t("home.step", { done: p.done, total: p.total }) : t(s.busy ? "sessions.working" : "sessions.linked"); };
   const place = (s: any) => { const p = proj(s); return [p ? projectLabel(p) : "", s.worktree && s.worktree.branch ? s.worktree.branch : ""].filter(Boolean).join(" · "); };
-  return <div className="hm-root" id="home" aria-label={t("home.label")}>
+  return <div ref={homeMark} className="hm-root" id="home" aria-label={t("home.label")}>
     <Section id="hm-needs" head={t("home.needs")} n={needs.length || undefined}>{needs.length ? needs : <p className="hm-quiet">{t("home.quiet")}</p>}</Section>
     {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={Number.isFinite(s.startedAt) ? <Clock at={s.startedAt} /> : relTime(s.updatedAt)} s3={<StepLine st={runPoll.steps.get(s.id)} />} />)}</Section> : null}
     {by.ready!.length ? <Section id="hm-finished" head={t("home.finished")}>{by.ready!.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={<>{Array.isArray(s.diff) && s.diff[0] + s.diff[1] > 0 ? <Diff d={s.diff} /> : null}{relTime(s.endedAt || s.updatedAt)}</>} unread />)}</Section> : null}

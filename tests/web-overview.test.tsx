@@ -62,6 +62,19 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     expect([asideOpen(), $("aside").hidden, $("meter").getAttribute("aria-expanded")]).toEqual([null, true, "false"]);
   });
 
+  test("(Stage 11.7h) open, #app's data-aside is on and moves .main's right edge before it (an attribute, not html:has(#aside))", async () => {
+    await session({ usage: USAGE });
+    expect($("app").hasAttribute("data-aside")).toBe(false);
+    await click($("meter"));
+    await W.waitFor(() => expect($("aside").hidden).toBe(false));
+    expect($("app").hasAttribute("data-aside")).toBe(true);
+    await act(async () => { closeAside(); });
+    expect([$("aside").hidden, $("app").hasAttribute("data-aside")]).toEqual([true, false]);
+    const { decls, cssMentions } = await import("./helpers/sheet.ts");
+    expect(decls("#app[data-aside] .main", { wrap: "@media (min-width: 900px)", file: "features/aside/aside.css" })).toEqual({ "margin-right": "calc(min(var(--panel-w), calc(100vw - 16px)) + 8px)" });
+    expect(cssMentions(":has(#aside", "features/aside/aside.css")).toBe(false);
+  });
+
   test("its body: now, this session, settings — the rows say what the pills said", async () => {
     await session({ usage: USAGE, progress: { done: 3, total: 7, now: "write the tests", steps: [] }, instructions: "be brief" }, { queuedCount: 2 });
     await act(async () => {

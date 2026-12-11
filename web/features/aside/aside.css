@@ -9,7 +9,7 @@
 .ph-close{ margin-left:auto; }
 .aside-body{ flex:1; min-height:0; overflow-y:auto; }
 /* (Stage 9.9a, D464; mock d5) open on a desktop it sits beside the conversation: the main column (its top bar, log and
-   composer) ends before it; below 900 px it lies over the page */
+   composer) ends before it; below 900 px it lies over the page. (Stage 11.7h) #app[data-aside]: aside.ts showAside */
 @media (min-width: 900px){
-  html:has(#aside:not([hidden])) .main{ margin-right:calc(min(var(--panel-w), calc(100vw - 16px)) + 8px); }
+  #app[data-aside] .main{ margin-right:calc(min(var(--panel-w), calc(100vw - 16px)) + 8px); }
 }

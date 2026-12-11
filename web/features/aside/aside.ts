@@ -45,10 +45,19 @@ export function closeAside(): void {
   open = null;
   changed();
   const host = document.getElementById("aside");
-  if (host) host.hidden = true;
+  if (host) showAside(host, false);
   const b = back;
   back = null;
   if (b?.isConnected) b.focus({ preventScroll: true });
+}
+
+/**
+ * Shows or hides #aside (`host`) and marks it on #app as data-aside (Stage 11.7h: aside.css reads that, not an
+ * html:has(#aside) — Chrome re-checks a :has() anchor's style on every change under it, here the whole page).
+ */
+export function showAside(host: HTMLElement, on: boolean): void {
+  if (host.hidden !== !on) host.hidden = !on;
+  document.getElementById("app")?.toggleAttribute("data-aside", on);
 }
 
 /** The open tab's name, or null. */
