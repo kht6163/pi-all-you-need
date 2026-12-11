@@ -172,7 +172,7 @@ describe("scripts/package-smoke.sh", () => {
   test("--link-deps (no network): the packed tarball at the global place passes every check, nothing is left, a longer path's process is not swept", () => {
     const work = join(tmp, "work");
     // a process naming <work>b/…: the sweep matches "<work>/", not a prefix
-    const decoy = Bun.spawn(["/bin/sh", "-c", "sleep 170; :", join(`${work}b`, "decoy")], { stdout: "ignore", stderr: "ignore" });
+    const decoy = Bun.spawn(["/bin/sh", "-c", "sleep 170; :", join(`${work}b`, "decoy")], { stdout: "ignore", stderr: "ignore", detached: true });
     try {
       const r = Bun.spawnSync(["/bin/bash", SCRIPT, "--link-deps", "--work", work], {
         cwd: tmp, env: { PATH: PATH_ENV, TMPDIR: tmp }, stdout: "pipe", stderr: "pipe", timeout: 170_000,
@@ -183,7 +183,7 @@ describe("scripts/package-smoke.sh", () => {
       expect(existsSync(work)).toBe(false); // removed (no --keep)
       expect(decoy.exitCode).toBe(null);
     } finally {
-      decoy.kill("SIGKILL");
+      process.kill(-decoy.pid, "SIGKILL"); // (Stage 11.6y) its group: sh's child sleep outlived a kill of sh alone
     }
   }, 180_000);
 

@@ -15,7 +15,9 @@
 // the scope ends, read from its cgroup ("Consumed 1min 2.3s CPU time over ..., 9.8G memory peak."; a scope that ends
 // well is collected then, so `systemctl show -p CPUUsageNSec` no longer has it). A scope still loaded after 5 s (the
 // processes a run left behind still in it: no journal line yet) or a failed one: CPUUsageNSec, said "so far" for the
-// first. A scope of a fraction of a second may get no line: "(not in the journal)".
+// first. A scope of a fraction of a second may get no line: "(not in the journal)". (Stage 11.6y) Processes ps still finds in
+// that still-loaded scope (its cgroup column) fail the run, named: a test that leaves a child running (a kill of `sh -c
+// "sleep 60; :"` that leaves its sleep) is found by the run, `bun run t <file>` naming the file.
 // Only transient piayn-test-* units: never the production piayn service, never a daemon-reload (AGENTS 3).
 // package.json: `bun run test` (scripts/test-run.ts whole), `bun run e2e`, `bun run capped -- <command>`;
 // scripts/related-tests.ts --run and scripts/test-files.ts (`bun run t <files> [-t ...]`) wrap their bun test runs with
@@ -152,6 +154,11 @@ export async function scopeResult(unit: string): Promise<{ result: string | null
   return { result: null, cpu: cpu(), running: true };
 }
 
+/** The "<pid> <args>" of `ps -e -ww -o pid=,cgroup:512=,args=` lines (a width: -ww leaves only the last column whole) whose cgroup is the unit's scope. */
+export function leftIn(ps: string, unit: string): string[] {
+  return ps.split("\n").map((l) => l.trim().split(/\s+/)).filter(([, cg]) => cg?.split(",").some((c) => c.endsWith(`/${unit}.scope`))).map(([pid, , ...args]) => `${pid} ${args.join(" ")}`);
+}
+
 /** Runs a plan with stdio inherited and signals passed on; resolves to the exit code (128 + n for a signal). */
 export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
   if (plan.warn) console.error(plan.warn);
@@ -176,6 +183,11 @@ export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
     }
     const cpu = shown ?? cpuOf(journal);
     console.error(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}${running ? " (so far: processes the run left still run in it)" : ""}`);
+    const left = running ? leftIn(run(["ps", "-e", "-ww", "-o", "pid=,cgroup:512=,args="]).out, plan.unit) : [];
+    if (left.length) {
+      console.error(`capped: the run failed: processes it started still run 5 s after it ended (a test that did not end its child, or its child's own children: kill the process group):\n${left.map((l) => `  ${l}`).join("\n")}`);
+      if (!code) code = 1;
+    }
     if (plan.env.PIAYN_TEST_PEAK === "1") console.error(`capped: ${plan.unit}.scope memory peak ${peakOf(journal) ?? "(not in the journal)"} (cap ${plan.cap})`);
   }
   return code;

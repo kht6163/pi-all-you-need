@@ -1,7 +1,7 @@
 // Stage 8.8y5 (D436): scripts/capped.ts, the memory-capped scope test runs go through. Pure functions only: no real
 // systemd-run here (the real check, a runaway killed alone at a small cap, is in the commit's record).
 import { describe, expect, test } from "bun:test";
-import { capFailure, capLimit, capPlan, cappedArgv, cpuOf, DEFAULT_CAP, peakOf, showProps, unitName, type Probe } from "../scripts/capped.ts";
+import { capFailure, capLimit, capPlan, cappedArgv, cpuOf, DEFAULT_CAP, leftIn, peakOf, showProps, unitName, type Probe } from "../scripts/capped.ts";
 
 const ID = { pid: 4242, rand: "ab12cd" };
 const ENV = { XDG_RUNTIME_DIR: "/run/user/1000", HOME: "/h" };
@@ -63,5 +63,13 @@ describe("scripts/capped.ts (Stage 8.8y5, D436)", () => {
       "Consumed 1h 2min 3.5s CPU time, 9.8G memory peak.", "Consumed 120us CPU time.", "-- No entries --"].map((l) => { const c = cpuOf(l); return c === null ? c : Math.round(c * 1e6) / 1e6; })).toEqual([0.951, 1299.137, 3723.5, 0.00012, null]);
     // systemctl show prints the unit's order, not the -p order asked (LoadState before Result)
     expect(showProps("LoadState=loaded\nResult=oom-kill\nActiveState=failed\n")).toEqual({ LoadState: "loaded", Result: "oom-kill", ActiveState: "failed" });
+  });
+
+  test("(Stage 11.6y) the processes a run left in its scope: those whose cgroup is the scope's, with their arguments", () => {
+    const u = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    const ps = [`  12 0::${u}/piayn-test-9-ab.scope sleep 170`, `  13 0::${u}/piayn-test-9-abc.scope sleep 60`, `14 0::${u}/tmux-spawn-1.scope /bin/sh -c sleep 60; : /t/x`,
+      `15 12:pids:/x,0::${u}/piayn-test-9-ab.scope /bin/sh -c sleep 60; : /t/y`, ""].join("\n");
+    expect(leftIn(ps, "piayn-test-9-ab")).toEqual(["12 sleep 170", "15 /bin/sh -c sleep 60; : /t/y"]);
+    expect(leftIn("", "piayn-test-9-ab")).toEqual([]);
   });
 });

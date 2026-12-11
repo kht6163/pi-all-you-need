@@ -16,7 +16,8 @@ import { tmpHome } from "./helpers/env.ts";
 
 const tmp = tmpHome("piayn-cache-tidy-");
 const kids: ReturnType<typeof spawn>[] = [];
-afterAll(() => { for (const k of kids) k.kill("SIGKILL"); });
+// (Stage 11.6y) the group: sh runs sleep as its child, which outlived a kill of sh alone (60 s in the run's scope)
+afterAll(() => { for (const k of kids) process.kill(-k.pid!, "SIGKILL"); });
 const DAY = 86_400;
 const sh = (home: string, script: string, stdin: Uint8Array = new Uint8Array(), path = process.env.PATH!) =>
   spawnSync("/bin/sh", ["-c", script], { cwd: home, input: stdin, env: { HOME: home, PATH: path }, encoding: "utf8", timeout: 30_000 });
@@ -29,7 +30,7 @@ const put = (file: string, days: number) => {
 };
 /** A process whose arguments name `path` (a server running from it), until the test ends. */
 const using = async (path: string) => {
-  const k = spawn("/bin/sh", ["-c", "sleep 60; :", path], { stdio: "ignore" });
+  const k = spawn("/bin/sh", ["-c", "sleep 60; :", path], { stdio: "ignore", detached: true });
   kids.push(k);
   for (let i = 0; i < 100 && !spawnSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" }).stdout.includes(path); i++) await Bun.sleep(20);
 };
