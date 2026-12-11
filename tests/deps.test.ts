@@ -42,7 +42,8 @@ const onePackage = (root: string, want: string, have?: string) => {
 
 /**
  * The fake install program (tests only): beside it `count` (one line per run), `argv`, `cwd`, `env`; `mode` says what
- * it does (fail: output and exit 1, slow: 1 s first, hang: no end); else it installs left-pad@<want file> in its cwd.
+ * it does (fail: output and exit 1, slow: 1 s first, held: first until a file `go` is there (at most 60 s), hang: no
+ * end); else it installs left-pad@<want file> in its cwd.
  */
 function fakeInstall(): { prog: string; dir: string; runs: () => number; set: (mode: string, want?: string) => void } {
   const dir = fresh("fake");
@@ -53,6 +54,7 @@ echo run >> "$d/count"
 printf '%s\\n' "$*" > "$d/argv"; pwd > "$d/cwd"; env | sort > "$d/env"
 mode=$(cat "$d/mode" 2>/dev/null)
 case "$mode" in *slow*) sleep 1;; esac
+case "$mode" in *held*) i=0; while [ ! -e "$d/go" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done;; esac
 case "$mode" in
   fail*) echo "error: GET https://registry.npmjs.org/left-pad - 503"; echo "piayn-test: install failed" >&2; exit 1;;
   hang) exec sleep 30;;
@@ -387,10 +389,19 @@ describe("a start whose node_modules differ from bun.lock", () => {
     expect(off.out()).toContain(`piayn: dependencies differ from bun.lock: left-pad 1.0.0 → 1.1.0 — run \`bun install --frozen-lockfile\` in ${r}\n`);
     expect(off.out()).not.toContain("piayn listening");
 
-    f.set("fail");
+    // (Stage 11.9l, D595) the port is open while it installs: "starting" with the phase deps; the install fails, the
+    // process exits 1 at once and the port is closed with it (no page stays behind a start that cannot come up)
+    f.set("fail held");
     const env = { PIAYN_DEPS_INSTALL: f.prog };
-    const failed = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), env });
+    const failed = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), env, readyLine: "running bun install" });
+    const during = await fetch(`${failed.base}/api/version`);
+    expect([during.status, await during.json()]).toEqual([503, { error: "piayn is starting", code: "server_starting", phase: "deps" }]);
+    const page = await (await fetch(`${failed.base}/`, { headers: { "accept-language": "en" } })).text();
+    expect(page).toContain("piayn is checking and installing its dependencies");
+    writeFileSync(join(f.dir, "go"), "");
     expect(await failed.p.exited).toBe(1);
+    expect(await fetch(`${failed.base}/api/version`).then(() => "answered", () => "refused")).toBe("refused");
+    rmSync(join(f.dir, "go"));
     expect(failed.out()).toContain(`running bun install --frozen-lockfile --no-progress in ${r}`);
     expect(failed.out()).toContain("(bun install exited 1)\n");
     expect(failed.out()).toContain("error: GET https://registry.npmjs.org/left-pad - 503");

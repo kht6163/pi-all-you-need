@@ -133,7 +133,7 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
 ];
 /** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
 const MOVED_FROM_SERVER: [string, string[], string[]][] = [
-  ["bind.ts", ["addrClass", "bindRefusal", "canonicalHost", "checkPort", "ipv6Hextets", "isWildcardHost", "listenError", "normHostPort", "originFor",
+  ["bind.ts", ["addrClass", "bindRefusal", "canonicalHost", "ipv6Hextets", "isWildcardHost", "listenError", "normHostPort", "originFor",
     "PortInUse"], []], // 5.7s8
   ["serve-settings.ts", ["parseAuthMode"], []], // 5.9h
 ];

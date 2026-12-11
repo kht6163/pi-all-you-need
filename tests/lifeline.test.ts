@@ -123,10 +123,12 @@ describe("a server and its lifeline killed together (2)", () => {
   afterAll(async () => { for (const srv of servers) await srv.stop().catch(() => {}); });
 
   /**
-   * A server and its lifeline killed, the next start on the same home; the first `steals` tries that get past their reap
-   * lose their port (see below). Answers what the start's tries reaped together.
+   * A server and its lifeline killed, the next start on the same home: what it reaped.
+   * (Stage 11.9l, D595) The start opens its port before its reap (bin/piayn.ts serveHere, src/early-listen.ts): a try
+   * that loses its port (a parallel run's server picking the same free port) exits 4 before the reap, never after it —
+   * the window 10.6ai and 10.6bd stood in for (stopping a try past its reap and taking its port) is gone with checkPort.
    */
-  async function killedThenStarted(name: string, n: number, steals: number) {
+  async function killedThenStarted(name: string, n: number) {
     const home = join(tmp, name, "home");
     const s = await stubServer(home);
     const all = await leaveFour(s.c, s.sid, n);
@@ -139,53 +141,17 @@ describe("a server and its lifeline killed together (2)", () => {
     // the one that left its session carries the marker only — unless the lifeline's look had put it in a .seen already
     // (a look a second): then the helper's reap took it
     const markerOnly = pidsOf(all[2]!).length === 1;
-    // (Stage 10.6ai) the next start's first try loses its port after its reap: another process takes the port between the
-    // server's own check (src/bind.ts checkPort, before the reap) and its listen, as a parallel run's server picking the
-    // same free port did (Linux CI run 48017966266: "reaped 0" — startServer's exit 4 and a new port; the reap was in the
-    // first try's output). In order, by signals: that try's lifeline names it (data/run/lifeline/pid, after the reap), it
-    // is stopped, its port (the latest pick) taken, it goes on and its listen fails.
-    // (Stage 10.6bd) Not the only loss: another try's free port can be taken the same way by a parallel run (Linux CI run
-    // 48070337683: [3, 2] — the second try's too), and a try can lose it before its reap (checkPort). So the port taken
-    // is the stopped try's own (the first pick's was another try's once the first try had lost its own), and the tries
-    // are counted, not pinned: every try but the last exited 4, the stopped ones after their reap.
-    const ports: number[] = [], stopped: number[] = [], at: number[] = [], busy: ReturnType<typeof Bun.listen>[] = [];
-    const old = s.srv.pid;
-    const taking = poll(`the next start's tries past their reap (${steals})`, () => {
-      let p = 0;
-      try { p = Number(readFileSync(join(realpathSync(home), "data", "run", "lifeline", "pid"), "utf8").trim().split(/\s+/)[1]); } catch {}
-      if (ports.length && p > 1 && p !== old && !stopped.includes(p) && alive(p)) {
-        process.kill(p, "SIGSTOP");
-        try { busy.push(Bun.listen({ hostname: "127.0.0.1", port: ports.at(-1)!, socket: { data() {} } })); } finally { process.kill(p, "SIGCONT"); }
-        stopped.push(p);
-        at.push(ports.length - 1);
-      }
-      return stopped.length === steals ? true : undefined;
-    }, { ms: 30_000, every: 5, last: () => ({ ports, stopped }) });
-    taking.catch(() => {}); // (awaited below; a start that failed must not leave it unhandled)
-    let srv: Srv;
-    try {
-      srv = await startServer({ home, args: CODE_OFF, pickPort: (free) => { ports.push(free()); return ports.at(-1)!; } });
-      servers.push(srv);
-      await taking;
-    } finally { for (const b of busy) b.stop(true); }
-    const picks = ports.length, before = srv.before ?? [];
-    expect([picks >= steals + 1, before.length, at.every((k) => k < picks - 1)]).toEqual([true, picks - 1, true]);
-    // each stopped try failed after its reap: its output has the reap's line
-    for (const k of at) expect(before[k]).toMatch(/startup: reaped \d+ leftover/);
-    // what every try of the start reaped (the one that served, and those whose listen failed after their reap)
+    const srv = await startServer({ home, args: CODE_OFF });
+    servers.push(srv);
+    for (const l of srv.before ?? []) expect(l).not.toMatch(/startup: reaped/); // (a try that lost its port: before its reap)
     await waitLog(srv, /startup: reaped \d+ leftover/);
-    const sum = [...before, srv.log()].reduce((k, l) => k + Number(/startup: reaped (\d+) leftover/.exec(l)?.[1] ?? 0), 0);
-    if (markerOnly) expect(sum).toBeGreaterThanOrEqual(1);
+    if (markerOnly) expect(Number(/startup: reaped (\d+) leftover/.exec(srv.log())![1])).toBeGreaterThanOrEqual(1);
     let rest: string[] = all;
     await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 3000, last: () => rest });
-    return { picks, before };
   }
 
-  // (Stage 10.6bd) a parallel run's taking (Linux CI run 48070337683) stood in for: the second try's port is taken too.
-  // (Stage 11.7q) its first try loses its port after its reap as well — the one-steal test was a subset, gone.
-  test("the next start reaps what they left (its log: reaped N), its first and second tries losing their ports: three tries, the reap summed over all", async () => {
-    const { picks, before } = await killedThenStarted("two-b", 3, 2);
-    expect([picks, before.length]).toEqual([3, 2]);
+  test("the next start reaps what they left (its log: reaped N)", async () => {
+    await killedThenStarted("two-b", 3);
   }, 60_000);
 });
 

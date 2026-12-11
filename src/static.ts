@@ -37,7 +37,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import { errLine } from "./mask.ts";
-import { I18N_LOCALES, iconsFile, type WebBundle, type WebFile } from "./web-build.ts";
+import { I18N_LOCALES, normalizeLocale, pageLocale, SECURITY_HEADERS, type I18nLocale } from "./page-basics.ts"; // (Stage 11.9l: moved there, exported again here)
+import { iconsFile, type WebBundle, type WebFile } from "./web-build.ts";
 
 type Asset = Gzipped & { zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
 /**
@@ -109,40 +110,7 @@ export function assetHash(name: string, src: Uint8Array): string {
   return h.update(src).digest("hex").slice(0, 12);
 }
 
-const SECURITY_HEADERS = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "x-frame-options": "DENY",
-  "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-};
-export { SECURITY_HEADERS };
-/** Locales of the web UI (public/i18n/<locale>.js); ko is the source dictionary. Same list as web/core/i18n.ts LOCALES. */
-export { I18N_LOCALES };
-export type I18nLocale = (typeof I18N_LOCALES)[number];
-/** One locale for a BCP 47 tag, as web/core/i18n.ts normalize ("ko-KR" -> "ko", "zh-TW" -> "zh-CN"), or "" (Stage 5.7t3). */
-export function normalizeLocale(tag: string): I18nLocale | "" {
-  const base = String(tag || "").trim().toLowerCase().split(/[-_]/)[0];
-  return base === "ko" || base === "en" || base === "ja" ? base : base === "zh" ? "zh-CN" : "";
-}
-/**
- * The language of the page (Stage 5.7t3, D309): the piayn-lang cookie when it names one (web/core/i18n.ts writes it on a
- * pick and at load), else the first of the Accept-Language tags by q (a q of 0, a bad one and "*" skipped; the first 32
- * tags) that maps to one, else ko. The page then carries that dictionary only; web/core/i18n.ts fetches another one when
- * it is wanted.
- */
-export function pageLocale(cookie: string | null, acceptLanguage: string | null): I18nLocale {
-  for (const c of (cookie ?? "").split(";")) {
-    const [k, v] = c.trim().split("=");
-    if (k === "piayn-lang" && (I18N_LOCALES as readonly string[]).includes(v ?? "")) return v as I18nLocale;
-  }
-  const tags = (acceptLanguage ?? "").split(",").slice(0, 32).map((part, i) => {
-    const [tag, ...params] = part.trim().split(";");
-    const q = params.find((p) => /^\s*q\s*=/i.test(p));
-    return { tag: tag!.trim(), q: q === undefined ? 1 : Number(/^\s*q\s*=\s*([0-9.]+)\s*$/i.exec(q)?.[1] ?? NaN), i };
-  }).filter((x) => x.tag && x.tag !== "*" && Number.isFinite(x.q) && x.q > 0 && x.q <= 1).sort((a, b) => b.q - a.q || a.i - b.i);
-  for (const x of tags) { const l = normalizeLocale(x.tag); if (l) return l; }
-  return "ko";
-}
+export { I18N_LOCALES, normalizeLocale, pageLocale, SECURITY_HEADERS, type I18nLocale };
 /** index.html placeholder for a public/ file: "i18n/zh-CN.js" -> "I18N_ZH_CN_JS", "app.js" -> "APP_JS". */
 export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
 /**

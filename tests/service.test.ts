@@ -35,7 +35,10 @@ const BUN = process.execPath;
 const worldsMade: World[] = [];
 afterAll(() => { for (const w of worldsMade) w.sd.end(); });
 /** The address every live install waits for (any answer counts, with the service's home lock held). */
-const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ version: "fake" }) });
+// (Stage 11.9l, D595) answers queued here go first, one a request: a piayn still starting (src/early-listen.ts)
+const queued: Response[] = [];
+const starting = (phase: string, n: number) => { for (let i = 0; i < n; i++) queued.push(Response.json({ error: "piayn is starting", code: "server_starting", phase }, { status: 503, headers: { "retry-after": "1" } })); };
+const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => queued.shift() ?? Response.json({ version: "fake" }) });
 afterAll(() => web.stop(true));
 const tmp = tmpHome("piayn-service-");
 
@@ -575,6 +578,19 @@ describe("piayn service", () => {
     const restart = await run(w, ["service", "restart"]);
     expect([restart.code, restart.out.startsWith("systemctl --user restart piayn.service\nwaiting for piayn"), since()]).toEqual([0, true, [LOOK, CAT, "restart piayn.service"]]);
     expect(w.sd.unit("piayn.service").starts).toBe(3);
+    // (Stage 11.9l, D595) the port answers before the server is ready: a 503 server_starting is not up — the wait says
+    // each phase once and goes on; the dependency phase (an install of minutes) moves its limit; status says the phase
+    starting("deps", 30); // (looks 50 ms apart: 1.5 s of them, past the 1 s wait)
+    starting("start", 2);
+    const slow = await run(w, ["service", "restart"], { PIAYN_SERVICE_WAIT_MS: "1000" });
+    expect([slow.code, queued.length, slow.out.endsWith(`waiting for piayn at ${at} ...\npiayn is starting (checking and installing its dependencies) ...\npiayn is starting ...\npiayn runs at ${at} (piayn.service)\n`)]).toEqual([0, 0, true]);
+    starting("start", 1000);
+    const stuck = await run(w, ["service", "restart"], { PIAYN_SERVICE_WAIT_MS: "500" });
+    queued.length = 0;
+    expect([stuck.code, stuck.err.includes(`piayn did not come up at ${at}: it was still starting (start) after 1 s`)]).toEqual([1, true]);
+    starting("deps", 1);
+    expect((await run(w, ["service", "status"])).out.endsWith(`address ${at}: starting (deps)\n`)).toBe(true);
+    since();
 
     w.sd.set("journal", Array.from({ length: 250 }, (_, i) => `journal line ${i + 1}`).join("\n") + "\n");
     const logs = await run(w, ["service", "logs"]);

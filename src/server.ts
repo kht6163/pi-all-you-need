@@ -43,7 +43,6 @@ import { withGzip } from "./api-gzip.ts"; // gzip for the page's own JSON GET an
 import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { stallSettings } from "./stall.ts"; // when a linked session at work counts as stalled (Stage 4.9i, D254)
 import { Auth, tokenModeRefusal } from "./auth.ts";
-import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
 import { createSystemFiles, SYSTEM_FILES_EXTENSION } from "./system-files.ts"; // the owner's SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
 import { ensureDeps, prepareRestart } from "./deps.ts";
@@ -66,6 +65,7 @@ import { psProblem, psWarning } from "./platform/proc.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { startupClock } from "./startup-time.ts"; // the start's steps in one log line (Stage 7.9g)
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
+import { SSE_RETRY_MS, type Early } from "./early-listen.ts"; // the port, open since bin/piayn.ts took the lock (Stage 11.9l, D595)
 import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
@@ -147,8 +147,8 @@ import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a ru
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
 import { registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j)
-import { addrClass, bindRefusal, checkPort, listenError, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
-export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
+import { addrClass, bindRefusal, hostRules, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
+export { addrClass, bindRefusal, canonicalHost, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -180,6 +180,12 @@ export type ServeOptions = {
   importMs?: number;
   /** (Stage 9.7a, D454) The piayn checkout bin/piayn.ts runs from (default: this file's): what a restart checks and installs in. */
   repo?: string;
+  /**
+   * (Stage 11.9l, D595) What bin/piayn.ts serveHere made before the dependency check and this module: the home's lock
+   * (data/piayn.lock, src/lock.ts) and the port, answering "starting" (src/early-listen.ts) until serve() hands it the
+   * real handler where it used to call Bun.serve.
+   */
+  started: { lock: { release: () => void; tookOverStale: boolean }; early: Early };
 };
 
 /**
@@ -204,7 +210,7 @@ const SSE_PING = `event: ping\ndata: {"every":${SSE_PING_MS}}\n\n`;
  * server is away — after a restart (the server down about 0.3 s) the open tab said "reconnecting" for about 3 s. Now the
  * next try comes at most this long after the server is back; a try against a server that is away is one refused connection.
  */
-export const SSE_RETRY_MS = 1000;
+export { SSE_RETRY_MS }; // (src/early-listen.ts's: the starting answer names it too)
 const SSE_FIRST = `retry: ${SSE_RETRY_MS}\n${SSE_PING}`;
 
 /**
@@ -264,7 +270,7 @@ export async function serve(opts: ServeOptions) {
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
-  const lock = acquireLock(join(paths.data, "piayn.lock"));
+  const { lock, early } = opts.started;
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
   // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned.
   // (Stage 8.8b, D431) PIAYN_WEB_EXTRA (tests only: the e2e's fixture feature folder) is read here, once
@@ -273,7 +279,6 @@ export async function serve(opts: ServeOptions) {
     return { ok: false, error: errLine(e), from: "none", ms: 0, compressed: Promise.resolve() };
   });
   try { const tc = prepareTranspilerCache(paths.transpilerCache); if (tc.cleared) log(`transpiler cache past its cap: emptied (${Math.round(tc.bytes / 1048576)} MB)`); } catch (e: any) { log(`transpiler cache: ${e?.code ?? e?.message ?? e}`); } // (Stage 7.9h, D413: the host children's shared bun cache)
-  try { checkPort(opts.host, opts.port); } catch (e) { lock.release(); throw e; }
 
   // Secrets the server knows (API key, $ENV header values) are registered and masked exactly wherever they appear.
   // No models.json yet is not an error: the server starts and the web UI's provider page sets it up. A broken one (bad
@@ -669,12 +674,8 @@ export async function serve(opts: ServeOptions) {
   // Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request
   // that carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port;
   // the --allowed-host / PIAYN_ALLOWED_HOSTS names (e.g. the MagicDNS name); hosts of PIAYN_ALLOWED_ORIGINS.
-  const bindHosts = [opts.host.replace(/^\[|\]$/g, "")];
-  if (opts.host.toLowerCase() === "localhost" || addrClass(opts.host, false) === "loopback") bindHosts.push("localhost", "127.0.0.1", "::1");
-  const allowedHosts = new Set<string>([...bindHosts.map((h) => new URL(originFor("http", h, opts.port)).host), ...extraHosts]);
-  const allowedOrigins = new Set<string>();
-  for (const h of allowedHosts) for (const scheme of ["http", "https"]) allowedOrigins.add(new URL(`${scheme}://${h}`).origin);
-  for (const o of opts.allowedOrigins) { try { const u = new URL(o); allowedOrigins.add(u.origin); allowedHosts.add(u.host); } catch { throw new Error(`PIAYN_ALLOWED_ORIGINS entry "${o}" is not an origin`); } }
+  // (src/bind.ts hostRules, Stage 11.9l: the starting answer checks the Host with the same)
+  const { hosts: allowedHosts, origins: allowedOrigins } = hostRules({ host: opts.host, port: opts.port, extraHosts, allowedOrigins: opts.allowedOrigins });
   log(`auth ${authMode}; allowed Host values ${JSON.stringify([...allowedHosts])}`);
 
   // /api/me's cache {build, owner, device} (Stage 4.3d); the build and the owner also bind a state's cursor (Stage 4.5c)
@@ -1290,10 +1291,9 @@ export async function serve(opts: ServeOptions) {
     }
   });
 
-  let server: ReturnType<typeof Bun.serve>;
-  // Stops what serve() started, in order. Shared by shutdown() and the failed Bun.serve below (started = false: there is
-  // no server to stop yet, but resume has already restarted goal checks, title jobs and code-mode scripts).
-  const teardown = async (started: boolean) => {
+  const server = early.server;
+  // Stops what serve() started, in order (shutdown()).
+  const teardown = async () => {
     clearInterval(pruneTimer);
     clearInterval(revalidateTimer);
     agent.activity.close();
@@ -1302,7 +1302,7 @@ export async function serve(opts: ServeOptions) {
     authWatch?.close();
     hostKeys.close();
     flows.close();
-    if (started) server.stop(true);
+    server.stop(true);
     agent.closeGoals(); // (a goal check the runners' stop kills is cut off: agent.ts GoalCheckTask)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
@@ -1330,12 +1330,12 @@ export async function serve(opts: ServeOptions) {
     lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)
     lock.release();
   };
-  try { server = Bun.serve({
-    hostname: opts.host,
-    port: opts.port,
-    idleTimeout: 60,
-    // The largest body any route takes (one upload); every route still enforces its own cap (precheck + readBody).
-    maxRequestBodySize: MAX_UPLOAD_BODY,
+  // (Stage 11.9l, tests only) the start held here, its port answering "starting", until PIAYN_STUB_READY_GATE's file is there (at most 60 s)
+  const gate = stubEnv("PIAYN_STUB_READY_GATE");
+  for (let i = 0; gate && i < 3000 && !existsSync(gate); i++) await Bun.sleep(20);
+  // (Stage 11.9l, D595) the port bin/piayn.ts opened (src/early-listen.ts: hostname, port, idleTimeout 60, the largest
+  // body any route takes — one upload, MAX_UPLOAD_BODY; every route still enforces its own cap) gets this handler now
+  const startingAnswers = early.adopt({
     // (Stage 11.9k, D594) every answer passes src/api-gzip.ts: JSON GET answers and SSE streams gzipped for the page's own requests
     fetch: withGzip(async (req, srv) => {
       // These checks run in both auth modes, in this order, before anything else (static files included):
@@ -1613,11 +1613,8 @@ export async function serve(opts: ServeOptions) {
       log("request error:", String((e as any)?.message ?? e));
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     },
-  }); } catch (e) {
-    // the port was taken after checkPort: undo what started (resumed work stops as on a shutdown) and say why
-    await teardown(false);
-    throw listenError(e, opts.host, opts.port);
-  }
+  });
+  if (startingAnswers) log(`answered ${startingAnswers} request(s) while starting`);
   clock.mark("routes");
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {
@@ -1627,7 +1624,7 @@ export async function serve(opts: ServeOptions) {
     // (Stage 6.0c, D330) the supervisor hears the code first: a teardown or an exit that hangs is killed after its stop
     // watch and still restarts (75) or stops (0)
     if (supervised) await announceStopping(code);
-    await teardown(true);
+    await teardown();
     process.exit(code);
   };
   // (Stage 10.9v) before the address line: whoever reads it (a terminal's Ctrl+C, the supervisor, a test) may signal at

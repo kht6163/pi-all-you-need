@@ -18,11 +18,11 @@ import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
 import { workspaceConfiner } from "./confined-env.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { Refusal, refuse } from "./refusal.ts";
+import { MAX_UPLOAD_BODY } from "./early-listen.ts";
 
 /** == fs-helper MAX_FILE_BYTES (the read/edit cap): the agent's read tool can read every upload. */
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
-/** JSON body of one upload: base64 of 10 MiB is 13,981,016 characters, plus the name and JSON slack. */
-export const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
+export { MAX_UPLOAD_BODY }; // (Stage 11.9l: src/early-listen.ts's, which listens before the packages are checked)
 export const MAX_ATTACHMENTS = 10; // per message
 export const MAX_MODEL_IMAGES = 4; // image parts per message (lower if the model's inputLimits say so)
 // Base64 cap of one image sent to the model: images are stored in SQLite with the message entry (and in the pi.inbox

@@ -26,7 +26,7 @@ import { isAbsolute, join } from "node:path";
 import { lockHolder } from "./lock.ts";
 import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
-import { absolute, address, answers, checkServe, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceCwd, serviceLookMs, selfOf } from "./service.ts";
+import { absolute, address, answers, answerWord, checkServe, upWatch, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceCwd, serviceLookMs, selfOf } from "./service.ts";
 import { type CtlResult, CTL_JOB_MS, CTL_QUERY_MS, LAUNCHD_LABEL, LAUNCHD_LABEL_RE, type LaunchctlCall, launchctlArgs, ownLaunchctl, runLaunchctl } from "./service-ctl.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -510,7 +510,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     say(j ? `${target}: ${jobLine(j)}${j.runs !== undefined ? `, ${j.runs} run${j.runs === 1 ? "" : "s"}` : ""}` : `${target}: not loaded (stopped; ${file} loads again at the next login, or with \`${self} service start\`)`);
     say(`  plist: ${j?.path ?? file}`);
     if (s?.log) say(`  log:   ${s.log}`);
-    if (s?.port) say(`address ${address(s.host, s.port)}: ${(await answers(s.host, s.port)) ? "answers" : "does not answer"}`);
+    if (s?.port) say(`address ${address(s.host, s.port)}: ${answerWord(await answers(s.host, s.port))}`);
     return j?.state === "running" ? 0 : 3;
   }
   if (p.sub === "stop") {
@@ -554,12 +554,11 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
   const addr = address(o.host, o.port);
   say(`waiting for piayn at ${addr} ...`);
   const ms = Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) > 0 ? Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) : SERVICE_WAIT_MS;
-  const until = Date.now() + ms, every = serviceLookMs(io.env), lock = join(o.home, "data", "piayn.lock");
-  let good = 0, other = false, why = "";
+  const every = serviceLookMs(io.env), lock = join(o.home, "data", "piayn.lock"), w = upWatch(ms, say);
+  let why = "";
   let job: LaunchdJob | undefined;
-  for (let n = 1; Date.now() < until; n++) {
-    const held = !!lockHolder(lock), answered = await answers(o.host, o.port);
-    if (held && answered) { if (++good >= 2) return true; } else { good = 0; if (answered) other = true; }
+  for (let n = 1; w.open(); n++) {
+    if (w.look(!!lockHolder(lock), await answers(o.host, o.port))) return true;
     if (n % 4 === 0) {
       job = (await o.look()).job;
       if (!job) { why = "launchd no longer has it loaded"; break; }
@@ -567,7 +566,7 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
     }
     await Bun.sleep(every);
   }
-  if (!why) why = other ? "something answers there, but no piayn holds the home's lock (is the port another program's?)" : `it did not answer within ${Math.round(ms / 1000)} s`;
+  if (!why) why = w.why();
   io.err(`piayn: piayn did not come up at ${addr}: ${why}\n`);
   job ??= (await o.look()).job;
   if (job) say(`launchd: ${jobLine(job)}`);

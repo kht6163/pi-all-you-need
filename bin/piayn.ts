@@ -58,7 +58,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { bindRefusal, normHostPort } from "../src/bind.ts"; // (Stage 10.6ad: the address rules, before the server's modules)
+import { bindRefusal, hostRules, normHostPort, originFor } from "../src/bind.ts"; // (Stage 10.6ad: the address rules, before the server's modules)
 import { earlyRequest, helpText } from "../src/cli-help.ts";
 import { ensureDirs, initHome, modelsJsonPath, resolvePaths } from "../src/home.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "../src/serve-settings.ts"; // (Stage 5.9h: not the server's modules)
@@ -111,6 +111,7 @@ let authMode: "off" | "token" = "off";
 let port = 8788;
 let host = "127.0.0.1";
 let allowedHosts: string[] = [];
+let allowedOrigins: string[] = [];
 let supervising = false;
 if (cmd === "serve") {
   // (Stage 10.9l, D547) supervised unless --no-supervise, or this is the supervised child (the variable and the IPC
@@ -133,6 +134,10 @@ if (cmd === "serve") {
   if (refusal) fail(refusal, 2);
   allowedHosts = [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean);
   for (const e of allowedHosts) if (!normHostPort(e, port)) fail(`allowed host "${e}" is not a host name or host:port`, 2);
+  // (Stage 11.9l) and PIAYN_ALLOWED_ORIGINS (hostRules throws for an entry that is not an origin; serve() asked it after
+  // the whole setup, exit 1)
+  allowedOrigins = (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  try { hostRules({ host, port, extraHosts: [], allowedOrigins }); } catch (e: any) { fail(e.message, 2); }
 }
 
 let home = "";
@@ -187,7 +192,7 @@ if (cmd === "init") {
   // asks again, with the same words): a broken models.json (not with PIAYN_STUB=1, as serve()) and, with --auth token, no
   // usable login token. They came after src/server.ts's 657 modules (285 of src/): 0.2 s a run here, and the three runs
   // of unit-home's "broken models.json" went over 5 s on the macOS CI runner. The lock (exit 3) and the port (exit 4)
-  // stay in serve(): the lock is held by it, and a port looked at before the lock would answer 4 for a home in use.
+  // come after (serveHere, Stage 11.9l): a port looked at before the lock would answer 4 for a home in use.
   // (Stage 10.9l) In the supervisor too, before any child (as the settings above): a start that would only be refused
   // starts no server; the child asks again (each start: models.json may have changed since).
   {
@@ -247,21 +252,38 @@ async function envFilesWatch(): Promise<() => string | undefined> {
 
 /** serve in this process: --no-supervise, or the supervised child. */
 async function serveHere() {
+  const repo = join(import.meta.dir, "..");
+  const log = (l: string) => console.log(`[${new Date().toISOString()}] [pid ${process.pid}] ${l}`);
+  // (Stage 11.9l, D595) the home's lock, then the port, before the dependency check and the server's modules: until the
+  // server is ready the port answers "piayn is starting" (src/early-listen.ts), not a refused connection. A second serve
+  // of this home never opens the port (exit 3); a port another program holds lets go of the lock (exit 4). Neither
+  // module imports a package. Each ends with the process: a start that fails exits as before and the port closes.
+  const { acquireLock, LockHeld } = await import("../src/lock.ts");
+  const { openEarly } = await import("../src/early-listen.ts");
+  const { PortInUse } = await import("../src/bind.ts");
+  ensureDirs(paths);
+  let lock: ReturnType<typeof acquireLock>;
+  try { lock = acquireLock(join(paths.data, "piayn.lock")); } catch (e: any) { return fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1); }
+  const extraHosts = allowedHosts.map((e) => normHostPort(e, port)!);
+  let early: ReturnType<typeof openEarly>;
+  try { early = openEarly({ host, port, hosts: hostRules({ host, port, extraHosts, allowedOrigins }).hosts, authMode, root: repo }); } catch (e: any) {
+    lock.release();
+    return fail(e?.message ?? String(e), e instanceof PortInUse ? 4 : 1);
+  }
+  log(`piayn port open on ${originFor("http", host, port)} (starting)`); // (never the word the ready line has: tests wait for that one)
   // (Stage 9.7a, D454) node_modules against bun.lock before the server's modules (which fail first with the wrong
   // packages): bun install when they differ (src/deps.ts; a start after a failed install of the same lock waits
   // DEPS_RETRY_MS), and a reason that says so when that does not fix them. The supervised child too: every start.
-  const repo = join(import.meta.dir, "..");
   {
+    early.phase("deps");
     const { ensureDeps } = await import("../src/deps.ts");
-    const log = (l: string) => console.log(`[${new Date().toISOString()}] [pid ${process.pid}] ${l}`);
     const deps = await ensureDeps(repo, { dataDir: paths.data, env: process.env, execPath: process.execPath, log });
     if (!deps.ok) fail(`${deps.error}${deps.detail ? `\n${deps.detail}` : ""}`);
+    early.phase("start");
   }
   const importAt = performance.now(); // (Stage 7.9g) the server's modules: the first step of its `startup:` log line
   const { serve } = await import("../src/server.ts");
   const importMs = performance.now() - importAt;
-  const { LockHeld } = await import("../src/lock.ts");
-  const { PortInUse } = await import("../src/server.ts");
   try {
     await serve({
       host,
@@ -270,7 +292,7 @@ async function serveHere() {
       // --model / PIAYN_MODEL pin the model; without them the provider page's choice (or its default) applies
       modelId: flag("model") ?? (process.env.PIAYN_MODEL || undefined),
       modelSource: flag("model") !== undefined ? "flag" : process.env.PIAYN_MODEL ? "env" : undefined,
-      allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+      allowedOrigins,
       allowedHosts,
       auth: authMode,
       thinkingLevel: thinking as any,
@@ -282,9 +304,10 @@ async function serveHere() {
       service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's
       repo, // (Stage 9.7a) the checkout a restart checks and installs in
       importMs,
+      started: { lock, early },
     });
   } catch (e: any) {
-    fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : e instanceof PortInUse ? 4 : 1);
+    fail(e?.message ?? String(e));
   }
 }
 

@@ -126,6 +126,23 @@ export function normHostPort(v: string, defaultPort?: number): string | undefine
   } catch { return undefined; }
 }
 
+/**
+ * Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request that
+ * carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port; the
+ * --allowed-host / PIAYN_ALLOWED_HOSTS names (`extraHosts`, normHostPort's); the hosts of PIAYN_ALLOWED_ORIGINS. Throws
+ * for an entry of `allowedOrigins` that is not an origin (bin/piayn.ts asks first: exit 2). (Stage 11.9l, D595: out of
+ * src/server.ts, so the starting server's answer (src/early-listen.ts) checks the Host as the server does.)
+ */
+export function hostRules(o: { host: string; port: number; extraHosts: string[]; allowedOrigins: string[] }): { hosts: Set<string>; origins: Set<string> } {
+  const bindHosts = [o.host.replace(/^\[|\]$/g, "")];
+  if (o.host.toLowerCase() === "localhost" || addrClass(o.host, false) === "loopback") bindHosts.push("localhost", "127.0.0.1", "::1");
+  const hosts = new Set<string>([...bindHosts.map((h) => new URL(originFor("http", h, o.port)).host), ...o.extraHosts]);
+  const origins = new Set<string>();
+  for (const h of hosts) for (const scheme of ["http", "https"]) origins.add(new URL(`${scheme}://${h}`).origin);
+  for (const x of o.allowedOrigins) { try { const u = new URL(x); origins.add(u.origin); hosts.add(u.host); } catch { throw new Error(`PIAYN_ALLOWED_ORIGINS entry "${x}" is not an origin`); } }
+  return { hosts, origins };
+}
+
 /** The port is taken (EADDRINUSE): `piayn serve` exits 4 with this message. */
 export class PortInUse extends Error {}
 /** A clear error for a failed listen: PortInUse for EADDRINUSE, else the code and Bun's message. */
@@ -138,8 +155,8 @@ export function listenError(e: any, host: string, port: number): Error {
 // OpenAI-compatible endpoint may never be (src/mcp/fetch.ts ownListenPorts -> selfTargets, mcp_self_target /
 // ep_self_target). It replaced reading Linux's per-process socket table (macOS has none, so piayn's own
 // port was not refused there). Every TCP listen in src/ registers here (tests/bounds-c2.test.ts reads src/ for them):
-// the server's own port through checkPort, which src/server.ts calls with the port it hands Bun.serve next; others
-// with registerListen right after their listen. A listen inside a library of this process is not seen (none today).
+// the server's own port by src/early-listen.ts openEarly right after its Bun.serve (Stage 11.9l; checkPort's probe
+// before); others with registerListen right after their listen. A listen inside a library of this process is not seen (none today).
 const listening = new Map<number, number>();
 /** Records a port this process listens on; the function returned forgets it again (call it when the socket closes). */
 export function registerListen(port: number): () => void {
@@ -153,20 +170,5 @@ export function registerListen(port: number): () => void {
     if (n > 0) listening.set(port, n); else listening.delete(port);
   };
 }
-/** The ports this process listens on (registerListen's, checkPort's). */
+/** The ports this process listens on (registerListen's). */
 export const listenPorts = (): number[] => [...listening.keys()];
-
-/**
- * Bind host:port once and let go at once: run before the agent opens and resumes interrupted work (as pi-pocket binds
- * before opening its database, src/server/main.ts), so a server that cannot serve never starts resumed tool calls.
- * Bun.serve's own failure (the port taken in between) is turned into the same error. The port is recorded as this
- * process's (registerListen, kept for the process' life: the server listens on it next and never moves). Port 0 (any
- * free port) records nothing: such a server answers every request 421 (its Host allowlist names port 0).
- */
-export function checkPort(host: string, port: number) {
-  if (!port) return; // 0: any free port
-  let l: { stop: (force?: boolean) => void };
-  try { l = Bun.listen({ hostname: host, port, socket: { data() {} } }); } catch (e) { throw listenError(e, host, port); }
-  l.stop(true);
-  registerListen(port);
-}

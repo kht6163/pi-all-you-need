@@ -24,7 +24,10 @@ const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
 const made: FakeLaunchd[] = [];
 afterAll(() => { for (const f of made) f.end(); });
-const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ version: "fake" }) });
+// (Stage 11.9l, D595) answers queued here go first, one a request: a piayn still starting (src/early-listen.ts)
+const queued: Response[] = [];
+const starting = (phase: string, n: number) => { for (let i = 0; i < n; i++) queued.push(Response.json({ error: "piayn is starting", code: "server_starting", phase }, { status: 503, headers: { "retry-after": "1" } })); };
+const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => queued.shift() ?? Response.json({ version: "fake" }) });
 afterAll(() => web.stop(true));
 const tmp = tmpHome("piayn-launchd-");
 
@@ -222,12 +225,18 @@ describe("piayn service on macOS (the fake launchctl)", () => {
     expect(w.ld.job("local.piayn")).toMatchObject({ state: "running", runs: 2 });
 
     // restart: kickstart -k; stop: bootout (the plist stays); status: 3 then; start: bootstrap again; uninstall: bootout, no plist
-    expect((await run(w, ["restart"])).code).toBe(0);
+    // (Stage 11.9l, D595) a 503 server_starting is not up: the wait says each phase once and goes on
+    starting("deps", 3);
+    starting("start", 2);
+    const re = await run(w, ["restart"]);
+    expect([re.code, queued.length, re.out.endsWith("piayn is starting (checking and installing its dependencies) ...\npiayn is starting ...\npiayn runs at http://127.0.0.1:" + web.port + "/ (local.piayn)\n")]).toEqual([0, 0, true]);
     expect(steps(w).at(-1)).toBe("kickstart -k gui/501/local.piayn");
     expect(w.ld.job("local.piayn").runs).toBe(3);
+    starting("start", 1);
     const st = await run(w, ["status"]);
     expect([st.code, st.out.split("\n")[0]]).toEqual([0, `gui/501/local.piayn: running, pid ${w.ld.job("local.piayn").pid}, last exit code (never exited), 3 runs`]);
-    expect(st.out).toContain(`address http://127.0.0.1:${web.port}/: answers`);
+    expect(st.out).toContain(`address http://127.0.0.1:${web.port}/: starting (start)`);
+    expect((await run(w, ["status"])).out).toContain(`address http://127.0.0.1:${web.port}/: answers`);
     const stop = await run(w, ["stop"]);
     expect([stop.code, steps(w).at(-1), existsSync(w.plist), w.ld.job("local.piayn").path]).toEqual([0, "bootout gui/501/local.piayn", true, undefined]);
     expect(stop.out).toContain("loads it again at your next login");

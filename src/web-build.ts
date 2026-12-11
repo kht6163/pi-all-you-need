@@ -44,6 +44,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { errLine } from "./mask.ts";
+import { I18N_LOCALES } from "./page-basics.ts";
 
 /** One built file: its name (hashed already: "main-h3zrq4e0.js"), its bytes and compressed forms. */
 export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
@@ -320,8 +321,7 @@ export function webPlugin(root: string, extra?: string): BunPlugin {
   };
 }
 
-/** The web UI's locales (public/i18n/<locale>.js; ko is the source dictionary), in picker order (= web/core/i18n.ts LOCALES). */
-export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
+export { I18N_LOCALES }; // (Stage 11.9l: src/page-basics.ts's)
 /** (Stage 8.8n) The page's own files (4) scans besides the build's inputs: the markup (the vanilla app.js went in Stage 8.8m: web/core/page/app.ts is the build's input). */
 const PAGE_SOURCES = [join("public", "index.html")];
 /** (Stage 8.8n) Keys always in a dictionary's first part: request errors (wave 8.8 decision 3), the thinking hints, the language's own name. */

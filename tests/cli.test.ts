@@ -1,7 +1,8 @@
 // Ops polish (Stage 2.5v): `piayn --help` / `help <command>` / `<command> --help` (src/cli-help.ts, every option
 // bin/piayn.ts reads is listed), `piayn --version` / `version` and src/version.ts, none of which creates a home
-// directory; GET /api/version (no paths); a port in use (checkPort / listenError / PortInUse -> exit 4, also under
-// --supervise); SIGHUP stopping the server like SIGTERM; --port validation. Real servers run with PIAYN_STUB=1, a temp
+// directory; GET /api/version (no paths); a port in use (listenError / PortInUse -> exit 4, also under --supervise);
+// (Stage 11.9l, D595) the port open before the server is ready, answering "starting" (src/early-listen.ts), never by a
+// second serve of the same home (exit 3); SIGHUP stopping the server like SIGTERM; --port validation. Real servers run with PIAYN_STUB=1, a temp
 // PIAYN_HOME and HOME, on 127.0.0.1 and a random port. Run:
 //   bun test tests/cli.test.ts
 import { describe, expect, test } from "bun:test";
@@ -9,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
-import { checkPort, listenError, PortInUse } from "../src/server.ts";
+import { listenError, PortInUse } from "../src/server.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
 import { mentions } from "./helpers/ast-names.ts";
@@ -124,20 +125,13 @@ describe("Stage 2.5v: version metadata", () => {
 });
 
 describe("Stage 2.5v: the port", () => {
-  test("listenError / checkPort", () => {
+  test("listenError", () => {
     const e = listenError({ code: "EADDRINUSE", message: "Failed to start server. Is port 5 in use?" }, "127.0.0.1", 5);
     expect(e).toBeInstanceOf(PortInUse);
     expect(e.message).toBe("port 5 on 127.0.0.1 is already in use (is piayn already running? pick another with --port)");
     const other = listenError({ code: "EADDRNOTAVAIL", message: "Failed to listen at 1.2.3.4" }, "1.2.3.4", 5);
     expect(other).not.toBeInstanceOf(PortInUse);
     expect(other.message).toBe("could not listen on 1.2.3.4:5: EADDRNOTAVAIL Failed to listen at 1.2.3.4");
-    const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    try {
-      expect(() => checkPort("127.0.0.1", held.port)).toThrow(PortInUse);
-    } finally { held.stop(true); }
-    checkPort("127.0.0.1", held.port); // free again: no error, and it lets go of it
-    checkPort("127.0.0.1", held.port);
-    checkPort("127.0.0.1", 0);
     expect(FATAL_CODES).toContain(4);
   });
 
@@ -149,6 +143,7 @@ describe("Stage 2.5v: the port", () => {
       await poll("the message", () => s.out().includes("already in use"), { ms: 5000, every: 50 });
       expect(s.out()).toContain(`piayn: port ${held.port} on 127.0.0.1 is already in use (is piayn already running? pick another with --port)`);
       expect(s.out()).not.toContain("piayn listening");
+      expect(s.out()).not.toContain("piayn port open");
       const logFile = join(tmp, "home-busy", "logs", "server.log");
       expect(existsSync(logFile) ? readFileSync(logFile, "utf8") : "").not.toContain("resum"); // the agent never opened
       // the lock was let go: the same home serves once the port is free (below, on another port)
@@ -157,11 +152,36 @@ describe("Stage 2.5v: the port", () => {
       await poll("the supervisor's last line", () => sv.out().includes("(code 4); exiting"), { ms: 5000, every: 50 });
     } finally { held.stop(true); }
     // (Stage 11.7s: the version route and SIGHUP on this serve, not one more)
+    // (Stage 11.9l, D595) held before it is ready (PIAYN_STUB_READY_GATE: until that file is there): the port answers
+    // "starting" — the page a 503 that reloads itself, the API a 503 server_starting, the event stream a 200 that names
+    // its retry and ends, a file a 503 — and a request that would change state changes nothing
     const home = join(tmp, "home-busy");
-    const s = await spawnServe({ home, env: { HOME: testHome } });
+    const gate = join(tmp, "ready-gate");
+    const s = await spawnServe({ home, env: { HOME: testHome, PIAYN_STUB_READY_GATE: gate }, readyLine: "allowed Host values" }); // (serve()'s, past the dependency check: the phase is "start")
     let code: number | null = null;
     try {
+      expect(s.out()).toContain(`piayn port open on ${s.base} (starting)`);
+      const page = await fetch(`${s.base}/`, { headers: { "accept-language": "en-US,en;q=0.9" } });
+      expect([page.status, page.headers.get("cache-control"), page.headers.get("retry-after")]).toEqual([503, "no-store", "1"]);
+      const html = await page.text();
+      expect(html).toContain('<meta http-equiv="refresh" content="1">');
+      expect(html).toContain("piayn is starting. This page opens by itself when it is ready.");
+      const api = await fetch(`${s.base}/api/version`);
+      expect([api.status, api.headers.get("retry-after"), await api.json()]).toEqual([503, "1", { error: "piayn is starting", code: "server_starting", phase: "start" }]);
+      const sse = await fetch(`${s.base}/api/sessions/events`);
+      expect([sse.status, sse.headers.get("content-type"), await sse.text()]).toEqual([200, "text/event-stream; charset=utf-8", "retry: 1000\n: starting\n\n"]);
+      expect((await fetch(`${s.base}/manifest.webmanifest`)).status).toBe(503);
+      const made = await fetch(`${s.base}/api/sessions`, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify({ title: "early" }) });
+      expect(made.status).toBe(503);
+      // a second serve of this home: the lock first, so it never opens its port (exit 3)
+      const other = await spawnServe({ home, env: { HOME: testHome } });
+      expect(await other.p.exited).toBe(3);
+      expect(other.out()).not.toContain("piayn port open");
+      expect(await fetch(`${other.base}/api/version`).then(() => "answered", () => "refused")).toBe("refused");
+      writeFileSync(gate, "");
       await poll("the server", () => s.out().includes("piayn listening"), { ms: 30_000, every: 50 });
+      expect(s.out()).toMatch(/answered 5 request\(s\) while starting/);
+      expect((await (await fetch(`${s.base}/api/sessions`)).json()).sessions.map((x: any) => x.title)).not.toContain("early");
       const v = versionInfo();
       expect(s.out()).toContain(`(version ${v.version}${v.commit ? ` ${v.commit}` : ""}, auth off`);
       const r = await fetch(`${s.base}/api/version`);

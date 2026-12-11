@@ -15,6 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as bind from "../src/bind.ts";
+import { openEarly } from "../src/early-listen.ts";
 import * as fetchMod from "../src/mcp/fetch.ts";
 import * as ext from "../src/features/extensions.ts";
 import * as fsOps from "../src/fs-ops.ts";
@@ -43,7 +44,7 @@ const files = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((n
 });
 
 describe("the listen registry (B9)", () => {
-  test("registerListen counts a port until each registration is forgotten; checkPort records the server's port", async () => {
+  test("registerListen counts a port until each registration is forgotten; openEarly records the server's port", async () => {
     expect(typeof bind.registerListen).toBe("function");
     const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     const port = l.port;
@@ -55,19 +56,17 @@ describe("the listen registry (B9)", () => {
     b();
     expect(bind.listenPorts()).not.toContain(port);
     for (const bad of [0, -1, 70000, 1.5]) { bind.registerListen(bad)(); expect(bind.listenPorts()).not.toContain(bad); }
-    bind.checkPort("127.0.0.1", port);
-    expect((await fetchMod.serviceTargets()).ports.has(port)).toBe(true);
+    const early = openEarly({ host: "127.0.0.1", port, hosts: new Set(), authMode: "off", root: ROOT });
+    try { expect((await fetchMod.serviceTargets()).ports.has(port)).toBe(true); } finally { early.server.stop(true); }
   });
 
   // Every TCP listen of src/ and bin/: where, and how its port reaches the registry (or why it needs not). A new one
   // fails here until it registers (src/bind.ts registerListen) and is added with its reason.
   const LISTENS: Record<string, { n: number; why: string; check?: (text: string) => boolean }> = {
-    "src/server.ts": {
-      n: 1, why: "the server: checkPort(opts.host, opts.port) records the port it hands Bun.serve next",
-      check: (t) => t.indexOf("checkPort(opts.host, opts.port)") >= 0 && t.indexOf("checkPort(opts.host, opts.port)") < t.indexOf("Bun.serve(")
-        && /Bun\.serve\(\{\s*hostname: opts\.host,\s*port: opts\.port,/.test(t),
+    "src/early-listen.ts": {
+      n: 1, why: "the server's port (Stage 11.9l: opened before the server's modules, the same Bun.serve for its life): registered right after",
+      check: (t) => /Bun\.serve\(\{ hostname: o\.host, port: o\.port,[^\n]*\n\s*\} catch \(e\) \{ throw listenError\(e, o\.host, o\.port\); \}\n\s*if \(o\.port\) registerListen\(o\.port\);/.test(t),
     },
-    "src/bind.ts": { n: 1, why: "checkPort's probe, closed at once; it registers the port", check: (t) => /l\.stop\(true\);\s*registerListen\(port\);/.test(t) },
     "src/stub-models.ts": { n: 1, why: "the stub sign-in's callback port", check: (t) => /Bun\.listen\([^\n]*\n\s*const forget = registerListen\(server\.port\)/.test(t) },
     "src/ssh/relay-client.ts": { n: 2, why: "a unix socket (createServer + listen(sock)), no TCP port", check: (t) => t.includes("server!.listen(sock,") },
     "src/mcp/manager.ts": { n: 1, why: "an MCP client's subscription (client.listen), no socket", check: (t) => t.includes("(client as any).listen({ toolsListChanged: true }") },

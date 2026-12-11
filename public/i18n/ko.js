@@ -4377,6 +4377,13 @@
     "ssh.kc.osAccept": "이 호스트의 OS가 {now}(으)로 바뀐 것이 맞아요",
     "ssh.kc.osAcceptHint": "그 계정의 프로그램이 OS를 꾸며 Mac 비밀번호를 받으려는 것일 수도 있어요. 확인해도 이 계정을 믿는다는 확인은 따로 받아요.",
 
+    // ---- starting
+    "err.server_starting": "piayn 서버가 시작하는 중이에요. 잠시 뒤에 다시 해 보세요.",
+    "starting.start": "piayn을 시작하는 중이에요. 준비되면 이 페이지가 저절로 열려요.",
+    "starting.deps": "piayn 의존성을 확인하고 설치하는 중이에요(몇 분 걸릴 수 있어요). 준비되면 이 페이지가 저절로 열려요.",
+    "starting.stop": "piayn을 다시 시작하는 중이에요. 준비되면 이 페이지가 저절로 열려요.",
+    "starting.long": "오래 걸리면 서버 로그를 보세요(서비스로 돌면 piayn service logs).",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions

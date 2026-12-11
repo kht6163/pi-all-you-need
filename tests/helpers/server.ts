@@ -74,6 +74,8 @@ export type ServerOptions = {
   cwd?: string;
   /** Seed TEST_PROJECT in the home before the start (seedTestProject). */
   seedProject?: boolean;
+  /** (Stage 11.9l) spawnServe resolves at this line instead of "piayn listening" ("piayn port open": the port answers "starting"). */
+  readyLine?: string;
   timeoutMs?: number;
   /**
    * How a port is picked when `port` is not given (default freePort; tests/helpers.test.ts hands out a busy one; Stage
@@ -436,7 +438,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
     let code: number | null = null;
     p.exited.then((c) => { code = c; });
     const until = Date.now() + (o.timeoutMs ?? 30000);
-    while (code === null && !out.includes("piayn listening") && Date.now() < until) await Bun.sleep(20);
+    while (code === null && !out.includes(o.readyLine ?? "piayn listening") && Date.now() < until) await Bun.sleep(20);
     if (code === 4 && retry && attempt < ATTEMPTS) continue;
     return { p, port, base: `http://127.0.0.1:${port}`, out: () => out };
   }

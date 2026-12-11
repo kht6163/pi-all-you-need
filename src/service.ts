@@ -664,7 +664,7 @@ async function shortCommand(p: ServiceArgs, io: ServiceIo): Promise<number> {
   if (p.sub === "status") {
     const r = await runSystemctl({ verb: "status", unit }, { env: io.env, inherit: true });
     if (r.missing) { complain(r.err); return r.code; }
-    if (served?.port) say(`address ${address(served.host, served.port)}: ${(await answers(served.host, served.port)) ? "answers" : "does not answer"}`);
+    if (served?.port) say(`address ${address(served.host, served.port)}: ${answerWord(await answers(served.host, served.port))}`);
     return r.code;
   }
   const c = { verb: p.sub, unit } as SystemctlCall;
@@ -691,7 +691,7 @@ async function comeUp(o: { unit: string; host: string; port: number; home: strin
   const addr = address(o.host, o.port);
   say(`waiting for piayn at ${addr} ...`);
   const ms = Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) > 0 ? Number(stubEnv("PIAYN_SERVICE_WAIT_MS", io.env)) : SERVICE_WAIT_MS;
-  const up = await waitUp({ unit: o.unit, host: o.host, port: o.port, lock: join(o.home, "data", "piayn.lock"), ms, env: io.env });
+  const up = await waitUp({ unit: o.unit, host: o.host, port: o.port, lock: join(o.home, "data", "piayn.lock"), ms, env: io.env, say });
   if (up.ok) return true;
   io.err(`piayn: piayn did not come up at ${addr}: ${up.why}\n`);
   // (Stage 6.7h) systemd's state in one line, not `systemctl status`: its process tree shows every command line in the
@@ -704,13 +704,58 @@ async function comeUp(o: { unit: string; host: string; port: number; home: strin
   return false;
 }
 
-/** Whether something answers HTTP at host:port (GET /api/version, any status), within 1 s. node:http: no proxy. */
-export function answers(host: string, port: number): Promise<boolean> {
+/**
+ * What answers HTTP at host:port (GET /api/version), within 1 s. node:http: no proxy. (Stage 11.9l, D595) A piayn still
+ * starting (src/early-listen.ts: its port is open from the start) answers 503 server_starting with its phase: "starting";
+ * any other answer "up" (any status, as before: a 401 is a server that runs); none "none".
+ */
+export type Answer = { state: "up" | "none" } | { state: "starting"; phase: string };
+export function answers(host: string, port: number): Promise<Answer> {
   return new Promise((resolve) => {
-    const req = httpGet({ host, port, path: "/api/version", timeout: 1000, agent: false }, (res) => { res.resume(); resolve(true); });
-    req.on("timeout", () => { req.destroy(); resolve(false); });
-    req.on("error", () => resolve(false));
+    const req = httpGet({ host, port, path: "/api/version", timeout: 1000, agent: false }, (res) => {
+      if (res.statusCode !== 503) { res.resume(); resolve({ state: "up" }); return; }
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c: string) => { if (body.length < 4096) body += c; });
+      res.on("end", () => {
+        let b: any;
+        try { b = JSON.parse(body); } catch {}
+        resolve(b?.code === "server_starting" ? { state: "starting", phase: typeof b.phase === "string" && /^[a-z]{1,10}$/.test(b.phase) ? b.phase : "start" } : { state: "up" });
+      });
+      res.on("error", () => resolve({ state: "up" }));
+    });
+    req.on("timeout", () => { req.destroy(); resolve({ state: "none" }); });
+    req.on("error", () => resolve({ state: "none" }));
   });
+}
+/** status's word for an answer. */
+export const answerWord = (a: Answer) => (a.state === "up" ? "answers" : a.state === "starting" ? `starting (${a.phase})` : "does not answer");
+/** The line a wait says when the server's phase changes ("deps": the dependency check, maybe a bun install of minutes). */
+export const startingLine = (phase: string) => `piayn is starting${phase === "deps" ? " (checking and installing its dependencies)" : phase === "stop" ? " (the old server is stopping)" : ""} ...`;
+
+/**
+ * One look of a wait for the server (comeUp's, systemd's and launchd's): up at two looks in a row with the home's lock
+ * held and the address up; a starting server says its phase when it changes, and its dependency phase moves the limit
+ * (`until`) to a full wait from this look (an install is bounded: DEPS_INSTALL_MS, then the process exits). The words
+ * for a wait that ends without it (`why`).
+ */
+export function upWatch(ms: number, say: (t: string) => void) {
+  let until = Date.now() + ms, good = 0, other = false, phase = "";
+  return {
+    open: () => Date.now() < until,
+    look(held: boolean, a: Answer): boolean {
+      if (a.state === "starting") {
+        if (a.phase !== phase) say(startingLine(a.phase));
+        phase = a.phase;
+        if (a.phase === "deps") until = Math.max(until, Date.now() + ms);
+      } else phase = "";
+      if (held && a.state === "up") return ++good >= 2;
+      good = 0;
+      if (!held && a.state !== "none") other = true;
+      return false;
+    },
+    why: () => (phase ? `it was still starting (${phase}) after ${Math.round(ms / 1000)} s` : other ? `something answers there, but no piayn holds the home's lock (is the port another program's?)` : `it did not answer within ${Math.round(ms / 1000)} s`),
+  };
 }
 
 /**
@@ -718,12 +763,10 @@ export function answers(host: string, port: number): Promise<boolean> {
  * cannot have the port holds the lock for a moment only before it exits 4, and systemd starts it again 5 s later).
  * Gives up early when systemd says the unit failed or waits to start it again (every fourth look, a second apart).
  */
-async function waitUp(o: { unit: string; host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined> }): Promise<{ ok: true } | { ok: false; why: string }> {
-  const until = Date.now() + o.ms, look = serviceLookMs(o.env);
-  let good = 0, other = false;
-  for (let n = 1; Date.now() < until; n++) {
-    const held = !!lockHolder(o.lock), answered = await answers(o.host, o.port);
-    if (held && answered) { if (++good >= 2) return { ok: true }; } else { good = 0; if (answered) other = true; }
+async function waitUp(o: { unit: string; host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined>; say: (t: string) => void }): Promise<{ ok: true } | { ok: false; why: string }> {
+  const look = serviceLookMs(o.env), w = upWatch(o.ms, o.say);
+  for (let n = 1; w.open(); n++) {
+    if (w.look(!!lockHolder(o.lock), await answers(o.host, o.port))) return { ok: true };
     if (n % 4 === 0) {
       const r = await runSystemctl({ verb: "show", unit: o.unit, props: ["ActiveState", "SubState"] }, { env: o.env });
       const { ActiveState: active, SubState: sub } = showValues(r.out);
@@ -731,7 +774,7 @@ async function waitUp(o: { unit: string; host: string; port: number; lock: strin
     }
     await Bun.sleep(look);
   }
-  return { ok: false, why: other ? `something answers there, but no piayn holds the home's lock (is the port another program's?)` : `it did not answer within ${Math.round(o.ms / 1000)} s` };
+  return { ok: false, why: w.why() };
 }
 
 /** A word for the shell lines it prints (single quotes unless plain). */

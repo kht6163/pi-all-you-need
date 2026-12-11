@@ -4350,6 +4350,13 @@
     "ssh.kc.osAccept": "此主机的操作系统确实变成了 {now}",
     "ssh.kc.osAcceptHint": "该账户上的程序可能伪造操作系统来骗取 Mac 密码。确认此项并不代表信任该账户：那是单独确认的。",
 
+    // ---- starting
+    "err.server_starting": "piayn 服务器正在启动。请稍后再试。",
+    "starting.start": "piayn 正在启动。准备好后此页面会自动打开。",
+    "starting.deps": "piayn 正在检查并安装依赖（可能需要几分钟）。准备好后此页面会自动打开。",
+    "starting.stop": "piayn 正在重新启动。准备好后此页面会自动打开。",
+    "starting.long": "如果耗时较长，请查看服务器日志（作为服务运行时：piayn service logs）。",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions

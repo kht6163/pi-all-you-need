@@ -81,8 +81,8 @@ export const GATE_BUN = ">=1.4.3";
  * 11.4m, AU2 #5) Every module bin/piayn.ts reaches without src/server.ts (tests/update-package.test.ts checks it).
  */
 export const SUPERVISOR_PATHS = [
-  "bin", "src/platform", "src/auth.ts", "src/bind.ts", "src/bun-env.ts", "src/cli-help.ts", "src/deps.ts", "src/env-files.ts", "src/home.ts", "src/ids.ts",
-  "src/install-kind.ts", "src/lifeline.ts", "src/lock.ts", "src/mask.ts", "src/models-config.ts", "src/reap.ts", "src/search-path.ts", "src/serve-settings.ts",
+  "bin", "src/platform", "src/auth.ts", "src/bind.ts", "src/bun-env.ts", "src/cli-help.ts", "src/deps.ts", "src/early-listen.ts", "src/env-files.ts", "src/home.ts", "src/ids.ts",
+  "src/install-kind.ts", "src/lifeline.ts", "src/lock.ts", "src/mask.ts", "src/models-config.ts", "src/page-basics.ts", "src/reap.ts", "src/refusal.ts", "src/search-path.ts", "src/serve-settings.ts",
   "src/service.ts", "src/service-cgroup.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/ssh/remote-tree.ts", "src/start-check.ts", "src/stub-env.ts", "src/supervise.ts", "src/version.ts",
 ] as const;
 
