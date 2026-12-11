@@ -35,7 +35,8 @@
     "smoke": "bun scripts/smoke.ts",
     "qa": "bash scripts/qa.sh",
     "orders": "bun scripts/orders.ts",
-    "related": "${npm_execpath:-bun} scripts/related-tests.ts"
+    "related": "${npm_execpath:-bun} scripts/related-tests.ts",
+    "web-perf": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} scripts/web-perf.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.9.0",

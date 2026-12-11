@@ -33,6 +33,10 @@ const tb = () => stores().topbar;
 
 export function ProjectChip(): ReactNode {
   const c = useStore(tb(), (s) => s.chip);
+  // (Stage 11.6w) the sidebar's wash of the project's color (web/styles/glass.css #app[data-wash]): an attribute, not
+  // #app:has(#proj-chip …) — a :has() on #app made every DOM change under it re-check the page's style (a 400-item log
+  // at CPU 4x: 140 ms a streaming tick)
+  useLayoutEffect(() => { const app = document.getElementById("app"); if (app) app.dataset.wash = c ? c.color : ""; }); // (the same value again: no style work)
   return (
     <button id="proj-chip" className={c && c.warn ? "proj-chip warn" : "proj-chip"} type="button" hidden={!c} title={c ? c.title : undefined} aria-label={c ? c.label : undefined}
       onClick={() => { if (c) showProject(c.pid); }}>

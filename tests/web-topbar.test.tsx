@@ -70,6 +70,20 @@ describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/fea
     expect($("proj-chip").hidden).toBe(true);
   });
 
+  test("(Stage 11.6w) the sidebar's wash: #app's data-wash is the chip's color, empty without a chip", () => {
+    const { p, bar } = pageOf();
+    p.pid = "p1"; p.projects[0].color = "green";
+    render(<div id="app"><Bar /></div>);
+    act(() => bar.sync());
+    expect([$("app").dataset.wash, document.querySelector("#proj-chip .proj-sq")!.getAttribute("data-color")]).toEqual(["green", "green"]);
+    p.projects[0].color = "red";
+    act(() => bar.sync());
+    expect($("app").dataset.wash).toBe("red");
+    p.pid = null;
+    act(() => bar.sync());
+    expect($("app").dataset.wash).toBe("");
+  });
+
   test("an open session: its title (row, own title, state), the tooltip, archived, the branch pill and preparing", () => {
     const { p, bar } = pageOf();
     render(<Bar />);
