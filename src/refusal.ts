@@ -1,14 +1,13 @@
 /**
  * Refusals with a code (Stage 5.5i, review S4): the base of the coded errors a route answers as JSON
- * {error, code, params?} with their status. Each feature's class extends Refusal (its own constructor's argument order
- * kept, so its callers and `instanceof` stay as they were) and a route answers one with refusalBody(e, mask), the body
- * it answered before:
+ * {error, code, params?} with their status. Each feature's class extends Refusal (its name and `instanceof` its
+ * callers' catches read) and a route answers one with refusalReply(e, mask), the body it answered before:
  * - "all": the message maskAll'd and the params maskDeep'd (a message or params that can carry a path, a name, git's
  *   words);
  * - "message": the message maskAll'd, the params as they are (fixed values);
  * - "none": both as they are (fixed English texts).
- * The request checks every route spelled out: isJsonObject (a JSON object, not null or an array) with objectRequired
- * (its 400 body, "a JSON object is required"), and the two requestId rules the routes have (looseRequestId: kept when a
+ * The request checks every route spelled out: isJsonObject (a JSON object, not null or an array) with OBJECT_REQUIRED
+ * (its 400's message: refuse(Refusal, "bad_x", OBJECT_REQUIRED, {status: 400})), and the two requestId rules the routes have (looseRequestId: kept when a
  * string of at most 100 characters, else dropped; badRequestId: present and not 1-100 characters, a 400; both: no NUL
  * and no lone surrogate, Stage 9.6b).
  * (Stage 11.8h, D590) One way to make one: refuse(Cls, code, message, {status, params, extra}) — the code always its
@@ -54,9 +53,8 @@ export function refusalBody(e: Refusal, mask: RefusalMask): RefusalBody {
 
 /** A request body that is a JSON object (not null, not an array). */
 export const isJsonObject = (body: unknown): body is Record<string, any> => !!body && typeof body === "object" && !Array.isArray(body);
-/** The 400 body for a request that is not a JSON object. */
+/** The 400's message for a request that is not a JSON object. */
 export const OBJECT_REQUIRED = "a JSON object is required";
-export const objectRequired = (code: string): RefusalBody => ({ error: OBJECT_REQUIRED, code });
 
 /**
  * (Stage 9.6b, D452) Text a request id may hold: no NUL and no lone surrogate. pi-durable 1.8.0 stores request ids as

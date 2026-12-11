@@ -207,7 +207,7 @@ function toServerError(e: unknown): Error {
     const status = Number((e.params as any)?.status);
     if (e.code === "ssh_helper_failed" || e.code === "ssh_sftp_unavailable") return refuse(SshError, e.code, e.message);
     if (e.code === "remote_unsupported") {
-      const params = (e.params as any)?.params ?? e.params; // (none or empty: the body has none, as SshError.body() had)
+      const params = (e.params as any)?.params ?? e.params; // (none or empty: the body has none)
       return refuse(SshError, "remote_unsupported", e.message, params && Object.keys(params).length ? { params } : {});
     }
     if (e.code === "project_missing" || e.code === "project_replaced") return refuse(ProjectError, "project_unavailable", `the project folder cannot be used (${e.code})`, { status: 409, params: { reason: e.code } });
@@ -433,7 +433,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const code = String(r?.error?.code ?? "unknown");
     const msg = String(r?.error?.message ?? "remote file helper error");
     if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") return refuse(SshError, code as any, msg);
-    if (code === "project_missing" || code === "project_replaced") return new BackendError("root_missing", "the project folder is gone");
+    if (code === "project_missing" || code === "project_replaced") return new BackendError("the project folder is gone");
     return Object.assign(new Error(msg), { code });
   };
   /** A batch method's value, or its failure thrown (an SSH code as SshError). */

@@ -28,7 +28,6 @@ import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss }
 import { WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
 import { removeSessionWorktree } from "./worktree.ts";
-import { refuse } from "../refusal.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
 export const LOOK_PARALLEL = 3;

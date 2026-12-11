@@ -121,7 +121,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     } catch (e) {
       if (e instanceof SessionGone) return gone();
       if (e instanceof PushError) return refusal(e);
-      if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
+      if (e instanceof SshError) return json(...refusalReply(e));
       if (req.signal.aborted) return json(...refusalReply(refuse(Refusal, "push_expired", "cancelled", { status: 409 }), "none")); // (nobody reads it)
       log(`session ${id}: push failed: ${errLine(e)}`);
       return json(...refusalReply(refuse(Refusal, "push_failed", "push failed (see the server log)", { status: 502 }), "none"));

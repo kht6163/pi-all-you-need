@@ -397,10 +397,11 @@ export function commitNoteText(d: { branch: string; sha: string; subject: string
 export function undoNoteText(d: { branch: string; sha: string; parent: string }): string {
   return `[note] The user undid commit ${d.sha.slice(0, 7)} on ${maskExec(d.branch)}: ${d.parent ? `HEAD is back at ${d.parent.slice(0, 7)}` : "the branch has no commit now"}; its changes are uncommitted (staged) again.`;
 }
-/** (Stage 11.8l, D590) A commit note's codes (note.<code> on the page): the lint's table form, not refusals. */
-export const COMMIT_NOTE_ERRORS = { commit_made: {}, commit_undone: {} } as const;
-/** A commit entry's data as its transcript note shows it (undefined: not a commit entry's data). */
-export function commitNote(d: any): { code: keyof typeof COMMIT_NOTE_ERRORS; params: Record<string, string | number>; text: string } | undefined {
+/**
+ * A commit entry's data as its transcript note shows it (undefined: not a commit entry's data). Its codes are notes
+ * (note.<code> on the page), declared on the entry view (src/transcript.ts `notes`), not errors.
+ */
+export function commitNote(d: any): { code: "commit_made" | "commit_undone"; params: Record<string, string | number>; text: string } | undefined {
   if (!d || typeof d.sha !== "string" || !OID.test(d.sha) || typeof d.branch !== "string" || !d.branch || d.branch.length > 255) return undefined;
   const sha7 = d.sha.slice(0, 7);
   if (d.event === "undo") return { code: "commit_undone", params: { sha7, branch: d.branch }, text: `Undid commit ${sha7} on ${d.branch}; its changes are staged again.` };

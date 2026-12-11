@@ -442,7 +442,5 @@ export const SSH_ERRORS = {
   bad_accept_os: c400(),
 } as const satisfies Record<string, E>;
 export type SshErrorCode = keyof typeof SSH_ERRORS;
-/** A refusal's JSON body (codedError: {error, code, params?}). */
-export type SshErrorBody = { error: string; code: SshErrorCode; params?: Record<string, unknown> };
 /** The features a remote project turns off (Q6, §8): remote_unsupported {feature}. */
 export const SSH_REMOTE_OFF = ["push"] as const; // (archify: on since Stage 3.9m, D175 — it runs on this server)

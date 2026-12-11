@@ -1,9 +1,8 @@
-// Coded refusals (Stage 5.5i, src/refusal.ts): every feature's refusal class is a Refusal (instanceof both) and keeps
-// its own constructor's argument order and defaults (three orders: message first, status first, code first); the
-// bodies a route answers with refusalBody are the ones it spelled out before ("all", "message", "none"); the request
-// checks (isJsonObject, objectRequired, looseRequestId, badRequestId) answer as the routes' own checks did.
-// (Stage 11.8h, D590) refuse(Cls, code, message, o?) makes them, a moved class a marker with no constructor (the
-// classes still listed in tests/lint-error-makers.todo keep theirs until their area moves); refusalReply answers them.
+// Coded refusals (Stage 5.5i, src/refusal.ts): every feature's refusal class is a Refusal (instanceof both); the
+// bodies a route answers are the ones it spelled out before ("all", "message", "none"); the request checks
+// (isJsonObject, looseRequestId, badRequestId) answer as the routes' own checks did.
+// (Stage 11.8h, D590) refuse(Cls, code, message, o?) makes them, every class a marker with no constructor (Stage 11.8v:
+// all of src/, tests/lint-error-makers.test.ts); refusalReply answers them.
 import { describe, expect, test } from "bun:test";
 import { registerSecret } from "../src/mask.ts";
 import { AgentDefError } from "../src/agent-defs.ts";
@@ -25,7 +24,7 @@ import { PrCommentRefused } from "../src/pr-comment.ts";
 import { PrWatchRefused } from "../src/pr-lookup.ts";
 import { PriceError } from "../src/prices.ts";
 import { ProviderError } from "../src/provider.ts";
-import { badRequestId, isJsonObject, looseRequestId, objectRequired, refuse, Refusal, refusalBody, refusalReply } from "../src/refusal.ts";
+import { badRequestId, isJsonObject, looseRequestId, OBJECT_REQUIRED, refuse, Refusal, refusalBody, refusalReply } from "../src/refusal.ts";
 import { ScheduleRefused } from "../src/schedules.ts";
 import { ShellRefused } from "../src/shell.ts";
 import { TreeError } from "../src/tree.ts";
@@ -119,7 +118,7 @@ describe("refusals", () => {
 
   test("the request checks", () => {
     expect([{}, { a: 1 }, null, undefined, [], "x", 0, false, true].map(isJsonObject)).toEqual([true, true, false, false, false, false, false, false, false]);
-    expect(objectRequired("bad_goal")).toEqual({ error: "a JSON object is required", code: "bad_goal" });
+    expect(refusalReply(refuse(Refusal, "bad_goal", OBJECT_REQUIRED, { status: 400 }))).toEqual([400, { error: "a JSON object is required", code: "bad_goal" }]);
     // (Stage 9.6b, D452) NUL and a lone surrogate (pi-durable 1.8.0 refuses such a request id); a surrogate pair is fine
     const ids: unknown[] = [undefined, "", "a", "x".repeat(100), "x".repeat(101), 7, null, "a\u0000", "\ud800", "a\udfffb", "\ud83d\ude00"];
     expect(ids.map(looseRequestId)).toEqual([undefined, "", "a", "x".repeat(100), undefined, undefined, undefined, undefined, undefined, undefined, "\ud83d\ude00"]);

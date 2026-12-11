@@ -1,10 +1,8 @@
 // related: whole-tree src/ web/ public/i18n/
 // Stage 11.7t (D587): every error code the server sends has a text on the page. Read with the TypeScript parser:
-// - the codes: under src/, the keys of a `*_ERRORS` table (MCP_ERRORS, SSH_ERRORS), a `code: "x"` property (the routes'
-//   json(…, {error, code})), a class's `code = "x"` field, and the literal arguments (both sides of a ternary) of
-//   `new <X>Error | <X>Refused | <X>Refusal | <X>Invalid(…)`, `refuse(…)`, `refusal(…)`, `fail(…)` and `objectRequired(…)` (src/refusal.ts's
-//   400 for a body that is no object) — those that look like a code (`a_b`); of src/refusal.ts's refuse(Cls, "code",
-//   message, o?) (Stage 11.8h, D590) only the second argument;
+// - the codes: under src/, (Stage 11.8v, D590) the second argument (both sides of a ternary) of src/refusal.ts's
+//   refuse(Cls, "code", message, o?) and the keys of a `*_ERRORS` table (MCP_ERRORS, SSH_ERRORS, a value-only family's)
+//   — those that look like a code (`a_b`); tests/lint-error-makers.test.ts keeps every code src/ makes on these two;
 // - its text, as web/lib/core-errors.ts requestErrorText finds it: a `REQUEST_ERRORS` / `registerErrors({…})` entry under
 //   web/ (a lazy chunk's too) naming a key of public/i18n/ko.js, else an UPLOAD_ERRORS code's `upload.err.<code>`, else
 //   `err.<code>` in ko. Every language has ko's keys: tests/unit-ui-lib.test.ts "parity".
@@ -29,13 +27,13 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
   test("the check: the codes' forms, the texts' forms", () => {
     const src = `
       export const X_ERRORS = { x_one: c400(), "x_two": c400() } as const satisfies Record<string, unknown>;
-      json(409, { error: "the words", code: on ? "a_on" : "a_off" });
-      class E extends Error { readonly code = "e_field"; }
-      throw new PushError(409, "push_x", "a message with words");
-      refuse("words", "r_x", 409); fail("f_x", 400, "m"); this.refusal = new BgRefused("m", "bg_x"); throw new TagsInvalid("m", "t_x"); json(400, objectRequired("o_x"));
+      const Y_ERRORS = { y_one: null } as const;
       throw refuse(McpRefused, "rf_x", "not_the_code", { status: 409 });
+      throw refuse(Refusal, on ? "a_on" : "a_off", "words", { status: 400 });
+      json(409, { error: "the words", code: "not_counted" }); class E extends Error { readonly code = "not_field"; }
+      throw new PushError(409, "not_new", "m"); refuse("words", "not_lower", 409); fail("not_fail", 400, "m");
       other("not_a_code"); const code = "plain"; x.code = "busy"; new Error("one_word_is_no_code yet");`;
-    expect(codesOf("src/a.ts", src).map(([c]) => c)).toEqual(["x_one", "x_two", "a_on", "a_off", "e_field", "push_x", "r_x", "f_x", "bg_x", "t_x", "o_x", "rf_x"]);
+    expect(codesOf("src/a.ts", src).map(([c]) => c)).toEqual(["x_one", "x_two", "y_one", "rf_x", "a_on", "a_off"]); // (the other forms: tests/lint-error-makers.test.ts refuses them)
     const t = textsOf([["web/a.ts", `export const REQUEST_ERRORS = { a_on: "send.x" };\nregisterErrors({ a_off: "y.err", f_x: "nope" });\nexport const UPLOAD_ERRORS = new Set(["too_large", "up_x"]);`]]);
     const dict = { "send.x": "", "y.err": "", "err.x_one": "", "upload.err.up_x": "", "err.f_x": "" };
     expect(["a_on", "a_off", "x_one", "up_x", "f_x", "x_two"].filter((c) => hasText(c, dict, t))).toEqual(["a_on", "a_off", "x_one", "up_x"]); // (f_x: its entry names no key)
@@ -44,7 +42,7 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
   test("src/: every code has its text, or is listed in lint-error-texts.known.json (which only goes down)", () => {
     const codes = new Map<string, string>();
     for (const [f, src] of read("src")) for (const [c, at] of codesOf(f, src)) if (!codes.has(c)) codes.set(c, at);
-    expect(codes.size).toBeGreaterThan(500); // (the tree is read: 708 at Stage 11.7t)
+    expect(codes.size).toBeGreaterThan(500); // (the tree is read: 708 at Stage 11.7t, 738 at Stage 11.8v)
     for (const c of ["mcp_bad_name", "ssh_dns", "held_gone", "background_limit", "prw_which", "ep_bad_url", "push_off", "when_passed"]) expect([c, codes.has(c)]).toEqual([c, true]);
     const t = textsOf(read("web"));
     expect([t.mapped.get("queue_changing"), t.mapped.get("update_off"), t.upload.has("not_plain")]).toEqual(["queue.moveChanging", "update.err.off", true]); // (core-errors, a lazy chunk's)

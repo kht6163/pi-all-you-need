@@ -45,15 +45,6 @@ const entryViews = entryViewTable();
 export const entryViewKinds = (): string[] => entryViews.kinds();
 /** Every note code the transcript can emit (tests: each has a `note.<code>` text in every dictionary). */
 export const noteCodes = (): string[] => entryViews.noteCodes();
-/**
- * (Stage 11.8p, D590) The note codes this file writes as literals (note.<code> on the page): the lint's table form, not
- * refusals (tests/lint-error-makers.test.ts). The kinds' `notes` lists stay the registry's.
- */
-const TRANSCRIPT_NOTE_ERRORS = {
-  branch_created: {}, branch_switched: {}, branch_switched_by: {}, cut_off: {}, file_reverted: {}, file_reverted_deleted: {}, model_error: {},
-  pr_created: {}, push_done: {}, schedule_failed: {}, schedule_queue_full: {}, team_stopped: {}, team_stopped_why: {}, worktree_created: {},
-  worktree_created_skipped: {}, worktree_removed: {},
-} as const;
 
 const textOf = (content: any) => typeof content === "string" ? content
   : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");

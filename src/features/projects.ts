@@ -9,7 +9,6 @@ import { commandRows, type createCommandSources } from "../prompts.ts";
 import { ProviderError } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
 import { SshError } from "../ssh/errors.ts";
-import { refuse } from "../refusal.ts";
 import type { SshRemote } from "../ssh/remote.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";

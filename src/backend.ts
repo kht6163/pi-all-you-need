@@ -37,7 +37,7 @@ export interface ProjectBackend {
   readonly fs: FsCalls;
   /** An argv in the project's folder (src/project-runner.ts run(): its options and result). */
   run(argv: readonly string[], opts?: RunOptions): Promise<RunResult>;
-  /** Throws when the root is gone (an Error whose code is "root_missing"). */
+  /** Throws a BackendError when the root is gone. */
   locate(o?: { cwd?: string; tilde?: boolean }): Promise<Located>;
   /** What is at an absolute path (inside the root or not: the worktree checks look at the root's .git); `follow`: stat, not lstat. */
   pathKind(path: string, o?: { follow?: boolean }): Promise<PathKind>;
@@ -118,10 +118,12 @@ export type RemoteWorktreeAdd = { steps: { what: string; ms: number }[]; carryMs
 /** The argv of a shell command with stderr into stdout: the backend's, else a local project's bash. */
 export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];
 
-/** An Error with a code (locate's root_missing). */
-export class BackendError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
-}
+/**
+ * locate's "the project folder is gone". (Stage 11.8v, D590) Told by its class, with no code and no status: a route's
+ * catch reads a refusal by its status (src/features/commit.ts, pr-create.ts codedError; changes.ts gitMayHaveDied), and
+ * this one goes on as a failure of the request (500 git_failed, or goneMeanwhile's answer) as it did.
+ */
+export class BackendError extends Error {}
 
 /**
  * An SSH remote project's backend (3.9e); without one a remote project is unavailable. `env`: the tools' environment

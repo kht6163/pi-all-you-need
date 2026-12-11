@@ -10,21 +10,20 @@
 // 4. no json(<status>, {…, code, …}): the answer is json(...refusalReply(e));
 // 5. a code-shaped literal (`a_b`) as a `code` property's value, a `code =` field's, or an `error` / `reason` / `why`
 //    value in an object with an `error` / `message` / `text` key (not a request_id, not a prompt's `type`) is a code
-//    refuse or a table makes (state, SSE, a tool's text included);
+//    refuse or a table makes (state, SSE, a tool's text included) — or a transcript note's code (Stage 11.8v): one the
+//    entry views declare in their `notes` (src/transcript.ts noteCodes(), each with its note.<code> text,
+//    tests/entry-views.test.ts), read from the registry itself, so a note needs no `*_ERRORS` table and an error code
+//    cannot pass as a note without being declared one;
 // 6. a function outside src/refusal.ts that passes a parameter on as refuse's code or a `code` property (of an object
 //    with an error / message / text key) types it by a table (`keyof typeof X_ERRORS`, or an alias named *ErrorCode)
 //    — else call refuse at the site.
 // Not here: a note's template code (goal_${…}, prw_${…}) — entryViews.register's `notes` (tests/fixtures/view-items.json).
-// The areas not moved yet are listed in lint-error-makers.todo/<track>.txt (one src/ path a line, sorted): a listed
-// file is skipped. Those lists only go down — a listed file that passes leaves its list; E9 removes the folder.
+// Every file of src/ is read (Stage 11.8v: the areas' todo lists of 11.8h–11.8q are gone).
 import { describe, expect, test } from "bun:test";
 import ts from "typescript";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { CODE, isRefuse, lits, nameOf, read } from "./helpers/error-codes.ts";
+import { noteCodes } from "../src/transcript.ts";
+import { CODE, isRefuse, lits, nameOf, read, tableOf } from "./helpers/error-codes.ts";
 
-const TODO_DIR = join(ROOT, "tests/lint-error-makers.todo");
 const HOME = "src/refusal.ts";
 /**
  * (Stage 11.8k) Rule 3's few: classes inside the SSH remote helper bundle (src/ssh/remote-main.ts and what it imports)
@@ -44,8 +43,8 @@ const tableTyped = (t: ts.TypeNode | undefined) =>
   !!t && (ts.isTypeReferenceNode(t) && /ErrorCode$/.test(t.typeName.getText())
     || ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.KeyOfKeyword && ts.isTypeQueryNode(t.type) && /_ERRORS$/.test(t.type.exprName.getText()));
 
-/** Every rule's breaks in `files`, as "<file>:<line>: <rule>: <what>". */
-function breaks(files: [string, string][]): string[] {
+/** Every rule's breaks in `files`, as "<file>:<line>: <rule>: <what>" (`notes`: the transcript's note codes, rule 5). */
+function breaks(files: [string, string][], notes: ReadonlySet<string> = new Set()): string[] {
   const sfs = files.map(([f, src]) => [f, ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)] as const);
   // the Refusal classes, by name, through every file's `class X extends Y`
   const parent = new Map<string, string>();
@@ -57,12 +56,9 @@ function breaks(files: [string, string][]): string[] {
     };
     visit(sf);
     const collect = (n: ts.Node): void => {
-      if (isRefuse(n)) for (const c of lits(n.arguments[1]!)) made.add(c);
-      else if (ts.isVariableDeclaration(n) && /_ERRORS$/.test(nameOf(n.name)) && n.initializer) {
-        let t: ts.Expression = n.initializer;
-        while (ts.isAsExpression(t) || ts.isSatisfiesExpression(t) || ts.isParenthesizedExpression(t)) t = t.expression;
-        if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) made.add(nameOf(p.name));
-      }
+      const table = tableOf(n);
+      if (table) for (const p of table.properties) made.add(nameOf(p.name));
+      else if (isRefuse(n)) for (const c of lits(n.arguments[1]!)) made.add(c);
       ts.forEachChild(n, collect);
     };
     collect(sf);
@@ -94,7 +90,7 @@ function breaks(files: [string, string][]): string[] {
         if (ts.isObjectLiteralExpression(body) && body.properties.some((p) => nameOf(p.name) === "code")) at(n, 4, "json(status, {…, code}): answer json(...refusalReply(e))");
       }
       // 5
-      const check = (e: ts.Expression | undefined, where: ts.Node) => { if (e) for (const c of lits(e)) if (CODE.test(c) && !made.has(c)) at(where, 5, `the code "${c}" is made here: refuse(Cls, "${c}", …) or a *_ERRORS table's key`); };
+      const check = (e: ts.Expression | undefined, where: ts.Node) => { if (e) for (const c of lits(e)) if (CODE.test(c) && !made.has(c) && !notes.has(c)) at(where, 5, `the code "${c}" is made here: refuse(Cls, "${c}", …), a *_ERRORS table's key, or a note code an entry view declares`); };
       if ((ts.isPropertyAssignment(n) || ts.isPropertyDeclaration(n)) && nameOf(n.name) === "code") check(n.initializer, n);
       else if (ts.isPropertyAssignment(n) && /^(?:error|reason|why)$/.test(nameOf(n.name)) && errorish(n.parent)) check(n.initializer, n);
       // 6
@@ -121,20 +117,6 @@ function breaks(files: [string, string][]): string[] {
   return out;
 }
 
-const todo = (): Map<string, string> => {
-  const m = new Map<string, string>();
-  if (!existsSync(TODO_DIR)) return m;
-  for (const list of readdirSync(TODO_DIR).sort()) {
-    const lines = readFileSync(join(TODO_DIR, list), "utf8").split("\n").filter(Boolean);
-    expect([list, lines]).toEqual([list, [...lines].sort()]);
-    for (const l of lines) {
-      expect([l, m.get(l)]).toEqual([l, undefined]); // (one list a file)
-      m.set(l, list);
-    }
-  }
-  return m;
-};
-
 describe("Stage 11.8h: the server makes an error code only with refuse or a table (D590)", () => {
   test("the check: each rule catches its form", () => {
     const fileOf = (src: string) => breaks([["src/refusal.ts", "export class Refusal extends Error {}"], ["src/a.ts", src]]).map((b) => b.replace(/^src\/a\.ts:\d+: /, "").replace(/:.*$/, ""));
@@ -145,6 +127,9 @@ describe("Stage 11.8h: the server makes an error code only with refuse or a tabl
     expect(fileOf(`class E extends Error { constructor(readonly code: string) { super(code); } }`)).toEqual(["rule 3"]);
     expect(fileOf(`json(409, { error: "m", code: "x_y" });`)).toEqual(["rule 4", "rule 5"]);
     expect(fileOf(`push({ code: "x_y" }); state.err = { text: "m", reason: "r_s" };`)).toEqual(["rule 5", "rule 5"]);
+    // a transcript note's code passes only when an entry view declares it (Stage 11.8v)
+    const noted = (src: string) => breaks([["src/a.ts", src]], new Set(["n_made"])).map((b) => b.replace(/^src\/a\.ts:\d+: /, "").replace(/:.*$/, ""));
+    expect(noted(`const a = { code: "n_made", params: {}, text: "m" }; const b = { code: "n_other", text: "m" };`)).toEqual(["rule 5"]);
     expect(fileOf(`const f = (code: string) => refuse(Refusal, code, "m", { status: 409 });\nconst g = (code: string) => ({ code, message: "m" });
 const exit = (code: number, signal: string) => ({ code, signal });`)).toEqual(["rule 6", "rule 6"]);
     // the way that passes: refuse, a table's key, a table-typed helper, refusalReply
@@ -155,14 +140,10 @@ const exit = (code: number, signal: string) => ({ code, signal });`)).toEqual(["
       push({ code: "x_t", text: "m" }); json(...refusalReply(e)); const ok = { error: "m", code: e.code };`)).toEqual([]);
   });
 
-  test("src/: every file not on a todo list makes its codes one way; the lists only go down", () => {
-    const files = read("src"), listed = todo();
-    const found = breaks(files);
-    const byFile = new Map<string, string[]>();
-    for (const b of found) { const f = b.slice(0, b.indexOf(":")); byFile.set(f, [...(byFile.get(f) ?? []), b]); }
-    const loose = [...byFile].filter(([f]) => !listed.has(f)).flatMap(([, bs]) => bs);
-    if (loose.length) throw new Error(`An error code is made past src/refusal.ts's refuse (D590):\n${loose.join("\n")}`);
-    const stale = [...listed].filter(([f]) => !byFile.has(f)).map(([f, list]) => `${list}: ${f}`);
-    expect(stale).toEqual([]); // (passes now, or gone from src/: take its line out of the list)
+  test("src/: every file makes its codes one way", () => {
+    const notes = new Set(noteCodes());
+    expect(["commit_made", "goal_failed", "branch_created"].filter((c) => notes.has(c))).toHaveLength(3); // (the registry is read)
+    const found = breaks(read("src"), notes);
+    if (found.length) throw new Error(`An error code is made past src/refusal.ts's refuse (D590):\n${found.join("\n")}`);
   }, 30_000);
 });

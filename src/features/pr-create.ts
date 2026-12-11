@@ -96,7 +96,7 @@ export function registerPrCreateRoutes({ sessionRoute, json, log, agent, codedEr
     } catch (e) {
       if (e instanceof SessionGone) return gone();
       if (e instanceof PrCreateRefused) return json(...refusalReply(e, "all"));
-      if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
+      if (e instanceof SshError) return json(...refusalReply(e));
       if ((e as any)?.status !== undefined) return codedError(e);
       log(`session ${id}: pull request failed: ${errLine(e)}`);
       return json(...refusalReply(refuse(Refusal, "pr_gh_failed", "the pull request failed (see the server log)", { status: 502 }), "none"));

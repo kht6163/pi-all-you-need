@@ -1,6 +1,6 @@
 // (Stage 11.7t, D587; a helper since Stage 11.7z) The error codes the server sends and the page's texts for them, read with
 // the TypeScript parser — for tests/lint-error-texts.test.ts (every code has a text) and tests/lint-i18n-unused.test.ts
-// (an err.<code> key is used when the server sends that code). The forms read: tests/lint-error-texts.test.ts's head.
+// (an err.<code> key is used when the server sends that code). The forms read: codesOf's comment.
 import ts from "typescript";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +8,6 @@ import { tsFiles } from "./ast-names.ts";
 import { ROOT } from "./env.ts";
 
 export const CODE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
-const RAISERS = /(?:Error|Refused|Refusal|Invalid)$|^(?:refuse|refusal|fail|objectRequired)$/;
 export const parse = (file: string, src: string) => ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 export const lits = (e: ts.Node): string[] =>
   ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) ? [e.text]
@@ -20,21 +19,27 @@ export const nameOf = (n: ts.Node | undefined) => (n && (ts.isIdentifier(n) || t
 export const isRefuse = (n: ts.Node): n is ts.CallExpression =>
   ts.isCallExpression(n) && nameOf(n.expression) === "refuse" && n.arguments.length >= 3 && ts.isIdentifier(n.arguments[0]!) && /^[A-Z]/.test(n.arguments[0]!.text);
 
-/** The error codes `src` (a server file) sends, each with its first "<file>:<line>". */
+/** A `*_ERRORS` table's object literal (through `as const` / `satisfies` / parentheses), else undefined. */
+export const tableOf = (n: ts.Node): ts.ObjectLiteralExpression | undefined => {
+  if (!ts.isVariableDeclaration(n) || !/_ERRORS$/.test(nameOf(n.name)) || !n.initializer) return undefined;
+  let t: ts.Expression = n.initializer;
+  while (ts.isAsExpression(t) || ts.isSatisfiesExpression(t) || ts.isParenthesizedExpression(t)) t = t.expression;
+  return ts.isObjectLiteralExpression(t) ? t : undefined;
+};
+
+/**
+ * The error codes `src` (a server file) makes, each with its first "<file>:<line>": (Stage 11.8v, D590) the second
+ * argument of refuse(Cls, "code", …) (both sides of a ternary) and a `*_ERRORS` table's keys — the only two ways
+ * tests/lint-error-makers.test.ts lets src/ make one.
+ */
 export function codesOf(file: string, src: string): [string, string][] {
   const sf = parse(file, src);
   const out: [string, string][] = [];
   const add = (cs: string[], n: ts.Node) => { for (const c of cs) if (CODE.test(c)) out.push([c, `${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`]); };
   const visit = (n: ts.Node): void => {
-    if ((ts.isPropertyAssignment(n) || ts.isPropertyDeclaration(n)) && nameOf(n.name) === "code" && n.initializer) add(lits(n.initializer), n);
-    else if (ts.isVariableDeclaration(n) && /_ERRORS$/.test(nameOf(n.name)) && n.initializer) {
-      let table: ts.Expression = n.initializer;
-      while (ts.isAsExpression(table) || ts.isSatisfiesExpression(table) || ts.isParenthesizedExpression(table)) table = table.expression;
-      if (ts.isObjectLiteralExpression(table)) for (const p of table.properties) add([nameOf(p.name)], p);
-    } else if (isRefuse(n)) add(lits(n.arguments[1]!), n);
-    else if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && RAISERS.test(ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : nameOf(n.expression))) {
-      for (const a of n.arguments ?? []) add(lits(a), n);
-    }
+    const table = tableOf(n);
+    if (table) for (const p of table.properties) add([nameOf(p.name)], p);
+    else if (isRefuse(n)) add(lits(n.arguments[1]!), n);
     ts.forEachChild(n, visit);
   };
   visit(sf);

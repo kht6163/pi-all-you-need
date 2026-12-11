@@ -124,8 +124,7 @@ export function goalEntryText(event: GoalEvent, command: string, tries: number, 
 // what goalContinue writes, read back (pi-pocket web/transcript.js's pattern, with piayn's two kinds)
 const CHECK_TEXT = /^\[goal\] `([\s\S]*?)` (still fails|was cut off by a server restart) \((?:exit code (-?\d+), )?check (\d+) of (\d+)\)\. ([\s\S]*)$/;
 /** The note codes goalCheckNote gives (src/transcript.ts declares them on the pi.user entry view): the page's note.*. */
-export const GOAL_NOTE_ERRORS = { goal_failed: {}, goal_cut_off: {} } as const;
-export const GOAL_CHECK_NOTES = Object.keys(GOAL_NOTE_ERRORS) as (keyof typeof GOAL_NOTE_ERRORS)[];
+export const GOAL_CHECK_NOTES = ["goal_failed", "goal_cut_off"] as const;
 /**
  * A check's user message as a transcript note: {code: goal_failed | goal_cut_off, params, output?} (output: the end of
  * the check's output, shown folded), or undefined for any other text.

@@ -9,6 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackendError, Backends, type Located, type PathKind, type ProjectBackend } from "../src/backend.ts";
+import { gitMayHaveDied } from "../src/features/changes.ts";
 import { listFiles } from "../src/files.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
 import { localLocate, localPathKind, localRepoAbove, ProjectRunners, type RunOptions, type RunResult } from "../src/project-runner.ts";
@@ -44,7 +45,9 @@ describe("the local backend's host checks (localLocate, localPathKind, localRepo
     await expect((await localLocate(P, { tilde: false })).safe("~/x")).rejects.toThrow(/path outside the project/);
     expect(await (await localLocate(P)).safe("~/a.txt")).toBe(join(P, "a.txt")); // the bare layout's "~" is the root (uploads' default)
     const gone = await localLocate(join(tmp, "nowhere")).catch((e) => e);
-    expect([gone instanceof BackendError, gone.code]).toEqual([true, "root_missing"]);
+    // (Stage 11.8v, D590) told by its class: no code, no status — the routes' catches take it as a failure of the request
+    // (500 git_failed or goneMeanwhile's answer, gitMayHaveDied), not as a refusal (codedError), as before
+    expect([gone instanceof BackendError, gone.message, "code" in gone, gone.status, gitMayHaveDied(gone)]).toEqual([true, "the project folder is gone", false, undefined, true]);
   });
 
   test("pathKind (lstat; follow: stat) and repoAbove", async () => {

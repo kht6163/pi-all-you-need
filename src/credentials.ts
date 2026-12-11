@@ -10,7 +10,7 @@ import { writeFileAtomic } from "./home.ts";
 import { registerSecret } from "./mask.ts";
 import { refuse, Refusal } from "./refusal.ts";
 
-/** The sign-in codes (credentials.ts, registry.ts, login-flow.ts) with their HTTP status (else 400; src/server.ts LOGIN_STATUS). */
+/** The sign-in codes (credentials.ts, registry.ts, login-flow.ts) with their HTTP status (else LoginError's 400). */
 export const LOGIN_ERRORS = {
   unknown_provider: { status: 404 }, flow_gone: { status: 404 }, prompt_gone: { status: 404 },
   login_unsupported: { status: 400 }, empty_answer: { status: 400 }, bad_answer: { status: 400 }, bad_field: { status: 400 },

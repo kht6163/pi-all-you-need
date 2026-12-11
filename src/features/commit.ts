@@ -124,7 +124,7 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
         return json(...refusalReply(e, "all"));
       }
       if (e instanceof SessionGone) return gone();
-      if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
+      if (e instanceof SshError) return json(...refusalReply(e));
       if ((e as any)?.status !== undefined) return codedError(e);
       log(`session ${id}: commit failed: ${errLine(e)}`);
       return json(...refusalReply(refuse(Refusal, "git_failed", "the commit failed (see the server log)", { status: 500 }), "none"));

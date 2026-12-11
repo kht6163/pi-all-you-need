@@ -45,7 +45,7 @@ export type ProjectRunner = ProjectBackend & { kind: "local"; shellPath: string;
 /** A local project's root, its session folder and its confiner (the host realpath walk; src/confined-env.ts workspaceConfiner). */
 export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
   let rootReal: string;
-  try { rootReal = realpathSync(root); } catch { throw new BackendError("root_missing", "the project folder is gone"); }
+  try { rootReal = realpathSync(root); } catch { throw new BackendError("the project folder is gone"); }
   const cwdReal = cwdInside(rootReal, o.cwd);
   const { safe } = workspaceConfiner(root, { ...(o.tilde === false ? { tilde: false } : {}), cwd: cwdReal });
   return { rootReal, cwdReal, safe };
