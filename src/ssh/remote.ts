@@ -38,6 +38,7 @@ import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-fi
 import type { CommandSet } from "../prompts.ts";
 import type { SkillOverrides } from "../skills/modes.ts";
 import { reasonError, SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
   platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
@@ -203,12 +204,15 @@ function toServerError(e: unknown): Error {
   if (e instanceof SshError || e instanceof ProjectError) return e;
   if (e instanceof HelperError) {
     const status = Number((e.params as any)?.status);
-    if (e.code === "ssh_helper_failed" || e.code === "ssh_sftp_unavailable") return new SshError(e.code, e.message);
-    if (e.code === "remote_unsupported") return new SshError("remote_unsupported", e.message, (e.params as any)?.params ?? e.params);
+    if (e.code === "ssh_helper_failed" || e.code === "ssh_sftp_unavailable") return refuse(SshError, e.code, e.message);
+    if (e.code === "remote_unsupported") {
+      const params = (e.params as any)?.params ?? e.params; // (none or empty: the body has none, as SshError.body() had)
+      return refuse(SshError, "remote_unsupported", e.message, params && Object.keys(params).length ? { params } : {});
+    }
     if (e.code === "project_missing" || e.code === "project_replaced") return new ProjectError(409, "project_unavailable", `the project folder cannot be used (${e.code})`, { reason: e.code });
     if (e.code === "bad_cwd") return new Error(e.message);
     if (Number.isInteger(status) && status >= 400 && status < 600) return new ProjectError(status, e.code, e.message, (e.params as any)?.params);
-    return new SshError("ssh_helper_failed", `remote helper: ${e.code}: ${e.message}`);
+    return refuse(SshError, "ssh_helper_failed", `remote helper: ${e.code}: ${e.message}`);
   }
   return e instanceof Error ? e : new Error(String(e));
 }
@@ -306,11 +310,11 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   // ---- the server user's public key into the host's authorized_keys (§6.10) ---------------------------------------
   t.setKeyInstaller(async ({ hostId, open, line }) => {
     const i = infos.get(hostId);
-    if (!i) throw new SshError("key_install_failed", "the host's helper is not ready");
+    if (!i) throw refuse(SshError, "key_install_failed", "the host's helper is not ready");
     try { await authorizeRemote({ open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(), host: hostId }, line); }
     catch (e) {
-      if (e instanceof HelperError && e.code === "admin_authorized_keys") throw new SshError("admin_authorized_keys", e.message);
-      throw new SshError("key_install_failed", errLine(e, 300));
+      if (e instanceof HelperError && e.code === "admin_authorized_keys") throw refuse(SshError, "admin_authorized_keys", e.message);
+      throw refuse(SshError, "key_install_failed", errLine(e, 300));
     }
   });
 
@@ -336,7 +340,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const flavor = (o.hosts.get(hostId)?.platform?.flavor ?? "posix") as "posix" | "win32";
     const spawn = async () => {
       let i: HostInfo;
-      try { i = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
+      try { i = await ready(hostId, false); } catch (x) { throw refuse(HelperStartError, codeOf(x), String((x as any)?.message ?? x)); }
       const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
       return fsHelperSpawn(open, helperCommand(i.family, i.platform.runtime, (await bundle()).sha12, "fs"), p.path)();
     };
@@ -361,7 +365,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const hostLookHelper = (hostId: string, root: string, flavor: "posix" | "win32"): HostLook => {
     const spawn = async () => {
       let hi: HostInfo;
-      try { hi = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
+      try { hi = await ready(hostId, false); } catch (x) { throw refuse(HelperStartError, codeOf(x), String((x as any)?.message ?? x)); }
       const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
       return fsHelperSpawn(open, helperCommand(hi.family, hi.platform.runtime, (await bundle()).sha12, "fs"), root)();
     };
@@ -427,7 +431,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const failure = (r: any): Error => {
     const code = String(r?.error?.code ?? "unknown");
     const msg = String(r?.error?.message ?? "remote file helper error");
-    if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") return new SshError(code as any, msg);
+    if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") return refuse(SshError, code as any, msg);
     if (code === "project_missing" || code === "project_replaced") return new BackendError("root_missing", "the project folder is gone");
     return Object.assign(new Error(msg), { code });
   };
@@ -471,7 +475,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     };
     /** A helper's refusal of a git step (worktreeAdd, worktreeCheck) as run() throws it, the project marked as run() marks it. */
     const refusedError = (refused: { code: string; message: string }): Error => {
-      const x = toServerError(new HelperError(refused.code, refused.message));
+      const x = toServerError(refuse(HelperError, refused.code, refused.message));
       if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
       return x;
     };
@@ -499,7 +503,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const i = infos.get(hostId), plat = i?.platform ?? o.hosts.get(hostId)?.platform;
       if (plat?.os === "windows") {
         const sh = plat.shell === "bash" || plat.shell === "pwsh" || plat.shell === "powershell" ? plat.shell : "powershell";
-        if (!i?.shellPath) throw new SshError("ssh_helper_failed", "the host's shell is not known yet");
+        if (!i?.shellPath) throw refuse(SshError, "ssh_helper_failed", "the host's shell is not known yet");
         return windowsShellArgv(sh, i.shellPath, sh === "bash" ? `exec 2>&1\n${command}` : command);
       }
       return [i?.shellPath ?? (plat?.shell === "sh" ? "/bin/sh" : "/bin/bash"), "-c", `exec 2>&1\n${command}`];
@@ -827,7 +831,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           const { h, i } = await at();
           const r = await mcpPrep(h, id);
           // (its folders are below the home it names: on posix that is the home the probe found)
-          if (i.family === "posix" && r.home !== i.platform.home) throw new HelperError("ssh_helper_failed", "remote helper: a prep answer of another home");
+          if (i.family === "posix" && r.home !== i.platform.home) throw refuse(HelperError, "ssh_helper_failed", "remote helper: a prep answer of another home");
           return r;
         },
         spawn: async (input, so) => mcpStart((await at()).h, input, so),

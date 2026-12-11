@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
 import { LineSplitter } from "./line-split.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { utf8Locale } from "./platform/index.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
@@ -41,8 +42,8 @@ export type HelperProc = {
 /** Starts one helper. It may wait (an SSH channel waits for its host and a slot): the ready timer starts after it resolves. */
 export type HelperSpawn = () => Promise<HelperProc>;
 /** A helper that could not start for a reason of its own (e.g. ssh_busy): call() answers with this code instead of "unknown". */
-export class HelperStartError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+export class HelperStartError extends Refusal {
+  static override status = 503; // (Stage 11.8k, D590: a marker, never answered as it is — call() answers its code)
 }
 
 type Helper = { proc: HelperProc; ready: Promise<void>; cb?: (r: any) => void; pending?: number; dead: boolean; leased: boolean; budgeted?: boolean; ping?: ReturnType<typeof setInterval> };
@@ -256,7 +257,7 @@ export class HelperPool {
           if (msg?.ready === true) { resolveReady(); continue; }
           if (msg?.ready === false) {
             const reason = typeof msg.reason === "string" && /^[a-z_]{1,40}$/.test(msg.reason) ? msg.reason : "helper_failed";
-            rejectReady(new HelperStartError(reason, `file helper refused to start (${reason})`));
+            rejectReady(refuse(HelperStartError, reason, `file helper refused to start (${reason})`));
             continue;
           }
           if (this.strict && (h.pending === undefined || msg?.id !== h.pending)) { this._kill(h, "unexpected response id"); return; }

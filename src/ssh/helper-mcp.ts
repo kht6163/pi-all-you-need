@@ -7,6 +7,7 @@ import { isIP } from "node:net";
 import { posix, win32 } from "node:path";
 import { CONTAINER_LABEL, containerName, containerNameRe, containerTagOk, containerTail, scopeOk } from "../docker-names.ts";
 import { encodeFrame, FrameError, frameJson, jsonFrame, type Frame } from "./frames.ts";
+import { refuse } from "../refusal.ts";
 import { MCP_SSH_SESSION, SSH_FRAME, SSH_LIMITS, SSH_MCP_LIMITS, type SshChannel } from "./types.ts";
 import { HEX64, SHELL_ENV_NAME as ENV_NAME } from "../ids.ts";
 import {
@@ -106,7 +107,7 @@ function mcpRefusal(e: unknown, codes: ReadonlySet<string>, count?: number): unk
   if (e.code === "remote_unsupported" && ["linux", "darwin", "windows"].includes(p?.os)) params = { os: p.os };
   if ((e.code === "not_found" || e.code === "not_a_file" || e.code === "too_large") && Number.isInteger(p?.index) && p.index >= 0 && (count === undefined || p.index < count)) params = { index: p.index };
   if (e.code === "docker_unavailable" && (p?.reason === "down" || p?.reason === "denied")) params = { reason: p.reason };
-  return new HelperError(e.code, e.message, params ? { params } : undefined);
+  return refuse(HelperError, e.code, e.message, { params: params ? { params } : undefined });
 }
 /**
  * An IP literal as the SSH-host HTTP's address check (7.6e) may take it: no zone, an IPv4-mapped IPv6 address as the
@@ -250,7 +251,7 @@ export async function mcpSpawn(ch: SshChannel, params: McpSpawnParams, o: McpSpa
     if (first.done) throw broken("no answer");
     if (first.value.type !== SSH_FRAME.ready) throw new FrameError("unexpected", `frame ${first.value.type} before the answer`);
     const r = readyOf(first.value);
-    if (!r.ok) throw mcpRefusal(new HelperError(r.code, r.message, r.extra as any), MCP_SPAWN_CODES);
+    if (!r.ok) throw mcpRefusal(refuse(HelperError, r.code, r.message, { params: r.extra as any }), MCP_SPAWN_CODES);
     const m = (r.value as any)?.moved;
     if (!Array.isArray(m) || m.length > params.pin.length || !m.every((x: any) => params.pin.some((p) => p.path === x?.path) && str(x.identity) && x.identity.length <= 512)) throw new FrameError("bad_json", "an answer of the wrong shape");
     moved = m.map((x: any) => ({ path: x.path, identity: x.identity }));
@@ -359,7 +360,7 @@ export function mcpPin(h: HelperHost, paths: readonly string[], o: { optional?: 
 export async function mcpResolve(h: HelperHost, name: string): Promise<string[]> {
   if (str(name) && isIP(name) !== 0) {
     const ip = plainIp(name);
-    if (ip === undefined) throw new HelperError("invalid", "an address with a zone or of another form");
+    if (ip === undefined) throw refuse(HelperError, "invalid", "an address with a zone or of another form");
     return [ip];
   }
   return mcpOpOn(h, { op: "resolve", name });

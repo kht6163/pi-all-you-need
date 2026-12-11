@@ -26,6 +26,7 @@ export const hostFlavor = (platform: string = process.platform): ConfineFlavor =
 import { NONCE, syncLine } from "./frames.ts";
 import { LineSplitter } from "../line-split.ts";
 import { SSH_LIMITS } from "./types.ts";
+import type { HelperErrorCode } from "./helper-codes.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
 const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
@@ -47,7 +48,7 @@ export function rootState(root: unknown, flavor: ConfineFlavor = hostFlavor()): 
   try { return statSync(real).isDirectory() ? "ok" : "project_replaced"; } catch { return "project_missing"; }
 }
 
-const fail = (code: string, message: string, path?: string) => ({ ok: false, error: { code, message, ...(path === undefined ? {} : { path }) } });
+const fail = (code: HelperErrorCode, message: string, path?: string) => ({ ok: false, error: { code, message, ...(path === undefined ? {} : { path }) } });
 const denied = (p: unknown, e: any) => fail("permission_denied", String(e?.message ?? e), typeof p === "string" ? p : undefined);
 const b64 = (u: Uint8Array) => ({ __b64: Buffer.from(u).toString("base64") });
 
@@ -498,7 +499,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
 }
 
 /** A node error as the env's FileError codes (pi-durable env FileErrorCode). */
-export function fsCode(e: any): string {
+export function fsCode(e: any): HelperErrorCode {
   switch (e?.code) {
     case "ENOENT": return "not_found";
     case "EACCES": case "EPERM": return "permission_denied";

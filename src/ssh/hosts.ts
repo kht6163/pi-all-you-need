@@ -25,9 +25,10 @@ import { dirname } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { destOk } from "./argv.ts";
 import { SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import {
   SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_LIMITS, SSH_OSES, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_SHELL_CHOICES, SSH_USER,
-  type SshHost, type SshResolveSummary, type SshShellChoice,
+  type SshErrorCode, type SshHost, type SshResolveSummary, type SshShellChoice,
 } from "./types.ts";
 import { HEX64 } from "../ids.ts";
 
@@ -37,35 +38,35 @@ export type StoredHost = SshHost & { summary?: SshResolveSummary };
 // ---- the field checks -------------------------------------------------------------------------------------------------
 
 export function checkDest(d: unknown): string {
-  if (!destOk(d)) throw new SshError("bad_dest", "not a destination ssh takes here (letters, digits and . _ @ : + -, at most one @, not starting with -)");
+  if (!destOk(d)) throw refuse(SshError, "bad_dest", "not a destination ssh takes here (letters, digits and . _ @ : + -, at most one @, not starting with -)");
   return d;
 }
 export function checkUser(u: unknown, dest?: string): string | undefined {
   if (u === undefined || u === null || u === "") return undefined;
-  if (typeof u !== "string" || !SSH_USER.test(u)) throw new SshError("bad_user", "not a login name ssh takes here");
-  if (dest?.includes("@")) throw new SshError("bad_user", "the destination already names a user");
+  if (typeof u !== "string" || !SSH_USER.test(u)) throw refuse(SshError, "bad_user", "not a login name ssh takes here");
+  if (dest?.includes("@")) throw refuse(SshError, "bad_user", "the destination already names a user");
   return u;
 }
 export function checkPort(p: unknown): number | undefined {
   if (p === undefined || p === null || p === "") return undefined;
-  if (!Number.isInteger(p) || (p as number) < 1 || (p as number) > 65535) throw new SshError("bad_port", "a port is 1-65535");
+  if (!Number.isInteger(p) || (p as number) < 1 || (p as number) > 65535) throw refuse(SshError, "bad_port", "a port is 1-65535");
   return p as number;
 }
 export function checkName(n: unknown, dest: string): string {
   if (n === undefined || n === null || n === "") return dest.slice(dest.indexOf("@") + 1).slice(0, SSH_HOST_NAME_MAX);
   if (typeof n !== "string" || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n) || !n.trim() || [...n].length > SSH_HOST_NAME_MAX) {
-    throw new SshError("bad_host_name", `a name is 1-${SSH_HOST_NAME_MAX} characters without control characters`, { max: SSH_HOST_NAME_MAX });
+    throw refuse(SshError, "bad_host_name", `a name is 1-${SSH_HOST_NAME_MAX} characters without control characters`, { params: { max: SSH_HOST_NAME_MAX } });
   }
   return n.trim();
 }
 export function checkRuntime(r: unknown): string | undefined {
   if (r === undefined || r === null || r === "") return undefined;
-  if (typeof r !== "string" || !(SSH_RUNTIME_POSIX.test(r) || SSH_RUNTIME_WIN32.test(r)) || r.split(/[\\/]/).includes("..")) throw new SshError("bad_runtime", "not an absolute runtime path of plain characters");
+  if (typeof r !== "string" || !(SSH_RUNTIME_POSIX.test(r) || SSH_RUNTIME_WIN32.test(r)) || r.split(/[\\/]/).includes("..")) throw refuse(SshError, "bad_runtime", "not an absolute runtime path of plain characters");
   return r;
 }
-const range = (v: unknown, code: "bad_channels" | "bad_idle", lim: { min: number; max: number }): number | undefined => {
+const range = (v: unknown, code: SshErrorCode, lim: { min: number; max: number }): number | undefined => {
   if (v === undefined || v === null || v === "") return undefined;
-  if (!Number.isInteger(v) || (v as number) < lim.min || (v as number) > lim.max) throw new SshError(code, `${lim.min}-${lim.max}`, { min: lim.min, max: lim.max });
+  if (!Number.isInteger(v) || (v as number) < lim.min || (v as number) > lim.max) throw refuse(SshError, code, `${lim.min}-${lim.max}`, { params: { min: lim.min, max: lim.max } });
   return v as number;
 };
 export const checkChannels = (v: unknown) => range(v, "bad_channels", SSH_LIMITS.channels);
@@ -74,12 +75,12 @@ export const checkIdle = (v: unknown) => range(v, "bad_idle", SSH_LIMITS.idleMin
 export function checkKeychainAsk(v: unknown): false | undefined {
   if (v === true || v === null) return undefined;
   if (v === false) return false;
-  throw new SshError("bad_keychain_ask", "keychainAsk is true or false");
+  throw refuse(SshError, "bad_keychain_ask", "keychainAsk is true or false");
 }
 /** (Stage 10.6v, D529) The edit turns the trust off only: false (or null) clears it; it is given in the keychain dialog alone. */
 export function checkKeychainTrust(v: unknown): undefined {
   if (v === false || v === null) return undefined;
-  throw new SshError("bad_keychain_trust", "keychainTrust is false (the trust is given in the keychain dialog)");
+  throw refuse(SshError, "bad_keychain_trust", "keychainTrust is false (the trust is given in the keychain dialog)");
 }
 /** (Stage 10.6v, D529) A macOS host's keychain features: pinned darwin (the first OS seen) and saying darwin now. */
 export const keychainHost = (h: Pick<SshHost, "osPin" | "platform"> | undefined): boolean => !!h && h.osPin === "darwin" && h.platform?.os === "darwin";
@@ -88,7 +89,7 @@ export const trustTarget = (h: StoredHost): string =>
   `${h.user ? `${h.user}@` : ""}${h.dest}${h.port ? `:${h.port}` : ""} = ${h.summary ? `${h.summary.user}@${h.summary.hostname}:${h.summary.port}` : "?"}`;
 export function checkShell(s: unknown): SshShellChoice | undefined {
   if (s === undefined || s === null || s === "") return undefined;
-  if (!(SSH_SHELL_CHOICES as readonly unknown[]).includes(s)) throw new SshError("bad_host_shell", "auto, bash, pwsh or powershell");
+  if (!(SSH_SHELL_CHOICES as readonly unknown[]).includes(s)) throw refuse(SshError, "bad_host_shell", "auto, bash, pwsh or powershell");
   return s as SshShellChoice;
 }
 
@@ -182,8 +183,8 @@ export class SshHosts {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
-      if (!h) throw new SshError("no_such_host", "no such host");
-      if (!keychainHost(h)) throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
+      if (!keychainHost(h)) throw refuse(SshError, "keychain_unsupported", "this host has no login keychain piayn knows of");
       const n: StoredHost = { ...copy(h), keychainTrust: { at, target: trustTarget(h) } };
       this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
@@ -200,7 +201,7 @@ export class SshHosts {
   }
 
   private save(next: StoredHost[]): void {
-    if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`);
+    if (this.unreadable) throw refuse(SshError, "ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`);
     if (!this.serverId) this.serverId = randomBytes(8).toString("hex");
     const dir = dirname(this.o.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -210,7 +211,7 @@ export class SshHosts {
     this.hosts = next;
     this.revNo++;
   }
-  private writable(): void { if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`); }
+  private writable(): void { if (this.unreadable) throw refuse(SshError, "ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`); }
 
   /** The checked fields of an add (throws the field's code); the destination's resolve comes after this. */
   static input(i: HostInput): Omit<SshHost, "id" | "approved" | "createdAt" | "addedBy" | "platform"> {
@@ -226,8 +227,8 @@ export class SshHosts {
       this.writable();
       const f = SshHosts.input(i);
       const same = this.hosts.find((h) => sameTarget(h, f));
-      if (same) throw new SshError("host_exists", "this destination is a host already", { id: same.id, name: same.name });
-      if (this.hosts.length >= SSH_LIMITS.hosts) throw new SshError("too_many_hosts", `at most ${SSH_LIMITS.hosts} hosts`, { max: SSH_LIMITS.hosts });
+      if (same) throw refuse(SshError, "host_exists", "this destination is a host already", { params: { id: same.id, name: same.name } });
+      if (this.hosts.length >= SSH_LIMITS.hosts) throw refuse(SshError, "too_many_hosts", `at most ${SSH_LIMITS.hosts} hosts`, { params: { max: SSH_LIMITS.hosts } });
       let id = newId();
       while (this.hosts.some((h) => h.id === id)) id = newId();
       const h: StoredHost = { id, ...f, approved: o.approved, createdAt: o.now ?? Date.now(), addedBy: o.addedBy.slice(0, 64), ...(o.summary ? { summary: o.summary } : {}) };
@@ -245,7 +246,7 @@ export class SshHosts {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
-      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
       seen?.(copy(h));
       const n: any = { ...copy(h) };
       if ("name" in e) n.name = checkName(e.name, h.dest);
@@ -258,7 +259,7 @@ export class SshHosts {
       set("keychainTrust", e.keychainTrust, checkKeychainTrust);
       // (Stage 10.6v, D529) the owner confirms the OS the host says it is now: the pin moves (the trust stays off)
       if ("acceptOs" in e) {
-        if (e.acceptOs !== true) throw new SshError("bad_accept_os", "acceptOs is true");
+        if (e.acceptOs !== true) throw refuse(SshError, "bad_accept_os", "acceptOs is true");
         if (n.platform && n.osPin !== n.platform.os) { n.osPin = n.platform.os; delete n.keychainTrust; }
       }
       if (!o.dry) this.save(this.hosts.map((x) => (x.id === id ? n : x)));
@@ -276,7 +277,7 @@ export class SshHosts {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
-      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
       const n: StoredHost = { ...copy(h), ...p };
       if (p.approved !== undefined && !p.summary) delete n.summary;
       if (p.platform) { n.osPin ??= p.platform.os; if (n.osPin !== p.platform.os) delete n.keychainTrust; }
@@ -291,9 +292,9 @@ export class SshHosts {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
-      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
       const n = count();
-      if (n > 0) throw new SshError("host_in_use", "remote projects use this host: remove them first", { count: n });
+      if (n > 0) throw refuse(SshError, "host_in_use", "remote projects use this host: remove them first", { params: { count: n } });
       this.save(this.hosts.filter((x) => x.id !== id));
       return copy(h);
     });

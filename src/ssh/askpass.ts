@@ -23,6 +23,7 @@ import { maskClip, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import type { Os } from "../platform/index.ts";
 import { pathFits, unixSocketMax } from "../platform/sun-path.ts";
 import { SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import { SSH_LIMITS, type SshAuthEvent } from "./types.ts";
 
 /** The env variable the askpass reads its attempt's token from (the master's env only). */
@@ -116,7 +117,7 @@ export class AskpassRelay {
    * did not say why); the transport then refuses every host's start with that reason.
    */
   start(): void {
-    if (!this.fits()) throw new SshError("ssh_socket_path_long", `the login relay's socket path is ${Buffer.byteLength(this.socket)} bytes, more than ${unixSocketMax(this.o.os)} (a unix socket's sun_path): use a shorter PIAYN_HOME`);
+    if (!this.fits()) throw refuse(SshError, "ssh_socket_path_long", `the login relay's socket path is ${Buffer.byteLength(this.socket)} bytes, more than ${unixSocketMax(this.o.os)} (a unix socket's sun_path): use a shorter PIAYN_HOME`);
     const js = join(this.o.run, "askpass.js");
     writeFileSync(js, ASKPASS_JS(this.socket), { mode: 0o600 });
     chmodSync(js, 0o600);

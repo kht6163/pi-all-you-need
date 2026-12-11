@@ -58,6 +58,7 @@ import { classify, stderrLine } from "./classify.ts";
 import { ChannelBudget, openChannel } from "./channels.ts";
 import { readSshConfig } from "./config-read.ts";
 import { reasonError, SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import type { Os } from "../platform/index.ts";
@@ -301,7 +302,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   // the master's ProxyCommand, a login on the remote), whatever asked for it (review S11's budget, until 6.6u the
   // routes' alone: a [test], or a disconnect or an edit and then a tool call, started a master as often as asked)
   const runs = new RollingWindow(o.runsPerMin ?? SSH_LIMITS.resolvePerMin, 60_000);
-  const rateError = () => new SshError("resolve_rate", "too many runs of the ssh config a minute", { retryInSec: runs.retryAfterSec(now()) });
+  const rateError = () => refuse(SshError, "resolve_rate", "too many runs of the ssh config a minute", { params: { retryInSec: runs.retryAfterSec(now()) } });
   const take = () => { const t = now(); if (runs.full(t)) throw rateError(); runs.add(t); };
   const conns = new Map<string, Conn>();
   let closed = false;
@@ -557,8 +558,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
 
   /** The host ready for a request (see the module comment); throws the refusal. */
   const ensureReady = async (id: string, opts: { interactive?: boolean; quiet?: boolean } = {}): Promise<Conn> => {
-    if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
-    if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
+    if (closed || !o.enabled()) throw refuse(SshError, "ssh_off", "SSH is off (Settings > Extensions)");
+    if (!o.hosts.get(id)) throw refuse(SshError, "no_such_host", "no such host");
     const c = conn(id);
     // (Stage 10.6r, D527) a person's request on a ready host: the hook (a macOS host's keychain question) never stops it
     const found = (): Conn => { if (opts.interactive && onInteractive) { try { onInteractive(id); } catch {} } return c; };
@@ -589,7 +590,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       const after = stateOf(id);
       if (after.state === "ready" && c.master) return found();
       if (after.state === "latched" || after.state === "failed") throw reasonError(after.reason!, after.params);
-      if (after.state === "off") throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+      if (after.state === "off") throw refuse(SshError, "ssh_off", "SSH is off (Settings > Extensions)");
       // (Stage 6.8l) a warm-up starts once: its login left for a request; (Stage 6.9f) a request that waited for a
       // warm-up's end (idle) starts its own in the next round
       if (opts.quiet) throw reasonError("auth_needed");
@@ -610,7 +611,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const c = await ensureReady(hostId, { interactive: fo.interactive });
     const m = c.master;
     if (!m || m.done()) throw reasonError("unreachable");
-    if (c.forwards.size >= FORWARDS_PER_HOST) throw new SshError("ssh_busy", "too many forwards on this host");
+    if (c.forwards.size >= FORWARDS_PER_HOST) throw refuse(SshError, "ssh_busy", "too many forwards on this host");
     const dir = join(fwdRoot, hostId);
     const sock = join(dir, `f-${randomBytes(6).toString("hex")}.sock`);
     if (!forwardSockOk(sock, o.os)) throw reasonError("socket_path_long");
@@ -664,7 +665,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     masterNo: (id) => (live(id) ? conns.get(id)!.no : undefined),
     liveOpen: async (id, no, req) => {
       const c = conns.get(id);
-      if (!c || !live(id) || c.no !== no) throw new SshError("ssh_stale", "that connection is gone");
+      if (!c || !live(id) || c.no !== no) throw refuse(SshError, "ssh_stale", "that connection is gone");
       return openOn(c, req);
     },
     setInteractive: (fn) => { onInteractive = fn; },
@@ -685,7 +686,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     cancel: (qid) => relay.cancel(qid),
     scan: async (id) => {
       const h = o.hosts.get(id);
-      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
       const ctx = await ctxOf();
       if (!ctx) { const cl = await clientP; throw reasonError(cl.ok ? "client_missing" : cl.reason, !cl.ok && cl.reason === "client_too_old" ? cl.params : undefined); }
       const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
@@ -708,14 +709,14 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       return out;
     },
     trust: async (id, sha256, replace) => {
-      if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
+      if (!o.hosts.get(id)) throw refuse(SshError, "no_such_host", "no such host");
       const s = scans.get(id);
-      if (!s || now() - s.at > SSH_LIMITS.scanKeepMs) throw new SshError("ssh_stale", "scan the host's keys again");
+      if (!s || now() - s.at > SSH_LIMITS.scanKeepMs) throw refuse(SshError, "ssh_stale", "scan the host's keys again");
       const picked = s.keys.filter((k) => sha256.includes(k.sha256));
-      if (!sha256.length || picked.length !== new Set(sha256).size) throw new SshError("ssh_stale", "a key that is not in the last scan");
+      if (!sha256.length || picked.length !== new Set(sha256).size) throw refuse(SshError, "ssh_stale", "a key that is not in the last scan");
       const owner = picked.find((k) => k.known === "changed" && k.source === "owner");
-      if (owner) throw new SshError("ssh_host_key_changed", "the old key is in the owner's own known_hosts: fix it in a terminal on the server (ssh-keygen -R)");
-      if (picked.some((k) => k.known === "changed") && !replace) throw new SshError("ssh_stale", "a changed key needs replace: true");
+      if (owner) throw refuse(SshError, "ssh_host_key_changed", "the old key is in the owner's own known_hosts: fix it in a terminal on the server (ssh-keygen -R)");
+      if (picked.some((k) => k.known === "changed") && !replace) throw refuse(SshError, "ssh_stale", "a changed key needs replace: true");
       known.trust(id, picked.filter((k) => k.known !== "same"), replace);
       scans.delete(id);
       say(id, `host key trusted: ${picked.map((k) => `${k.host} ${k.type} ${k.sha256}`).join(", ")}`);
@@ -746,13 +747,13 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     },
     installKey: async (id, expect) => {
       const h = o.hosts.get(id);
-      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!h) throw refuse(SshError, "no_such_host", "no such host");
       const pub = await transport.publicKey(id);
       // the key next to the host's own IdentityFile, else the one Settings shows (both the server user's)
       const shown = pub?.sha256 === expect ? pub : await transport.publicKey();
-      if (!pub && !shown) throw new SshError("no_public_key", "no public key next to the identity files ssh uses for this host");
-      if (shown?.sha256 !== expect) throw new SshError("ssh_stale", "the public key is another one now: look again");
-      if (!installer) throw new SshError("key_install_failed", "installing a key is not available yet");
+      if (!pub && !shown) throw refuse(SshError, "no_public_key", "no public key next to the identity files ssh uses for this host");
+      if (shown?.sha256 !== expect) throw refuse(SshError, "ssh_stale", "the public key is another one now: look again");
+      if (!installer) throw refuse(SshError, "key_install_failed", "installing a key is not available yet");
       const c = await ensureReady(id, { interactive: true });
       await installer({ hostId: id, host: h, line: shown.line, open: (req) => openOn(c, req) });
       c.asks = undefined; // (Stage 6.9f: the next master may log in with it; a warm-up finds out quietly)
@@ -784,7 +785,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     take,
     forward,
     socketFor: (hostId) => {
-      if (!o.hosts.get(hostId)) throw new SshError("no_such_host", "no such host");
+      if (!o.hosts.get(hostId)) throw refuse(SshError, "no_such_host", "no such host");
       const dir = join(fwdRoot, hostId);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       chmodSync(fwdRoot, 0o700);
@@ -794,8 +795,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       return sock;
     },
     connect: async (id, opts = {}) => {
-      if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
-      if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+      if (!o.hosts.get(id)) throw refuse(SshError, "no_such_host", "no such host");
+      if (closed || !o.enabled()) throw refuse(SshError, "ssh_off", "SSH is off (Settings > Extensions)");
       const s = stateOf(id);
       // (Stage 6.6u) a start would be needed and the budget is spent: refused before the latch and the backoff go
       const c = conns.get(id);
@@ -824,7 +825,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     },
     forget: async (id) => {
       const c = conns.get(id);
-      if (c) await stop(c, "keep", new SshError("no_such_host", "the host was removed"));
+      if (c) await stop(c, "keep", refuse(SshError, "no_such_host", "the host was removed"));
       conns.delete(id);
       states.delete(id);
       scans.delete(id);
@@ -852,7 +853,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     setEnabled: async (on) => {
       const ids = o.hosts.list().map((h) => h.id);
       if (!on) {
-        await Promise.all(ids.map((id) => stop(conn(id), "off", new SshError("ssh_off", "SSH was turned off"))));
+        await Promise.all(ids.map((id) => stop(conn(id), "off", refuse(SshError, "ssh_off", "SSH was turned off"))));
         // (Stage 10.9q) the listener does not await this: an on while the masters stopped already made them idle
         if (o.enabled()) return;
         for (const id of ids) states.set(id, "off");
@@ -869,7 +870,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       closed = true;
       for (const end of [...shortCalls]) end();
       relay.close();
-      await Promise.all([...conns.values()].map((c) => stop(c, "keep", new SshError("ssh_off", "the server is stopping"))));
+      await Promise.all([...conns.values()].map((c) => stop(c, "keep", refuse(SshError, "ssh_off", "the server is stopping"))));
     },
   };
   return transport;

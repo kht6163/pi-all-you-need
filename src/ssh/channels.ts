@@ -21,6 +21,7 @@ import { channelArgs } from "./argv.ts";
 import { madeEnv } from "./binary.ts";
 import { SESSION_REFUSED } from "./classify.ts";
 import { SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import { spawnCheck, type SshRunContext } from "./run.ts";
 import { SSH_LIMITS, type SshChannel, type SshChannelRequest } from "./types.ts";
 import { errLine } from "../mask.ts";
@@ -71,13 +72,13 @@ export class ChannelBudget {
         fail: (e: Error) => { clear(); reject(e); },
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const onAbort = () => { this.drop(w); w.fail(new SshError("ssh_busy", "the request was cancelled while it waited for a channel")); };
+      const onAbort = () => { this.drop(w); w.fail(refuse(SshError, "ssh_busy", "the request was cancelled while it waited for a channel")); };
       const clear = () => { if (timer) clearTimeout(timer); timer = undefined; o.signal?.removeEventListener("abort", onAbort); };
       const arm = () => {
-        timer = setTimeout(() => { this.drop(w); w.fail(new SshError("ssh_busy", "no SSH channel came free in time (the host is busy)")); }, o.waitMs ?? SSH_LIMITS.channelWaitMs);
+        timer = setTimeout(() => { this.drop(w); w.fail(refuse(SshError, "ssh_busy", "no SSH channel came free in time (the host is busy)")); }, o.waitMs ?? SSH_LIMITS.channelWaitMs);
         o.signal?.addEventListener("abort", onAbort, { once: true });
       };
-      if (o.signal?.aborted) { reject(new SshError("ssh_busy", "the request was cancelled")); return; }
+      if (o.signal?.aborted) { reject(refuse(SshError, "ssh_busy", "the request was cancelled")); return; }
       this.waiting.push(w);
       arm();
     });

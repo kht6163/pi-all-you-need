@@ -17,6 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join, posix, win32 } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
 import { maskClip } from "../mask.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-runner.ts";
 import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type PoolOptions } from "../fs-pool.ts";
 import { POSIX, WIN32 } from "./confine.ts";
@@ -32,11 +33,15 @@ import { tidyScript } from "../lsp/remote.ts";
 
 export { noEnvFileArgs };
 
-/** A failure of the helper protocol (code ssh_helper_failed) or a refusal the helper answered (its own code). */
-export class HelperError extends Error {
-  constructor(readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+/**
+ * A failure of the helper protocol (code ssh_helper_failed) or a refusal the helper answered (its own code). (Stage 11.8k,
+ * D590) A marker: refuse(HelperError, code, message, {params}); never answered as it is (toServerError, mcpRefusal turn
+ * it into the route's refusal), so its status is only the class's.
+ */
+export class HelperError extends Refusal {
+  static override status = 502;
 }
-export const broken = (why: string) => new HelperError("ssh_helper_failed", `remote helper: ${why}`);
+export const broken = (why: string) => refuse(HelperError, "ssh_helper_failed", `remote helper: ${why}`);
 
 /** Opens one channel on the host (the transport's SshChannels.open bound to a host id). */
 export type HelperOpen = (req: SshChannelRequest) => Promise<SshChannel>;
@@ -98,8 +103,8 @@ export type HelperRuntime = { path: string; kind: SshRuntimeKind; version: strin
  * environment of every remote command; none for node.
  */
 export function helperCommand(family: SshShellFamily, runtime: HelperRuntime, sha12: string, mode: Exclude<SshHelperMode, "env-dump">): string {
-  if (!checkRuntime(family, runtime.path)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
-  if (runtime.kind !== "bun" && runtime.kind !== "node") throw new HelperError("bad_runtime", "the runtime is neither bun nor node");
+  if (!checkRuntime(family, runtime.path)) throw refuse(HelperError, "bad_runtime", "the runtime path is not one piayn can quote");
+  if (runtime.kind !== "bun" && runtime.kind !== "node") throw refuse(HelperError, "bad_runtime", "the runtime is neither bun nor node");
   if (!SHA12.test(sha12)) throw new Error("bad helper token");
   if (!(SSH_HELPER_MODES as readonly string[]).includes(mode) || mode === ("env-dump" as string)) throw new Error("bad helper mode");
   const rt = runtime.path, args = [...noEnvFileArgs(runtime.kind, runtime.version, family === "posix" ? "posix" : "win32"), `${HELPER_DIR}/${sha12}.mjs`, mode].join(" ");
@@ -150,7 +155,7 @@ const POSIX_CANDIDATES = ["/opt/homebrew/bin/bun", "/opt/homebrew/bin/node", "/u
  */
 export function probeCommand(nonce: string, runtime?: string): string {
   if (!NONCE.test(nonce)) throw new Error("bad nonce");
-  if (runtime !== undefined && !SSH_RUNTIME_POSIX.test(runtime)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
+  if (runtime !== undefined && !SSH_RUNTIME_POSIX.test(runtime)) throw refuse(HelperError, "bad_runtime", "the runtime path is not one piayn can quote");
   const kv = (k: string, v: string) => `printf "${k}=%s\\n" "${v}"`;
   const each = `case "$c" in /*) [ -x "$c" ] && printf "rt=%s %s\\n" "$c" "$("$c" --version 2>/dev/null | head -n 1)";; esac`;
   const list = runtime !== undefined ? runtime
@@ -176,7 +181,7 @@ export function probeCommand(nonce: string, runtime?: string): string {
  */
 export function probeCommandWindows(family: "cmd" | "powershell", nonce: string, runtime?: string): string {
   if (!NONCE.test(nonce)) throw new Error("bad nonce");
-  if (runtime !== undefined && !SSH_RUNTIME_WIN32.test(runtime)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
+  if (runtime !== undefined && !SSH_RUNTIME_WIN32.test(runtime)) throw refuse(HelperError, "bad_runtime", "the runtime path is not one piayn can quote");
   if (family === "cmd") {
     const ver = (p: string) => `for /f "delims=" %V in ('"${p}" --version 2^>nul') do @echo rt=${p} %V`;
     const head = `echo piayn-sync ${nonce}& echo os=windows& echo arch=%PROCESSOR_ARCHITECTURE%& echo home=%USERPROFILE%`;
@@ -305,7 +310,7 @@ export function platformOf(info: ProbeInfo, family: SshShellFamily, named?: stri
  * last program's exit status as its own.
  */
 export function windowsShellArgv(shell: "bash" | "pwsh" | "powershell", path: string, script: string): string[] {
-  if (!SSH_RUNTIME_WIN32.test(path)) throw new HelperError("bad_runtime", "the shell path is not one piayn can run");
+  if (!SSH_RUNTIME_WIN32.test(path)) throw refuse(HelperError, "bad_runtime", "the shell path is not one piayn can run");
   if (shell === "bash") return [path, "-c", script];
   return [path, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script)];
 }
@@ -423,7 +428,7 @@ export async function frameCall(ch: SshChannel, params: Record<string, unknown> 
       if (f.type !== SSH_FRAME.ready) throw new FrameError("unexpected", `frame ${f.type} where an answer was due`);
       const r = readyOf(f);
       ch.kill(); // one answer: whatever the helper does next is not read
-      if (!r.ok) throw new HelperError(r.code, r.message, r.extra as any);
+      if (!r.ok) throw refuse(HelperError, r.code, r.message, { params: r.extra as any });
       return r.value;
     }
     throw broken("no answer");
@@ -467,7 +472,7 @@ export const hasNul = (s: string) => s.includes("\0");
 export function runParams(root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[] }, base: { serverId: string; host: string; env?: Record<string, string>; nonce?: string; window?: SshRunParams["window"] }): HelperRunParams {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-")) throw new Error("invalid argv");
   for (const [k, v] of Object.entries(opts.env ?? {})) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
-  if (opts.stdoutTo !== undefined) throw new HelperError("remote_unsupported", "stdoutTo is not available for a remote project", { feature: "stdoutTo" });
+  if (opts.stdoutTo !== undefined) throw refuse(HelperError, "remote_unsupported", "stdoutTo is not available for a remote project", { params: { feature: "stdoutTo" } });
   const env = base.env || opts.env ? { ...(base.env ?? {}), ...(opts.env ?? {}) } : undefined;
   return {
     argv: [...argv], cwd: opts.cwd !== undefined ? [opts.cwd] : [...(opts.cwds ?? [])], root, ...(env ? { env } : {}),
@@ -536,7 +541,7 @@ export async function runStream(ch: SshChannel, params: HelperRunParams, o: RunS
       if (!ready) {
         if (f.type !== SSH_FRAME.ready) throw new FrameError("unexpected", `frame ${f.type} before the ready frame`);
         const r = readyOf(f);
-        if (!r.ok) throw new HelperError(r.code, r.message, r.extra as any);
+        if (!r.ok) throw refuse(HelperError, r.code, r.message, { params: r.extra as any });
         ready = true;
         continue;
       }
@@ -602,7 +607,7 @@ const openCode = (e: any) => (typeof e?.code === "string" && /^[a-z_]{1,40}$/.te
 export function fsHelperSpawn(open: HelperOpen, command: string, root: string, o: { idleMs?: number } = {}): HelperSpawn {
   return async () => {
     let ch: SshChannel;
-    try { ch = await open({ command, kind: "short" }); } catch (e: any) { throw new HelperStartError(openCode(e), String(e?.message ?? e)); }
+    try { ch = await open({ command, kind: "short" }); } catch (e: any) { throw refuse(HelperStartError, openCode(e), String(e?.message ?? e)); }
     drainStderr(ch);
     const nonce = newNonce();
     const enc = new TextEncoder();
@@ -781,7 +786,7 @@ export async function ensureHelper(h: HelperHost): Promise<"present" | "installe
     }
     return "installed";
   }
-  if (h.family !== "posix") throw new HelperError("ssh_sftp_unavailable", "the helper can only be installed over sftp on this host");
+  if (h.family !== "posix") throw refuse(HelperError, "ssh_sftp_unavailable", "the helper can only be installed over sftp on this host");
   const ch = await h.open({ command: installCommand(h.bundle.sha12, randomBytes(8).toString("hex")), kind: "short" });
   drainStderr(ch);
   await ch.write(h.bundle.bytes);

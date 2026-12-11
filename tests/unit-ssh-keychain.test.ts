@@ -18,6 +18,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SshError } from "../src/ssh/errors.ts";
+import { refuse } from "../src/refusal.ts";
 import { keychainHost, SshHosts } from "../src/ssh/hosts.ts";
 import { createKeychain, exitKind, LOCK_COMMAND, LOGIN_KEYCHAIN, parseInfo, passwordOk, PROBE_COMMAND, quoteV1, SECURITY, SHELL_COMMAND, UNLOCK_COMMAND, unlockPayload } from "../src/ssh/keychain.ts";
 import { SSH_LIMITS, type SshAuthEvent, type SshChannelRequest } from "../src/ssh/types.ts";
@@ -129,7 +130,7 @@ function rig(o: { ask?: false; trusted?: false; pin?: "linux" } = {}) {
   };
   const t: any = {
     masterNo: () => (r.live ? r.master : undefined),
-    liveOpen: async (_id: string, m: number, req: SshChannelRequest) => { if (!r.live || m !== r.master) throw new SshError("ssh_stale", "gone"); return channel(req); },
+    liveOpen: async (_id: string, m: number, req: SshChannelRequest) => { if (!r.live || m !== r.master) throw refuse(SshError, "ssh_stale", "gone"); return channel(req); },
     onState: (cb: any) => { r.stateFns.push(cb); return () => {}; },
     setInteractive: (fn: any) => { r.hook = fn; },
     questions: () => r.logins,

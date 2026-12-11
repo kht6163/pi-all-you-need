@@ -26,6 +26,12 @@ import { CODE, isRefuse, lits, nameOf, read } from "./helpers/error-codes.ts";
 
 const TODO_DIR = join(ROOT, "tests/lint-error-makers.todo");
 const HOME = "src/refusal.ts";
+/**
+ * (Stage 11.8k) Rule 3's few: classes inside the SSH remote helper bundle (src/ssh/remote-main.ts and what it imports)
+ * that keep their code field — making them Refusal subclasses would change the helper's bytes (every host uploads it
+ * again); their codes are typed by src/ssh/helper-codes.ts HELPER_ERRORS (or a literal union), declared outside the bundle.
+ */
+const WIRE = new Set(["src/ssh/frames.ts FrameError", "src/ssh/remote-keys.ts KeyError", "src/ssh/remote-mcp.ts McpOpError"]);
 
 const extendsOf = (c: ts.ClassLikeDeclaration): string => {
   const h = c.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -76,7 +82,7 @@ function breaks(files: [string, string][]): string[] {
       if (ts.isClassLike(n) && n.name) {
         const base = extendsOf(n), ctor = n.members.find(ts.isConstructorDeclaration);
         if (n.name.text !== "Refusal" && isRefusal(n.name.text) && ctor) at(ctor, 2, `${n.name.text} has a constructor: a Refusal subclass is a marker (static statuses / status / mask, fields set by refuse's extra)`);
-        if (base === "Error" && !(f === HOME && n.name.text === "Refusal")) {
+        if (base === "Error" && !(f === HOME && n.name.text === "Refusal") && !WIRE.has(`${f} ${n.name.text}`)) {
           const field = n.members.find((m) => ts.isPropertyDeclaration(m) && nameOf(m.name) === "code");
           const param = ctor?.parameters.find((p) => nameOf(p.name) === "code");
           if (field || param) at(field ?? param!, 3, `${n.name.text} extends Error with a code: make it a Refusal subclass`);

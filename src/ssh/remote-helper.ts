@@ -43,6 +43,7 @@ import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.
 import { endTree } from "./remote-tree.ts";
 import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
 import { SSH_FRAME, SSH_HELPER_MODES, SSH_HOST_ID, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
+import type { HelperErrorCode } from "./helper-codes.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
 const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
@@ -105,7 +106,7 @@ async function boot(): Promise<{ p: any; io: RunIo }> {
 }
 
 const answer = (io: RunIo, v: unknown) => io.finish(SSH_FRAME.ready, JSON.stringify({ ok: true, value: v }));
-const refuse = (io: RunIo, code: string, message: string, extra: Record<string, unknown> = {}) =>
+const refuse = (io: RunIo, code: HelperErrorCode, message: string, extra: Record<string, unknown> = {}) =>
   io.finish(SSH_FRAME.ready, JSON.stringify({ ok: false, error: { code, message, ...extra } }));
 
 // ---- modes ----------------------------------------------------------------------------------------------------------
@@ -158,7 +159,7 @@ async function browse() {
     return refuse(io, "invalid", "unknown browse op");
   } catch (e: any) {
     if (e instanceof KeyError) return refuse(io, e.code, e.message);
-    if (e instanceof ProjectError) return refuse(io, e.code, e.message, { status: e.status, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof ProjectError) return refuse(io, e.code as HelperErrorCode, e.message, { status: e.status, ...(e.params ? { params: e.params } : {}) });
     return refuse(io, "unknown", String(e?.message ?? e));
   }
 }

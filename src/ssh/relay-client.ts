@@ -16,6 +16,7 @@
 import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { errLine, maskClip } from "../mask.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { encodeFrame, FrameDecoder, FROM_HELPER, frameJson, jsonFrame, SyncStripper } from "./frames.ts";
 import { helperCommand, newNonce, type HelperHost } from "./helper-client.ts";
 import {
@@ -35,8 +36,8 @@ export async function mcpRelay(h: HelperHost, ip: string, port: number, sock: st
 }
 
 /** The helper refused the relay (its ready answer's code), or did not answer in time (ssh_helper_failed). */
-export class RelayRefused extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+export class RelayRefused extends Refusal {
+  static override status = 502; // (Stage 11.8k, D590: a marker, never answered as it is)
 }
 
 export type LocalRelay = {
@@ -148,7 +149,7 @@ export async function openRelay(ch: SshChannel, params: Record<string, unknown> 
   const timer = setTimeout(() => { if (!closed) { ready({ ok: false, code: "ssh_helper_failed", message: "the helper did not answer in time" }); shutdown("no answer", false); } }, o.readyMs ?? 20_000);
   const a = await answered;
   clearTimeout(timer);
-  if (!a.ok) { shutdown("refused", false); throw new RelayRefused(a.code, a.message); }
+  if (!a.ok) { shutdown("refused", false); throw refuse(RelayRefused, a.code, a.message); }
 
   // the local socket
   server = createServer({ allowHalfOpen: true } as any, (s: Socket) => {
@@ -167,9 +168,9 @@ export async function openRelay(ch: SshChannel, params: Record<string, unknown> 
     server!.once("error", () => res(false));
     server!.listen(sock, () => res(true));
   });
-  if (!listening) { shutdown("listen failed", false); throw new RelayRefused("ssh_helper_failed", "the relay's socket could not be made"); }
+  if (!listening) { shutdown("listen failed", false); throw refuse(RelayRefused, "ssh_helper_failed", "the relay's socket could not be made"); }
   try { chmodSync(sock, 0o600); } catch {}
-  if (closed) { rmSync(sock, { force: true }); throw new RelayRefused("ssh_helper_failed", "the relay ended at once"); }
+  if (closed) { rmSync(sock, { force: true }); throw refuse(RelayRefused, "ssh_helper_failed", "the relay ended at once"); }
   hb = setInterval(() => write(SSH_FRAME.heartbeat), o.heartbeatMs ?? SSH_LIMITS.heartbeatMs);
 
   return {

@@ -19,6 +19,7 @@ import { createMcpManager } from "../src/mcp/manager.ts";
 import { createSshHttpTransport, SshRoute, type SshHttpDeps } from "../src/mcp/ssh-http.ts";
 import { sshHttpDeps } from "../src/mcp/ssh-http-deps.ts";
 import { SshError } from "../src/ssh/errors.ts";
+import { refuse } from "../src/refusal.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { openRelay } from "../src/ssh/relay-client.ts";
 import { checkHostTarget, reachTarget } from "../src/ssh/remote-reach.ts";
@@ -269,10 +270,10 @@ describe("the ssh-http kind (Stage 7.6e; the relay: 7.6i)", () => {
     // (the helper's own "no answer": dns_failed, as src/ssh/remote-mcp.ts answers it)
     expect(await startCode("http://mcp.lan:80/mcp", r.deps({ resolve: async () => { throw Object.assign(new Error("no answer"), { code: "dns_failed" }); } }))).toBe("mcp_dns_failed");
     expect(await startCode("http://10.0.0.1:80/mcp", r.deps())).toBe("mcp_address_class_changed");
-    const down = r.deps({ resolve: async () => { throw new SshError("ssh_unreachable", "down"); } });
+    const down = r.deps({ resolve: async () => { throw refuse(SshError, "ssh_unreachable", "down"); } });
     const e = await createSshHttpTransport(ctxOf(serverOf(r.hostId, "http://mcp.lan"), "http://mcp.lan/mcp"), down, { env: { PIAYN_MCP_NET: "loopback" }, self: noSelf }).then(() => undefined, (x) => x);
     expect([e?.code, e?.params]).toEqual(["mcp_ssh_unavailable", { reason: "ssh_unreachable" }]);
-    expect(await startCode("http://mcp.lan:80/mcp", r.deps({ resolve: async () => { throw new SshError("ssh_busy", "busy"); } }))).toBe("mcp_ssh_busy");
+    expect(await startCode("http://mcp.lan:80/mcp", r.deps({ resolve: async () => { throw refuse(SshError, "ssh_busy", "busy"); } }))).toBe("mcp_ssh_busy");
     expect(await startCode("https://mcp.example/mcp", r.deps(), "public")).toBe("mcp_address_denied");
     // this box's own LAN address on a refused port: never, whatever the host says
     const own = refreshOwnAddresses().find((a) => !a.includes(":") && !a.startsWith("127."));
@@ -304,7 +305,7 @@ describe("the ssh-http kind (Stage 7.6e; the relay: 7.6i)", () => {
     const answers: Record<string, string[]> = { "mcp.lan": ["127.0.0.1"], "mixed.lan": ["127.0.0.1", "10.0.0.1"], "meta.lan": ["169.254.169.254"] };
     let down = false;
     const helper = {
-      resolve: async (name: string) => { if (down) throw new SshError("ssh_unreachable", "down"); return answers[name] ?? []; },
+      resolve: async (name: string) => { if (down) throw refuse(SshError, "ssh_unreachable", "down"); return answers[name] ?? []; },
       reach: async (ip: string, p: number) => ({ ...(await reachTarget({ ip, port: p }, 2000)), addresses: ["127.0.0.1"] }), // (another machine's)
       relay: async () => { throw new Error("no relay in this test"); },
     };

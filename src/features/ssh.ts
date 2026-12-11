@@ -71,6 +71,7 @@ import type { ProjectStore } from "../projects.ts";
 import { destOk } from "../ssh/argv.ts";
 import { configAliases, readAliasesFile } from "../ssh/config-read.ts";
 import { SshError } from "../ssh/errors.ts";
+import { refusalReply, Refusal, refuse } from "../refusal.ts";
 import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
 import { remoteHelperBundle } from "../ssh/helper-client.ts";
 import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
@@ -183,8 +184,8 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   };
   /** A host's answer: its view at the top (the UI's shape) and as `host`. */
   const hostAnswer = (h: StoredHost) => { const v = view(h); return { ok: true, ...v, host: v }; };
-  const on = () => { if (!enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)"); };
-  const hostOf = (id: string) => { const h = hosts.get(id); if (!h) throw new SshError("no_such_host", "no such host"); return h; };
+  const on = () => { if (!enabled()) throw refuse(SshError, "ssh_off", "SSH is off (Settings > Extensions)"); };
+  const hostOf = (id: string) => { const h = hosts.get(id); if (!h) throw refuse(SshError, "no_such_host", "no such host"); return h; };
   const targetOf = (b: Record<string, any>) => {
     const f = SshHosts.input({ dest: b.dest, user: b.user, port: b.port });
     return { dest: f.dest, ...(f.user ? { user: f.user } : {}), ...(f.port ? { port: f.port } : {}) };
@@ -218,7 +219,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (rest === "/warm") {
         // (Stage 6.8l, D366) answered at once; the switch off or a host not idle: nothing (never a 4xx a page would log)
         const ids = Array.isArray(b.hosts) && b.hosts.length >= 1 && b.hosts.length <= 16 && b.hosts.every((x: unknown) => typeof x === "string" && SSH_HOST_ID.test(x)) ? [...new Set(b.hosts as string[])] : undefined;
-        if (!ids) return json(400, { error: "send {hosts: [1-16 host ids]}", code: "bad_json_body" });
+        if (!ids) return json(...refusalReply(refuse(Refusal, "bad_json_body", "send {hosts: [1-16 host ids]}", { status: 400 }), "none"));
         const started = enabled() ? ids.filter((id) => transport.warm(id)) : [];
         if (started.length) log(`ssh: warming up ${started.map((id) => `"${hosts.get(id)?.name ?? id}"`).join(", ")} for ${peer ?? "?"}`);
         return json(200, { ok: true, started });
@@ -235,7 +236,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         SshHosts.input(b); // every field checked before the config runs
         rate();
         const r = await transport.resolve(targetOf(b));
-        if (r.hash !== expectOf(b)) throw new SshError("ssh_stale", "the ssh config says something else now: look at the summary again");
+        if (r.hash !== expectOf(b)) throw refuse(SshError, "ssh_stale", "the ssh config says something else now: look at the summary again");
         const h = await hosts.add(b, { approved: r.hash, addedBy: peer ?? "?", summary: r.summary });
         log(`ssh: host "${h.name}" (${h.id}) added by ${peer ?? "?"}`);
         // the first connection in the background: a person added it (a login question goes to the UI)
@@ -248,37 +249,37 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         // (Stage 10.6r, D527) a keychain question: the answer goes to the host's security on stdin, nowhere else
         on();
         if (q[2]) {
-          if (!kc.cancel(q[1]!)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+          if (!kc.cancel(q[1]!)) throw refuse(SshError, "no_such_prompt", "that question is not open (answered, cancelled or expired)");
           return json(200, { ok: true });
         }
         const answer = b.answer;
-        if (typeof answer !== "string") return json(400, { error: "send {answer}: a string", code: "bad_json_body" });
+        if (typeof answer !== "string") return json(...refusalReply(refuse(Refusal, "bad_json_body", "send {answer}: a string", { status: 400 }), "none"));
         // (Stage 10.6v, S1: counted without another copy of the password's bytes)
-        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
+        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(...refusalReply(refuse(Refusal, "too_large", `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, { status: 413 }), "none"));
         log(`ssh: a keychain password sent by ${peer ?? "?"}${b.trust === true ? " (the account trusted in the dialog)" : ""}`);
         return json(200, { ok: true, ...(await kc.answer(q[1]!, answer, b.trust === true)) });
       }
       if (q) {
         on();
         if (q[2]) {
-          if (!transport.cancel(q[1]!)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+          if (!transport.cancel(q[1]!)) throw refuse(SshError, "no_such_prompt", "that question is not open (answered, cancelled or expired)");
           log(`ssh: a login question cancelled by ${peer ?? "?"}`);
           return json(200, { ok: true });
         }
         const answer = b.answer;
-        if (typeof answer !== "string" || /[\0\r\n]/.test(answer)) return json(400, { error: "send {answer}: a string on one line", code: "bad_json_body" });
-        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
-        if (!transport.answer(q[1]!, answer)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+        if (typeof answer !== "string" || /[\0\r\n]/.test(answer)) return json(...refusalReply(refuse(Refusal, "bad_json_body", "send {answer}: a string on one line", { status: 400 }), "none"));
+        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(...refusalReply(refuse(Refusal, "too_large", `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, { status: 413 }), "none"));
+        if (!transport.answer(q[1]!, answer)) throw refuse(SshError, "no_such_prompt", "that question is not open (answered, cancelled or expired)");
         log(`ssh: a login question answered by ${peer ?? "?"}`);
         return json(200, { ok: true });
       }
       const m = /^\/hosts\/([^/]+)(?:\/([a-z-]+))?$/.exec(rest);
-      if (!m || !SSH_HOST_ID.test(m[1]!)) return json(404, { error: "no such host", code: "no_such_host" });
+      if (!m || !SSH_HOST_ID.test(m[1]!)) throw refuse(SshError, "no_such_host", "no such host");
       const id = m[1]!, verb = m[2];
       if (verb === undefined) {
         // (Stage 10.7g, SR8 S3) the host right before this edit, read in the edits' order (not before an earlier one lands)
         let before = hostOf(id);
-        if (b.dry !== undefined && typeof b.dry !== "boolean") return json(400, { error: "dry: true or false", code: "bad_json_body" });
+        if (b.dry !== undefined && typeof b.dry !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_json_body", "dry: true or false", { status: 400 }), "none"));
         const fields = { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) };
         // (Stage 10.8n, SR10 O3) asked first: the same checks, nothing saved, logged or sent; the MCP servers it would take
         if (b.dry === true) {
@@ -302,7 +303,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         const h = hostOf(id);
         rate();
         const r = await transport.resolve({ dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) });
-        if (r.hash !== expectOf(b)) throw new SshError("ssh_stale", "the ssh config says something else now: look at the summary again");
+        if (r.hash !== expectOf(b)) throw refuse(SshError, "ssh_stale", "the ssh config says something else now: look at the summary again");
         const n = await hosts.approve(id, r.hash, r.summary);
         transport.edited(id);
         log(`ssh: host "${n.name}" (${id}): the new ssh config summary approved by ${peer ?? "?"}`);
@@ -388,7 +389,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       }
       return json(404, { error: "not found" });
     } catch (e) {
-      if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
+      if (e instanceof SshError) return json(...refusalReply(e));
       throw e;
     }
   });

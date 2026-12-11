@@ -15,6 +15,7 @@ import { browseDirs, makeDir, normalizeInputPath, ProjectError as BrowseProjectE
 import { createFsOps, MAX_FILE_BYTES } from "../src/fs-ops.ts";
 import { ProjectError } from "../src/projects.ts";
 import { HelperStartError, hostHelperPool, type HelperProc } from "../src/fs-pool.ts";
+import { refuse } from "../src/refusal.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -161,7 +162,7 @@ describe("a helper pool: a helper of its own spawn, the request line, the strict
   });
 
   test("a start refused with a code of its own (HelperStartError), {\"ready\": false, reason} at once, a silent helper by its timer", async () => {
-    const busy = hostHelperPool("", { timeoutMs: 2000, spawn: async () => { throw new HelperStartError("ssh_busy", "no channel within 30 s"); } });
+    const busy = hostHelperPool("", { timeoutMs: 2000, spawn: async () => { throw refuse(HelperStartError, "ssh_busy", "no channel within 30 s"); } });
     expect(await busy.call("echo", [])).toEqual({ ok: false, error: { code: "ssh_busy", message: "no channel within 30 s" } });
     busy.stop();
     const t0 = Date.now();

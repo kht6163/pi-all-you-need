@@ -9,6 +9,7 @@ import { commandRows, type createCommandSources } from "../prompts.ts";
 import { ProviderError } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
 import { SshError } from "../ssh/errors.ts";
+import { refuse } from "../refusal.ts";
 import type { SshRemote } from "../ssh/remote.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
 
@@ -36,7 +37,7 @@ const str = (v: unknown): v is string => typeof v === "string" && v.length <= 40
  */
 export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, host: string) {
   if (!v || typeof v !== "object" || !str(v.path) || !str(v.display) || !str(v.home) || !(v.parent === null || str(v.parent)) || !Array.isArray(v.dirs)) {
-    throw new SshError("ssh_helper_failed", "remote helper: a browse answer of the wrong shape");
+    throw refuse(SshError, "ssh_helper_failed", "remote helper: a browse answer of the wrong shape");
   }
   const dirs = v.dirs.slice(0, 1000).filter((d: any) => d && str(d.name) && str(d.path)).map((d: any) => {
     const pid = byPath.get(d.path);
@@ -49,9 +50,9 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
 export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh, worktree }: ProjectRouteDeps): void {
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
-    if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
+    if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw refuse(SshError, "no_such_host", "no such host");
     const r = ssh?.();
-    if (!r) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+    if (!r) throw refuse(SshError, "ssh_off", "SSH is off (Settings > Extensions)");
     return r;
   };
   /**
@@ -83,7 +84,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         // a folder on an SSH host (Stage 3.9e1, §4.4): normalized there (its real path, "~" its account's home), then stored
         const r = remoteFor(b.host);
         const n = await r.browse(b.host, "normalize", b.path);
-        if (!n || !str(n.path)) throw new SshError("ssh_helper_failed", "remote helper: a normalize answer of the wrong shape");
+        if (!n || !str(n.path)) throw refuse(SshError, "ssh_helper_failed", "remote helper: a normalize answer of the wrong shape");
         const added = await projects.addRemote({ host: b.host, path: n.path, name: b.name, color: b.color });
         log(`project ${added.id} added: ${b.host}:${added.path}`);
         return json(201, maskDeep(projects.row(added)));

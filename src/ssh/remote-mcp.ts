@@ -51,6 +51,7 @@ import { noWinJob, openWinJob, type WinJob, type WinJobOpen } from "./remote-win
 import { programFile, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree, trackTree, type TreeOs, type TreeTracking } from "./remote-tree.ts";
 import { SSH_FRAME, SSH_HOST_ID, SSH_LIMITS, SSH_MCP_LIMITS } from "./types.ts";
+import type { HelperErrorCode } from "./helper-codes.ts";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A folder's name of the server's own (an MCP server id: src/mcp/types.ts MCP_ID is one of these). */
@@ -67,7 +68,7 @@ const json = (v: unknown) => JSON.stringify(v);
 
 /** A refusal of an op (its code and params go into the `r` frame). */
 export class McpOpError extends Error {
-  constructor(readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+  constructor(readonly code: HelperErrorCode, message: string, readonly params?: Record<string, unknown>) { super(message); }
 }
 
 export type McpCwdIn = { kind: "neutral"; id: string } | { kind: "project"; root: string };
@@ -778,7 +779,7 @@ const STDIN_STALL_MS = 10_000;
 
 /** Runs one server (the checked params) and reports it over io; resolves when the `x` frame is written. */
 export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: string, o: McpRunOptions = {}): Promise<void> {
-  const refuse = (code: string, message: string, params?: Record<string, unknown>) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message, ...(params ? { params } : {}) } }));
+  const refuse = (code: HelperErrorCode, message: string, params?: Record<string, unknown>) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message, ...(params ? { params } : {}) } }));
   const mos = mcpOsOf(os, o);
   if (!mos) return refuse("remote_unsupported", "an MCP server cannot run on this host's platform", { os: os.name });
   const flavor = o.flavor ?? hostFlavor();
@@ -805,7 +806,7 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   record({ pid: null, pgid: null, start: null, desc: [] });
   const dropRecord = () => { for (const f of [pidFile, pidTmp]) { try { rmSync(f, { force: true }); } catch {} } };
   /** a refusal before the spawn: no run, no record */
-  const refuseEarly = (code: string, message: string) => { dropRecord(); return refuse(code, message); };
+  const refuseEarly = (code: HelperErrorCode, message: string) => { dropRecord(); return refuse(code, message); };
   // (Stage 7.7d, the review) a container no record names would be a sweep's: none is started without its record
   if (box) {
     let named = false;
@@ -845,7 +846,7 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
    * without an extension libuv extends: winProgramName). Windows asks it again right before the spawn: its job is made
    * in between, which takes a PowerShell's start.
    */
-  const pick = (): { file: string; moved: { path: string; identity: string }[] } | { code: string; message: string } => {
+  const pick = (): { file: string; moved: { path: string; identity: string }[] } | { code: HelperErrorCode; message: string } => {
     const pinned = checkPins(p.pin);
     if (pinned === "pin_changed") return { code: "pin_changed", message: "a program file is not the one that was approved" };
     let file = programFile(p.argv[0]!, env, { win: mos.win });

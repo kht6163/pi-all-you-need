@@ -29,6 +29,7 @@ import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_HOST_ID, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
 import type { OsAdapter } from "./remote-os.ts";
+import type { HelperErrorCode } from "./helper-codes.ts";
 import { realpath, stat } from "node:fs/promises";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -171,7 +172,7 @@ export function programFile(name: string, env: Record<string, string | undefined
 
 /** Runs one command (the checked params) and reports it over io; resolves when the `x` frame is written. */
 export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: string, o: { idleMs?: number; flavor?: ConfineFlavor; helper?: boolean } = {}): Promise<void> {
-  const refuse = (code: string, message: string) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message } }));
+  const refuse = (code: HelperErrorCode, message: string) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message } }));
   const flavor = o.flavor ?? hostFlavor();
   const state = rootState(p.root, flavor);
   if (state !== "ok") return refuse(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);

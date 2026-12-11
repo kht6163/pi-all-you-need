@@ -15,7 +15,6 @@ src/features/push.ts
 src/features/worktree-settings.ts
 src/features/worktree.ts
 src/fs-browse.ts
-src/fs-ops.ts
 src/git-host.ts
 src/github-write.ts
 src/pr-comment.ts

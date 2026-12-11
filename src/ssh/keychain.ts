@@ -57,6 +57,7 @@ import { userInfo } from "node:os";
 import { RollingWindow } from "../rate.ts";
 import { readCapped } from "../stream-read.ts";
 import { SshError } from "./errors.ts";
+import { refuse } from "../refusal.ts";
 import { keychainHost, type SshHosts } from "./hosts.ts";
 import type { SshTransport } from "./transport.ts";
 import { SSH_LIMITS, type SshAuthEvent, type SshChannel, type SshChannelRequest, type SshKeychainView } from "./types.ts";
@@ -85,7 +86,7 @@ export const passwordOk = (pw: string): boolean => !/[\0\r\n]/.test(pw);
  * Throws keychain_bad_password for a password with "\n", "\r" or NUL.
  */
 export function unlockPayload(pw: string, home: string): { command: string; bytes: Uint8Array } {
-  if (!passwordOk(pw)) throw new SshError("keychain_bad_password", "a password on one line");
+  if (!passwordOk(pw)) throw refuse(SshError, "keychain_bad_password", "a password on one line");
   const enc = new TextEncoder();
   const raw = enc.encode(pw);
   try {
@@ -204,13 +205,13 @@ export function createKeychain(o: KeychainOptions): Keychain {
   /** The live master's view, else the refusal: no login keychain known (not macOS, none there), or not connected. */
   const liveOrThrow = (hostId: string): View => {
     const h = o.hosts.get(hostId);
-    if (!h) throw new SshError("no_such_host", "no such host");
+    if (!h) throw refuse(SshError, "no_such_host", "no such host");
     const v = views.get(hostId);
     // (Stage 10.6v, F1) a host first seen as another OS: nothing, whatever it says now
-    if (!keychainHost(h) || v?.state === "none") throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
+    if (!keychainHost(h) || v?.state === "none") throw refuse(SshError, "keychain_unsupported", "this host has no login keychain piayn knows of");
     const lv = liveView(hostId);
-    if (!lv) throw new SshError("keychain_not_connected", "the host is not connected");
-    if (lv.state === "none") throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
+    if (!lv) throw refuse(SshError, "keychain_not_connected", "the host is not connected");
+    if (lv.state === "none") throw refuse(SshError, "keychain_unsupported", "this host has no login keychain piayn knows of");
     return lv;
   };
 
@@ -252,7 +253,7 @@ export function createKeychain(o: KeychainOptions): Keychain {
   const openAsk = (hostId: string, v: View, auto: boolean): string => {
     const t0 = now();
     const w = windowOf(opens, hostId, L.opensPerMin, 60_000);
-    if (w.full(t0)) throw new SshError("keychain_rate", "too many keychain questions a minute", { retryInSec: w.retryAfterSec(t0) });
+    if (w.full(t0)) throw refuse(SshError, "keychain_rate", "too many keychain questions a minute", { params: { retryInSec: w.retryAfterSec(t0) } });
     w.add(t0);
     v.asked = true;
     const id = randomBytes(12).toString("hex");
@@ -292,29 +293,29 @@ export function createKeychain(o: KeychainOptions): Keychain {
       const lv = liveOrThrow(hostId);
       const open = askOf(hostId);
       if (open) return open.ev.id;
-      if (lv.state === "unlocked") throw new SshError("keychain_not_locked", "the keychain is unlocked on this connection");
+      if (lv.state === "unlocked") throw refuse(SshError, "keychain_not_locked", "the keychain is unlocked on this connection");
       const t0 = now();
       const w = wrong.get(hostId);
-      if (w?.full(t0)) throw new SshError("keychain_rate", "too many wrong passwords", { retryInSec: w.retryAfterSec(t0) });
+      if (w?.full(t0)) throw refuse(SshError, "keychain_rate", "too many wrong passwords", { params: { retryInSec: w.retryAfterSec(t0) } });
       return openAsk(hostId, lv, false);
     },
     answer: async (id, password, trust) => {
       const a = asks.get(id);
-      if (!a) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
-      if (a.busy) throw new SshError("ssh_busy", "an answer to this question is being tried");
+      if (!a) throw refuse(SshError, "no_such_prompt", "that question is not open (answered, cancelled or expired)");
+      if (a.busy) throw refuse(SshError, "ssh_busy", "an answer to this question is being tried");
       const hostId = a.ev.hostId;
       // (Stage 10.6v, D529) not trusted yet: the dialog's box, or nothing runs (the question stays)
       const trusted = o.hosts.keychainTrusted(hostId) !== undefined;
-      if (!trusted && trust !== true) throw new SshError("keychain_trust_needed", "say first that you trust this host's account with the password");
+      if (!trusted && trust !== true) throw refuse(SshError, "keychain_trust_needed", "say first that you trust this host's account with the password");
       const v = views.get(hostId);
-      if (!v || v.master !== a.master || t.masterNo(hostId) !== a.master) { close(id); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
+      if (!v || v.master !== a.master || t.masterNo(hostId) !== a.master) { close(id); throw refuse(SshError, "keychain_stale", "the connection the question was for is gone"); }
       // (throws keychain_bad_password before anything runs; the question stays)
       const p = unlockPayload(password, v.home);
       a.busy = true;
       try {
         let ch: SshChannel;
         try { ch = await t.liveOpen(hostId, a.master, { command: p.command, kind: "short" }); } catch (e) {
-          if (e instanceof SshError && e.code === "ssh_stale") { close(id); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
+          if (e instanceof SshError && e.code === "ssh_stale") { close(id); throw refuse(SshError, "keychain_stale", "the connection the question was for is gone"); }
           throw e;
         }
         try { await ch.write(p.bytes); } finally { p.bytes.fill(0); }
@@ -322,7 +323,7 @@ export function createKeychain(o: KeychainOptions): Keychain {
         const r = await finish(ch, L.unlockMs);
         // (its connection ended meanwhile: whatever security said is that connection's, gone with it — but it may have
         // unlocked it, and what was started on it may outlive it: Stage 10.7h, counted as unlocked now)
-        if (t.masterNo(hostId) !== a.master) { sentTo(hostId, a.master); close(id); say(hostId, "its connection ended during the unlock"); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
+        if (t.masterNo(hostId) !== a.master) { sentTo(hostId, a.master); close(id); say(hostId, "its connection ended during the unlock"); throw refuse(SshError, "keychain_stale", "the connection the question was for is gone"); }
         const k = exitKind(r.code);
         if (k === "wrong") {
           const t0 = now();
@@ -332,20 +333,20 @@ export function createKeychain(o: KeychainOptions): Keychain {
           if (w.full(t0)) {
             close(id);
             say(hostId, `${L.wrong} wrong passwords: no question for a while`);
-            throw new SshError("keychain_rate", "too many wrong passwords", { retryInSec: w.retryAfterSec(t0) });
+            throw refuse(SshError, "keychain_rate", "too many wrong passwords", { params: { retryInSec: w.retryAfterSec(t0) } });
           }
-          throw new SshError("keychain_wrong_password", "the password is not the keychain's", { left: L.wrong - w.count(t0) });
+          throw refuse(SshError, "keychain_wrong_password", "the password is not the keychain's", { params: { left: L.wrong - w.count(t0) } });
         }
         if (k !== "ok") {
           say(hostId, `failed (${r.code === null ? "no answer in time" : `code ${r.code}`})`);
-          throw new SshError("keychain_failed", "security could not unlock the keychain", { code: r.code });
+          throw refuse(SshError, "keychain_failed", "security could not unlock the keychain", { params: { code: r.code } });
         }
         // a login keychain may say yes to a wrong password when it has other unlock factors (man security): look again
         const again = await look((req) => t.liveOpen(hostId, a.master, req));
         if (views.get(hostId) === v) setView(hostId, { ...v, state: again.state === "none" ? "unknown" : again.state, ...(again.timeoutSec !== undefined ? { timeoutSec: again.timeoutSec } : { timeoutSec: undefined }), ...(again.sleep ? { sleep: true as const } : { sleep: undefined }), checkedAt: now() });
         if (again.state !== "unlocked") {
           say(hostId, `failed (still ${again.state})`);
-          throw new SshError("keychain_failed", "the keychain is still locked", { code: 0 });
+          throw refuse(SshError, "keychain_failed", "the keychain is still locked", { params: { code: 0 } });
         }
         close(id);
         say(hostId, "unlocked");
@@ -366,15 +367,15 @@ export function createKeychain(o: KeychainOptions): Keychain {
         ch.end();
         code = (await finish(ch, L.probeMs)).code;
       } catch (e) {
-        if (e instanceof SshError && e.code === "ssh_stale") throw new SshError("keychain_not_connected", "the host is not connected");
+        if (e instanceof SshError && e.code === "ssh_stale") throw refuse(SshError, "keychain_not_connected", "the host is not connected");
         throw e;
       }
-      if (code !== 0) { say(hostId, `lock failed (${code === null ? "no answer in time" : `code ${code}`})`); throw new SshError("keychain_failed", "security could not lock the keychain", { code }); }
+      if (code !== 0) { say(hostId, `lock failed (${code === null ? "no answer in time" : `code ${code}`})`); throw refuse(SshError, "keychain_failed", "security could not lock the keychain", { params: { code } }); }
       const r = await look((req) => t.liveOpen(hostId, v.master, req));
       const state = r.state === "none" ? "unknown" : r.state;
       // (locked by a person on purpose: not asked again by itself on this connection)
       if (views.get(hostId) === v) setView(hostId, { ...v, state, timeoutSec: r.timeoutSec, sleep: r.sleep, checkedAt: now(), asked: true });
-      if (state !== "locked") { say(hostId, `lock failed (still ${state})`); throw new SshError("keychain_failed", "the keychain is still unlocked", { code: 0 }); }
+      if (state !== "locked") { say(hostId, `lock failed (still ${state})`); throw refuse(SshError, "keychain_failed", "the keychain is still unlocked", { params: { code: 0 } }); }
       say(hostId, "locked again by a person");
       return state;
     },

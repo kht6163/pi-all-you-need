@@ -34,7 +34,7 @@ import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, refusalBody, refuse } from "../refusal.ts";
 
 /** The switch (Settings > Extensions; off by default, user decision 1 A). */
 export const PUSH_EXTENSION = "push";
@@ -90,7 +90,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     folderOf: async (sid) => {
       const f = await folderOf(await conversation(sid));
       // an SSH remote project (Stage 3.9e, §8, Q6): push is off (its bundle would be written by the host's run)
-      if (f.runner.remote) throw new SshError("remote_unsupported", "push is not available for a project on an SSH host", { feature: "push" });
+      if (f.runner.remote) throw refuse(SshError, "remote_unsupported", "push is not available for a project on an SSH host", { params: { feature: "push" } });
       return { pid: f.pid, runner: f.runner, cwd: f.cwd };
     },
   });
