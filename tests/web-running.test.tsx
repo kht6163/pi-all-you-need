@@ -391,11 +391,14 @@ describe("the tabs and the subagents board", () => {
 // (Stage 10.0c, D470; design 9.8 F10·F11, mock d3) the board view: the sidebar's "List | Board" (place side.toggle), the
 // board in the main place (main.board), the modal kept (Q2), "To review" = ended, unread, uncommitted changes (Q3)
 describe("the board view", () => {
-  test("the board: four columns, the sidebar a filter", async () => {
+  test("the board: four columns, the sidebar a filter (#sidebar.bv-on while it shows: the list hidden by that, not a :has())", async () => {
     await fresh();
-    const tog = document.createElement("div"), main = document.createElement("main");
+    const side = document.createElement("aside"), tog = document.createElement("div"), main = document.createElement("main");
     main.className = "main";
-    app.append(tog, main);
+    side.className = "sidebar";
+    side.id = "sidebar";
+    side.append(tog);
+    app.append(side, main);
     await W.partsKept("side.toggle", tog);
     await W.partsKept("main.board", main);
     const now = Date.now(), H = 3_600_000, list = sessionStores().list, was = list.getState();
@@ -478,6 +481,9 @@ describe("the board view", () => {
       await act(async () => { for (const f of retries.splice(0)) f(); list.setState({ ...list.getState() }); });
       expect(asks.filter((p) => p === "/api/sessions/17/changes").length).toBe(2);
       // the sidebar is the filter: a project picks its sessions; the linked sessions off; the schedules
+      // (Stage 11.7o, D588) the filter drawn marks the sidebar; running.css hides the list with it (as .sidebar:has(.bv-filter) did)
+      const { decls, cssMentions } = await import("./helpers/sheet.ts");
+      expect([side.classList.contains("bv-on"), decls(".sidebar.bv-on #sessions", { file: "features/running/running.css" }), cssMentions(":has(.bv-filter)", "features/running/running.css")]).toEqual([true, { display: "none" }, false]);
       expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:8`, "web-app:4", "api:4"]);
       await waitFor(() => expect(q("#bv-filter .bv-sched .bv-ft")?.textContent).toBe("Read one"));
       await act(async () => { q('#bv-filter .bv-f[data-project="b"]').click(); });
@@ -494,13 +500,13 @@ describe("the board view", () => {
       await act(async () => { col("needs").querySelector<HTMLElement>(".hm-fail .hm-log")!.click(); });
       expect(opened).toEqual(["12"]);
       await act(async () => { S.showBoardView(false); });
-      expect([S.bvStore.getState().on, q("#board-view"), q("#bv-filter")]).toEqual([false, null, null]);
+      expect([S.bvStore.getState().on, q("#board-view"), q("#bv-filter"), side.classList.contains("bv-on")]).toEqual([false, null, null, false]);
     } finally {
       g.setTimeout = realSet;
       delete V.openSession;
       delete V.setDrawer;
       await act(async () => { list.setState(was); S.resetRunning(); });
-      tog.remove();
+      side.remove();
       main.remove();
     }
   });

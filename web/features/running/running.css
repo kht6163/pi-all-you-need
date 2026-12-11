@@ -156,7 +156,7 @@
 /* a desktop view (mock d3): not in the drawer (a phone's board is wave 10.1's; the drawer keeps its room for the list) */
 @media (max-width: 899px){ .bv-tog{ display:none; } }
 .bv-filter ~ #side-view{ display:none; }
-.sidebar:has(.bv-filter) #sessions{ display:none; }
+.sidebar.bv-on #sessions{ display:none; } /* (Stage 11.7o, D588: BoardView.tsx bvMark, not a :has() on the sidebar) */
 .main:has(> .bv-view) > :not(.bv-view){ visibility:hidden; }
 .bv-view{ position:absolute; inset:0; z-index:6; display:flex; flex-direction:column; background:var(--bg); }
 .bv-top{ display:flex; align-items:center; gap:10px; height:var(--top-h); margin:8px 8px 0; padding:0 8px 0 16px; border-radius:calc(var(--top-h) / 2); box-shadow:inset 0 0 0 1px var(--border); }

@@ -18,7 +18,7 @@ import { htmlSource, spriteSource } from "./source.ts";
 export type CssRule = { file: string; wrap: string[]; sels: string[]; decls: Record<string, string> };
 
 /** `s` split at top-level `sep` (not in brackets, parentheses or strings), each part trimmed, empty ones dropped. */
-function splitTop(s: string, sep: string): string[] {
+export function splitTop(s: string, sep: string): string[] {
   const out: string[] = [];
   let d = 0, at = 0, q = "";
   for (let i = 0; i < s.length; i++) {

@@ -229,6 +229,10 @@ export function BoardView(): ReactNode {
   );
 }
 
+// (Stage 11.7o, D588) #sidebar.bv-on while the filter is drawn: running.css hides the list with it, not with a
+// .sidebar:has(.bv-filter). A class only this lazy chunk names (D589). Called on attach and detach only.
+const bvMark = (n: HTMLElement | null) => { document.getElementById("sidebar")?.classList.toggle("bv-on", !!n); };
+
 /** The sidebar on the board: its filter (the list and its view radios hidden while it shows: running.css). */
 export function BoardFilter(): ReactNode {
   const t = useT();
@@ -245,7 +249,7 @@ export function BoardFilter(): ReactNode {
   const scheds = view ? (view.schedules as any[]).slice(0, 5) : [];
   const sname = (sid: string) => { const s = live.find((x) => x.id === sid) || (view?.sessions || []).find((x: any) => x.id === sid); return s ? sessionTitle(s.title) : `#${sid}`; };
   return (
-    <div className="bv-filter" id="bv-filter">
+    <div ref={bvMark} className="bv-filter" id="bv-filter">
       <h3 className="bv-h3">{t("board.projects")}</h3>
       {row("", !f.project, t("board.allProjects"), String(live.length), () => bvStore.setState({ project: "" }))}
       {(l.projects as any[]).map((p) => row(p.id, f.project === p.id, projectLabel(p), String(count(p.id)), () => bvStore.setState({ project: p.id }), <i className="bv-pd" data-color={projectColor(p)} aria-hidden="true" />))}
