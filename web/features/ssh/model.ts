@@ -10,6 +10,7 @@
 import { createStore } from "zustand/vanilla";
 import { chunk } from "../../core/chunk.ts";
 import { type ApiError } from "../../core/globals.ts";
+import { pageList } from "../../core/list.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
@@ -105,7 +106,10 @@ export function afterChange(changed: string[]): void {
   bump();
   // (Stage 3.9g) a remote project's availability follows its host's state: the sidebar's rows load again
   const list = projects();
-  if (changed.some((id) => list.some((p) => { const host = sshProjectHost(p); return !!host && host.id === id; }))) page.reloadProjects();
+  if (changed.some((id) => list.some((p) => { const host = sshProjectHost(p); return !!host && host.id === id; }))) {
+    pageList().projectsWritten(); // (Stage 11.6x) a GET on its way from before the change is not taken: asked anew
+    page.reloadProjects();
+  }
   keyCheck(changed);
 }
 /**

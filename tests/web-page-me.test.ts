@@ -12,6 +12,8 @@ const M = await import("../web/core/page/me.ts");
 const C = await import("../web/core/page/composer.ts");
 const K = await import("../web/core/page/commands.ts");
 const { pageStores } = await import("../web/core/stores.ts");
+const { pageList } = await import("../web/core/list.ts");
+pageList({ api: async () => ({}), storage: () => null } as any); // (the page's list, made before any event reaches pageMe)
 const g = globalThis as any;
 
 document.body.innerHTML = `<div id="app"><button id="settings-btn"></button><button id="st-tab-providers"></button>
@@ -135,6 +137,24 @@ describe("pageMe", () => {
     me.onSignInChange(ev("x", false, 0));
     expect([noticeText() ?? "", g.meNeedsSignIn, log.some((l) => l[0] === "loadProviders")]).toEqual(["", 0, false]); // (a running sign-in refreshes when it ends)
     flow = false;
+  });
+});
+
+describe("(Stage 11.6x) afterProviderChange", () => {
+  test("a GET of the projects on its way before it is not taken (projectsWritten); the projects are loaded again", async () => {
+    const had = g.__piaynPageList;
+    delete g.__piaynPageList;
+    try {
+      const held: ((v: unknown) => void)[] = [];
+      let taken = 0;
+      const L = pageList({ api: () => new Promise((go) => held.push(go)), storage: () => null, onProjects: () => { taken++; } } as any);
+      const before = L.loadProjects();
+      log.length = 0;
+      me.afterProviderChange();
+      held[0]!({ projects: [] }); // the answer from before the change
+      await before;
+      expect([taken, log.filter((x) => x[0] === "projects")]).toEqual([0, [["projects"]]]);
+    } finally { g.__piaynPageList = had; }
   });
 });
 

@@ -831,3 +831,24 @@ describe("Stage 10.8n: a host's runtime edit asked first", () => {
     expect([posts(), ui.confirms.length]).toEqual([[[P, { name: "box2" }]], 0]);
   });
 });
+
+describe("(Stage 11.6x) a host's change", () => {
+  test("a GET of the projects on its way before it is not taken (projectsWritten); the page loads them again", async () => {
+    const { afterChange } = await import("../web/features/ssh/model.ts");
+    const { pageList } = await import("../web/core/list.ts");
+    const g = globalThis as any, had = g.__piaynPageList;
+    delete g.__piaynPageList;
+    try {
+      const held: ((v: unknown) => void)[] = [];
+      let taken = 0;
+      const L = pageList({ api: () => new Promise((go) => held.push(go)), storage: () => null, onProjects: () => { taken++; } } as any);
+      ui.projects = [{ id: "p1", path: "/r", host: { id: HID, name: "devbox" } }];
+      const before = L.loadProjects();
+      ui.did.length = 0;
+      afterChange([HID]);
+      held[0]!({ projects: [] }); // the answer from before the change
+      await before;
+      expect([taken, ui.did]).toEqual([0, ["projects again"]]);
+    } finally { g.__piaynPageList = had; ui.projects = []; }
+  });
+});

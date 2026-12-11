@@ -4,6 +4,7 @@
 // from one call, so app.js and app.d call them by their bare names as before. The page has one (a globalThis key).
 // /api/me's values (lastMe, providerReady, meDefault, ...) are window accessors over one object (`s`): read and written
 // by their bare names (window.__piayn's lastMe setter too). env: app.js's functions (lists, sessions: P2b's), read when called.
+import { pageList } from "../list.ts";
 import { callPort } from "../ports.ts";
 import { pageStores } from "../stores.ts";
 import { blockReason, errText, projectModelRef, signInChange, signInNext } from "../../lib/core-models.ts";
@@ -205,6 +206,7 @@ function makeMe(env: PageMeEnv) {
     callPort("loadProviders"); // (Settings > Providers' list, web/features/providers)
     refreshMe().catch(() => {});
     if (current()) refreshSessionModel();
+    pageList().projectsWritten(); // (Stage 11.6x) a GET on its way from before the change is not taken: asked anew
     env.loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
     if (meStore().models) loadModels(true).then(() => { renderChip(); }).catch(() => {});
   }
