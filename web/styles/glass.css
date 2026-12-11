@@ -70,6 +70,8 @@
 @media (min-width: 900px){
   .sidebar.glass{ margin:8px; border-right:0; border-radius:20px; --glass-tint:var(--glass-side); }
   #app{ background:linear-gradient(90deg,color-mix(in srgb,var(--wash,var(--bg)) 10%,var(--bg)) 0 var(--sb-w),var(--bg) 0); }
+  /* (Stage 11.9h) a collapsed sidebar (shell.css .side-collapsed: no column) has no wash under it */
+  #app.side-collapsed{ background:var(--bg); }
   /* (Stage 11.6w) data-wash: the project chip's color (web/features/topbar ProjectChip), not a :has() on #app */
   #app[data-wash=blue]{ --wash:var(--proj-blue); } #app[data-wash=green]{ --wash:var(--proj-green); }
   #app[data-wash=magenta]{ --wash:var(--proj-magenta); } #app[data-wash=cyan]{ --wash:var(--proj-cyan); }

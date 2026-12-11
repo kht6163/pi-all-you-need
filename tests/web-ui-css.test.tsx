@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { PROJECT_COLORS } from "../src/projects.ts";
 import { htmlSource } from "./helpers/source.ts";
-import { cssRules, missingRules as noRule } from "./helpers/sheet.ts";
+import { cssRules, decls, missingRules as noRule } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 
 await webEnv();
@@ -48,6 +48,10 @@ describe("ui-projects", () => {
       for (const c of PROJECT_COLORS) expect([block, c, /^oklch\([\d. ]+\)$/.test(one(block, `--proj-${c}`, media) ?? "")]).toEqual([block, c, true]);
     }
     for (const c of PROJECT_COLORS) expect([c, one(`[data-color=${c}]`, "--proj")]).toEqual([c, `var(--proj-${c})`]);
+    // (Stage 11.9h) the project's wash under the sidebar's column: none once the sidebar is collapsed (its column gone)
+    const wide = { wrap: "@media (min-width: 900px)" };
+    expect(decls("#app", wide)?.background).toContain("var(--sb-w)");
+    expect(decls("#app.side-collapsed", wide)?.background).toBe("var(--bg)");
   });
   test("the sidebar's view buttons are content-sized; #confirm above the folder picker; the picker's and the project menu's lines", () => {
     expect(one(".side-seg .seg-btn", "flex")).toBe("1 1 auto");
