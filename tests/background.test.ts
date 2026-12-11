@@ -200,6 +200,44 @@ describe("src/background.ts", () => {
   });
 });
 
+// (Stage 11.6a, RV2 #5) in-process with the real harness: a session whose queue stays full (a person away from an Ask
+// card) gets a task's end message once a place is free, however long that takes (before: after 60 looks, ten minutes,
+// the task was marked told and nothing went). The ten seconds between looks are 1 ms here (Bun.sleep, this test only).
+describe("the end message to a session whose queue stays full", () => {
+  test("waits until a place is free, then goes once", async () => {
+    const { openAgent, createSession, sendMessage, withdrawQueued, context } = await import("../src/agent.ts");
+    const { BackgroundTasks } = await import("../src/features/background.ts");
+    const { LiveDoc } = await import("@earendil-works/pi-durable");
+    const { gate } = await import("./helpers/gate.ts");
+    const dir = join(tmp, "inproc-full"), data = join(dir, "data");
+    mkdirSync(join(data, "background"), { recursive: true });
+    const agent: any = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    const h = agent.harness;
+    h.resume();
+    const sleep = Bun.sleep;
+    let looks = 0, bg: any;
+    try {
+      const conv: any = await createSession(agent, dir);
+      await sendMessage(conv, gate(dir, "full-long").hold, { requestId: "f-0" });
+      await poll("the run", () => h.snapshot(LiveDoc, conv.id, context), { ok: (l: any) => !!l?.run });
+      const fills = [];
+      for (let i = 1; i <= 10; i++) fills.push(await sendMessage(conv, `fill ${i}`, { requestId: `f-${i}`, whenBusy: "followUp" }));
+      writeFileSync(join(data, "background", "tasks.json"), JSON.stringify([{ id: "bgfull1", sid: String(conv.id), command: "echo x", cwd: dir, startedAt: 1, endedAt: 2, status: "exited", code: 0, notify: true, readAt: 0, bytes: 0, told: false }]));
+      Bun.sleep = ((ms: any) => (ms === 10_000 ? (looks++, sleep(1)) : sleep(ms))) as any;
+      bg = new BackgroundTasks({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true } as any, log: () => {}, dataDir: data, agent: () => agent });
+      bg.resume();
+      await poll("as many looks as the old bound (60)", () => looks, { ok: (n) => n >= 60 });
+      expect(await withdrawQueued(conv, Number(fills[0]!.id))).toBe(1);
+      const sub = await poll("the message", () => conv.commit((tx: any) => tx.submissionByRequest(conv.id, "background:bgfull1"), context), { ok: (s: any) => s !== undefined });
+      await poll("told", () => JSON.parse(readFileSync(join(data, "background", "tasks.json"), "utf8"))[0].told, { ok: (t) => t === true });
+    } finally {
+      Bun.sleep = sleep;
+      await bg?.close();
+      await h.close(context).catch(() => {});
+    }
+  }, 30_000);
+});
+
 describe("background tasks over HTTP (a local project, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");

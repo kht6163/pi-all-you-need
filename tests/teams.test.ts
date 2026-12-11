@@ -786,6 +786,30 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect(notes(await quiet(lead)).filter(([f]: any) => f === "movy")).toEqual([["movy", "answer"], ["movy", "answer"]]);
   }, 60_000);
 
+  // (Stage 11.6a, RV4 #1) a lead whose queue is full: the answer's send fails and is tried again a moment later (a
+  // sleep; before, the same checkpoint committed again, so pi-durable faulted the task and the answer was lost)
+  test("an answer to a lead with a full queue waits and goes once a place is free", async () => {
+    const lead = await newSession(c);
+    const m = await start(lead, "crowded", "hi");
+    const [mw, lw] = [gate(WS, "crowded-m"), gate(WS, "crowded-l")];
+    await busyWith(m, mw.cmd);
+    expect(failed(await call(lead, { action: "send", to: "crowded", message: "for the crowd", steer: true }))).toBe(false);
+    await busyWith(lead, lw.cmd);
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const r = await c.post(`/api/sessions/${lead}/messages`, { text: `fill ${i}`, whenBusy: "followUp", requestId: `fill-${lead}-${i}` });
+      expect(r.status).toBe(202);
+      ids.push(String(r.j.id));
+    }
+    mw.open();
+    await waitLog(srv, "team member crowded's answer waits");
+    expect((await c.call(`/api/sessions/${lead}/queue/${ids[0]}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ withdrawn: 1 });
+    const st = await until(lead, (s) => (s.items ?? []).some((x: any) => x.queued && String(x.text).startsWith('Team member "crowded"')) && s, 15_000);
+    expect(st.items.filter((x: any) => x.queued).length).toBe(10);
+    expect(srv.log()).not.toContain("piayn.team-reporter phase send returned without durable progress");
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+  }, 60_000);
+
   test("over the relay count the answers wait until Continue, then come, each counted", async () => {
     const lead = await newSession(c);
     const m = await start(lead, "slowpoke", "hi");

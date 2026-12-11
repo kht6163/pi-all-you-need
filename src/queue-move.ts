@@ -211,6 +211,9 @@ export function createQueueMove(deps: QueueMoveDeps) {
             let idle = false;
             try {
               await runtime.commit(async (tx: any) => {
+                // (Stage 11.6a, RV2 #1) deleted while it stopped the run: a delete's abort passes a background task by
+                const meta = await tx.doc(deps.meta, id);
+                if (!meta.createdAt || meta.deletedAt) { gone = true; return undefined; }
                 const receipts = await tx.doc(InterruptsDoc, id);
                 try { await conv.admit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}), ...(notify ? { notify } : {}) }); }
                 catch (e) { if (cm && e instanceof ConversationIdle) { idle = true; return undefined; } throw e; }
@@ -226,7 +229,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
         }
         // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice)
         for (const o of others ?? []) {
-          if (!conv) break;
+          if (!conv || gone) break;
           try { await conv.submit({ type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}), ...(o.notify ? { notify: o.notify } : {}) }, context); }
           catch (e: any) { failed("a queued message was not queued again after an Interrupt", e); }
         }

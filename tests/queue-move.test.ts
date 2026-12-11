@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_TEXT } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
@@ -249,4 +250,32 @@ describe("the interrupt task (in-process)", () => {
       expect(placedOf(await view(c3))).toEqual([long.hold, "sent at last"]);
     } finally { await h.close(context).catch(() => {}); }
   }, 60_000);
+
+  // (Stage 11.6a, RV2 #1) the task is a background one: the delete's conversation abort passes it by (pi-durable
+  // abortConversation), so its send reads the session again in the commit that admits
+  test("a session deleted while its Interrupt stops the run gets nothing: neither the message nor the others go", async () => {
+    const { openAgent, createSession, sendMessage, deleteSession, InterruptNotSent, context } = await import("../src/agent.ts");
+    const dir = join(tmp, "inproc-deleted");
+    mkdirSync(dir, { recursive: true });
+    let stopping!: () => void, release!: () => void;
+    const asked = new Promise<void>((r) => { stopping = r; }), hold = new Promise<void>((r) => { release = r; });
+    // the stop takes as long as the test wants (a run's tools ending)
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, stopRun: async () => { stopping(); await hold; } });
+    const h: any = agent.harness;
+    h.resume();
+    const long = held("d-long");
+    try {
+      const conv: any = await createSession(agent, dir);
+      await sendMessage(conv, long.hold, { requestId: "d-0" });
+      for (let i = 0; i < 200 && !(await h.snapshot(LiveDoc, conv.id, context))?.run; i++) await Bun.sleep(20);
+      const q = await sendMessage(conv, "queued one", { requestId: "d-1", whenBusy: "followUp" });
+      const sent = sendMessage(conv, "now this", { requestId: "d-2", whenBusy: "steer", interrupt: agent.interrupter }).then(() => "sent", (e) => (e instanceof InterruptNotSent ? "not sent" : String(e)));
+      await asked;
+      await deleteSession(conv);
+      release();
+      expect(await sent).toBe("not sent");
+      const rec = async (rid: string) => conv.commit((tx: any) => tx.submissionByRequest(conv.id, rid), context);
+      expect([await rec("d-2"), await rec(`d-1~${q.id}`)]).toEqual([undefined, undefined]);
+    } finally { await h.close(context).catch(() => {}); }
+  }, 30_000);
 });

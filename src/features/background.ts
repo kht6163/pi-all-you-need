@@ -495,7 +495,9 @@ export class BackgroundTasks {
     for (const r of batch) r.tellId = requestId;
     this.save(); // (before the send: a restart goes on with this batch under this id)
     const ids = batch.map((r) => r.id).join(", ");
-    for (let tries = 0; tries < 60 && !this.closing; tries++) {
+    // (Stage 11.6a, RV2 #5) until it goes, however long a full queue or a refusal lasts: told only once it went, the
+    // session is gone, or the send failed otherwise (before: after 60 looks, ten minutes, told without a message)
+    while (!this.closing) {
       const conv = await getSession(agent, sid).catch(() => undefined);
       if (!conv) break;
       try {

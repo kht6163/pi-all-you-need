@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
-import { answerText, BACKGROUND, parkUntilEnded, pause, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -511,11 +511,10 @@ export function createTeams(deps: TeamDeps) {
           if (sub === undefined) deps.log(`session ${runtime.conversationId}: team member ${name}'s answer dropped (the lead is gone)`);
         } catch (e: any) {
           if (signal?.aborted) throw e;
-          // (a full queue, say: looked at again in a moment, under the same request id)
+          // (a full queue, say: looked at again in a moment, under the same request id; Stage 11.6a, RV4 #1: a sleep — the
+          // same checkpoint committed again is no progress, and pi-durable faults the task)
           deps.log(`session ${runtime.conversationId}: team member ${name}'s answer waits: ${errLine(e)}`);
-          await pause(5_000, signal);
-          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "send", report } }), context);
-          return;
+          return runtime.sleepUntil(runtime.now() + 5_000, { phase: "send", report }, context);
         }
         await runtime.commit(() => after(report), context);
         changed(runtime.conversationId);
