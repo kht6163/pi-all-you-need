@@ -28,6 +28,7 @@ import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
 import { outcomeTotals, removeChecked } from "./worktree-life.ts";
+import { WORKTREES_DIR, worktreeRootOf } from "./worktree-gone.ts";
 
 export type Worktree = {
   /** The worktree's folder (<root>/.piayn/worktrees/<sessionId>, a real path). */
@@ -37,8 +38,8 @@ export type Worktree = {
   source: string;
 };
 
-/** Where the worktrees of a project live, relative to its root; "/.piayn/" goes into .git/info/exclude. */
-export const WORKTREES_DIR = ".piayn/worktrees";
+// (Stage 11.9p) WORKTREES_DIR and worktreeRootOf live in the leaf src/worktree-gone.ts (the project runners read them)
+export { WORKTREES_DIR, worktreeRootOf };
 /** git worktree add and the copy of new files may take a while on a large checkout (run()'s default is 10 s). */
 const SLOW_MS = WORKTREE_SLOW_MS;
 /** stash create writes a commit object: the scratch HOME has no identity, and none should be the user's anyway. */
@@ -997,17 +998,3 @@ async function discardNow(runner: WtBackend, root: string, wt: Worktree): Promis
   await git(runner, root, ["branch", "-D", "-q", wt.branch]);
 }
 
-/** Whether `cwd` is a session worktree folder of the project at `root` (or inside one): its top folder, else undefined. */
-export function worktreeRootOf(root: string, cwd: string, P: PathFlavor = POSIX_PATHS): string | undefined {
-  if (P !== POSIX_PATHS) {
-    // (an SSH remote project's Windows paths, Stage 3.9e2: the same rule, without case)
-    const b = P.join(root, WORKTREES_DIR);
-    if (!P.within(cwd, b) || P.same(cwd, b)) return undefined;
-    const n = P.relative(b, cwd).split(/[\\/]/)[0];
-    return n ? P.join(b, n) : undefined;
-  }
-  const base = join(root, WORKTREES_DIR) + "/";
-  if (!cwd.startsWith(base)) return undefined;
-  const name = cwd.slice(base.length).split("/")[0];
-  return name ? base + name : undefined;
-}

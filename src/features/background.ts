@@ -75,6 +75,8 @@ import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { stubEnv } from "../stub-env.ts";
+import { goneWorktree } from "../confined-env.ts";
+import { worktreeGoneText } from "../worktree-gone.ts";
 
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 
@@ -298,6 +300,9 @@ export class BackgroundTasks {
     const b = this.deps.backends.get(p);
     if (!b.spawn) throw refuse(BgRefused, "background_remote", "This project cannot run background tasks.");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
+    // (Stage 11.9p, D597) its worktree removed behind its back: no task, and none in the project root instead
+    const gone = goneWorktree(p.path, cwd);
+    if (gone) throw refuse(BgRefused, "worktree_gone", worktreeGoneText(gone), { status: 409 });
     return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}) };
   }
   private async launch(place: BgPlace, o: Launch): Promise<BgRecord> {

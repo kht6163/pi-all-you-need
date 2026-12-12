@@ -7,13 +7,14 @@ import { realpathSync, statSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { err, FileError, ok } from "@earendil-works/pi-durable/env";
+import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/env";
 import { ARCHIFY_MOUNT, archifyReal } from "./archify.ts";
 import { DESIGN_SKILL_MOUNT, designSkillDir } from "./design/mounts.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { shellQuote as q, toolEnv } from "./host-shell.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { safeNamePart, HostExecEnv } from "./host-exec-env.ts";
+import { worktreeGoneText, worktreeRootOf } from "./worktree-gone.ts";
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
@@ -98,8 +99,9 @@ export function workspaceConfiner(root: string, opts: { tilde?: boolean; cwd?: s
 }
 
 /**
- * The real path of `cwd` when it is an existing folder inside the project root `rootReal`, else the root (a session's
- * worktree removed behind its back: its tools fall back to the root instead of failing every call).
+ * The real path of `cwd` when it is an existing folder inside the project root `rootReal`, else the root (a cwd outside
+ * the root; a folder that is gone). (Stage 11.9p, D597) A session's worktree removed behind its back is not "gone"
+ * here any more: its callers ask goneWorktree first (its tools fail instead of working in the root).
  */
 export function cwdInside(rootReal: string, cwd: string | undefined): string {
   if (cwd === undefined) return rootReal;
@@ -107,6 +109,18 @@ export function cwdInside(rootReal: string, cwd: string | undefined): string {
     const real = realpathSync(cwd);
     return inside(real, rootReal) && statSync(real).isDirectory() ? real : rootReal;
   } catch { return rootReal; }
+}
+
+const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+/**
+ * (Stage 11.9p, D597) The top of the session worktree `cwd` is in (a folder <root>/.piayn/worktrees/<n>, by `cwd` as
+ * the session has it or by real path), when that folder is not there: its tools must not run in the root instead.
+ */
+export function goneWorktree(root: string, cwd: string | undefined): string | undefined {
+  if (cwd === undefined) return undefined;
+  let top = worktreeRootOf(root, cwd);
+  if (top === undefined) { try { top = worktreeRootOf(realpathSync(root), cwd); } catch { return undefined; } }
+  return top !== undefined && !isDir(top) ? top : undefined;
 }
 
 /**
@@ -118,12 +132,16 @@ export function cwdInside(rootReal: string, cwd: string | undefined): string {
  * file tools take any path the user can reach (relative ones against the session's folder, "~" the user's HOME =
  * homePath), the commands' folder may be outside the root too; the env answers `piaynHostMode` true. Without it (tests
  * only now) paths are confined to the root.
+ * (Stage 11.9p, D597) `contextRoot` (the session's worktree) given but not there: every file and command method ends
+ * with worktree-gone.ts worktreeGoneText (nothing runs, nothing in the root instead); the built-in folders' reads still
+ * answer.
  */
 export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: HelperPool; spillDir?: string; homePath?: string; cwd?: string; contextRoot?: string; unconfined?: boolean; log?: (line: string) => void } = {}) {
   const rootReal0 = realpathSync(root);
   const homePath = opts.homePath ?? rootReal0;
   // the session's folder (Stage 2.3b: its worktree, inside the root); confinement stays the root
-  const cwdReal = cwdInside(rootReal0, opts.cwd);
+  const gone = opts.contextRoot !== undefined && !isDir(opts.contextRoot) ? opts.contextRoot : undefined;
+  const cwdReal = gone ? (opts.cwd ?? gone) : cwdInside(rootReal0, opts.cwd);
   const confiner = workspaceConfiner(root, { tilde: homePath === rootReal0, cwd: cwdReal });
   const rootReal = confiner.rootReal;
   const safe = opts.unconfined ? hostPathOf(cwdReal, homePath) : confiner.safe;
@@ -145,7 +163,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       const name = String(prop);
-      const f = confined(target, name, value);
+      const f = gone && GONE_METHODS.has(name) ? goneMethod(name, gone) : confined(target, name, value);
       return READ_METHODS.includes(name) ? builtinRead(target, value, f, cwdReal) : f;
     },
   });
@@ -215,6 +233,11 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       return value.bind(target);
   }
 }
+
+/** (Stage 11.9p) The methods that touch the project's files or run something: a gone worktree's answer each. */
+const GONE_METHODS = new Set([...PATH_METHODS, "openBinaryReader", "renameFile", "exec"]);
+const goneMethod = (name: string, top: string) => async (path?: unknown) =>
+  name === "exec" ? err(new ExecutionError("unknown", worktreeGoneText(top))) : err(new FileError("not_found", worktreeGoneText(top), typeof path === "string" ? path : undefined));
 
 /**
  * (Stage 10.4e, D496: found by pi-durable's env conformance suite) Whether a call's context is already aborted: the file

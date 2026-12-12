@@ -20,7 +20,8 @@ import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
 import { lspPackages, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { cwdInside, workspaceConfiner } from "./confined-env.ts";
+import { cwdInside, goneWorktree, workspaceConfiner } from "./confined-env.ts";
+import { worktreeGoneText } from "./worktree-gone.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
 import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
@@ -46,6 +47,9 @@ export type ProjectRunner = ProjectBackend & { kind: "local"; shellPath: string;
 export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
   let rootReal: string;
   try { rootReal = realpathSync(root); } catch { throw new BackendError("the project folder is gone"); }
+  // (Stage 11.9p, D597) a session's worktree removed behind its back: not the root instead
+  const gone = goneWorktree(root, o.cwd);
+  if (gone) throw new BackendError(worktreeGoneText(gone));
   const cwdReal = cwdInside(rootReal, o.cwd);
   const { safe } = workspaceConfiner(root, { ...(o.tilde === false ? { tilde: false } : {}), cwd: cwdReal });
   return { rootReal, cwdReal, safe };
@@ -313,6 +317,9 @@ function checkLaunch(argv: readonly string[], env: Record<string, string> | unde
  * root, which must be an existing folder.
  */
 async function commandCwd(root: string, asked: string | undefined): Promise<string> {
+  // (Stage 11.9p, D597) a session's worktree removed behind its back: the "!" command, goal check and background task say so
+  const gone = goneWorktree(root, asked);
+  if (gone) throw new Error(worktreeGoneText(gone));
   const { rootReal, safe } = workspaceConfiner(root, { tilde: false });
   const real = asked === undefined ? rootReal : await safe(asked);
   let isDir = false;

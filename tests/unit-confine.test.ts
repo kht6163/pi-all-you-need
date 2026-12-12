@@ -123,15 +123,20 @@ describe("confinePath (local) and confineWith (the remote helper): one table", (
     expect(await answer(() => confineWith(io, POSIX, root, root, 42 as any, null))).toEqual({ error: "invalid path" });
   });
 
-  test("folderOf: the first candidate that is an existing folder inside the root (by real path), else the root", async () => {
+  test("folderOf: the first candidate that is an existing folder inside the root (by real path), else the root when it is a candidate (11.9p: else none)", async () => {
     const f = (c: unknown) => folderOf(io, POSIX, root, c);
     expect(await f([join(root, "sub"), root])).toBe(join(root, "sub"));
     expect(await f(["sub/deep"])).toBe(join(root, "sub/deep")); // relative to the root
     expect(await f([join(root, "gone"), join(root, "sub")])).toBe(join(root, "sub"));
     expect(await f([join(root, "a.txt"), "link-in"])).toBe(join(root, "sub")); // a file is no folder; a link to one inside is
     expect(await f([out, "link-out", join(out, "back-in")])).toBe(root); // outside (a link back in resolves to the root itself)
-    expect(await f(["link-out", "dangling"])).toBe(root);
+    expect(await f(["link-out", "dangling", root])).toBe(root);
     expect(await f(undefined)).toBe(root);
-    expect(await f([42, "", "x\0y"])).toBe(root);
+    expect(await f([])).toBe(root);
+    expect(await f([42, "", "x\0y", "."])).toBe(root); // ("." is the root)
+    // (Stage 11.9p, D597) a list without the root (a session in its worktree) none of which is there: refused, never the root
+    for (const c of [["link-out", "dangling"], [join(root, "gone"), join(root, "gone", "sub")], [42, "", "x\0y"]]) {
+      expect(await f(c).then(() => "answered", (e) => [e.code, String(e.message).startsWith("not a folder in the project")])).toEqual(["ENOENT", true]);
+    }
   });
 });

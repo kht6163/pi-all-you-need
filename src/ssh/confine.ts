@@ -113,16 +113,23 @@ export async function confineWith(io: ConfineIo, flavor: ConfineFlavor, rootReal
 /**
  * The folder relative paths of one request start from (§6.4): the first candidate of `c` that is an existing folder
  * inside the root by real path (the session's folder, its context root, the root: cwdInside and envFor's fallback to a
- * team member's folder, in one place), else the root.
+ * team member's folder, in one place), else the root. (Stage 11.9p, D597) A list without the root (a session in its
+ * worktree: [cwd, worktree top]) none of which is there throws instead: a session whose worktree is gone never works
+ * in the root.
  */
 export async function folderOf(io: ConfineIo & { stat(p: string): Promise<{ isDirectory(): boolean }> }, flavor: ConfineFlavor, rootReal: string, c: unknown): Promise<string> {
   if (!Array.isArray(c)) return rootReal;
+  let rootListed = c.length === 0;
   for (const cand of c.slice(0, 8)) {
     if (typeof cand !== "string" || cand === "" || cand.includes("\0")) continue;
+    const asked = flavor.path.resolve(rootReal, cand);
+    if (asked === rootReal) rootListed = true;
     try {
-      const real = await io.realpath(flavor.path.resolve(rootReal, cand));
+      const real = await io.realpath(asked);
+      if (real === rootReal) rootListed = true;
       if (flavor.inside(real, rootReal) && (await io.stat(real)).isDirectory()) return real;
     } catch { /* gone: the next one */ }
   }
+  if (!rootListed) throw Object.assign(new Error(`not a folder in the project: ${String(c[0]).slice(0, 300)}`), { code: "ENOENT" });
   return rootReal;
 }

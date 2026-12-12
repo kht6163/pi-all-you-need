@@ -379,6 +379,8 @@ export async function serve(opts: ServeOptions) {
   /** The tools' environment of one conversation: its project (checked on every build) in that project's folder. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
+  // (Stage 11.9p, D597) A worktree gone (removed outside piayn): every tool says so and nothing runs, never in the root
+  // instead (src/confined-env.ts createConfinedEnv; an SSH project's src/ssh/env.ts).
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
   const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string | null }) => {
     // an SSH remote project (Stage 3.9e1, §7.4): its env is built whatever its host's state (each operation fails on the

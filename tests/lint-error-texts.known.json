@@ -149,6 +149,7 @@
   "unsafe_folder": "a remote MCP helper's: src/mcp/remote-env.ts sshRefusal sends mcp_*",
   "update_installing": "an update record's state; the page does not read it (UpdateBlock reads apply, lastError)",
   "update_unchecked": "an update record's state; the page does not read it (UpdateBlock reads apply, lastError)",
+  "worktree_gone": "the background tool's result, for the model (a session whose worktree folder is gone, src/worktree-gone.ts; the page's banner is wave 11.8's)",
   "writes_on_read_only": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)",
   "writes_required": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)"
 }

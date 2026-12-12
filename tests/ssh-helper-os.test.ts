@@ -137,7 +137,8 @@ describe("the win32 flavor of the helper's confinement (§6.9, §7.8)", () => {
   test("folderOf: the first candidate inside the root, compared without case", async () => {
     expect(await folderOf(io, WIN32, R, ["c:\\users\\u\\proj\\SUB"])).toBe(`${R}\\Sub`);
     expect(await folderOf(io, WIN32, R, ["C:\\Users\\u\\Outside", "In"])).toBe(`${R}\\Sub`);
-    expect(await folderOf(io, WIN32, R, ["Out", "D:\\x"])).toBe(R);
+    expect(await folderOf(io, WIN32, R, ["Out", "D:\\x", R])).toBe(R);
+    expect(await folderOf(io, WIN32, R, ["Out", "D:\\x"]).catch((e) => e.code)).toBe("ENOENT"); // (Stage 11.9p: no root among them)
   });
 });
 

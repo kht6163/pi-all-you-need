@@ -40,6 +40,7 @@ import type { SkillOverrides } from "../skills/modes.ts";
 import { reasonError, SshError } from "./errors.ts";
 import { refuse } from "../refusal.ts";
 import { stubEnv } from "../stub-env.ts";
+import { worktreeGoneText, worktreeRootOf } from "../worktree-gone.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
   platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
@@ -488,6 +489,11 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         const { ch, params } = await stream(a, opts, extra);
         return await runRemote(ch, params, { stdin: opts.stdin, signal: opts.signal });
       } catch (e) {
+        // (Stage 11.9p, D597) a session's worktree that is gone: the "!" command's and goal check's sentence
+        if (e instanceof HelperError && e.code === "bad_cwd" && opts.cwd !== undefined) {
+          const top = worktreeRootOf(root, opts.cwd, b.path);
+          if (top && await value(fs, "kind", { path: top, follow: true }).catch(() => undefined) === "missing") throw new Error(worktreeGoneText(top));
+        }
         const x = toServerError(e);
         if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
         throw x;
@@ -606,16 +612,20 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       run,
       locate: async (lo = {}): Promise<Located> => {
         const c = [...new Set([...(lo.cwd !== undefined ? [lo.cwd] : []), root])];
-        let cwdReal = root;
+        let cwdReal = root, cwdKind: unknown;
         try {
           if (lo.cwd !== undefined && lo.cwd !== root) {
             const [real, kind] = await Promise.all([value(fs, "confine", { path: lo.cwd }, [root]), value(fs, "kind", { path: lo.cwd, follow: true })]);
+            cwdKind = kind;
             if (kind === "dir" && typeof real === "string") cwdReal = real;
           } else await value(fs, "kind", { path: root });
         } catch (e) {
           if (e instanceof BackendError || e instanceof SshError) throw e;
           // (a cwd outside the root: the root, as cwdInside answers)
         }
+        // (Stage 11.9p, D597) a session's worktree removed behind its back: not the root instead
+        const top = lo.cwd !== undefined && cwdKind === "missing" ? worktreeRootOf(root, lo.cwd, b.path) : undefined;
+        if (top && (top === lo.cwd || await value(fs, "kind", { path: top, follow: true }).catch(() => undefined) === "missing")) throw new BackendError(worktreeGoneText(top));
         return { rootReal: root, cwdReal, safe: async (path: string) => value(fs, "confine", { path }, [cwdReal, ...c]) };
       },
       pathKind: async (path, ko = {}): Promise<PathKind> => value(fs, "kind", { path, ...(ko.follow ? { follow: true } : {}) }),

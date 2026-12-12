@@ -21,6 +21,7 @@ import type { FsCalls } from "../backend.ts";
 import { maskClip } from "../mask.ts";
 import { ONE_LINE } from "../fence.ts";
 import { withBuiltinReads } from "../confined-env.ts";
+import { worktreeGoneText } from "../worktree-gone.ts";
 import { spillFolderFailure } from "../host-exec-env.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
 import type { SshRunExit } from "./types.ts";
@@ -89,9 +90,26 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
   const P = o.flavor === "win32" ? win32 : posix;
   const within = (p: string, d: string) => { const r = P.relative(d, p); return r === "" || (!r.startsWith("..") && !P.isAbsolute(r)); };
   const cwd = o.cwd ?? o.root;
-  const contextRoot = o.contextRoot !== undefined && within(cwd, o.contextRoot) ? o.contextRoot : o.root;
-  /** the cwd candidates of every call: the session's folder, its worktree's top, the root (the helper takes the first that exists) */
-  const c = [...new Set([cwd, contextRoot, o.root])];
+  /** the session's worktree (its folder's top), when it works in one */
+  const worktree = o.contextRoot !== undefined && within(cwd, o.contextRoot) ? o.contextRoot : undefined;
+  const contextRoot = worktree ?? o.root;
+  /**
+   * the cwd candidates of every call: the session's folder, its worktree's top, the root (the helper takes the first that
+   * exists). (Stage 11.9p, D597) Not the root for a session in its worktree: when neither is there the helper refuses
+   * (src/ssh/confine.ts folderOf, the run mode's bad_cwd) and the call ends with worktreeGoneText — never in the root.
+   */
+  const c = worktree ? [...new Set([cwd, worktree])] : [...new Set([cwd, contextRoot, o.root])];
+  /** (Stage 11.9p) after a failed call: the sentence when the session's worktree folder is not there (one look on the host) */
+  const goneText = async (): Promise<string | undefined> => {
+    if (!worktree) return undefined;
+    const r: any = await o.fs.call("kind", [{ path: worktree, follow: true }], [o.root]).catch(() => undefined);
+    return r?.ok === true && r.value === "missing" ? worktreeGoneText(worktree) : undefined;
+  };
+  const fileGone = async <T>(r: T): Promise<T | ReturnType<typeof err>> => {
+    if ((r as any)?.ok !== false || !worktree) return r;
+    const g = await goneText();
+    return g ? err(new FileError("not_found", g)) : r;
+  };
   const running = new Set<AbortController>();
   /** (Stage 6.2z) a spill folder's failure: its error code for the tool, Node's message (the path in it) for the log */
   const spillFolderFailed = (e: unknown) => {
@@ -103,7 +121,7 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
     const ctx = rest[rest.length - 1];
     const a = aborted(ctx);
     if (a) return a;
-    return toResult(await o.fs.call(name, [path, ...rest.slice(0, -1)], c));
+    return fileGone(toResult(await o.fs.call(name, [path, ...rest.slice(0, -1)], c)));
   };
   const env: any = {
     id: `ssh:${o.hostId}`,
@@ -117,13 +135,13 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
     async renameFile(a: string, b: string, ctx: any) {
       const x = aborted(ctx);
       if (x) return x;
-      return toResult(await o.fs.call("renameFile", [a, b], c));
+      return fileGone(toResult(await o.fs.call("renameFile", [a, b], c)));
     },
     async openBinaryReader(path: string, options: unknown, ctx: any) {
       const x = aborted(ctx);
       if (x) return x;
       const r = await o.fs.openReader(path, options ?? null, c);
-      if (!r.ok) return toResult(r);
+      if (!r.ok) return fileGone(toResult(r));
       const { lease } = r;
       const h = lease.handle;
       return ok({
@@ -194,7 +212,8 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
           if (ac.signal.aborted || e?.message === "aborted") return err(new ExecutionError("aborted", "aborted"));
           const code = typeof e?.code === "string" ? e.code : "";
           const msg = String(e?.message ?? e);
-          return err(new ExecutionError("unknown", code && !msg.startsWith(code) ? `${code}: ${msg}` : msg));
+          const gone = await goneText(); // (Stage 11.9p: the helper's bad_cwd for a worktree that is gone)
+          return err(new ExecutionError("unknown", gone ?? (code && !msg.startsWith(code) ? `${code}: ${msg}` : msg)));
         }
         if (held && held.length && (exit.code === 127 || exit.code === 126)) {
           const text = new TextDecoder().decode(Buffer.concat(held.map((x) => x.bytes)));

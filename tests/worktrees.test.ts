@@ -54,7 +54,7 @@ const notes = (s: any) => s.items.filter((i: any) => i.type === "note").map((i: 
 describe("createConfinedEnv cwd (a session's worktree inside the project root)", () => {
   const R = join(tmp, "env-root");
   mkdirSync(join(R, "wt", "sub"), { recursive: true });
-  test("relative paths, exec and env.cwd use the cwd; confinement stays the root; a bad cwd falls back to the root", async () => {
+  test("relative paths, exec and env.cwd use the cwd; confinement stays the root; a bad cwd falls back to the root, a gone worktree runs nothing (11.9p)", async () => {
     const env: any = createConfinedEnv(R, "/bin/bash", { cwd: join(R, "wt"), contextRoot: join(R, "wt") });
     expect(env.cwd).toBe(join(R, "wt"));
     expect(env.piaynRoot).toBe(R);
@@ -70,12 +70,18 @@ describe("createConfinedEnv cwd (a session's worktree inside the project root)",
     ({ s } = await out(env, "pwd", { cwd: "/etc" })); // outside: the env's cwd
     expect(s.trim()).toBe(join(R, "wt"));
     for (const bad of [join(tmp), join(R, "missing"), "/"]) {
-      const e: any = createConfinedEnv(R, "/bin/bash", { cwd: bad, contextRoot: join(R, "missing") }); // a worktree gone
+      const e: any = createConfinedEnv(R, "/bin/bash", { cwd: bad }); // a cwd outside the root, or gone, of a session without a worktree
       expect(e.cwd).toBe(R);
       expect(e.piaynContextRoot).toBe(R);
       ({ s } = await out(e, "pwd"));
       expect(s.trim()).toBe(R);
     }
+    // (Stage 11.9p, D597; before: the root, as above) a worktree gone: every file and command method says so, nothing runs
+    const gone = join(R, "missing");
+    const e: any = createConfinedEnv(R, "/bin/bash", { cwd: join(gone, "sub"), contextRoot: gone });
+    const said = [await e.exec(`touch gone-${TAG}`, {}, {}), await e.readTextFile("a.txt", {}), await e.writeFile("w.txt", "x", {}), await e.absolutePath("a.txt", {})];
+    expect(said.map((r: any) => [r.ok, String(r.error?.message).startsWith(`This session's worktree folder ${gone} is gone`)])).toEqual(Array(4).fill([false, true]));
+    expect([existsSync(join(R, `gone-${TAG}`)), existsSync(join(R, "w.txt")), e.piaynContextRoot]).toEqual([false, false, gone]);
   });
   test("worktreeRootOf: the worktree's top folder for a cwd inside <root>/.piayn/worktrees/<name>", () => {
     expect(worktreeRootOf("/p", "/p/.piayn/worktrees/7")).toBe("/p/.piayn/worktrees/7");
