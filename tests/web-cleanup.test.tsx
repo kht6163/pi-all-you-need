@@ -90,6 +90,12 @@ describe("the plan's pieces (moved from web/lib/cleanup.ts)", () => {
     expect(plan.cleanupSessionLines({ branch: "b", loss: { changes: null, env: { count: 1, paths: [".env"] } } })).toEqual([
       ["cf-note", "cleanup.wtNote", { branch: "b" }], ["cf-warn", "cleanup.wtChangesUnknown"], ["cf-warn", "cleanup.wtEnv", { count: 1, paths: ".env" }],
     ]);
+    // (Stage 11.9p, D596) the worktrees inside it: clean ones go with it; one with something to lose (or not checked) keeps the folder
+    const nested = (n: object) => plan.cleanupSessionLines({ branch: "b", loss: { changes: { count: 0 }, env: { count: 0, paths: [] }, nested: n } }).slice(1);
+    expect(nested({ count: 0, changes: 0, env: 0, unknown: 0, locked: 0 })).toEqual([]);
+    expect(nested({ count: 2, changes: 0, env: 0, unknown: 0, locked: 0 })).toEqual([["cf-note", "cleanup.wtNested", { count: 2 }]]);
+    for (const bad of [{ changes: 1 }, { env: 1 }, { unknown: 1 }, { locked: 1 }]) expect(nested({ count: 2, changes: 0, env: 0, unknown: 0, locked: 0, ...bad })).toEqual([["cf-warn", "cleanup.wtNestedKept"]]);
+    for (const k of ["cleanup.wtNested", "cleanup.wtNestedKept", "err.nested_worktrees"]) expect(tt(k, { count: 2 })).not.toBe(k);
   });
   test("cleanupTotalLines: asking, failed, no worktree, the folders then changes, env files and the ones not checked", () => {
     expect(plan.cleanupTotalLines(undefined)).toEqual([["cf-note", "cleanup.totalChecking"]]);

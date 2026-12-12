@@ -29,11 +29,14 @@ export function cleanupAsk(path: string, absent?: string): Look {
 export const cleanupSoon = (me: Look): Promise<unknown> => Promise.race([me.done, new Promise((r) => setTimeout(r, CLEANUP_WAIT_MS))]);
 const line = ([cls, key, params]: Line): [string, string] => [cls, t(key, params)];
 
-/** hook deleteConfirm: a session in its own worktree gets three line slots (what goes with the folder), each a line or none. */
+/**
+ * hook deleteConfirm: a session in its own worktree gets four line slots (what goes with the folder; the fourth, Stage
+ * 11.9p, the worktrees inside it), each a line or none.
+ */
 export function cleanupDeleteLines(s: { id: string; worktree?: { branch?: string } } | null, add: (p: Promise<() => [string, string] | null>) => void): void {
   if (!(s && s.worktree && s.worktree.branch)) return;
   const me = cleanupAsk(`/api/sessions/${encodeURIComponent(s.id)}/worktree`, "no_worktree"), soon = cleanupSoon(me);
-  for (let i = 0; i < 3; i++) add(soon.then(() => () => { const l = cleanupSessionLines(me.r)[i]; return l ? line(l) : null; }));
+  for (let i = 0; i < 4; i++) add(soon.then(() => () => { const l = cleanupSessionLines(me.r)[i]; return l ? line(l) : null; }));
 }
 /** A project delete's look (deleteProject): every session's worktree, added up. */
 export const cleanupProjectAsk = (pid: string): Look => cleanupAsk(`/api/cleanup/worktrees?project=${encodeURIComponent(pid)}`);

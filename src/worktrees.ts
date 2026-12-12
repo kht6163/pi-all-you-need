@@ -27,6 +27,7 @@ import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
+import { outcomeTotals, removeChecked } from "./worktree-life.ts";
 
 export type Worktree = {
   /** The worktree's folder (<root>/.piayn/worktrees/<sessionId>, a real path). */
@@ -967,19 +968,24 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
 
 /**
  * Removes a worktree's folder (forced: uncommitted changes in it go too) and prunes git's record of it. The branch
- * stays, with whatever was committed on it. A folder already gone is only pruned. Throws on a failure (git's message,
- * masked).
+ * stays, with whatever was committed on it. A folder already gone is only pruned. (Stage 11.9p, D596) The worktrees
+ * of the repository inside it (an agent's `git worktree add` there) go first with a plain remove, and only when none
+ * of them has anything to lose: else nothing is removed (src/worktree-life.ts removeChecked) and it throws
+ * WorktreeError nested_worktrees (409, params {count, changes, env, unknown, locked}). Throws on a failure (git's
+ * message, masked).
  */
 export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
   return repoGate(runner, root, () => removeNow(runner, root, wt));
 }
 async function removeNow(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
-  if (await runner.pathKind(wt.path, { follow: true }) === "dir") {
-    const r = await git(runner, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
-    if (r.code !== 0) throw new Error(`git worktree remove failed: ${why(r)}`);
+  const out = await removeChecked(runner, root, wt, { slowMs: SLOW_MS });
+  if (out.removed) return;
+  if (out.why === "nested_changes" || out.why === "nested_locked") {
+    const t = outcomeTotals(out);
+    const which = out.nested.filter((l) => l.locked || !l.loss?.changes || !l.loss.env || l.loss.changes.count > 0 || l.loss.env.count > 0).map((l) => maskAll(l.path)).slice(0, 3).join(", ");
+    throw refuse(WorktreeError, "nested_worktrees", `nothing removed: ${t.count === 1 ? "the worktree inside it has" : "worktrees inside it have"} uncommitted changes, ignored env files or a lock, or could not be checked (${which}${out.message ? `; ${out.message}` : ""})`, { status: 409, params: { ...t } });
   }
-  const p = await git(runner, root, ["worktree", "prune"]);
-  if (p.code !== 0) throw new Error(`git worktree prune failed: ${why(p)}`);
+  throw new Error(out.message ?? "the worktree was not removed");
 }
 
 /** Undoes a worktree a session never got: its folder and its branch. */

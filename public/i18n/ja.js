@@ -751,6 +751,9 @@
     "cleanup.wtEnv": "{count, plural, other {git が無視している env ファイル # 個}}も失われます: {paths}",
     "cleanup.wtChangesUnknown": "コミットしていない変更を確認できませんでした。あれば一緒に削除されます。",
     "cleanup.wtEnvUnknown": "git が無視している env ファイルを確認できませんでした (ファイルが多すぎるか、時間がかかりすぎ)。あれば一緒に削除されます。",
+    // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
+    "cleanup.wtNested": "その中のワークツリー {count, plural, other {# 個}}も一緒に削除します (コミットしていない変更はありません)。",
+    "cleanup.wtNestedKept": "その中に、コミットしていない変更・git が無視している env ファイル・ロックがあるワークツリーがあります (または確認できませんでした)。ワークツリーのフォルダは削除せずに残します。",
     "cleanup.wtUnknown": "ワークツリーを確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
     "cleanup.totalChecking": "セッションのワークツリーを確認しています…",
     "cleanup.totalFailed": "セッションのワークツリーを確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
@@ -4403,6 +4406,7 @@
     "sa.menu": "サブエージェント",
     "sa.group": "サブエージェント",
     "err.subagents_in_worktree": "{count, plural, other {このセッションのサブエージェント・チームメンバー # 件}}がワークツリーで作業しています。先に削除してください",
+    "err.nested_worktrees": "{count, plural, other {このワークツリー内のワークツリー # 個}}に、コミットしていない変更・無視された env ファイル・ロックがあります (または確認できませんでした)。何も削除していません。先にターミナルでコミットするか削除してください",
     "ext.subagents.title": "サブエージェント",
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)

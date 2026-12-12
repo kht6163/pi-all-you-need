@@ -138,7 +138,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   /** Why a session of a run stays (its id's outcome), from what the removal threw. */
   const why = (e: unknown): string => {
     if (e instanceof SessionGone) return "gone";
-    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : e.code === "subagents_in_worktree" ? "in_use" : e.code === "no_worktree" ? "no_worktree" : "failed";
+    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : e.code === "subagents_in_worktree" ? "in_use" : e.code === "no_worktree" ? "no_worktree" : e.code === "nested_worktrees" ? "nested" : "failed"; // (nested: Stage 11.9p, D596)
     if (e instanceof ProjectError) return "project_unavailable";
     return "failed";
   };
@@ -240,7 +240,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       }
       // POST /api/cleanup {ids (at most CLEANUP_MAX session ids, from a plan), mode: "worktrees" | "sessions"}: each, in
       // order, if it is still archived: its worktree removed (as Remove worktree) or the session deleted (as Delete) ->
-      // {done: [ids], stayed: [{id, why: gone | not_archived | no_worktree | busy | in_use | project_unavailable |
+      // {done: [ids], stayed: [{id, why: gone | not_archived | no_worktree | busy | in_use | nested (11.9p) | project_unavailable |
       // failed}]}; 400 bad_cleanup. A person's request: Origin, application/json and the body cap apply (fetch()).
       if (req.method !== "POST") return json(405, { error: "method not allowed" });
       const { body, error } = await smallJson(64 * 1024);

@@ -20,7 +20,7 @@ import { ProjectRunners } from "../src/project-runner.ts";
 import { createPush } from "../src/push.ts";
 import { createSkillGit } from "../src/skills/git.ts";
 import { createUpdater, fetchArgs } from "../src/update-apply.ts";
-import { baseByName, checkWorktreeSupport, claimPath, dropClaim, newClaim } from "../src/worktrees.ts";
+import { baseByName, checkWorktreeSupport, claimPath, dropClaim, newClaim, removeWorktree } from "../src/worktrees.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { commitSkillRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, withGitPath } from "./helpers/git-remote.ts";
@@ -48,6 +48,7 @@ for x in "\${rest[@]}"; do
       echo "$sub $x" >> '${log}'
       if [ "$sub" = rev-parse ]; then printf '%s\\n' "$x"; else echo "error: unknown option \\\`\${x#--}'" >&2; exit 129; fi;;
     --format=*worktreepath*) echo "$sub worktreepath" >> '${log}'; echo "fatal: unknown field name: worktreepath" >&2; exit 128;;
+    -z) if [ "$sub" = worktree ]; then echo "worktree -z" >> '${log}'; echo "error: unknown switch \\\`z'" >&2; exit 129; fi; keep+=("$x");; # (worktree list -z: 2.36)
     *) keep+=("$x");;
   esac
 done
@@ -94,6 +95,15 @@ describe("a project's git from before 2.23", () => {
     const d: any = await dropClaim(b, root, "21", nonce);
     expect([d.removed, d.kept, existsSync(wt)]).toEqual([["the folder", "the branch piayn/21"], [], false]);
     expect(await baseByName(b, root, "main")).toEqual({ kind: "ref", ref: "refs/heads/main" });
+    // (Stage 11.9p, D596) removing one with worktrees inside: the list without -z (2.36); a dirty one inside refuses, a clean one goes first
+    const outer = join(root, ".piayn", "worktrees", "22"), inner = join(outer, "in");
+    hostGit(root, ["worktree", "add", "-q", "-b", "piayn/22", outer, "HEAD"]);
+    hostGit(root, ["worktree", "add", "-q", "-b", "inner-22", inner, "HEAD"]);
+    writeFileSync(join(inner, "a.txt"), "changed\n");
+    expect(await removeWorktree(b, root, { path: outer }).then(() => "removed", (e) => e.code)).toBe("nested_worktrees");
+    hostGit(inner, ["checkout", "--", "a.txt"]);
+    await removeWorktree(b, root, { path: outer });
+    expect([existsSync(outer), refused().includes("worktree -z")]).toEqual([false, true]);
   }, 30_000);
 
   test("branches: made, switched to, one from a remote fetched and tracked; where each is checked out", async () => {

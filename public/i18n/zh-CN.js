@@ -752,6 +752,9 @@
     "cleanup.wtEnv": "{count, plural, other {# 个被 git 忽略的 env 文件}}也将丢失：{paths}",
     "cleanup.wtChangesUnknown": "无法检查未提交的更改。如有，会一起删除。",
     "cleanup.wtEnvUnknown": "无法检查被 git 忽略的 env 文件（文件太多或耗时太久）。如有，会一起删除。",
+    // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
+    "cleanup.wtNested": "其中的 {count, plural, other {# 个工作树}}也会一并删除（没有未提交的更改）。",
+    "cleanup.wtNestedKept": "其中有含未提交更改、被忽略的 env 文件或锁定的工作树（或无法检查）：工作树文件夹会保留，不删除任何内容。",
     "cleanup.wtUnknown": "无法检查工作树。其中如有未提交的更改或 env 文件，会一起删除。",
     "cleanup.totalChecking": "正在检查这些会话的工作树…",
     "cleanup.totalFailed": "无法检查这些会话的工作树。其中如有未提交的更改或 env 文件，会一起删除。",
@@ -4404,6 +4407,7 @@
     "sa.menu": "子代理",
     "sa.group": "子代理",
     "err.subagents_in_worktree": "{count, plural, other {此会话的 # 个子代理或团队成员}}正在其工作树中工作：请先删除它们",
+    "err.nested_worktrees": "{count, plural, other {此工作树内的 # 个工作树}}有未提交的更改、被忽略的 env 文件或锁定（或无法检查）：未删除任何内容。请先在终端中提交或删除它们",
     "ext.subagents.title": "子代理",
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)

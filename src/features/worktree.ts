@@ -11,6 +11,7 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
+import { nestedLoss } from "../worktree-life.ts";
 import { nameBranch, setupEnv } from "../worktree-finish.ts";
 import type { FullWorktreeSettings } from "../worktree-settings.ts";
 import { createWorktree, discardWorktree, dropClaim, dropText, releaseClaim, removeWorktree, WorktreeError, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
@@ -72,7 +73,9 @@ export type WorktreeRouteDeps = {
  * Removes session `conv`'s own worktree (DELETE below; the archived sessions' cleanup, Stage 6.0l): under its lock,
  * refused (WorktreeError) when it has none (404 no_worktree), works (409 session_busy) or its linked sessions work there
  * (409 subagents_in_worktree {count}); the folder goes, the branch stays, the session works in the project root again
- * (a note). 500 worktree_remove_failed: nothing changed in the session. Returns the worktree it had.
+ * (a note). 409 nested_worktrees {count, changes, env, unknown, locked} (Stage 11.9p, D596): worktrees of the
+ * repository inside it have something to lose (src/worktree-life.ts), nothing removed. 500 worktree_remove_failed:
+ * nothing changed in the session. Returns the worktree it had.
  */
 export async function removeSessionWorktree({ log, agent, projects, backends }: Pick<WorktreeRouteDeps, "log" | "agent" | "projects" | "backends">, conv: any, id: string): Promise<{ path: string; branch: string }> {
   const wt = await withSessionLock(String(conv.id), async () => {
@@ -86,6 +89,7 @@ export async function removeSessionWorktree({ log, agent, projects, backends }: 
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
       log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
+      if (e instanceof WorktreeError && e.code === "nested_worktrees") throw e; // (Stage 11.9p, D596: 409, nothing removed)
       throw refuse(WorktreeError, "worktree_remove_failed", String(e?.message ?? e), { status: 500 });
     }
     await detachWorktree(conv, p.path, wt);
@@ -167,10 +171,13 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
   // folder), 409 subagents_in_worktree {count} while linked sessions of it work there (Stage 3.2h), 404 no_worktree, 409
   // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
+  // (Stage 11.9p, D596) The repository's worktrees inside it go first, only when none has anything to lose: else 409
+  // nested_worktrees {count, changes, env, unknown, locked} and nothing is removed.
   // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
   // What deleting the session would lose with its worktree (Stage 6.0k, D333): GET -> 200 {branch, loss}
   // (src/worktree-loss.ts worktreeLoss: its uncommitted changes, the env files git ignores; a part not known: null; a
-  // folder already gone: loss.gone); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
+  // folder already gone: loss.gone; Stage 11.9p, D596: loss.nested {count, changes, env, unknown, locked}, the worktrees
+  // of the repository inside it — with something to lose the folder stays); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
   // project_unavailable. No lock: a look, not a change (git with no optional locks, in the project's folder or on its
   // SSH host). The worktree may still stay after a delete (a team member that stays works in it): this says what would go.
   sessionRoute("worktree", {}, async ({ req, len, conv, id, gone }) => {
@@ -179,7 +186,9 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
         const wt = await sessionWorktree(agent, conv);
         if (!wt || wt.shared) throw refuse(WorktreeError, "no_worktree", "this session has no worktree", { status: 404 });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        return json(200, { branch: maskAll(wt.branch), loss: await worktreeLoss(backends.get(p), wt.path, { copied: wt.copied, source: wt.source }) });
+        const b = backends.get(p);
+        const [loss, nested] = await Promise.all([worktreeLoss(b, wt.path, { copied: wt.copied, source: wt.source }), nestedLoss(b, p.path, wt.path).catch(() => ({ count: 0, changes: 0, env: 0, unknown: 1, locked: 0 }))]);
+        return json(200, { branch: maskAll(wt.branch), loss: { ...loss, nested } });
       } catch (e) {
         if (e instanceof SessionGone) return gone();
         return codedError(e);

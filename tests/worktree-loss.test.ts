@@ -143,9 +143,9 @@ describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktr
 
   test("a session's: its uncommitted changes and the env files git ignores (not node_modules', not a template)", async () => {
     let r = await c.get(`/api/sessions/${dirty}/worktree`);
-    expect([r.status, r.j]).toEqual([200, { branch: `piayn/${dirty}`, loss: { changes: { count: 2 }, env: { count: 2, paths: [".env", "secret/deep/prod.env"] } } }]);
+    expect([r.status, r.j]).toEqual([200, { branch: `piayn/${dirty}`, loss: { changes: { count: 2 }, env: { count: 2, paths: [".env", "secret/deep/prod.env"] }, nested: { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 } } }]);
     r = await c.get(`/api/sessions/${clean}/worktree`);
-    expect([r.status, r.j]).toEqual([200, { branch: `piayn/${clean}`, loss: { changes: { count: 0 }, env: { count: 0, paths: [] } } }]);
+    expect([r.status, r.j]).toEqual([200, { branch: `piayn/${clean}`, loss: { changes: { count: 0 }, env: { count: 0, paths: [] }, nested: { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 } } }]);
     r = await c.get(`/api/sessions/${plain}/worktree`);
     expect([r.status, r.j.code]).toEqual([404, "no_worktree"]);
     // nothing changed by looking: the worktree is as it was
@@ -159,7 +159,7 @@ describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktr
     expect((await c.post(`/api/cleanup/worktrees?project=${pid}`, {})).status).toBe(405);
     hostGit(P, ["worktree", "remove", "--force", wt(clean)]); // (behind the server's back)
     r = await c.get(`/api/sessions/${clean}/worktree`);
-    expect(r.j.loss).toEqual({ gone: true, changes: { count: 0 }, env: { count: 0, paths: [] } });
+    expect(r.j.loss).toEqual({ gone: true, changes: { count: 0 }, env: { count: 0, paths: [] }, nested: { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 } }); // (nested: Stage 11.9p, D596)
     r = await c.get(`/api/cleanup/worktrees?project=${pid}`);
     expect(r.j).toEqual({ worktrees: 2, changes: 2, env: 2, unknown: 0 });
   }, 30000);

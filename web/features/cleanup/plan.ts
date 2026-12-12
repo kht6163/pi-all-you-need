@@ -26,6 +26,10 @@ export function cleanupSessionLines(r: any): Line[] {
     const paths = (Array.isArray(env.paths) ? env.paths : []).map(String);
     out.push(["cf-warn", "cleanup.wtEnv", { count: env.count, paths: paths.join(", ") + (env.count > paths.length ? ", …" : "") }]);
   }
+  // (Stage 11.9p, D596) the repository's worktrees inside it: with something to lose (or not checked) the folder stays
+  const n = r.loss.nested, k = (v: any) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  if (n && (k(n.changes) || k(n.env) || k(n.unknown) || k(n.locked))) out.push(["cf-warn", "cleanup.wtNestedKept"]);
+  else if (n && k(n.count)) out.push(["cf-note", "cleanup.wtNested", { count: k(n.count) }]);
   return out;
 }
 /**

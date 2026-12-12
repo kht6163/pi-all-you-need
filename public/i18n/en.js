@@ -754,6 +754,9 @@
     "cleanup.wtEnv": "{count, plural, one {# env file} other {# env files}} that git ignores will be lost too: {paths}",
     "cleanup.wtChangesUnknown": "Its uncommitted changes could not be checked: any there are lost with it.",
     "cleanup.wtEnvUnknown": "The env files git ignores in it could not be checked (too many files, or too slow): any there are lost with it.",
+    // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
+    "cleanup.wtNested": "Inside it, {count, plural, one {# worktree goes} other {# worktrees go}} with it (no uncommitted changes in them).",
+    "cleanup.wtNestedKept": "Inside it are worktrees with uncommitted changes, ignored env files or a lock (or they could not be checked): the worktree folder is kept, nothing in it is removed.",
     "cleanup.wtUnknown": "Its worktree could not be checked: uncommitted changes or env files in it are lost with it.",
     "cleanup.totalChecking": "Checking the sessions' worktrees…",
     "cleanup.totalFailed": "The sessions' worktrees could not be checked: uncommitted changes or env files in them are lost with them.",
@@ -4408,6 +4411,7 @@
     "sa.menu": "Subagents",
     "sa.group": "Subagents",
     "err.subagents_in_worktree": "{count, plural, one {# subagent or team member of this session works} other {# subagents or team members of this session work}} in its worktree: delete them first",
+    "err.nested_worktrees": "{count, plural, one {The worktree inside it has} other {# worktrees inside it have}} uncommitted changes, ignored env files or a lock (or could not be checked): nothing was removed. Commit or remove them in a terminal first",
     "ext.subagents.title": "Subagents",
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)

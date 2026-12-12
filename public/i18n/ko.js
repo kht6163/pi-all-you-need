@@ -774,6 +774,9 @@
     "cleanup.wtEnv": "{count, plural, other {git이 무시하는 env 파일 #개}}도 사라져요: {paths}",
     "cleanup.wtChangesUnknown": "커밋하지 않은 변경을 확인하지 못했어요. 있다면 함께 지워져요.",
     "cleanup.wtEnvUnknown": "git이 무시하는 env 파일을 확인하지 못했어요(파일이 너무 많거나 오래 걸림). 있다면 함께 지워져요.",
+    // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
+    "cleanup.wtNested": "그 안의 워크트리 {count, plural, other {#개}}도 함께 지워요(커밋하지 않은 변경 없음).",
+    "cleanup.wtNestedKept": "그 안에 커밋하지 않은 변경·무시된 env 파일·잠금이 있는 워크트리가 있어요(또는 확인하지 못했어요). 워크트리 폴더는 지우지 않고 남겨요.",
     "cleanup.wtUnknown": "워크트리를 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
     "cleanup.totalChecking": "세션들의 워크트리를 확인하는 중이에요…",
     "cleanup.totalFailed": "세션들의 워크트리를 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
@@ -4431,6 +4434,7 @@
     "sa.menu": "서브에이전트",
     "sa.group": "서브에이전트",
     "err.subagents_in_worktree": "{count, plural, other {이 세션의 서브에이전트·팀원 #개가}} 워크트리에서 일하고 있어요. 먼저 삭제해 주세요",
+    "err.nested_worktrees": "{count, plural, other {이 워크트리 안의 워크트리 #개에}} 커밋하지 않은 변경·무시된 env 파일·잠금이 있어요(또는 확인하지 못했어요). 아무것도 지우지 않았어요. 터미널에서 먼저 커밋하거나 지워 주세요",
     "ext.subagents.title": "서브에이전트",
     "ext.subagents.desc": "에이전트가 subagent 도구로 같은 프로젝트에 백그라운드 도우미 세션을 시작할 수 있어요. 답은 에이전트에게 돌아가요. 끄면 도구가 빠져요 (실행 중인 서브에이전트는 계속 보고해요).",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
