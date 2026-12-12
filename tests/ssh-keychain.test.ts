@@ -94,7 +94,8 @@ describe("a macOS host's login keychain", () => {
     expect(b).toEqual({ status: 200, j: { ok: true, id: expect.any(String) } });
     const q = await kcQuestion(mac);
     expect(q).toEqual({ id: b.j.id, hostId: mac, kind: "keychain", prompt: "", echo: false, expires: expect.any(Number) });
-    expect(sse.some((d) => d.includes(`"id":"${q.id}"`) && d.includes('"kind":"keychain"'))).toBe(true);
+    // (Stage 11.9q) the SSE event travels apart from the GET's answer: waited for, not read at once (under load it came after)
+    await poll("the question on the SSE stream", () => sse.some((d) => d.includes(`"id":"${q.id}"`) && d.includes('"kind":"keychain"')), { ms: 5000 });
     const first = f.security.calls().length;
     expect(await c.post(`/api/ssh/auth/${q.id}`, { answer: WRONG })).toEqual({ status: 400, j: { error: expect.any(String), code: "keychain_trust_needed" } });
     expect(await c.post(`/api/ssh/auth/${q.id}`, { answer: WRONG, trust: "yes" })).toEqual({ status: 400, j: { error: expect.any(String), code: "keychain_trust_needed" } });
@@ -114,7 +115,7 @@ describe("a macOS host's login keychain", () => {
     const calls = f.security.calls().slice(before);
     expect(calls.map((x) => x.argv)).toEqual([["unlock-keychain", join(f.remoteHome("192.0.2.91"), "Library/Keychains/login.keychain-db")], ["show-keychain-info", expect.any(String)]]);
     expect(await questions()).toEqual([]);
-    expect(sse.some((d) => d === JSON.stringify({ id: q.id, done: true }))).toBe(true);
+    await poll("the question's done on the SSE stream", () => sse.some((d) => d === JSON.stringify({ id: q.id, done: true })), { ms: 5000 });
     expect(await host(mac)).toMatchObject({ keychain: "unlocked", keychainTimeout: 300, keychainSleep: true, keychainSince: expect.any(Number), keychainChecked: expect.any(Number) });
     await poll("event: ssh unlocked", () => sse.some((d) => d.includes(`"keychain":"unlocked"`)), { ms: 5000 });
     // another channel of the same connection: unlocked too (the fake's unlock is the connection's)
