@@ -22,6 +22,8 @@ import { newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.
 import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
 import { POSIX_PATHS } from "./path-flavor.ts"; // (a team member's worktree folder, Stage 11.9u)
+import { attachWorktree, handOverWorktree, setWorktreeClaim } from "./session-folder.ts"; // (a worktree node's worktree, Stage 12.0g)
+import type { NodeWorktreeDeps } from "./workflows.ts"; // (Stage 12.0g, D615)
 import { checkNewBranch, copyPlan, setupChoice } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
 import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -552,6 +554,7 @@ export async function serve(opts: ServeOptions) {
     teams: true,
     teamWorktree: (o) => memberWorktree(o), // a team member's own worktree (Stage 11.9u, D603); called only on a tool call, after memberWorktree exists
     thinkingLevel: opts.thinkingLevel,
+    workflowWorktree: { check: (p) => nodeWorktrees.check(p), make: (o) => nodeWorktrees.make(o), take: (o) => nodeWorktrees.take(o), tip: (o) => nodeWorktrees.tip(o) }, // worktree nodes' worktrees (Stage 12.0g, D615); called only by a workflow, after nodeWorktrees exists
     worktreeGone, // the todo waking skips a session whose worktree folder is gone (Stage 11.9x, D606)
   });
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
@@ -964,7 +967,7 @@ export async function serve(opts: ServeOptions) {
    * (decision 2 A), the project's ignored-file copy and setup command as for a new session, its steps on /state and
    * `event: worktree` as a new session's. A failure deletes the member (makeSessionWorktree: not in the trash).
    */
-  const memberWorktree = async ({ projectId, from }: { projectId: string; from: string }): Promise<MemberWorktreePlan | { refuse: string }> => {
+  const memberWorktree = async ({ projectId, from, who = "team member" }: { projectId: string; from: string; who?: string }): Promise<MemberWorktreePlan | { refuse: string }> => {
     let p: Project, checked: WorktreeCheck;
     try {
       p = projects.resolveChecked(projectId);
@@ -987,10 +990,10 @@ export async function serve(opts: ServeOptions) {
           const conv = await getSession(agent, sid);
           if (!conv) throw new SessionGone("no such session");
           const made = await makeSessionWorktree({
-            b, root: p.path, conv, from, claim, log, who: `${sid} (team member)`, quiet: () => quietBackend(p),
+            b, root: p.path, conv, from, claim, log, who: `${sid} (${who})`, quiet: () => quietBackend(p),
             set, checked, plan: { base: { kind: "head" }, carry: false, ...(copy ? { copy } : {}) }, setup, step: stepTo,
           });
-          log(`session ${sid} (team member) created in a worktree on branch ${maskAll(made.worktree.branch)} (${statsText(made.stats)})`);
+          log(`session ${sid} (${who}) created in a worktree on branch ${maskAll(made.worktree.branch)} (${statsText(made.stats)})`);
           tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.setup ? { setup: made.setup } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
           // a cwd the start named: the same folder in the new worktree, when it is there (only committed files are)
           const P = b.path ?? POSIX_PATHS, want = sub ? P.join(made.worktree.path, sub) : "";
@@ -1005,6 +1008,47 @@ export async function serve(opts: ServeOptions) {
       });
     };
     return { claim, from: { ...(br?.code === 0 && br.stdout.trim() ? { branch: br.stdout.trim() } : {}), head: head.stdout.trim(), changes }, attach };
+  };
+  /**
+   * (Stage 12.0g, D615) A worktree node's worktree (src/workflows.ts NodeWorktreeDeps): the project's check (start and
+   * check refuse with it), the make as a team member's (memberWorktree: the session folder's HEAD without its changes,
+   * the claim in the node's meta first, D368), a retry's take-over of the earlier attempt's worktree (its folder still
+   * there, that session idle: handed over, the new one attached), and a branch's short tip for the nodes after it.
+   */
+  const nodeWorktrees: NodeWorktreeDeps = {
+    check: async (projectId) => {
+      try { const p = projects.resolveChecked(projectId); await checkWorktreeSupport(backends.get(p), p.path); return undefined; }
+      catch (e: any) { return maskAll(String(e?.message ?? e)); }
+    },
+    make: async ({ projectId, sessionId, from }) => {
+      const plan = await memberWorktree({ projectId, from, who: "workflow node" });
+      if ("refuse" in plan) return plan;
+      const conv = await getSession(agent, sessionId);
+      if (!conv) return { refuse: "its session was deleted" };
+      await setWorktreeClaim(conv, plan.claim);
+      const got = await plan.attach(sessionId);
+      return "refuse" in got ? got : { path: got.path, branch: got.branch, from: plan.from };
+    },
+    take: async ({ projectId, from, to }) => {
+      const [old, neu] = await Promise.all([getSession(agent, from), getSession(agent, to)]);
+      if (!old || !neu) return undefined;
+      const p = projects.resolveChecked(projectId), b = backends.get(p);
+      const wt = await withSessionLock(String(old.id), async () => {
+        const w = await sessionWorktree(agent, old);
+        if (!w || w.shared || await sessionOccupied(old)) return undefined;
+        if ((await b.pathKind(w.path).catch(() => undefined)) !== "dir") return undefined; // (its folder gone: a new one)
+        return handOverWorktree(old, p.path);
+      });
+      if (!wt) return undefined;
+      await withSessionLock(String(neu.id), () => attachWorktree(neu, wt));
+      log(`session ${to} (workflow node) took over the worktree of session ${from} on branch ${maskAll(wt.branch)}`);
+      return { path: wt.path, branch: wt.branch };
+    },
+    tip: async ({ projectId, branch }) => {
+      const p = projects.resolveChecked(projectId);
+      const r = await git(backends.get(p), p.path, ["rev-parse", "--short", "--verify", "-q", `refs/heads/${branch}^{commit}`]).catch(() => undefined);
+      return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined;
+    },
   };
   /**
    * Stop (POST /abort; PiP's session_stop, Stage 3.3h; a spend limit's stop, 3.4i). pi-durable's Conversation.abort also

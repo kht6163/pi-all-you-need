@@ -128,6 +128,22 @@ export async function clearWorktreeClaim(conv: any, claim: string): Promise<void
     if (m.worktreeClaim === claim) delete m.worktreeClaim;
   }, context);
 }
+/**
+ * (Stage 12.0g, D615) A retried workflow node's earlier session hands its own worktree on (src/server.ts nodeWorktrees
+ * take; the new session attaches it): no longer its (its delete leaves the folder), its cwd the project root `root`.
+ * The caller holds its lock and checked it is idle. The worktree it had, or undefined (none of its own).
+ */
+export async function handOverWorktree(conv: any, root: string): Promise<SessionWorktree | undefined> {
+  let wt: SessionWorktree | undefined;
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt || !m.worktree || m.worktree.shared) return;
+    wt = { ...m.worktree };
+    delete m.worktree;
+  }, context);
+  if (wt) await conv.configure({ cwd: root }, context);
+  return wt;
+}
 /** (Stage 11.9w, D605) A worktree make's claim in the meta before git makes anything (a remake's new worktree; Stage 6.9a, D368). */
 export async function setWorktreeClaim(conv: any, claim: string): Promise<void> {
   await conv.commit(async (tx: any) => {

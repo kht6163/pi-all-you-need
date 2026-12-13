@@ -81,7 +81,7 @@ export function mapProgress(state: any): Record<string, MapProgress> {
   return out;
 }
 
-export type MapNode = { id: string; state: string; wave: number; dependsOn: string[]; attempt: number; sessionId?: string; startedAt: number; endedAt: number; queuedAt: number; retryable?: boolean; error?: string; waitsFor?: string; scopeWith?: string; skippedFor?: string; toolset?: string; model?: string };
+export type MapNode = { id: string; state: string; wave: number; dependsOn: string[]; attempt: number; sessionId?: string; startedAt: number; endedAt: number; queuedAt: number; retryable?: boolean; error?: string; waitsFor?: string; scopeWith?: string; skippedFor?: string; toolset?: string; model?: string; branch?: string };
 export type MapRun = { id: string; name?: string; status: string; createdAt: number; endedAt: number; waves: { total: number; current: number }; nodes: MapNode[] };
 /** The open session's workflow runs (lib workflowRuns) with each node's model ("<provider>/<modelId>", Stage 11.9s). */
 export function mapRuns(state: any): MapRun[] {

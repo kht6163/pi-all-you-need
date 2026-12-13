@@ -88,6 +88,10 @@ export type WorkflowNode = {
   /** The start of its answer (masked). */
   output?: string;
   modelFailed?: true;
+  /** (Stage 12.0g, D615) A worktree node's branch, once its worktree was made (or taken over by a retry). */
+  branch?: string;
+  /** (Stage 12.0g) A retry's: the earlier attempt's session, whose worktree the new one takes over. */
+  wtFrom?: string;
 };
 export type WorkflowRun = {
   name?: string;
@@ -176,8 +180,9 @@ export function scheduleRuns(
   const started: { run: string; node: string }[] = [];
   const nodeDef = (run: string, id: string): WorkflowNodeInput | undefined => own(defs, run)?.def.nodes.find((n) => n.id === id);
   // the writes of every node at work, across runs (read-only nodes write nothing)
+  // (Stage 12.0g, D615) a worktree node's writes are in its own folder: it waits for none, and none waits for it
   const atWork: { run: string; id: string; writes?: string[] }[] = [];
-  for (const [rid, r] of Object.entries(runs)) for (const [id, n] of Object.entries(r.nodes)) if (n.state === "running" || n.state === "held") atWork.push({ run: rid, id, writes: nodeDef(rid, id)?.writes });
+  for (const [rid, r] of Object.entries(runs)) for (const [id, n] of Object.entries(r.nodes)) if ((n.state === "running" || n.state === "held") && !nodeDef(rid, id)?.worktree) atWork.push({ run: rid, id, writes: nodeDef(rid, id)?.writes });
   for (const rid of runOrder(Object.keys(runs))) {
     const run = runs[rid]!;
     if (!runActive(run)) continue;
@@ -202,12 +207,12 @@ export function scheduleRuns(
       };
       if (run.pauseWhy === "model") { wait("model"); continue; }
       if (o.planOn && nd.writes?.length) { wait("plan"); continue; }
-      const clash = nd.writes?.length ? atWork.find((w) => o.overlap(w.writes, nd.writes)) : undefined;
+      const clash = nd.writes?.length && !nd.worktree ? atWork.find((w) => o.overlap(w.writes, nd.writes)) : undefined;
       if (clash) { wait("scope", clash.run === rid ? clash.id : `${clash.run}/${clash.id}`); continue; }
       startedHere++;
       n.state = "running";
       unset(n, "waitsFor"); unset(n, "scopeWith");
-      atWork.push({ run: rid, id: nd.id, writes: nd.writes });
+      if (!nd.worktree) atWork.push({ run: rid, id: nd.id, writes: nd.writes });
       started.push({ run: rid, node: nd.id });
     }
     const states = () => Object.values(run.nodes).map((n) => n.state);
@@ -318,10 +323,26 @@ export function workflowReportText(rid: string, run: WorkflowRun, order: readonl
   return [head, ...out, ...(noted ? [noted] : []), ...(tail ? [tail] : [])].join("\n");
 }
 
-/** The server's line after a node's brief: the files it reads first, where its answer goes, its scratch folder (12.0e). */
-export function nodeFooter(rid: string, node: string, deps: readonly string[]): string {
-  const reads = deps.length ? `what you depend on is in ${deps.map((d) => handoffPath(rid, d)).join(", ")} (read them first). Your` : "your";
-  return `[workflow ${rid}, node ${node}: ${reads} final answer is saved as ${handoffPath(rid, node)} for the nodes after you. Notes, scripts and measurements may go in your scratch folder ${scratchDir(rid, node)}/ (always writable; the nodes after you do not read it).]`;
+/**
+ * The server's line after a node's brief: the files it reads first, where its answer goes, its scratch folder (12.0e).
+ * `home` (Stage 12.0g, D615: a worktree node's, which works in its own folder): the session folder, the paths from it.
+ */
+export function nodeFooter(rid: string, node: string, deps: readonly string[], home?: (rel: string) => string): string {
+  const at = home ?? ((p: string) => p);
+  const reads = deps.length ? `what you depend on is in ${deps.map((d) => at(handoffPath(rid, d))).join(", ")} (read them first). Your` : "your";
+  return `[workflow ${rid}, node ${node}: ${reads} final answer is saved as ${at(handoffPath(rid, node))} for the nodes after you. Notes, scripts and measurements may go in your scratch folder ${at(scratchDir(rid, node))}/ (always writable; the nodes after you do not read it).]`;
+}
+/**
+ * (Stage 12.0g, D615) A worktree node's line after the footer: where it works, from what (`from`: the session folder's
+ * branch, short HEAD, its uncommitted changes, which are not in it), and how its work comes back.
+ */
+export function worktreeLine(w: { path: string; branch: string; from?: { branch?: string; head: string; changes: number } }): string {
+  const f = w.from ? ` from the session folder's ${w.from.branch ? `branch ${w.from.branch}` : "detached HEAD"} at ${w.from.head}${w.from.changes ? ` (its ${w.from.changes} uncommitted change${w.from.changes === 1 ? " is" : "s are"} not in it)` : ""}` : "";
+  return `[You work in a git worktree of your own: ${w.path}, branch ${w.branch}${f}. Your writes are from there. Commit your work on that branch and name the branch and the commit in your final answer; nothing merges it by itself.]`;
+}
+/** (Stage 12.0g, D615) The line of a node whose dependencies worked in worktrees of their own: their branches and last commits. */
+export function dependsBranchesLine(list: readonly { node: string; branch: string; tip?: string }[]): string {
+  return `[${list.map((x) => `${x.node} worked on branch ${x.branch}${x.tip ? ` (at ${x.tip})` : ""}`).join("; ")}: that work is not in your folder; merge or cherry-pick what you need with git.]`;
 }
 
 // ---- (Stage 12.0e, D613) a refused definition kept, and a patch over it ----
@@ -369,7 +390,7 @@ export function patchDefinition(draft: DraftDef, w: any): { ok: true; def: Draft
 
 /** A node's status line (op status): its state, session, wait, error or answer. */
 export function nodeLine(id: string, n: WorkflowNode, nd: WorkflowNodeInput | undefined, rid: string, now: number): string {
-  const sess = n.sessionId ? ` (session ${n.sessionId}${n.attempt > 1 ? `, attempt ${n.attempt}` : ""})` : "";
+  const sess = n.sessionId ? ` (session ${n.sessionId}${n.attempt > 1 ? `, attempt ${n.attempt}` : ""}${n.branch ? `, worktree ${n.branch}` : ""})` : "";
   const ago = (t?: number) => (t ? ` ${Math.max(0, Math.round((now - t) / 1000))} s` : "");
   if (n.state === "completed") return `- ${id}: completed${sess} -> ${handoffPath(rid, id)}`;
   if (n.state === "running") return `- ${id}: running${sess},${ago(n.startedAt)}`;
@@ -430,6 +451,23 @@ export type WorkflowDeps = {
   files?: (projectId: string) => ProjectBackend | undefined;
   /** A parent's workflows or children changed: the server pushes its state. */
   onChange: (parentId: string) => void;
+  /** (Stage 12.0g, D615) Worktree nodes' worktrees (src/server.ts nodeWorktrees). Absent: a worktree node is refused. */
+  worktree?: NodeWorktreeDeps;
+};
+/** (Stage 12.0g, D615) What a worktree node's worktree needs from the server (src/server.ts nodeWorktrees). */
+export type NodeWorktreeDeps = {
+  /** Why project `projectId` cannot have worktrees (src/worktrees.ts checkWorktreeSupport), or undefined. */
+  check: (projectId: string) => Promise<string | undefined>;
+  /**
+   * Makes session `sessionId` (a node's: no worktree yet) a worktree of its own from folder `from`'s HEAD, without its
+   * uncommitted changes, and moves it there (a failure deletes the session, as a team member's: src/server.ts
+   * memberWorktree). Where it is and what it came from, or why not.
+   */
+  make: (o: { projectId: string; sessionId: string; from: string }) => Promise<{ path: string; branch: string; from: { branch?: string; head: string; changes: number } } | { refuse: string }>;
+  /** (a retry) Session `from`'s own worktree moved to session `to` (its folder there, it idle): where; undefined: none to move. */
+  take: (o: { projectId: string; from: string; to: string }) => Promise<{ path: string; branch: string } | undefined>;
+  /** A branch's last commit, short (undefined: not known). */
+  tip: (o: { projectId: string; branch: string }) => Promise<string | undefined>;
 };
 
 
@@ -470,7 +508,8 @@ export async function wakeWorkflows(tx: any, parentId: any): Promise<boolean> {
 }
 
 /** The node task's input. */
-type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[] };
+/** (Stage 12.0g, D615) pid: the project; wt: a worktree node's — the folder its worktree comes from, a retry's earlier session. */
+type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[]; pid?: string; wt?: { from: string; take?: string } };
 // (Stage 6.1o, D343) A node task made from 6.1o on starts at "send": its brief goes out with a notify keyed by its request
 // id and the task sleeps on it (src/durable-wait.ts sleepFor; no invocation while the node works). "settle" reads what
 // woke it; a person's Stop held the brief: the node is held and the task sleeps on the held brief's request id in "held",
@@ -525,6 +564,56 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (Buffer.byteLength(body) > MAX_HANDOFF) body = `${Buffer.from(body).subarray(0, MAX_HANDOFF).toString("utf8").replace(/\uFFFD$/, "")}\n… (cut: the rest is in the node's session)`;
     const r: any = await p.b.fs.call("writeFile", [target, body]);
     if (!r?.ok) throw new Error(`cannot write ${node}.md: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 120, { exec: true })}`);
+  };
+
+  // ---- (Stage 12.0g, D615) a worktree node's worktree, before its brief goes ----
+  /**
+   * Node `input`'s worktree: the one its session has (a revive, a restart's rerun), the earlier attempt's (a retry:
+   * moved to it, when its folder is there), or a new one from the session folder's HEAD. Its meta's workflow root
+   * becomes the worktree (its writes), home the session folder (its scratch); the run's node gets its branch. The line
+   * its brief ends with, or why there is none (the node fails).
+   */
+  const nodeWorktree = async (runtime: any, context: any, input: NodeInput): Promise<{ line: string } | { why: string }> => {
+    const W = deps.worktree, pid = input.pid ?? "";
+    if (!W || !input.wt || !pid) return { why: "worktrees are not available here" };
+    const m: any = await runtime.snapshot(deps.meta, Number(input.sessionId), context).catch(() => undefined);
+    let got: { path: string; branch: string; from?: { branch?: string; head: string; changes: number } } | undefined;
+    if (m?.worktree && !m.worktree.shared && typeof m.worktree.path === "string") got = { path: m.worktree.path, branch: String(m.worktree.branch) };
+    if (!got && !input.wt.from) return { why: "the session has no folder" };
+    if (!got && input.wt.take) got = await W.take({ projectId: pid, from: input.wt.take, to: input.sessionId }).catch(() => undefined);
+    if (!got) {
+      const r = await W.make({ projectId: pid, sessionId: input.sessionId, from: input.wt.from }).catch((e: any) => ({ refuse: maskAll(String(e?.message ?? e)) }));
+      if ("refuse" in r) return { why: r.refuse };
+      got = r;
+    }
+    const at = got;
+    const conv: any = await deps.harness().conversation(Number(input.sessionId), context);
+    await conv.commit(async (tx: any) => {
+      const mm = await tx.doc(deps.meta, conv.id);
+      if (mm.workflow && mm.workflow.root !== at.path) mm.workflow = { ...mm.workflow, home: mm.workflow.home ?? mm.workflow.root ?? input.wt!.from, root: at.path };
+    }, context);
+    await runtime.commit(async (tx: any) => {
+      const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
+      const n = own(own(doc.runs, input.run)?.nodes, input.node);
+      if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.branch !== at.branch) n.branch = maskClip(at.branch, 200);
+      return undefined;
+    }, context);
+    changed(runtime.conversationId);
+    return { line: worktreeLine({ path: maskExec(at.path), branch: maskExec(at.branch), ...(at.from ? { from: { ...at.from, ...(at.from.branch ? { branch: maskExec(at.from.branch) } : {}) } } : {}) }) };
+  };
+  /** (Stage 12.0g) The branches of the nodes `input` depends on that worked in worktrees of their own: a line, or "". */
+  const dependsBranches = async (runtime: any, context: any, input: NodeInput): Promise<string> => {
+    if (!input.deps.length) return "";
+    const doc: WorkflowsState | undefined = await runtime.snapshot(WorkflowDoc, runtime.conversationId, context).catch(() => undefined);
+    const run = own(doc?.runs, input.run);
+    const list: { node: string; branch: string; tip?: string }[] = [];
+    for (const d of input.deps) {
+      const b = own(run?.nodes, d)?.branch;
+      if (!b) continue;
+      const tip = input.pid && deps.worktree ? await deps.worktree.tip({ projectId: input.pid, branch: b }).catch(() => undefined) : undefined;
+      list.push({ node: d, branch: maskExec(b), ...(tip ? { tip } : {}) });
+    }
+    return list.length ? dependsBranchesLine(list) : "";
   };
 
   /** (Stage 12.0e, D613) Makes node `node`'s scratch folder of run `rid` (there already: nothing; a failure logged only). */
@@ -661,10 +750,19 @@ export function createWorkflows(deps: WorkflowDeps) {
         const signal = signalOf(runtime, context);
         const place = await placeOf(runtime.conversationId, context);
         if (!(await depsThere(runtime, context, input, place))) return;
+        // (Stage 12.0g, D615) a worktree node's worktree first (its brief says where), the branches of those it depends on
+        let text = input.text;
+        if (input.wt) {
+          const w = await nodeWorktree(runtime, context, input).catch((e: any) => ({ why: maskAll(String(e?.message ?? e)) }));
+          if ("why" in w) return record(runtime, context, input, { status: "failed", why: `worktree_failed: ${w.why}` }); // (a failed make deleted the session)
+          text += `\n\n${w.line}`;
+        }
+        const branches = await dependsBranches(runtime, context, input).catch(() => "");
+        if (branches) text += `\n\n${branches}`;
         // (beside the send, not before it: the brief goes out as soon as it did; a failure is logged only)
         const made = place ? makeScratch(place, runtime.conversationId, input.run, input.node) : undefined;
         let subId: string | undefined;
-        try { subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } }, { notify: notifyFor(runtime, input.requestId) }); }
+        try { subId = await deps.send(input.sessionId, text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } }, { notify: notifyFor(runtime, input.requestId) }); }
         catch (e: any) { await made; return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
         await made;
         if (subId === undefined) return settle(runtime, context, input, { status: "stopped", why: "its session was deleted" }, place);
@@ -741,12 +839,17 @@ export function createWorkflows(deps: WorkflowDeps) {
             const now = Date.now();
             n.startedAt = now;
             delete n.endedAt; delete n.error; delete n.output; delete n.modelFailed; delete n.skippedFor;
-            const footer = nodeFooter(rid, id, nd.dependsOn ?? []);
+            // (Stage 12.0g, D615) a worktree node works elsewhere: its paths from the session folder, which its worktree comes from
+            const P = deps.files?.(pid)?.path ?? pathsOf("posix");
+            const wt = nd.worktree ? { from: cwd ?? "", ...(n.wtFrom ? { take: n.wtFrom } : {}) } : undefined;
+            delete n.wtFrom;
+            const footer = nodeFooter(rid, id, nd.dependsOn ?? [], wt && cwd ? (rel) => P.join(cwd, ...rel.split("/")) : undefined);
+            const more = { pid, ...(wt ? { wt } : {}) };
             if (n.sessionId && n.revive !== undefined) {
               // a revived node (send to a finished one, Stage 5.2h): the same child, the message as its work
               const text = n.revive;
               delete n.revive;
-              await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
+              await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [], ...more }, BACKGROUND(parentId));
               const rec = own(sa.agents, name);
               if (rec) { rec.asked = maskClip(text.trim(), 300, { exec: true }); rec.askedAt = now; }
               started.push(name);
@@ -773,7 +876,7 @@ export function createWorkflows(deps: WorkflowDeps) {
             };
             // (Stage 12.0e, D613) the definition's common text first, the brief, the server's line
             const common = d.def.common ? `${d.def.common}\n\n` : "";
-            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${common}${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
+            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${common}${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [], ...more }, BACKGROUND(parentId));
             started.push(name);
           }
           touched = started.length > 0 || reports.length > 0 || JSON.stringify(doc.runs) !== before;
@@ -820,7 +923,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     n.attempt++;
     n.state = "pending";
     n.queuedAt = now;
-    for (const k of ["error", "output", "modelFailed", "skippedFor", "endedAt", "startedAt", "revive", "waitsFor", "scopeWith"] as const) delete n[k];
+    for (const k of ["error", "output", "modelFailed", "skippedFor", "endedAt", "startedAt", "revive", "waitsFor", "scopeWith", "wtFrom"] as const) delete n[k];
   };
   /** A run going again (its next end is reported). */
   const reopen = (run: WorkflowRun) => {
@@ -851,6 +954,13 @@ export function createWorkflows(deps: WorkflowDeps) {
   /** Plan mode (D182): a workflow explores only until the plan is approved (src/plan.ts; the scheduler holds writing nodes too). */
   const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only");
   const PLAN_MODE = "plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.";
+  /** (Stage 12.0g, D615) Why the worktree nodes of `nodes` cannot have worktrees in the session's project (a line), or "". */
+  const worktreesRefused = async (meta: any, nodes: readonly WorkflowNodeInput[]): Promise<string> => {
+    const ids = nodes.filter((n) => n.worktree).map((n) => n.id);
+    if (!ids.length) return "";
+    const why = !deps.worktree ? "worktrees are not available here" : await deps.worktree.check(deps.projectOf(meta)).catch((e: any) => maskAll(String(e?.message ?? e)));
+    return why ? `- bad_worktree: ${ids.join(", ")}: this project cannot have worktrees (${oneLine(why, 200)}); leave worktree out` : "";
+  };
 
   // ---- (Stage 12.0e, D613) the definitions kept for a patch: one per conversation, in memory, DRAFT_MS or its next start ----
   const drafts = new Map<string, { def: DraftDef; at: number }>();
@@ -891,6 +1001,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     const g = r.graph;
     if (planBlocks(meta, g.nodes)) return refused(no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 })));
     if (!deps.projectOf(meta)) return no(refuse(Refusal, "bad_workflow", "This session belongs to no project: a workflow could not work.", { status: 400 }));
+    const noWt = await worktreesRefused(meta, g.nodes);
+    if (noWt) return refused(no(refuse(Refusal, "bad_workflow", `${notStarted}:\n${noWt}\n${FIX_PATCH}`, { status: 400 })));
     if (!parent?.model) return no(refuse(Refusal, "bad_workflow", "This session has no model yet: a workflow could not run.", { status: 400 }));
     const { models, bad } = await chooseModels(parent, g.nodes);
     if (bad.length) return refused(no(refuse(Refusal, "bad_model", `${notStarted}:\n${bad.join("\n")}\n${FIX_PATCH}`, { status: 400 })));
@@ -976,7 +1088,12 @@ export function createWorkflows(deps: WorkflowDeps) {
       }
       await poke(tx, io.parentId, doc);
       const now = Date.now();
-      for (const id of pick) restart(run.nodes[id]!, now);
+      for (const id of pick) {
+        // (Stage 12.0g, D615) a worktree node's new session takes over the earlier one's worktree (what it left stays)
+        const n = run.nodes[id]!, prev = n.sessionId;
+        restart(n, now);
+        if (prev && d.def.nodes.find((x) => x.id === id)?.worktree) n.wtFrom = prev;
+      }
       for (const id of downstream(graphOf(d.def), pick)) if (!pick.includes(id) && run.nodes[id]?.state === "skipped") restart(run.nodes[id]!, now);
       reopen(run);
       if (by) note(run, `retried by the user: ${pick.join(", ")}`);
@@ -1109,6 +1226,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (!r.ok) return no(refuse(Refusal, "bad_workflow", `The workflow was not amended:\n${graphErrorsText(r.errors)}\n${FIX}`, { status: 400 }));
     const g = r.graph;
     if (planBlocks(meta, g.nodes)) return no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 }));
+    const noWt = await worktreesRefused(meta, g.nodes);
+    if (noWt) return no(refuse(Refusal, "bad_workflow", `The workflow was not amended:\n${noWt}\n${FIX}`, { status: 400 }));
     const diff = diffFingerprints(old.fp, g.fp);
     const scope = downstream(g, [...diff.changed, ...diff.added]);
     if (!parent?.model) return no(refuse(Refusal, "bad_workflow", "This session has no model yet: a workflow could not run.", { status: 400 }));
@@ -1202,6 +1321,8 @@ export type NodeView = {
   error?: string; output?: string; skippedFor?: string; modelFailed?: true; retryable?: true;
   /** (Stage 11.9s, D600) the model chosen for it at the start, "<provider>/<modelId>" (display-masked); none before. */
   model?: string;
+  /** (Stage 12.0g, D615) a worktree node's branch (display-masked), once its worktree is there. */
+  branch?: string;
 };
 export type RunView = {
   id: string; name?: string; status: RunStatus; pauseWhy?: WorkflowRun["pauseWhy"]; gen: number; createdAt: number; endedAt?: number;
@@ -1228,7 +1349,7 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
         ...(n.error ? { error: maskClip(n.error, MAX_ERROR) } : {}), ...(n.output ? { output: maskClip(n.output, 200) } : {}),
         ...(n.skippedFor ? { skippedFor: n.skippedFor } : {}), ...(n.modelFailed ? { modelFailed: true as const } : {}),
         ...(["failed", "stopped", "cancelled", "skipped"].includes(n.state) ? { retryable: true as const } : {}),
-        ...modelOf(models ? own(models, nd.id) : undefined),
+        ...modelOf(models ? own(models, nd.id) : undefined), ...(n.branch ? { branch: maskClip(n.branch, 200) } : {}),
       });
     }
     out.push({
@@ -1252,7 +1373,7 @@ export function blockedWrite(name: string, args: any, meta: any): string | undef
   if (!Array.isArray(writes) || (name !== "write" && name !== "edit")) return undefined;
   const raw = pathArg(args);
   const norm = relPath(raw, wf ? wf.root : own.root);
-  const ok = norm !== undefined && (writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm)) || scratchWrite(name, args, meta));
+  const ok = (norm !== undefined && writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm))) || scratchWrite(name, args, meta);
   if (ok) return undefined;
   const what = `${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
   if (wf) return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${writes.join(", ")}), from its folder. ${what}`;
@@ -1278,7 +1399,9 @@ function relPath(raw: string, top: unknown): string | undefined {
 export function scratchWrite(name: string, args: any, meta: any): boolean {
   const wf = meta?.workflow;
   if ((name !== "write" && name !== "edit") || typeof wf?.run !== "string" || typeof wf?.node !== "string") return false;
-  const norm = relPath(pathArg(args), wf.root);
+  // (Stage 12.0g, D615) a worktree node's is in the session folder (home), named by its full path (a relative one is in the worktree)
+  if (typeof wf.home === "string" && !pathArg(args).trim().startsWith("/")) return false;
+  const norm = relPath(pathArg(args), wf.home ?? wf.root);
   return norm !== undefined && norm.startsWith(`${scratchDir(wf.run, wf.node)}/`);
 }
 

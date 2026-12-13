@@ -27,6 +27,7 @@ export function workflowRuns(state: any) {
       ...(typeof n.error === "string" && n.error ? { error: str(n.error, 300) } : {}),
       ...(typeof n.skippedFor === "string" ? { skippedFor: str(n.skippedFor, 30) } : {}),
       ...(n.retryable === true ? { retryable: true } : {}),
+      ...(typeof n.branch === "string" && n.branch ? { branch: str(n.branch, 200) } : {}),
     }));
     const waves = r.waves && typeof r.waves === "object" ? r.waves : {};
     out.push({

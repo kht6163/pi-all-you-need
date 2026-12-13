@@ -51,6 +51,7 @@ function NodeRow({ run, node, prog, asking }: { run: WfRun; node: WfNode; prog: 
       <span className="wf-id">{node.id}</span>
       <span className="wf-line">{parts.map((p, i) => <LinePart key={i} part={p} />)}</span>
       {mark ? <span className="chip wf-attempt" title={t("wf.attemptTitle", { n: node.attempt })}>{mark}</span> : null}
+      {typeof node.branch === "string" && node.branch ? <span className="chip wf-wt" title={node.branch}><Icon name="git-branch" /><span className="wf-wt-text">{node.branch}</span></span> : null}
       {node.toolset === "read-only" ? <span className="chip sa-ro" title={t("sa.readOnlyTitle")}><Icon name="lock" /><span className="sa-ro-text">{t("sa.readOnly")}</span></span> : null}
       {node.sessionId ? (
         // (Stage 5.8u, D320) a plain click previews the node's session over the page (app.d/peek.js); a new tab: its href

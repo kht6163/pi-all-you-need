@@ -121,7 +121,7 @@ function TodoCardView({ c, plan, prog, now, graph, folded, onFold, asking }: { c
       <Box cls={`amap-t ${amapCls(c.live)}`} sid={sid} name={rn && run ? `${run.name || run.id} · ${rn.id}` : o.kind !== "me" ? o.name : undefined} kind={o.kind} label={label} k={`todo/${n.id}`}
         onOpen={sid ? undefined : n.note ? () => setOpen(!open) : undefined} open={open}>
         <span className="amap-l1"><span className="amap-sym" aria-hidden="true">{TODO_SYMBOL[c.live]}</span><span className="amap-id">{n.id}</span><span className="amap-tt">{n.title}</span></span>
-        <span className="amap-l2">{chip}<span className="amap-st">{time ? `${word} · ${time}` : word}</span></span>
+        <span className="amap-l2">{chip}{rn?.branch ? <BranchChip b={rn.branch} /> : null}<span className="amap-st">{time ? `${word} · ${time}` : word}</span></span>
         {third ? <span className="amap-l3">{third}</span> : null}
         {open && n.note ? <span className="amap-note">{n.note}</span> : null}
       </Box>
@@ -132,6 +132,9 @@ function TodoCardView({ c, plan, prog, now, graph, folded, onFold, asking }: { c
     </>
   );
 }
+
+/** (Stage 12.0g, D615) a worktree node's branch, as the card's owner chip */
+const BranchChip = ({ b }: { b: string }) => <span className="amap-by amap-wt" title={b}><Icon name="git-branch" cls="amap-bi" />{b}</span>;
 
 function RunCardView({ run, id, prog, now, asking }: { run: MapRun; id: string; prog: Record<string, MapProgress>; now: number; asking: string[] }) {
   const t = useT();
@@ -147,7 +150,7 @@ function RunCardView({ run, id, prog, now, asking }: { run: MapRun; id: string; 
     <>
       <Box cls={`amap-w ${amapCls(n.state)}`} sid={n.sessionId} name={`${run.name || run.id} · ${n.id}`} kind="workflow" label={label} k={`${run.id}/${n.id}`}>
         <span className="amap-l1"><span className="amap-sym" aria-hidden="true">{WF_SYMBOL[n.state] || "·"}</span><span className="amap-id">{n.id}</span>{time ? <span className="amap-time">{time}</span> : null}</span>
-        <span className="amap-l2"><span className="amap-st">{model ? `${word} · ${model}` : word}</span></span>
+        <span className="amap-l2">{n.branch ? <BranchChip b={n.branch} /> : null}<span className="amap-st">{model ? `${word} · ${model}` : word}</span></span>
         {line ? <span className="amap-l3">{line}</span> : null}
       </Box>
       {n.retryable && (n.state === "failed" || n.state === "stopped") ? (

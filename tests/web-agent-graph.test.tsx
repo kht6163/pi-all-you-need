@@ -260,6 +260,22 @@ describe("the agent map pane", () => {
     await act(async () => { closeAgentMap(); });
   });
 
+  test("(Stage 12.0g, D615) a worktree node's card has its branch chip: in the run's band, and on the to-do card that is that node's", async () => {
+    try { localStorage.clear(); } catch {}
+    const s = mapState();
+    s.workflows[0].nodes[0].branch = "piayn/21";
+    await open(s);
+    const chip = $('#amap-map [data-f="wf1/a"] .amap-wt')!;
+    expect([chip.textContent, chip.title, !!$('#amap-map [data-f="wf1/b"] .amap-wt')]).toEqual(["piayn/21", "piayn/21", false]);
+    await act(async () => { closeAgentMap(); });
+    const m = mapState();
+    m.workflows[0].nodes[0].branch = "piayn/21";
+    m.progress.nodes.push(node("t8", "open", { by: { workflow: "auth", node: "a" } }));
+    await open(m);
+    expect(band("todo")!.querySelector('[data-f="todo/t8"] .amap-wt')!.textContent).toBe("piayn/21");
+    await act(async () => { closeAgentMap(); });
+  });
+
   test("opened for a run: that run's band shows unfolded (an ended one too)", async () => {
     try { localStorage.clear(); } catch {}
     await W.shell();

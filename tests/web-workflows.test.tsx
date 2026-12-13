@@ -85,6 +85,13 @@ describe("the workflow card (React)", () => {
     expect([...n.querySelectorAll(".wf-foot button")].map((b) => b.className)).toEqual(["chip-btn wf-retry-all", "chip-btn wf-cancel"]);
   });
 
+  test("(Stage 12.0g, D615) a worktree node's row has its branch chip; a node without one none", async () => {
+    push(stateOf([node("a", "running", { sessionId: "12", branch: "piayn/12" }), node("b", "pending")]));
+    const n = await card();
+    const chip = n.querySelector('.wf-node[data-node="a"] .wf-wt') as HTMLElement;
+    expect([chip.textContent, chip.title, !!chip.querySelector("svg, .icon, [class*=icon]"), !!n.querySelector('.wf-node[data-node="b"] .wf-wt')]).toEqual(["piayn/12", "piayn/12", true, false]);
+  });
+
   test("Retry posts the node, its button waits while it goes; a failure says so in the notice line", async () => {
     push(stateOf([node("c", "failed", { retryable: true })]));
     const n = await card();

@@ -44,7 +44,7 @@ import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { answerText, BACKGROUND, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { heldCount } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
-import { createWorkflows, WORKFLOW_CHILD_NAME } from "./workflows.ts";
+import { createWorkflows, WORKFLOW_CHILD_NAME, type NodeWorktreeDeps } from "./workflows.ts";
 import { MAX_NODE_WRITES, normalizeGlob } from "./workflow-graph.ts";
 import { stubEnv } from "./stub-env.ts";
 
@@ -242,6 +242,8 @@ export type SubagentDeps = {
   files?: (projectId: string) => ProjectBackend | undefined;
   /** (Stage 5.2h) a parent's workflows changed (a run or node moved on): the server pushes its state's workflows. */
   onWorkflows?: (parentId: string) => void;
+  /** (Stage 12.0g, D615) worktree nodes' worktrees (src/server.ts; absent: a worktree node is refused). */
+  nodeWorktree?: NodeWorktreeDeps;
   /**
    * (Stage 6.0r, D338) A child's background tasks as list shows them, read-only (src/background.ts bgSupervision: the
    * running ones; `detail`, a list by name: its kept ones with the end of their output). Absent: none shown.
@@ -536,6 +538,7 @@ export function createSubagents(deps: SubagentDeps) {
     reportOf: (context, sid, s) => reportOf(context, sid, s) as any, // (Stage 6.1o: a node followed by notify)
     errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
     ...(deps.files ? { files: deps.files } : {}), onChange: (id) => { changed(id); try { deps.onWorkflows?.(id); } catch {} },
+    ...(deps.nodeWorktree ? { worktree: deps.nodeWorktree } : {}),
   });
 
   /**

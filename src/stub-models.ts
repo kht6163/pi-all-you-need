@@ -74,8 +74,11 @@ import { TITLE_PROMPT } from "./titles.ts";
 import { STUB_PROVIDER } from "./models.ts";
 import { createProvider, envApiKeyAuth, type Provider } from "@earendil-works/pi-ai";
 
-/** A workflow node's brief ends with the server's line (src/workflows.ts nodeFooter, Stage 5.2g). */
-const NODE_FOOTER = /\n\n\[workflow wf\d+, node [a-z0-9-]+: [^\n]*\]$/;
+/**
+ * A workflow node's brief ends with the server's line (src/workflows.ts nodeFooter, Stage 5.2g); (Stage 12.0g) a worktree
+ * node's line and the line of its dependencies' branches may follow it (worktreeLine, dependsBranchesLine).
+ */
+const NODE_FOOTER = /(?:\n\n\[(?:workflow wf\d+, node [a-z0-9-]+: |You work in a git worktree of your own: |[a-z0-9-]+ worked on branch )[^\n]*\])+$/;
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 function stubReply(context: any, options?: any) {
   // section patches (a changed cwd section, pi-durable's pi.system entries) arrive as mid-transcript system messages:

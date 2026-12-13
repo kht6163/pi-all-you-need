@@ -50,7 +50,7 @@ import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { endScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWrite, scratchWrite, WorkflowDoc } from "./workflows.ts";
+import { blockedWrite, scratchWrite, WorkflowDoc, type NodeWorktreeDeps } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, SubagentsDoc, type StallNews } from "./subagents.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -152,6 +152,8 @@ export type AgentOptions = {
   onTeams?: (leadId: string) => void;
   /** (Stage 11.9u, D603) A team member's own worktree (teams.ts TeamDeps.memberWorktree; the server: src/server.ts). Absent: a start's worktree: true is refused. */
   teamWorktree?: TeamDeps["memberWorktree"];
+  /** (Stage 12.0g, D615) Worktree nodes' worktrees (src/workflows.ts NodeWorktreeDeps; the server: src/server.ts). Absent: a worktree node is refused. */
+  workflowWorktree?: NodeWorktreeDeps;
   /**
    * MCP servers (Stage 3.7f, D140; src/mcp/tools.ts): the manager (src/mcp/manager.ts; tests: a fake over the SDK's
    * InMemoryTransport). Each project's servers' tools become that project's extension `piayn-mcp:<projectId>`, which its
@@ -1182,6 +1184,7 @@ export async function openAgent(opts: AgentOptions) {
     stalledOf: (id) => activity.field(String(id)).stalled, // (list's stalled mark: the stall watch's, Stage 5.6a)
     ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
     onWorkflows: (id) => opts.onWorkflows?.(id), // (Stage 5.2h)
+    ...(opts.workflowWorktree ? { nodeWorktree: opts.workflowWorktree } : {}), // (worktree nodes: Stage 12.0g, D615)
     background: superviseBackground, // (list's background tasks of a child, read-only: Stage 6.0r, D338)
     stopBackground, // (the stop action stops a child's background tasks first: Stage 10.9g, D540)
   });

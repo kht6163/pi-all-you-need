@@ -26,6 +26,9 @@
 .wf-node[data-state=failed] .wf-line-why, .wf-node[data-state=stopped] .wf-line-why{ color:var(--danger); }
 .wf-line-elapsed, .wf-line-took{ flex:none; font-variant-numeric:tabular-nums; }
 .wf-attempt{ flex:none; }
+/* (Stage 12.0g, D615) a worktree node's branch */
+.wf-wt{ flex:none; display:inline-flex; align-items:center; gap:3px; max-width:160px; }
+.wf-wt-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wf-open{ flex:none; color:var(--fg); text-decoration:underline; text-underline-offset:2px; padding:2px 4px; border-radius:var(--r-sm); }
 .wf-open:hover, .wf-open:focus-visible{ color:var(--fg); background:var(--hover); }
 .wf-retry{ flex:none; }

@@ -238,6 +238,19 @@ describe("a remote project", () => {
     expect([readFileSync(join(wf, "look.scratch", "m.txt"), "utf8"), existsSync(join(wf, "idle.scratch")), existsSync(join(wf, "look.md"))]).toEqual(["on the host", true, true]);
   }, 60_000);
 
+  test("(Stage 12.0g, D615) a worktree node on the host: its own worktree there, its write in it, its result file in the session folder", async () => {
+    const wsid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const sub = (w: unknown) => `STUB_TOOL:subagent ${JSON.stringify({ action: "workflow", workflow: w })}`;
+    await runTools(c, wsid, sub({ op: "guide" }));
+    const put = `STUB_TOOL:write ${JSON.stringify({ path: "wtnode.txt", content: "in its worktree" })}`;
+    const [t] = await runTools(c, wsid, sub({ op: "start", nodes: [{ id: "put", brief: put, writes: ["wtnode.txt"], worktree: true }] }));
+    expect(t.output).toStartWith("Started workflow wf1");
+    const node = await poll("the node completed", async () => ((await c.get(`/api/sessions/${wsid}/state`)).j.workflows?.[0]?.nodes ?? []).find((n: any) => n.id === "put" && n.state === "completed"), { ms: 30_000 });
+    expect(node.branch).toBe(`piayn/${node.sessionId}`);
+    expect(readFileSync(join(root, ".piayn", "worktrees", node.sessionId, "wtnode.txt"), "utf8")).toBe("in its worktree");
+    expect([existsSync(join(root, "wtnode.txt")), existsSync(join(root, ".piayn", "workflows", "wf1", "put.md"))]).toEqual([false, true]);
+  }, 60_000);
+
   test("the prompt: the host's AGENTS.md and skills (read through the helper), the ssh_host section, the same system prompt for two sessions", async () => {
     writeFileSync(join(root, "AGENTS.md"), `agents-v1-${TAG}\n`);
     mkdirSync(join(root, ".pi", "skills", "s1"), { recursive: true });
