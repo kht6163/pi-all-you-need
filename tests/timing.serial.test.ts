@@ -63,19 +63,30 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
 });
 
 describe("Stage 1.6 (display masking; from unit-mask-streams.test.ts and unit-token-scan.test.ts in 5.4e)", () => {
-  test("F1: every display regex and maskAll stay well under 1 s on every 1 MiB worst case", async () => {
+  // (Stage 12.1f, wave 12.1 TC#20) On two sizes, 64 KiB and 256 KiB, instead of 1 MiB (3.2 s of the file's CPU, most of
+  // it building and scanning 1 MiB inputs): the bound of 1 s at 1 MiB, scaled to 250 ms at 256 KiB, catches a linear
+  // piece as slow as before; a superlinear one shows in the ratio (linear: about 4x on 4x the input, quadratic 16x). A
+  // piece the old bound caught by a quadratic cost (16x of 256 KiB's time at 1 MiB, 1 s or more) takes 62 ms or more at
+  // 256 KiB: so the ratio is checked from 25 ms up (below that, a scheduler tick or a GC pause could be most of it).
+  test("F1: every display regex and maskAll stay linear on every worst case: under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB", async () => {
     const { DISPLAY_REGEXES, maskAll } = await freshMask();
     const { displayRegexWorst } = await import("./helpers/timing-cases.ts");
     const fns: [string, (s: string) => unknown][] = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];
-    const worst: Record<string, [number, string]> = {};
-    for (const [label, text] of displayRegexWorst(1024 * 1024)) {
+    const SMALL = 64 * 1024, BIG = 256 * 1024, BOUND = 250, FLOOR = 25, RATIO = 8;
+    const small = displayRegexWorst(SMALL), big = displayRegexWorst(BIG);
+    expect(big.map(([l]) => l)).toEqual(small.map(([l]) => l));
+    const worst: Record<string, [number, number, string]> = {};
+    const slow: string[] = [];
+    for (const [i, [label, text]] of big.entries()) {
       for (const [name, fn] of fns) {
-        const t = cpuNow(); fn(text); const ms = cpuNow() - t;
-        if (!worst[name] || ms > worst[name][0]) worst[name] = [ms, label];
-        if (ms >= 1000) throw new Error(`${name} took ${Math.round(ms)} ms of CPU on ${label} (1 MiB)`);
+        let t = cpuNow(); fn(small[i]![1]); const a = cpuNow() - t;
+        t = cpuNow(); fn(text); const b = cpuNow() - t;
+        if (!worst[name] || b > worst[name][1]) worst[name] = [a, b, label];
+        if (b >= BOUND || (b >= FLOOR && b > RATIO * a)) slow.push(`${name} on ${label}: ${a.toFixed(1)} ms at 64 KiB, ${b.toFixed(1)} ms at 256 KiB`);
       }
     }
-    console.log(`1.6 display regex worst cases at 1 MiB: ${Object.entries(worst).map(([k, [ms, l]]) => `${k} ${ms.toFixed(1)}ms (${l})`).join("; ")}`);
+    console.log(`1.6 display regex worst cases at 64 / 256 KiB: ${Object.entries(worst).map(([k, [a, b, l]]) => `${k} ${a.toFixed(1)}/${b.toFixed(1)}ms (${l})`).join("; ")}`);
+    expect(slow).toEqual([]);
     expect(Object.keys(worst).length).toBe(fns.length);
   }, 180000);
 
@@ -427,10 +438,11 @@ describe("Stage 5.0c (exact known values by one regular expression, src/mask.ts)
     const text = ("Some ordinary output of a tool, with paths /usr/lib/x and numbers 12345 in it. ".repeat(1300) + values[777]).slice(-100_000);
     const oldLoop = (t: string) => { let out = t; for (const s of values) if (out.includes(s)) out = out.split(s).join("[REDACTED]"); return out; };
     expect(maskExec(text)).toBe(oldLoop(text)); // (and the regular expression is made once, before the timing)
-    // (a new string each call: the engine may keep the last result of the same string and expression; 40 calls a
-    // sample: the thread's CPU clock moves in scheduler ticks, coarser than one call)
-    const texts = Array.from({ length: 40 }, (_, k) => `${k} ${text}`);
-    const best = (f: (t: string) => unknown) => { let m = Infinity; for (let k = 0; k < 5; k++) { const t = cpuNow(); for (const x of texts) f(x); m = Math.min(m, cpuNow() - t); } return m / texts.length; };
+    // (a new string each call: the engine may keep the last result of the same string and expression; 20 calls a
+    // sample: the thread's CPU clock moves in scheduler ticks, coarser than one call — maskExec's sample some 11 ms, the
+    // old loop's some 95; Stage 12.1f: 20 calls and the least of 3, was 40 and 5 — 1.2 s of the file's CPU)
+    const texts = Array.from({ length: 20 }, (_, k) => `${k} ${text}`);
+    const best = (f: (t: string) => unknown) => { let m = Infinity; for (let k = 0; k < 3; k++) { const t = cpuNow(); for (const x of texts) f(x); m = Math.min(m, cpuNow() - t); } return m / texts.length; };
     const before = best(oldLoop), now = best(maskExec), has = best(containsKnownSecret);
     console.log(`5.0c: K=1000, 100 KB, a call: the old loop ${before.toFixed(2)} ms, maskExec ${now.toFixed(2)} ms, containsKnownSecret ${has.toFixed(2)} ms`);
     expect(now).toBeLessThan(before / 2);
