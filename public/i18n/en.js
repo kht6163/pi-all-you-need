@@ -363,6 +363,8 @@
     "ask.otherLabel": "Your own answer to {header}",
     "ask.send": "Send answer",
     "ask.decline": "Decline",
+    "ask.fold": "Collapse the question",
+    "ask.unfold": "Expand the question",
     "ask.sending": "Sending…",
     "ask.sent": "Sent. Pi goes on.",
     "ask.waiting": "Waiting for your answer on the card above the composer.",

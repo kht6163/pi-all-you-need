@@ -22,6 +22,19 @@
 .ask-head > .i{ width:16px; height:16px; color:var(--attn); flex:none; }
 .ask-title{ margin:0; font-size:var(--fs-lg); font-weight:600; }
 .ask-n{ margin-left:auto; font-size:12px; color:var(--fg-muted); }
+/* (Stage 12.1s) the dock's card folds to its head line (a person: "above the input, and it should fold"): the button
+   at the head's end (a chevron down: the card folds toward the composer; turned up when folded), the head's empty part
+   folds too; folded, the card is that one line (the first question's chip, or "N questions") and the chat above shows */
+.ask-fold{ flex:none; margin:-4px -6px -4px auto; }
+.ask-n + .ask-fold{ margin-left:0; }
+.ask-fold .i{ transition:transform var(--dur-fast) var(--ease-out); }
+.ask-card[data-folded] .ask-fold .i{ transform:rotate(180deg); }
+.ask-fold:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
+.ask-dock .ask-head{ cursor:pointer; }
+.ask-card[data-folded]{ padding-bottom:14px; }
+.ask-card[data-folded] .ask-title{ min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ask-head-chip{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
+@media (pointer: coarse){ .ask-fold{ min-width:44px; min-height:44px; margin-block:-10px; } }
 /* (Stage 10.6m) where a turn no person started came from: a muted line, as the PR comment card's .prc-auto */
 .ask-auto{ margin:-4px 0 0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .ask-q{ margin:0; padding:0; border:0; min-width:0; display:flex; flex-direction:column; gap:var(--s-2); }
@@ -54,6 +67,8 @@
 @media (hover: none), (pointer: coarse){ .ask-opt{ min-height:44px; } .ask-acts .btn{ min-height:44px; } }
 @media (max-width:480px){
   .ask-card{ padding:var(--s-2) var(--s-3) 0; gap:var(--s-2); }
+  .ask-card[data-folded]{ padding-bottom:var(--s-2); }
+  .ask-fold{ margin-block:0; }
   .ask-qs{ gap:var(--s-2); margin:0 calc(-1 * var(--s-3)); padding:0 var(--s-3); }
   .ask-qs[data-one] .ask-other-row{ margin:calc(-1 * var(--s-2)) calc(-1 * var(--s-3)) 0; padding:var(--s-2) var(--s-3) 0; }
   .ask-acts{ margin:0 calc(-1 * var(--s-3)); }

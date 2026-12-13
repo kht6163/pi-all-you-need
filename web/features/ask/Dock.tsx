@@ -10,9 +10,10 @@ import { withCss } from "../../core/css.ts";
 
 const AskCard = lazy(() => chunk(withCss("ask", import("./AskCard.tsx"))).then((m) => ({ default: m.AskCard })));
 
-/** Session `sid`'s cards, each kept by its id (a push keeps the focus in its words); `head`: the home's card head (AskCard). */
-export function AskCards({ sid, cards, head }: { sid: string; cards: AskCardData[]; head?: AskHead }): ReactNode {
-  return <Suspense fallback={null}>{cards.map((c) => <AskCard key={c.id} sid={sid} card={c} head={head} />)}</Suspense>;
+/** Session `sid`'s cards, each kept by its id (a push keeps the focus in its words); `head`: the home's card head (AskCard);
+ *  `fold` (Stage 12.1s): each card folds to its head line (the dock's; the Priority view's cards do not). */
+export function AskCards({ sid, cards, head, fold }: { sid: string; cards: AskCardData[]; head?: AskHead; fold?: boolean }): ReactNode {
+  return <Suspense fallback={null}>{cards.map((c) => <AskCard key={c.id} sid={sid} card={c} head={head} fold={fold} />)}</Suspense>;
 }
 
 /** The dock (#ask-dock, `host`): hidden without a waiting card. */
@@ -22,5 +23,5 @@ export function AskDock({ host }: { host: HTMLElement }): ReactNode {
   const cards = sid ? askCardsOf(state) : [];
   const on = cards.length > 0;
   useLayoutEffect(() => { host.hidden = !on; }, [host, on]);
-  return on && sid ? <AskCards key={sid} sid={sid} cards={cards} /> : null;
+  return on && sid ? <AskCards key={sid} sid={sid} cards={cards} fold /> : null;
 }

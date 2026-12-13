@@ -122,6 +122,38 @@ describe("the dock", () => {
     expect(posts).toEqual([["/api/sessions/s1/ask", { id: "t:1", decline: true }]]);
   });
 
+  // (Stage 12.1s) a person asked for a card that folds to one line above the composer, the chat above it in sight
+  test("fold: the head's button hides the body (aria-expanded), the picks and own words stay; kept per card across another session and back; a new card comes unfolded", async () => {
+    const d = await dock();
+    const btn = () => d.q(".ask-fold") as HTMLButtonElement;
+    const body = () => [".ask-qs", ".ask-acts"].map((s) => d.q(s).hidden);
+    expect([btn().getAttribute("aria-expanded"), btn().getAttribute("aria-label"), body()]).toEqual(["true", W.I18N.t("ask.fold"), [false, false]]);
+    expect(btn().getAttribute("aria-controls")!.split(" ").map((id) => document.getElementById(id)!.className)).toEqual(["ask-qs", "ask-acts card-f"]);
+    await act(() => { fireEvent.click(d.opt(0, "Postgres")); d.other(1).value = "and docs"; fireEvent.input(d.other(1)); });
+    await act(() => { btn().focus(); fireEvent.click(btn()); });
+    expect([btn().getAttribute("aria-expanded"), btn().getAttribute("aria-label"), body(), d.q(".ask-card").dataset.folded, document.activeElement === btn()]).toEqual(["false", W.I18N.t("ask.unfold"), [true, true], "1", true]);
+    // the head stays one line: title, "2 questions" (one question: its header's chip), the button
+    expect([d.q(".ask-title").textContent, d.q(".ask-n").textContent, d.host.querySelector(".ask-head .ask-chip")]).toEqual([W.I18N.t("ask.title"), W.I18N.t("ask.count", { count: 2 }), null]);
+    // another session and back (the dock drawn again): still folded, the draft kept
+    await act(() => { stores().session.setState({ sid: "s2", state: { items: [], asks: [] } }); });
+    expect(d.host.querySelector(".ask-card")).toBe(null);
+    await act(() => { stores().session.setState({ sid: "s1", state: { items: [], asks: [CARD] } }); });
+    await tick();
+    expect([btn().getAttribute("aria-expanded"), body()]).toEqual(["false", [true, true]]);
+    // a state push with a new card: the new one unfolded, the old one still folded; a tap on the head's empty part unfolds
+    const ONE = { id: "t:9", callId: "c9", questions: [CARD.questions[0]] };
+    await act(() => { stores().session.setState({ state: { items: [], asks: [CARD, ONE] } }); });
+    await tick();
+    const cards = () => [...d.host.querySelectorAll<HTMLElement>(".ask-card")].map((c) => c.querySelector(".ask-fold")!.getAttribute("aria-expanded"));
+    expect(cards()).toEqual(["false", "true"]);
+    const second = () => d.host.querySelectorAll<HTMLElement>(".ask-card")[1]!;
+    await act(() => { fireEvent.click(second().querySelector(".ask-fold")!); });
+    expect([cards(), second().querySelector(".ask-head .ask-chip")!.textContent]).toEqual([["false", "false"], "Database"]);
+    await act(() => { fireEvent.click(d.q(".ask-head")); });
+    expect([cards(), body(), d.pressed(0), d.other(1).value]).toEqual([["true", "false"], [false, false], ["Postgres"], "and docs"]);
+    expect((d.q(".ask-send") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   test("the answer not sent yet is kept in this browser and comes back after a reload; a send forgets it; so does the session's end", async () => {
     let d = await dock();
     await act(() => { fireEvent.click(d.opt(0, "Postgres")); d.other(1).value = "and docs"; fireEvent.input(d.other(1)); });

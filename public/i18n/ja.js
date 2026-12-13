@@ -362,6 +362,8 @@
     "ask.otherLabel": "{header} への自分の答え",
     "ask.send": "答えを送る",
     "ask.decline": "断る",
+    "ask.fold": "質問をたたむ",
+    "ask.unfold": "質問を広げる",
     "ask.sending": "送信中…",
     "ask.sent": "送りました。Pi が続けます。",
     "ask.waiting": "入力欄の上のカードで答えを待っています。",

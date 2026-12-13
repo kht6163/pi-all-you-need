@@ -138,6 +138,22 @@ export default [
           await viewport(page, size);
           expect([size.width, await inDock(".ask-other"), await inDock(".ask-send")]).toEqual([size.width, "in", "in"]);
         }
+        // (Stage 12.1s) folded: the dock is one line just above the composer and the chat's last line is in sight;
+        // unfolded: the card as before (own words and Send answer in sight)
+        const dockH = `Math.round(document.getElementById("ask-dock").getBoundingClientRect().height)`;
+        const lastSeen = `(() => { const m = document.getElementById("col").lastElementChild, l = document.getElementById("log").getBoundingClientRect(), d = document.getElementById("ask-dock").getBoundingClientRect(); if (!m) return "no message"; const r = m.getBoundingClientRect(); return r.bottom > l.top + 16 && r.bottom <= Math.min(l.bottom, d.top) + 0.5 ? "seen" : "hidden: " + Math.round(r.top) + "-" + Math.round(r.bottom) + " log " + Math.round(l.top) + "-" + Math.round(l.bottom) + " dock " + Math.round(d.top); })()`;
+        await page.eval(`(() => { const b = ${CARD}.querySelector(".ask-fold"); b.focus(); b.click(); })()`);
+        for (const size of sizes) {
+          await viewport(page, size);
+          await page.until(`${dockH} <= 64`, `the folded dock is one line at ${size.width}`);
+          await page.until(`${lastSeen} === "seen"`, `the chat's last line above the folded dock at ${size.width}`);
+          expect([size.width, await page.eval<boolean>(`document.activeElement === ${CARD}.querySelector(".ask-fold")`), await page.eval<boolean>(`document.getElementById("ask-dock").getBoundingClientRect().bottom <= document.getElementById("form").getBoundingClientRect().top + 0.5`)]).toEqual([size.width, true, true]);
+        }
+        await page.eval(`${CARD}.querySelector(".ask-fold").click()`);
+        for (const size of sizes) {
+          await viewport(page, size);
+          expect([size.width, await inDock(".ask-other"), await inDock(".ask-send")]).toEqual([size.width, "in", "in"]);
+        }
         await page.eval(`${CARD}.querySelector(".ask-decline").click()`);
         await page.until(`!${CARD}`, "declined", 15_000);
         // four long questions: Send answer stays in sight (each question's own words scroll with it)

@@ -363,6 +363,8 @@
     "ask.otherLabel": "你对 {header} 的回答",
     "ask.send": "发送答案",
     "ask.decline": "拒绝",
+    "ask.fold": "收起问题",
+    "ask.unfold": "展开问题",
     "ask.sending": "正在发送…",
     "ask.sent": "已发送。Pi 继续工作。",
     "ask.waiting": "正在等待你在输入框上方的卡片中回答。",

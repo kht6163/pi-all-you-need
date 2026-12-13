@@ -385,6 +385,8 @@
     "ask.otherLabel": "{header}에 대한 직접 쓴 답",
     "ask.send": "답 보내기",
     "ask.decline": "거절",
+    "ask.fold": "질문 접기",
+    "ask.unfold": "질문 펼치기",
     "ask.sending": "보내는 중…",
     "ask.sent": "보냈어요. Pi가 이어 가요.",
     "ask.waiting": "입력창 위 카드에서 답을 기다려요.",

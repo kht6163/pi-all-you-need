@@ -28,6 +28,17 @@ const bump = () => askUi.setState((s) => ({ rev: s.rev + 1 }));
 
 const drafts = new Map<string, AskDraft>(); // `${sid}\0${card id}` -> draft (lib askDraft)
 const sending = new Set<string>();
+/** (Stage 12.1s) Keys of the dock's cards folded to their head line in this tab (a state push, a language switch,
+ *  another session opened and back keep it; a new card, a new id, comes unfolded so a person sees it). */
+const folded = new Set<string>();
+export const askFolded = (sid: string, id: string): boolean => folded.has(askKey(sid, id));
+/** Fold (`on`) or unfold a card in the dock: its picks and own words stay as they are. */
+export function askFold(sid: string, id: string, on: boolean): void {
+  const key = askKey(sid, id);
+  if (on === folded.has(key)) return;
+  if (on) folded.add(key); else folded.delete(key);
+  bump();
+}
 /** Keys answered (until the card leaves the state): the Priority view looks again once every card of a row is in it. */
 export const askSent = new Set<string>();
 export const askKey = (sid: string, id: string): string => `${sid}\u0000${id}`;
@@ -97,7 +108,7 @@ export function askState(state: any): void {
   const cards = askCardsOf(state);
   const live = new Set(cards.map((c) => askKey(sid ?? "", c.id)));
   let changed = false;
-  for (const k of [...askSent]) if (k.startsWith(`${sid}\u0000`) && !live.has(k)) { askSent.delete(k); drafts.delete(k); changed = true; }
+  for (const k of [...askSent]) if (k.startsWith(`${sid}\u0000`) && !live.has(k)) { askSent.delete(k); drafts.delete(k); folded.delete(k); changed = true; }
   if (sid && state) askStorePrune(storage(), sid, state.items, Date.now());
   if (changed) bump();
   const on = cards.length > 0;
@@ -108,9 +119,9 @@ export function askState(state: any): void {
 
 /** A session deleted (sessionForget 67): its drafts and kept answers go. */
 export function askForget(id: string): void {
-  for (const m of [drafts, sending, askSent]) for (const k of [...m.keys()]) if (k.startsWith(`${id}\u0000`)) m.delete(k);
+  for (const m of [drafts, sending, askSent, folded]) for (const k of [...m.keys()]) if (k.startsWith(`${id}\u0000`)) m.delete(k);
   askStoreDrop(storage(), id);
 }
 
 /** Test only. */
-export function resetAsk(): void { drafts.clear(); sending.clear(); askSent.clear(); askUi.setState({ rev: 0 }); }
+export function resetAsk(): void { drafts.clear(); sending.clear(); askSent.clear(); folded.clear(); askUi.setState({ rev: 0 }); }
