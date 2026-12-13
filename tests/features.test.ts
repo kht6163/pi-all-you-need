@@ -104,9 +104,10 @@ describe("server feature modules (Stage 3.0m)", () => {
     // every route test, not only when a stream of that session is open
     const refresh = fnNode("src/session-hub.ts", "refreshState");
     const throws = nodesIn(refresh, ts.isThrowStatement).filter((t) => literalsIn(t).some((s) => s.includes("not a hub contributor")));
-    const loops = nodesIn(refresh, ts.isForOfStatement).filter((l) => shape(l.expression) === "hubs");
-    expect([throws.length, loops.length]).toEqual([1, 1]);
-    expect(throws[0]!.getStart()).toBeLessThan(loops[0]!.getStart());
+    // (Stage 12.1i: the session's one hub by its key, was a walk of every hub)
+    const looks = nodesIn(refresh, ts.isCallExpression).filter((c) => shape(c.expression) === "hubs.get");
+    expect([throws.length, looks.length]).toEqual([1, 1]);
+    expect(throws[0]!.getStart()).toBeLessThan(looks[0]!.getStart());
   });
 });
 

@@ -89,23 +89,21 @@ export function createSessionHub(deps: SessionHubDeps) {
     return { out, first, bind };
   };
   /**
-   * Load state contributor `key` again for every open hub of a session (hubs are keyed by the session's number: "07"
-   * and "7" are one session and one hub, Stage 12.1c) and push it. Its feature calls it after changing what the contributor loads.
+   * Load state contributor `key` again for a session's open hub (hubs are keyed by the session's number: "07" and "7"
+   * are one session and one hub, Stage 12.1c) and push it. Its feature calls it after changing what the contributor loads.
    */
   const refreshState: RefreshStateFn = async (id, key) => {
     // looked up before the hubs: a key that is not a hub contributor throws on every call, open stream or not
     const c = hubContributors().find((x) => x.key === key);
     if (!c) throw new Error(`state ${key}: not a hub contributor`);
-    for (const [k, p] of hubs) {
-      if (Number(k) !== Number(id)) continue;
-      const h = await p.catch(() => undefined);
-      if (!h) continue;
-      const fields = await c.load(h.conv);
-      // (Stage 5.3g) the same fields as before: nothing to push (linkedProgress every 3 s, the other hubs of refreshStateAll)
-      if (sameJson(fields, h.state[key])) continue;
-      h.state[key] = fields;
-      h.push?.();
-    }
+    // (Stage 12.1i) the one hub by its key (attach keys it so), not a walk of every hub
+    const h = await hubs.get(String(Number(id)))?.catch(() => undefined);
+    if (!h) return;
+    const fields = await c.load(h.conv);
+    // (Stage 5.3g) the same fields as before: nothing to push (linkedProgress every 3 s, the other hubs of refreshStateAll)
+    if (sameJson(fields, h.state[key])) return;
+    h.state[key] = fields;
+    h.push?.();
   };
   /**
    * A project's checkouts changed (a branch switch, Stage 3.1e): its cached heads go and every open hub reads its head
@@ -120,10 +118,10 @@ export function createSessionHub(deps: SessionHubDeps) {
    * notes). Each hub loads `key` again; one whose state did not change pushes nothing (push compares).
    */
   const refreshStateAll = async (key: string) => {
-    for (const id of new Set([...hubs.keys()].map((k) => String(Number(k))))) await refreshState(id, key);
+    for (const id of [...hubs.keys()]) await refreshState(id, key);
   };
   async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false, grows = false, win?: number) {
-    id = String(Number(id)); // (Stage 12.1c) "07" is session 7: its hub (refreshState and hubWork read keys so)
+    id = String(Number(id)); // (Stage 12.1c) "07" is session 7: its hub (refreshState and the server's stopRun look it up so)
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
@@ -267,7 +265,7 @@ export function createSessionHub(deps: SessionHubDeps) {
   const hubStats = () => ({ hubs: hubs.size });
   const hubWork = async () => {
     const out: Record<string, { states: number; json: number }> = {};
-    for (const [id, p] of hubs) { const h = await p.catch(() => undefined); if (h) out[String(Number(id))] = { ...h.work }; }
+    for (const [id, p] of hubs) { const h = await p.catch(() => undefined); if (h) out[id] = { ...h.work }; }
     return out;
   };
   return { attach, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs };

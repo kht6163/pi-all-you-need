@@ -13,6 +13,7 @@ import type { Head } from "../src/branch.ts";
 import { stateTable } from "../src/features/state.ts";
 import { createSessionHub, type SessionHubDeps } from "../src/session-hub.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, send, sseEvents, sseState, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -84,6 +85,15 @@ describe("a hub with nothing new (Stage 5.3g)", () => {
       await sa.until("a's push with the second note", () => aStates().some((st) => st.memory?.approved === 2));
       const w5 = await settled();
       expect([w5[a]!.states - w4[a]!.states, w5[a]!.json - w4[a]!.json]).toEqual([1, 1]);
+      // (Stage 12.1i) a Stop marks its run stopped in that one hub (the server's stopRun looks it up by the session's
+      // number): the open streams say "Stopped." at once, not "cut off" (the hub read the stopped runs when it opened)
+      const long = gate(tmp, "hub-stop");
+      expect((await c.post(`/api/sessions/${a}/messages`, { text: long.hold })).status).toBe(202);
+      await a07.until((st) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live));
+      expect((await c.post(`/api/sessions/${a}/abort`, {})).status).toBe(200);
+      const notes = (st: any): string[] => st.items.filter((i: any) => i.type === "note").map((i: any) => i.code);
+      const stopped = await a07.until((st) => !st.busy && notes(st).some((n) => n === "aborted" || n === "cut_off"));
+      expect(notes(stopped).filter((n) => n === "aborted" || n === "cut_off")).toEqual(["aborted"]);
     } finally { sa.close(); sb.close(); a07?.close(); }
   }, 60_000);
 });

@@ -1067,11 +1067,11 @@ export async function serve(opts: ServeOptions) {
       const held = await agent.held.hold(conv).catch((e: any) => { log(`session ${id}: the queue was not held (${errLine(e)})`); return 0; });
       if (held) { log(`session ${id}: ${held} queued message${held === 1 ? "" : "s"} held by a Stop`); await refreshState(id, "held"); }
     }
-    // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
+    // (the session's one hub: hubs are keyed by the session's number, "07" and "7" are one hub, Stage 12.1c)
     let ran = false;
     await stopSession(conv, async (task) => {
       ran = true;
-      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
+      (await hubs.get(String(Number(conv.id)))?.catch(() => undefined))?.stopped.add(task);
     }, o.only);
     if (ran) {
       const g = await clearGoal(conv, agent, !!o.locked).catch(() => undefined);
