@@ -426,6 +426,11 @@ export async function serve(opts: ServeOptions) {
     const r = await b.run(shellArgv(b, command), { cwd: t.cwd, net: true, userCommand: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
     return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
   };
+  // (Stage 11.9x, D606) the todo waking's look at a session's worktree folder: gone as runGoalCheck sees it (D605)
+  const worktreeGone = async (t: { conversationId: string; projectId?: string | null; cwd: string }): Promise<boolean> => {
+    const b = backends.get(projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null }));
+    return await b.pathKind(t.cwd).catch(() => undefined) === "missing";
+  };
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
   let goalChanged = (_id: string) => {};
   const goalTimeoutMs = Number(stubEnv("PIAYN_GOAL_TIMEOUT_MS")) > 0 ? Number(stubEnv("PIAYN_GOAL_TIMEOUT_MS")) : undefined; // tests
@@ -547,6 +552,7 @@ export async function serve(opts: ServeOptions) {
     teams: true,
     teamWorktree: (o) => memberWorktree(o), // a team member's own worktree (Stage 11.9u, D603); called only on a tool call, after memberWorktree exists
     thinkingLevel: opts.thinkingLevel,
+    worktreeGone, // the todo waking skips a session whose worktree folder is gone (Stage 11.9x, D606)
   });
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l), mark: join(paths.data, LEGACY_SCAN_FILE) }); } finally { migrated(); }

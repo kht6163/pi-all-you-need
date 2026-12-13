@@ -41,7 +41,7 @@ import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken b
 import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
 import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
-import { createWorkGate } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
+import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
 import { todoOpen } from "./shared/todo.ts";
 import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, mcpOrigin, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
@@ -50,11 +50,11 @@ import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { endScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWrite } from "./workflows.ts";
-import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, type StallNews } from "./subagents.ts";
+import { blockedWrite, WorkflowDoc } from "./workflows.ts";
+import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, SubagentsDoc, type StallNews } from "./subagents.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
-import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION, type TeamDeps } from "./teams.ts";
+import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION, TeamDoc, type TeamDeps } from "./teams.ts";
 import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
@@ -290,6 +290,8 @@ export type AgentOptions = {
    * was killed (timeout, `signal`). Absent: goals are never checked (a goal can still be set).
    */
   runGoalCheck?: (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => Promise<{ code: number | null; output: string; timedOut: boolean; gone?: true }>;
+  /** (Stage 11.9x, D606) Whether a session's worktree folder is gone (deleted outside piayn, D605): the todo waking then only notes it. Absent: a tool result saying so is all it sees. */
+  worktreeGone?: (t: { conversationId: string; projectId?: string | null; cwd: string }) => Promise<boolean>;
   /** How long a goal check may run (default goals.ts CHECK_TIMEOUT_MS; tests shorten it). */
   goalTimeoutMs?: number;
   /** Called after the goal hook changed a session's goal (the server pushes the new state to its open streams). */
@@ -792,6 +794,65 @@ export async function openAgent(opts: AgentOptions) {
     const old = (await api.memo(GOAL_CHECK_MEMO, hookCtx) as GoalCheck | undefined) ?? ((await api.memo(GOAL_STARTED_MEMO, hookCtx)) === true ? goalCut(goal.command) : undefined);
     return { kind: "tasks", tasks: [hookTask(GoalCheckTask, { command: goal.command, gen: String(api.taskId), ...(old ? { check: old } : {}) })] };
   };
+  // ---- the todo waking (Stage 11.9x, D606, src/work-gate.ts; design-dag-todo §4.5, design-fix §3.6) ----
+  type TodoNudgeInput = { gen: string; epoch: string; key: string; text: string; ids: string[]; gone?: true };
+  /**
+   * One answer's waking, counted in its commit (ProgressDoc.nudge: once per answer, a rerun decides the same): the next
+   * "[todo] " message (the yield takes it as a continue), or a stop's note (stalled, the folder gone) once, or nothing.
+   */
+  const TodoNudgeTask = defineTask<TodoNudgeInput, { phase: "count" }, { continue: { type: "text"; text: string }[] } | null>({
+    name: "piayn.todo-nudge",
+    version: 1,
+    initial: () => ({ phase: "count" }),
+    phases: {
+      count: (async (task: any, rt: any, c: any) => {
+        const i = task.input as TodoNudgeInput;
+        const id = String(rt.conversationId);
+        const conv = await rt.conversation(rt.conversationId, c).catch(() => undefined);
+        let note: TodoEntryEvent | undefined, went = false;
+        await rt.commit(async (tx: any) => {
+          note = undefined;
+          const d = await tx.doc(ProgressDoc, rt.conversationId);
+          const step = todoNudgeStep(d.nudge, { epoch: i.epoch, gen: i.gen, key: i.key, text: i.text, ...(i.gone ? { gone: true } : {}) });
+          d.nudge = step.nudge;
+          note = step.note;
+          went = !!step.text;
+          // (the note: only for a session still there, read in this commit — D582)
+          if (note && await liveMeta(tx, rt.conversationId)) {
+            try { await conv?.admit(tx, { type: "write", entry: { kind: TODO_ENTRY_KIND, data: { event: note, ids: i.ids.slice(0, 20), at: Date.now() } } }); }
+            catch (e: any) { opts.log(`session ${id}: todo note not written: ${maskAll(String(e?.message ?? e))}`); }
+          }
+          return { status: "terminal", outcome: { status: "completed", result: step.text ? { continue: [{ type: "text", text: step.text }] } : null } };
+        }, c);
+        if (went) opts.log(`session ${id} woken: todo steps open (${i.ids.length})`);
+        else if (note) opts.log(`session ${id} not woken: ${note === "stalled" ? "the plan did not move" : "its worktree folder is gone"}`);
+      }) as any,
+    },
+    abort: async (_task: any, rt: any, c: any) => { await rt.commit(async () => ({ status: "terminal", outcome: { status: "aborted" } }), c); },
+  });
+  /**
+   * After a final answer with no goal (a goal decides alone, D292's rule): a top session's open plan with nodes of mine
+   * ready or doing, or reported by their owner, after a turn that made a work or todo call, goes on (TodoNudgeTask).
+   */
+  const todoYield = async (api: any): Promise<{ kind: "tasks"; tasks: any[] } | undefined> => {
+    if (!harnessRef || goalsClosing) return undefined;
+    const cid = String(api.conversationId);
+    if (!ext.isEnabled(TODO_EXTENSION, cid)) return undefined;
+    const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
+    if (!gatedSession(meta) || meta.goal?.command) return undefined;
+    const run = (await api.snapshot(LiveDoc, api.conversationId, context).catch(() => undefined))?.run;
+    const t = workGate.turn(cid, turnKeyOf(run));
+    if (!t || (t.work === 0 && t.todo === 0)) return undefined;
+    const plan = (await api.snapshot(ProgressDoc, api.conversationId, context).catch(() => undefined))?.todo;
+    if (!plan?.nodes?.length) return undefined;
+    const [subs, team, wf] = await Promise.all([SubagentsDoc, TeamDoc, WorkflowDoc].map((doc) => api.snapshot(doc, api.conversationId, context).catch(() => undefined)));
+    const due = todoDue(plan.nodes, todoWhoOf(subs, team, wf));
+    if (!due.length) return undefined;
+    // (design-fix §4.6, P16) its worktree folder gone: a tool said so in this turn, or a look now (as the goal's check, D605)
+    const gone = t.gone || (typeof meta.worktree?.path === "string" && !meta.worktree.shared && await opts.worktreeGone?.({ conversationId: cid, projectId: projectOf(meta, opts.legacyProject?.()) || null, cwd: meta.worktree.path }).catch(() => false) === true);
+    const input: TodoNudgeInput = { gen: String(api.taskId), epoch: t.epoch || t.key, key: String(plan.key), text: todoNudgeText(due), ids: due.map((d) => d.id), ...(gone ? { gone: true as const } : {}) };
+    return { kind: "tasks", tasks: [hookTask(TodoNudgeTask, input)] };
+  };
   // (Stage 5.6h, D292) a person's next message clears how the last goal ended (as a finished progress list): one read,
   // a commit only when there is one
   onPersonMessage(async (cid) => {
@@ -1284,7 +1345,7 @@ export async function openAgent(opts: AgentOptions) {
   const lspChecked = <T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T => withLspCheck(tool, lspTools, () => ext.isEnabled(LSP_EXTENSION));
   const piayn = defineExtension({
     name: "piayn",
-    tasks: [scheduleTask as any, queueMove.task as any, GoalCheckTask as any],
+    tasks: [scheduleTask as any, queueMove.task as any, GoalCheckTask as any, TodoNudgeTask as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
     tools: [lockedTool(ct.get("read"), "shared"), lockedTool(lspChecked(ct.get("write")), "exclusive"), lockedTool(lspChecked(ct.get("edit")), "exclusive"),
@@ -1334,7 +1395,7 @@ export async function openAgent(opts: AgentOptions) {
         // (Stage 11.2b, D566) a call a server restart cut off: a note that it may be checked and run again (src/restart-note.ts)
         return withRestartNote(call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
       },
-    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
+    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return (await goalYield(answer, api, hookCtx)) ?? todoYield(api); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
     // the system prompt's sections: the table above, in order (src/features/sections.ts)

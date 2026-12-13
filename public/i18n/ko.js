@@ -1693,6 +1693,9 @@
     "note.goal_failed": "{command} 실패 (종료 코드 {code}, {max}번 중 {tries}번째 검사): 에이전트가 계속 작업해요.",
     "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
     "note.goal_output": "출력 보기", // SHORT
+    "note.todo_nudge": "할 일이 남아 이어서 해요 · {ids}",
+    "note.todo_stalled": "할 일이 남았지만 진척이 없어 멈췄어요 · {ids}",
+    "note.todo_paused_gone": "워크트리 폴더가 없어 할 일을 이어 가지 않아요",
 
     // ---- held
     // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
@@ -3022,7 +3025,7 @@
     "progress.goalFailed": "완료 조건을 없애지 못했어요: {error}",
     "progress.hideEndTitle": "지난 완료 조건의 결과를 숨겨요",
     "ext.todo.title": "할 일",
-    "ext.todo.desc": "에이전트가 일을 할 일 그래프로 계획하고 끝까지 하게 해요. 계획 없이 세 번째로 일하는 도구를 부르면 막고, 내 할 일이 남으면 다시 깨워요. 모든 세션의 프롬프트가 약 2100자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
+    "ext.todo.desc": "에이전트가 일을 할 일 그래프로 계획하고 끝까지 하게 해요. 한 턴에서 계획 없이 세 번째로 일하는 도구를 부르면 막고, 내 할 일이 남으면 다시 깨워요. 모든 세션의 프롬프트가 약 2100자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

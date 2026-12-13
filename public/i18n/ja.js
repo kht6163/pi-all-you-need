@@ -1670,6 +1670,9 @@
     "note.goal_failed": "{command} が失敗しました (終了コード {code}、{max} 回中 {tries} 回目)。エージェントは作業を続けます。",
     "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
     "note.goal_output": "出力を表示", // SHORT
+    "note.todo_nudge": "やることが残っているので続けます · {ids}",
+    "note.todo_stalled": "やることが残っていますが進みがないため止めました · {ids}",
+    "note.todo_paused_gone": "ワークツリーのフォルダーがないため、ToDo を続けません",
 
     // ---- held
     // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
@@ -2998,7 +3001,7 @@
     "progress.goalFailed": "完了条件を解除できませんでした: {error}",
     "progress.hideEndTitle": "前回の完了条件の結果を隠します",
     "ext.todo.title": "やること",
-    "ext.todo.desc": "エージェントが作業をやることグラフで計画し、最後までやり遂げます。計画なしで3回目の作業ツールを呼ぶと止め、自分のやることが残っていれば再開させます。すべてのセッションのプロンプトが約 2100 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
+    "ext.todo.desc": "エージェントが作業をやることグラフで計画し、最後までやり遂げます。1 ターンで計画なしに3回目の作業ツールを呼ぶと止め、自分のやることが残っていれば再開させます。すべてのセッションのプロンプトが約 2100 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

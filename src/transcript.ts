@@ -12,6 +12,7 @@ import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts";
 import { DESIGN_TOOL, designCall } from "./design/tool.ts";
 import { entryViewTable, type Stamp } from "./features/entry-views.ts";
 import { GOAL_CHECK_NOTES, GOAL_ENTRY_KIND, GOAL_EVENTS, GOAL_PREFIX, goalCheckNote, goalEntryText, MAX_CHECKS, type GoalEvent } from "./goals.ts";
+import { TODO_ENTRY_KIND, todoNudgeIds } from "./work-gate.ts"; // the todo waking's notes (Stage 11.9x, D606)
 import { NUM_ID } from "./ids.ts";
 import { isLimitResend } from "./limit-gate.ts";
 import { parked } from "./live-now.ts";
@@ -130,6 +131,17 @@ entryViews.register(GOAL_ENTRY_KIND, {
     const d = entry.data, event: GoalEvent = GOAL_EVENTS.includes(d.event) ? d.event : "set";
     const params = { command: d.command, tries: Number(d.tries) || 0, max: Number(d.max) || MAX_CHECKS, code: Number(d.code ?? -1) };
     items.push({ type: "note", code: `goal_${event}`, params, text: goalEntryText(event, d.command, params.tries, params.max, params.code).replace(GOAL_PREFIX, ""), ...(typeof d.tail === "string" && d.tail ? { output: d.tail } : {}), ...stamp(entry, message ?? d) });
+  },
+});
+// (Stage 11.9x, D606, src/work-gate.ts) the todo waking stopped: the plan did not move, or the worktree folder is gone
+entryViews.register(TODO_ENTRY_KIND, {
+  notes: ["todo_stalled", "todo_paused_gone"],
+  view: (entry, { items, message }) => {
+    const d = entry.data;
+    if (d?.event !== "stalled" && d?.event !== "paused_gone") return;
+    const ids = (Array.isArray(d.ids) ? d.ids : []).filter((x: unknown) => typeof x === "string").slice(0, 20).join(", ");
+    const text = d.event === "stalled" ? `Steps are still open but nothing moved, so it stopped: ${ids}.` : "The worktree folder is gone, so the plan is not continued.";
+    items.push({ type: "note", code: `todo_${d.event}`, params: { ids }, text, ...stamp(entry, message ?? d) });
   },
 });
 /**
@@ -695,11 +707,15 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
 // A goal check's message to the agent (goals.ts goalContinue) reads as a check note, its output folded under it. Only
 // the hook's own message (content parts: goalYield); typed text is a plain string, so text that reads like one (a pasted
 // check message) stays the user's message.
+// (Stage 11.9x, D606) the todo waking's message (src/work-gate.ts todoNudgeText, the same one-part form) reads as a note too
 entryViews.register("pi.user", {
-  notes: GOAL_CHECK_NOTES,
+  notes: [...GOAL_CHECK_NOTES, "todo_nudge"],
   view: (entry, { items, message, src }) => {
-    const check = isGoalContinue(message?.content) ? goalCheckNote(message.content[0].text) : undefined;
+    const own = isGoalContinue(message?.content);
+    const check = own ? goalCheckNote(message.content[0].text) : undefined;
+    const nudge = own && !check ? todoNudgeIds(message.content[0].text) : undefined;
     if (check) items.push({ type: "note", ...check, ...src });
+    else if (nudge) items.push({ type: "note", code: "todo_nudge", params: { ids: nudge.join(", ") }, text: `Steps are still open, so the agent goes on: ${nudge.join(", ")}.`, ...src });
     else items.push({ ...userItem(message?.content, entry), ...src });
   },
 });

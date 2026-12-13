@@ -1673,6 +1673,9 @@
     "note.goal_failed": "{command} failed (exit code {code}, check {tries} of {max}); the agent keeps going.",
     "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
     "note.goal_output": "Show the output", // SHORT
+    "note.todo_nudge": "Steps are still open, so the agent goes on · {ids}",
+    "note.todo_stalled": "Steps are still open but nothing moved, so it stopped · {ids}",
+    "note.todo_paused_gone": "The worktree folder is gone, so the plan is not continued",
 
     // ---- held
     // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
@@ -3002,7 +3005,7 @@
     "progress.goalFailed": "Could not drop the goal: {error}",
     "progress.hideEndTitle": "Hide how the last goal ended",
     "ext.todo.title": "To-do",
-    "ext.todo.desc": "The agent plans its work as a to-do graph and sees it through: a third work call without a plan is refused, and open steps wake it again. Adds about 2100 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
+    "ext.todo.desc": "The agent plans its work as a to-do graph and sees it through: a third work call in a turn without a plan is refused, and open steps wake it again. Adds about 2100 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

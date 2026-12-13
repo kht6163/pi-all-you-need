@@ -1671,6 +1671,9 @@
     "note.goal_failed": "{command} 失败（退出码 {code}，第 {tries}/{max} 次检查）；智能体继续工作。",
     "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
     "note.goal_output": "查看输出", // SHORT
+    "note.todo_nudge": "仍有待办，继续进行 · {ids}",
+    "note.todo_stalled": "仍有待办但没有进展，已停止 · {ids}",
+    "note.todo_paused_gone": "工作树文件夹不存在，不再继续待办",
 
     // ---- held
     // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
@@ -2999,7 +3002,7 @@
     "progress.goalFailed": "无法取消完成条件：{error}",
     "progress.hideEndTitle": "隐藏上一个完成条件的结果",
     "ext.todo.title": "待办",
-    "ext.todo.desc": "智能体以待办图规划工作并坚持完成:没有计划时第三次工作调用会被拒绝,仍有自己的待办时会被再次唤醒。每个会话的提示词约增加 2100 个字符。关闭:进度只来自代理消息中的清单。",
+    "ext.todo.desc": "智能体以待办图规划工作并坚持完成:一轮中没有计划时第三次工作调用会被拒绝,仍有自己的待办时会被再次唤醒。每个会话的提示词约增加 2100 个字符。关闭:进度只来自代理消息中的清单。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

@@ -1533,6 +1533,16 @@ scripts (`tools.todo`) can use it too. Its card says `Progress 1/3 · Now: fix i
 characters to every session's prompt; off, progress comes from the checklists in the agent's messages only. (It
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
+**Plan first and going on** (Stage 11.9x): in a session you started (not a subagent, team member, workflow node or
+PiP; not in plan mode), a turn's third work call without a plan is refused, and its card says "Plan first" — the agent
+then sets a plan and makes the call again. Reads (`read`, read-only commands such as `grep … 2>/dev/null | head`,
+`git log`, MCP tools that read) and coordination (`todo`, `ask`, sending to team members, listing) are not work; a
+code mode script counts once; a turn that starts by handing work to others (team start, subagent spawn, workflow
+start) gets three. A plan set in your request counts even once every node is done. When the agent ends its answer
+while steps of its own are ready or in progress, or someone it handed a step to reported back, it goes on (a note
+"Steps are still open, so the agent goes on"); twice without the plan changing, or four times for one of your
+messages, it stops with a note. A goal, if set, decides instead; a worktree folder that is gone stops it too.
+
 ### Scheduled messages
 
 **Scheduled messages**: `/schedule in 30m check the build`, the session ⋯ menu's "Scheduled messages…" or the

@@ -65,3 +65,58 @@ describe("plan first (the stub model)", () => {
     expect(tools(s).at(-1).output).toContain(PLAN_FIRST);
   });
 });
+
+describe("the waking (the stub model)", () => {
+  type Made = { agent: Opened; c: any; dir: string };
+  const opened: Made[] = [];
+  const make = async (name: string, extra: Partial<Parameters<typeof A.openAgent>[0]> = {}): Promise<Made> => {
+    const dir = join(tmp, name);
+    mkdirSync(dir, { recursive: true });
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, ...extra });
+    agent.harness.resume();
+    const m = { agent, c: await A.createSession(agent, dir), dir };
+    opened.push(m);
+    return m;
+  };
+  afterAll(async () => { for (const m of opened) { await m.agent.harness.close(ctx).catch(() => {}); await m.agent.codemode.close().catch(() => {}); } });
+  const run = async (m: Made, text: string) => {
+    await A.sendMessage(m.c, text, { requestId: personRequest(), whenBusy: "followUp", choose: m.agent.chooseNext });
+    await m.c.waitForIdle(ctx);
+    return summarizedState(m.c);
+  };
+  const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("todo_")).map((n: any) => [n.code, n.params?.ids]);
+  const plan = { set: [{ id: "a", title: "fix the bug" }, { id: "b", title: "test it", after: ["a"] }, { id: "c", title: "docs", by: { subagent: "writer" } }] };
+
+  test("an open step of mine wakes the answer twice without the plan moving, then a note; no user bubble; a question turn does not wake", async () => {
+    const m = await make("wake");
+    let s = await run(m, `STUB_TOOL:todo ${JSON.stringify(plan)}`);
+    expect(notes(s)).toEqual([["todo_nudge", "a"], ["todo_nudge", "a"], ["todo_stalled", "a"]]);
+    expect(s.items.filter((i: any) => i.type === "user").length).toBe(1);
+    // the model saw the message (the stub echoes it): the node's id and title, the fixed words
+    expect(s.items.filter((i: any) => i.type === "assistant").at(-1).text).toContain(`stub reply: [todo] Steps of your plan are still open: a "fix the bug" (ready). Go on with them`);
+    // a question in the next request: no work, no todo call — no waking
+    s = await run(m, "what is left?");
+    expect(notes(s).length).toBe(3);
+  });
+
+  test("a session whose worktree folder is gone is not woken: one note (design-fix §4.6, P16; the server looks as the goal's check does)", async () => {
+    const looked: string[] = [];
+    const m = await make("gone", { worktreeGone: async (t) => { looked.push(t.cwd); return true; } });
+    const wt = join(m.dir, ".piayn", "worktrees", "1");
+    await m.c.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, m.c.id)).worktree = { path: wt, branch: "piayn/1" }; }, ctx);
+    const s = await run(m, `STUB_TOOL:todo ${JSON.stringify(plan)}`);
+    expect(notes(s)).toEqual([["todo_paused_gone", "a"]]);
+    expect(looked).toEqual([wt]);
+  });
+
+  test("a goal decides alone; a plan with only handed-off or blocked steps does not wake", async () => {
+    const m = await make("goal", { runGoalCheck: async () => ({ code: 0, output: "ok", timedOut: false }) });
+    await A.setGoal(m.c, "true", m.agent);
+    let s = await run(m, `STUB_TOOL:todo ${JSON.stringify(plan)}`);
+    expect(notes(s)).toEqual([]);
+    expect(s.items.some((i: any) => i.type === "note" && i.code === "goal_met")).toBe(true);
+    const n = await make("handed");
+    s = await run(n, `STUB_TOOL:todo ${JSON.stringify({ set: [{ id: "a", title: "x", state: "blocked" }, { id: "c", title: "docs", by: { team: "qa" } }] })}`);
+    expect(notes(s)).toEqual([]);
+  });
+});

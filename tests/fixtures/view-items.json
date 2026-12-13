@@ -1049,6 +1049,52 @@
      }
     },
     {
+     "id": 472,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[todo] Steps of your plan are still open: a \"fix the bug\" (ready), d \"docs\" (reported by writer: check it). Go on with them without asking whether to. If one needs the user, mark it blocked and say why; if the user changed course, drop the steps no longer wanted; if you think all is done, check each step and mark it."
+        }
+       ],
+       "timestamp": 1760000037500
+      }
+     ]
+    },
+    {
+     "id": 473,
+     "kind": "piayn.todo",
+     "data": {
+      "event": "stalled",
+      "ids": [
+       "a",
+       "d"
+      ],
+      "at": 1760000037600
+     }
+    },
+    {
+     "id": 474,
+     "kind": "piayn.todo",
+     "data": {
+      "event": "paused_gone",
+      "ids": [
+       "a"
+      ],
+      "at": 1760000037700
+     }
+    },
+    {
+     "id": 475,
+     "kind": "piayn.todo",
+     "data": {
+      "event": "weird"
+     }
+    },
+    {
      "id": 50,
      "kind": "piayn.schedule",
      "data": {
@@ -3159,6 +3205,36 @@
     },
     "text": "Goal set: keep going until `make` passes, checked after each answer (5 checks at most).",
     "entryId": 48
+   },
+   {
+    "type": "note",
+    "code": "todo_nudge",
+    "params": {
+     "ids": "a, d"
+    },
+    "text": "Steps are still open, so the agent goes on: a, d.",
+    "entryId": 472,
+    "at": 1760000037500
+   },
+   {
+    "type": "note",
+    "code": "todo_stalled",
+    "params": {
+     "ids": "a, d"
+    },
+    "text": "Steps are still open but nothing moved, so it stopped: a, d.",
+    "entryId": 473,
+    "at": 1760000037600
+   },
+   {
+    "type": "note",
+    "code": "todo_paused_gone",
+    "params": {
+     "ids": "a"
+    },
+    "text": "The worktree folder is gone, so the plan is not continued.",
+    "entryId": 474,
+    "at": 1760000037700
    },
    {
     "type": "note",

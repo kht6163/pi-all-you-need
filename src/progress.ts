@@ -32,6 +32,7 @@ import { maskClip } from "./mask.ts";
 import { todoByName, todoCount, todoNow, todoOrder, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
 import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
+import type { TodoNudge } from "./work-gate.ts";
 
 /** How much of a message is read: its first characters and lines. */
 export const PARSE_CHARS = 64 * 1024;
@@ -61,7 +62,7 @@ export type ProgressRow = { done: number; total: number; blocked?: number; now?:
  * progress tool's list, Stage 5.2e–11.9r), and when it was last written (at). A session without one (from before
  * Stage 5.2d) shows what its newest entries hold.
  */
-export type ProgressLists = { answer?: StepList; tool?: StepList; todo?: TodoPlan; at?: number };
+export type ProgressLists = { answer?: StepList; tool?: StepList; todo?: TodoPlan; at?: number; /** (Stage 11.9x, D606) the wakings of this request (src/work-gate.ts). */ nudge?: TodoNudge };
 export const ProgressDoc = defineDoc<ProgressLists>({
   kind: "piayn.progress",
   version: 1,
