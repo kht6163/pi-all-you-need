@@ -415,6 +415,23 @@ describe("the actions (web/features/menus/actions.ts)", () => {
     expect([page.log, page.notices.at(-1)![1]]).toEqual([[], undefined]);
   });
 
+  test("(Stage 11.9t, D601·D602) remove worktree: its branch gone says so; 409 nested_worktrees asks again with what the inner ones lose, then {nested: discard}; a Cancel removes nothing", async () => {
+    pageStores().list.setState({ sessions: [{ id: "5", title: "F", worktree: { branch: "piayn/5" } } as any] });
+    page.confirmSay = true; page.confirms = []; page.calls = []; page.log = [];
+    let n = 0;
+    page.answers.set("/api/sessions/5/worktree", () => (n++ === 0 ? Object.assign(new Error("nested"), { code: "nested_worktrees", params: { count: 2, changes: 3, env: 1, unknown: 0, locked: 1 } }) : { session: { id: "5", title: "F" }, branch: "piayn/5", branchGone: true, nested: 2 }));
+    await A.removeWorktree({ id: "5", title: "F", worktree: { branch: "piayn/5" } });
+    expect([page.confirms.length, page.confirms[1].ok(), page.confirms[1].body()]).toEqual([2, tt("worktree.nestedYes"), [
+      ["cf-warn", tt("worktree.nestedConfirm", { count: 2 })], ["cf-warn", tt("worktree.nestedChanges", { count: 3 })], ["cf-warn", tt("worktree.nestedEnv", { count: 1 })], ["cf-warn", tt("worktree.nestedLocked", { count: 1 })],
+    ]]);
+    expect([page.calls, page.notices.at(-1)!.slice(0, 2)]).toEqual([[["/api/sessions/5/worktree", undefined], ["/api/sessions/5/worktree", '{"nested":"discard"}']], [tt("worktree.removedGone", { branch: "piayn/5" }), "info"]]);
+    // the second confirmation cancelled: nothing more is asked
+    n = 0; page.calls = []; page.confirms = [];
+    page.onConfirm = () => { if (page.confirms.length === 2) page.confirmSay = false; };
+    try { await A.removeWorktree({ id: "5", title: "F", worktree: { branch: "piayn/5" } }); } finally { page.onConfirm = null; page.confirmSay = true; }
+    expect(page.calls).toEqual([["/api/sessions/5/worktree", undefined]]);
+  });
+
   test("export: GET /api/sessions/:id/export saved through a blob link named after the session; a failure is a notice", async () => {
     const f = g.fetch, made: string[] = [];
     const cu = URL.createObjectURL, ru = URL.revokeObjectURL;

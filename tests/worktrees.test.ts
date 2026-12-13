@@ -90,15 +90,16 @@ describe("createConfinedEnv cwd (a session's worktree inside the project root)",
     expect(worktreeRootOf("/p", "/p/.piayn/worktrees")).toBeUndefined();
     expect(worktreeRootOf("/p", "/p/.piayn/uploads/7")).toBeUndefined();
   });
-  test("summarize: worktree entries become notes (created, created with skipped files, removed), branch masked", () => {
+  test("summarize: worktree entries become notes (created, created with skipped files, removed, removed with its branch), branch masked", () => {
     const entries = [
       { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: "piayn/7" } },
       { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: "piayn/8", skipped: 2 } },
       { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: "piayn/7" } },
+      { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: "piayn/8", branchGone: true, nested: 1 } }, // (Stage 11.9t, D601)
       { kind: WORKTREE_ENTRY_KIND, data: { event: "odd" } }, // no branch: ignored
     ];
     const s: any = summarize({ entries, docs: {} } as any);
-    expect(notes(s)).toEqual([["worktree_created", { branch: "piayn/7" }], ["worktree_created_skipped", { branch: "piayn/8", count: 2 }], ["worktree_removed", { branch: "piayn/7" }]]);
+    expect(notes(s)).toEqual([["worktree_created", { branch: "piayn/7" }], ["worktree_created_skipped", { branch: "piayn/8", count: 2 }], ["worktree_removed", { branch: "piayn/7" }], ["worktree_removed_gone", { branch: "piayn/8" }]]);
   });
 });
 

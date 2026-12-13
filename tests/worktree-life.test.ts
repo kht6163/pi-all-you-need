@@ -199,6 +199,8 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       const da = await c.del(`/api/sessions/${a.id}/worktree`);
       expect([da.status, da.j.branch, da.j.branchGone, da.j.nested]).toEqual([200, `asked-${where}`, true, 0]);
       expect(branches(root)).not.toContain(`asked-${where}`);
+      const notes = (await c.get(`/api/sessions/${a.id}/state`)).j.items.filter((i: any) => i.type === "note").map((i: any) => [i.code, i.params]);
+      expect(notes.at(-1)).toEqual(["worktree_removed_gone", { branch: `asked-${where}` }]);
       // a made branch with a commit stays
       const b = await make();
       hostGit(b.outer, ["commit", "-q", "--allow-empty", "-m", "kept"]);

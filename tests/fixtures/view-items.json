@@ -794,6 +794,17 @@
      }
     },
     {
+     "id": 443,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "removed",
+      "branch": "piayn/9",
+      "at": 1760000033000,
+      "branchGone": true,
+      "nested": 1
+     }
+    },
+    {
      "id": 39,
      "kind": "piayn.worktree",
      "data": {
@@ -2943,6 +2954,16 @@
     },
     "text": "Removed the worktree; the branch piayn/7 stays, and the session works in the project folder again.",
     "entryId": 38,
+    "at": 1760000033000
+   },
+   {
+    "type": "note",
+    "code": "worktree_removed_gone",
+    "params": {
+     "branch": "piayn/9"
+    },
+    "text": "Removed the worktree; the branch piayn/9 was deleted too (all its commits are in other branches), and the session works in the project folder again.",
+    "entryId": 443,
     "at": 1760000033000
    },
    {

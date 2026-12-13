@@ -89,7 +89,10 @@ export async function removeSession(s: Row): Promise<void> {
 
 /**
  * Removes the session's git worktree (DELETE /api/sessions/:id/worktree) after a confirmation: the folder goes with any
- * uncommitted changes in it; the branch stays. The answer's row replaces the session's in every list.
+ * uncommitted changes in it; (Stage 11.9t, D601) its branch too when none of its commits is its own (the answer's
+ * branchGone; the notice says which). The answer's row replaces the session's in every list. (D602) 409
+ * nested_worktrees (worktrees inside it with something to lose, nothing removed): a second confirmation says what
+ * they lose, and its Remove asks again with {nested: "discard"}.
  */
 export async function removeWorktree(s: Row): Promise<void> {
   const branch = s.worktree && s.worktree.branch ? s.worktree.branch : "";
@@ -100,14 +103,31 @@ export async function removeWorktree(s: Row): Promise<void> {
     cancel: () => t("ctx.cancel"),
   });
   if (!ok) return;
-  let r: { session?: never; branch?: string };
-  try { r = await api(`/api/sessions/${s.id}/worktree`, { method: "DELETE" }) as typeof r; } catch (err) {
+  let r: { session?: never; branch?: string; branchGone?: boolean };
+  const remove = (discard: boolean) => api(`/api/sessions/${s.id}/worktree`, discard ? { method: "DELETE", body: JSON.stringify({ nested: "discard" }) } : { method: "DELETE" }) as Promise<typeof r>;
+  try { r = await remove(false); } catch (err) {
     if (loggedOut(err)) return;
-    page.notice(() => t("worktree.removeFailed", { error: errText(err as ApiError) }));
-    return;
+    const e = err as ApiError;
+    if (e.code !== "nested_worktrees") { page.notice(() => t("worktree.removeFailed", { error: errText(e) })); return; }
+    if (!await confirmNested(e.params)) return;
+    try { r = await remove(true); } catch (err2) {
+      if (loggedOut(err2)) return;
+      page.notice(() => t("worktree.removeFailed", { error: errText(err2 as ApiError) }));
+      return;
+    }
   }
   page.dropWorktree(s.id);
   if (r.session) pageList().patchRow(s.id, r.session);
   page.renderSessions();
-  page.notice(() => t("worktree.removed", { branch: r.branch || branch }), "info");
+  page.notice(() => t(r.branchGone ? "worktree.removedGone" : "worktree.removed", { branch: r.branch || branch }), "info");
+}
+/** (Stage 11.9t, D602) The second confirmation of a removal refused for the worktrees inside it: what they lose. */
+function confirmNested(p: unknown): Promise<boolean> {
+  const q = (p && typeof p === "object" ? p : {}) as Record<string, unknown>, n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : 0);
+  const lines: [string, string][] = [["cf-warn", t("worktree.nestedConfirm", { count: n(q.count) })]];
+  if (n(q.changes)) lines.push(["cf-warn", t("worktree.nestedChanges", { count: n(q.changes) })]);
+  if (n(q.env)) lines.push(["cf-warn", t("worktree.nestedEnv", { count: n(q.env) })]);
+  if (n(q.unknown)) lines.push(["cf-warn", t("worktree.nestedUnknown", { count: n(q.unknown) })]);
+  if (n(q.locked)) lines.push(["cf-warn", t("worktree.nestedLocked", { count: n(q.locked) })]);
+  return page.confirmDanger({ title: () => t("worktree.removeTitle"), body: () => lines, ok: () => t("worktree.nestedYes"), cancel: () => t("ctx.cancel") });
 }
