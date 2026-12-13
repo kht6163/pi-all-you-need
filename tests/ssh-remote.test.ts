@@ -45,6 +45,17 @@ const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
 const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
 const hostState = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state;
+/**
+ * (Stage 12.1p) A workflow's session once its run's report (the text `head` starts) is in and answered, its turn over.
+ * That turn renders the session's prompt, which reads the host's prompt files: one still running when a later test
+ * disconnected the host started the host's master again ("the host down": state failed, not idle, about two runs in
+ * five after Stage 12.0g's test came — its session's report turn was the one).
+ */
+const reportAnswered = (s: string, head: string) => poll(`session ${s}: its run's report answered`, async () => {
+  const st = (await c.get(`/api/sessions/${s}/state`)).j, items: any[] = st.items ?? [];
+  const at = items.findIndex((x) => x.type === "subagent-report" && String(x.text).includes(head));
+  return !st.busy && at >= 0 && items.slice(at + 1).some((x) => x.type === "assistant" && !x.live);
+}, { ms: 30_000 });
 /** (Stage 10.8l) The fs-mode channels opened since `t` (any helper's: a project's or the host's own). */
 const fsChans = (t: number) => f.calls().filter((x) => x.mode === "channel" && x.command?.endsWith(" fs'") && x.t >= t);
 /** Whether a channel's fake ssh client is still running (its helper there with it). */
@@ -233,7 +244,7 @@ describe("a remote project", () => {
     const note = `STUB_TOOL:write ${JSON.stringify({ path: ".piayn/workflows/wf1/look.scratch/m.txt", content: "on the host" })}`;
     const [t] = await runTools(c, wsid, sub({ op: "start", nodes: [{ id: "look", brief: note, toolset: "read-only" }, { id: "idle", brief: "nothing", toolset: "read-only" }] }));
     expect(t.output).toStartWith("Started workflow wf1");
-    await poll("the run's report", async () => ((await c.get(`/api/sessions/${wsid}/state`)).j.items ?? []).some((x: any) => x.type === "subagent-report" && String(x.text).includes("[workflow wf1 completed: 2/2")), { ms: 30_000 });
+    await reportAnswered(wsid, "[workflow wf1 completed: 2/2");
     const wf = join(root, ".piayn", "workflows", "wf1");
     expect([readFileSync(join(wf, "look.scratch", "m.txt"), "utf8"), existsSync(join(wf, "idle.scratch")), existsSync(join(wf, "look.md"))]).toEqual(["on the host", true, true]);
   }, 60_000);
@@ -249,6 +260,7 @@ describe("a remote project", () => {
     expect(node.branch).toBe(`piayn/${node.sessionId}`);
     expect(readFileSync(join(root, ".piayn", "worktrees", node.sessionId, "wtnode.txt"), "utf8")).toBe("in its worktree");
     expect([existsSync(join(root, "wtnode.txt")), existsSync(join(root, ".piayn", "workflows", "wf1", "put.md"))]).toEqual([false, true]);
+    await reportAnswered(wsid, "[workflow wf1 completed: 1/1");
   }, 60_000);
 
   test("the prompt: the host's AGENTS.md and skills (read through the helper), the ssh_host section, the same system prompt for two sessions", async () => {
