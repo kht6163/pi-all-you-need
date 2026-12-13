@@ -155,6 +155,9 @@ describe("buildWeb", () => {
   });
 });
 
+// (Stage 12.1e, TC#23) A fixture's webBundle here writes its compressed forms at brotli quality 5 (the test run's,
+// scripts/test-run.ts): quality 11 took about 0.3 CPU-s per fixture bundle (React's chunk), most of this file's CPU and
+// asserted only by "built once" (its first bundle keeps the default 11); a fixture's Bun.build takes about 0.03
 describe("webBundle: the cache", () => {
   const base = tmpHome("piayn-web-cache-");
   const fx = fixture(join(base, "fx"));
@@ -177,7 +180,7 @@ describe("webBundle: the cache", () => {
     const low = await webBundle({ root: fx, cacheRoot: join(base, "cache-q5"), brQuality: 5, build: async () => ({ ...r1.bundle!, files: r1.bundle!.files.map((f) => ({ name: f.name, body: f.body })), icons: undefined }) });
     await low.compressed;
     expect(new Uint8Array(readFileSync(join(base, "cache-q5", r1.bundle!.hash, `${main.name}.br`)))).toEqual(br(5));
-    const r2 = await webBundle({ root: fx, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
+    const r2 = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
     expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.files[0]!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
   });
@@ -185,11 +188,11 @@ describe("webBundle: the cache", () => {
     write(fx, "web/features/c/index.ts", `console.log("feat-c");\n`);
     let builds = 0;
     const build = async (root: string, hash: string) => { builds++; await Bun.sleep(150); return buildWeb(root, hash); };
-    const [a, b] = await Promise.all([webBundle({ root: fx, cacheRoot: cache, build }), webBundle({ root: fx, cacheRoot: cache, build })]);
+    const [a, b] = await Promise.all([webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build }), webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build })]);
     expect([builds, [a.from, b.from].sort(), a.bundle!.main === b.bundle!.main]).toEqual([1, ["build", "cache"], true]);
     write(fx, "web/features/d/index.ts", `console.log("feat-d");\n`);
     writeFileSync(join(cache, `${webSourceHash(fx)}.lock`), "999999999");
-    const c = await webBundle({ root: fx, cacheRoot: cache });
+    const c = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache });
     expect([c.from, existsSync(join(cache, `${c.bundle!.hash}.lock`))]).toEqual(["build", false]);
     // (RV2 #12) an empty lock made just now is held (its taker has not written its pid yet): waited for; one over 5 s
     // old is not
@@ -198,7 +201,7 @@ describe("webBundle: the cache", () => {
     writeFileSync(lock, "");
     let startedAt = 0;
     const timed = async (root: string, hash: string) => { startedAt = Date.now(); return buildWeb(root, hash); };
-    const waiting = webBundle({ root: fx, cacheRoot: cache, build: timed });
+    const waiting = webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build: timed });
     await Bun.sleep(300);
     const freedAt = Date.now();
     unlinkSync(lock);
@@ -208,19 +211,19 @@ describe("webBundle: the cache", () => {
     writeFileSync(old, "");
     utimesSync(old, new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
     const t0 = Date.now();
-    const g = await webBundle({ root: fx, cacheRoot: cache, build: async (root, hash) => { startedAt = Date.now(); return buildWeb(root, hash); } });
+    const g = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build: async (root, hash) => { startedAt = Date.now(); return buildWeb(root, hash); } });
     expect([g.from, startedAt - t0 < 1000, existsSync(old)]).toEqual(["build", true, false]);
   });
   test("a failed build: logged, the last good bundle served (ok false, its error); with no good one, none", async () => {
-    const good = (await webBundle({ root: fx, cacheRoot: cache })).bundle!;
+    const good = (await webBundle({ root: fx, brQuality: 5, cacheRoot: cache })).bundle!;
     const was = readFileSync(join(fx, "web/lazy.tsx"), "utf8");
     write(fx, "web/lazy.tsx", "export const = ;\n");
     const lines: string[] = [];
-    const r = await webBundle({ root: fx, cacheRoot: cache, log: (l) => lines.push(l) });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, log: (l) => lines.push(l) });
     expect([r.ok, r.from, r.bundle?.main, r.bundle?.hash, typeof r.error, r.error!.length > 0]).toEqual([false, "last", good.main, good.hash, "string", true]);
     const web = lines.filter((l) => l.startsWith("web: "));
     expect([web.length, web[0]!.startsWith("web: the build failed: "), web[1]]).toEqual([2, true, `web: serving the last good build (${good.hash})`]);
-    const none = await webBundle({ root: fx, cacheRoot: join(base, "cache2") });
+    const none = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache2") });
     expect([none.ok, none.from, none.bundle]).toEqual([false, "none", undefined]);
     write(fx, "web/lazy.tsx", was);
   });
@@ -229,7 +232,7 @@ describe("webBundle: the cache", () => {
     for (let i = 0; i < 4; i++) { const d = join(cache, `${String(i).repeat(24)}`); mkdirSync(d, { recursive: true }); utimesSync(d, old(10 + i), old(10 + i)); }
     const tmp = join(cache, ".tmp-x"); mkdirSync(tmp); utimesSync(tmp, old(2), old(2));
     write(fx, "web/features/e/index.ts", `console.log("feat-e");\n`);
-    const r = await webBundle({ root: fx, cacheRoot: cache });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache });
     const dirs = readdirSync(cache).filter((n) => statSync(join(cache, n)).isDirectory());
     expect(dirs.length).toBe(KEEP);
     expect(dirs).toContain(r.bundle!.hash);
@@ -266,7 +269,7 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
     expect(() => extraEntry(join(base, "nothing"))).toThrow("has no index.ts");
     expect(extraEntry(E2E_FEATURE)).toBe(join(E2E_FEATURE, "index.ts"));
     const lines: string[] = [];
-    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache"), extra: join(base, "nothing"), log: (l) => lines.push(l) });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache"), extra: join(base, "nothing"), log: (l) => lines.push(l) });
     expect([r.ok, r.from, r.bundle, lines.length]).toEqual([false, "none", undefined, 1]);
   });
   test("the checkout: the production bundle has nothing of the test feature; with it (the e2e's), its registrations and stylesheet", async () => {
@@ -292,7 +295,7 @@ describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f
   write(fx, "web/features/a9/other.css", ".o{color:pink}\n"); // (not <f>.css: not a source; tests/ui-sources.test.ts refuses one in the checkout)
   test("cssFiles: tokens, base, shell, parts (Stage 9.8b), then each folder's <f>.css in byte order; one minified file, a rule later in the list after an earlier one, -webkit- kept; css.features names it per folder; the manifest keeps it", async () => {
     expect(cssFiles(fx).map((f) => [f.feature, f.file.slice(fx.length + 1)])).toEqual([["", "web/styles/tokens.css"], ["", "web/styles/base.css"], ["", "web/styles/shell.css"], ["", "web/styles/parts.css"], ["a10", "web/features/a10/a10.css"], ["b", "web/features/b/b.css"], ["empty", "web/features/empty/empty.css"]]);
-    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") });
     const b = r.bundle!;
     expect(b.css.first).toMatch(/^styles-[0-9a-z]+\.css$/);
     expect(b.css.features).toEqual({ a10: b.css.first, b: b.css.first, empty: b.css.first });
@@ -300,7 +303,7 @@ describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f
     const at = ["--t:1", "box-sizing", "color:red", "color:green", "color:#00f", ".e{"].map((s) => css.indexOf(s));
     expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
     expect([css.includes("-webkit-backdrop-filter"), css.includes("/* b */"), css.includes(".o{"), css.trimEnd().includes("\n")]).toEqual([true, false, false, false]);
-    const again = await webBundle({ root: fx, cacheRoot: join(base, "cache") }); // (read from the cache: manifest v2)
+    const again = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") }); // (read from the cache: manifest v2)
     expect([again.from, again.bundle!.css]).toEqual(["cache", b.css]);
     const serve = loadStatic(join(ROOT, "public"), { web: b });
     const page = await serve(new Request("http://x/"), "/")!.text();
@@ -331,7 +334,7 @@ describe("Stage 8.8w (D432): a feature's lazy stylesheet", () => {
   });
   test("a feature whose code calls withCss(<f>) has its own file of the rules only its lazy chunks draw; the rest stays in the first file, in order; the first file names it; the manifest keeps it", async () => {
     expect([...cssLoaders(fx)]).toEqual(["x"]);
-    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") });
     const b = r.bundle!;
     const own = b.css.features.x!;
     expect([own, b.css.features.y]).toEqual([expect.stringMatching(/^css-x-[0-9a-z]+\.css$/), b.css.first]);
@@ -343,7 +346,7 @@ describe("Stage 8.8w (D432): a feature's lazy stylesheet", () => {
     expect(first.indexOf(".x-late{color:pink")).toBeLessThan(first.indexOf(".x-late{color:#000"));
     const m = JSON.parse(readFileSync(join(base, "cache", b.hash, "manifest.json"), "utf8"));
     expect([m.files.includes(own), m.css.features.x]).toEqual([true, own]);
-    const again = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const again = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") });
     expect([again.from, again.bundle!.css]).toEqual(["cache", b.css]);
   });
   test("the checkout: the first stylesheet holds no lazy rule's class a pane or sheet body draws; each lazy file is in the manifest, named on :root, served under /assets/web/", async () => {
@@ -378,7 +381,7 @@ describe("src/static.ts with a web build", () => {
   const fx = fixture(join(base, "fx"));
   const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
   test("the page names the entry as a module after the dictionary (app.js went in Stage 8.8m, lib.js in 8.8o), a modulepreload per static chunk; the files are immutable, their compressed forms the cache's", async () => {
-    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") });
     await r.compressed;
     const b = r.bundle!;
     const serve = loadStatic(join(ROOT, "public"), { web: b });
@@ -393,7 +396,7 @@ describe("src/static.ts with a web build", () => {
     expect(serve(req("/assets/web/nope.js"), "/assets/web/nope.js")).toBeUndefined();
   });
   test("(Stage 8.8h, D430) the icons' sprite: the bundle's, as /assets/icons.<hash>.svg (immutable SVG, its gzip the cache's), preloaded in the head as #icons and named by every <use href>; no inline sprite; without a build the checkout's web/icons.svg", async () => {
-    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const r = await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache") });
     await r.compressed;
     const b = r.bundle!, url = `/assets/${b.icons!.name}`;
     const serve = loadStatic(join(ROOT, "public"), { web: b });
@@ -560,13 +563,13 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
   const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
   test("webBundle names the other kept bundles' files (not its own); static serves them under /assets/web/ (immutable, their gzip), a pruned one is a 404", async () => {
     write(fx, "web/styles/tokens.css", ":root{--old:1}\n");
-    const a = await webBundle({ root: fx, cacheRoot: cache });
+    const a = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache });
     await a.compressed;
     expect([...a.older!.keys()]).toEqual([]);
     write(fx, "web/lazy.tsx", readFileSync(join(fx, "web/lazy.tsx"), "utf8").replace("<i>", "<i className=\"z\">"));
     write(fx, "web/icons.svg", readFileSync(join(fx, "web/icons.svg"), "utf8").replace("M1 1h2", "M1 1h3"));
     write(fx, "web/styles/tokens.css", ":root{--new:1}\n");
-    const b = await webBundle({ root: fx, cacheRoot: cache });
+    const b = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache });
     const oldIcons = a.bundle!.icons!.name;
     expect([oldIcons === b.bundle!.icons!.name, b.older!.get(oldIcons)]).toEqual([false, join(cache, a.bundle!.hash)]);
     const old = a.bundle!.files.map((f) => f.name).filter((n) => !b.bundle!.files.some((f) => f.name === n));
