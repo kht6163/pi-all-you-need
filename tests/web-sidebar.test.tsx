@@ -187,6 +187,33 @@ describe("the list", () => {
     await act(() => { Sn().setState({ sid: "3" }); });
     expect([S.rowDraws.n - before, row("3").className]).toEqual([2, "s-row active"]);
   });
+  test("(12.1g, W4) 200 rows with 20 team leads and forks: a drawing reads the known rows a few times over, not once per lead or fork; each lead counts its own members, a fork names its source", async () => {
+    act(() => setMembersShown(true));
+    const ss: any[] = [];
+    for (let l = 0; l < 20; l++) {
+      const lead = `L${l}`;
+      ss.push({ id: lead, title: `lead ${l}`, linkedBusy: true, updatedAt: now - l * 100, projectId: "p1" });
+      for (let m = 0; m < 9; m++) ss.push({ id: `${lead}m${m}`, title: `m ${l}.${m}`, busy: m < l % 4, updatedAt: now - l * 100 - m - 1, projectId: "p1", link: { kind: "team", sessionId: lead, name: `n${m}` }, ...(m === 0 ? { forkedFrom: { sessionId: "L0" } } : {}) });
+    }
+    const orig = LIST.knownSessions;
+    let reads = 0;
+    (LIST as any).knownSessions = () => new Proxy(orig(), { get: (a, k, r) => { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(a, k, r); } });
+    try {
+      const t0 = performance.now();
+      await set({ sessions: ss, loaded: true, view: "recent" });
+      const ms = performance.now() - t0, first = reads, again: number[] = [];
+      for (let i = 0; i < 9; i++) { const t1 = performance.now(); await act(() => { pageList().touch(); }); again.push(performance.now() - t1); }
+      again.sort((a, b) => a - b);
+      console.log(`(W4) 200 rows, 20 leads: first drawn in ${ms.toFixed(1)} ms, again (median of 9) ${again[4]!.toFixed(2)} ms; ${first} known-row reads`);
+      reads = first;
+      expect(rows().length).toBe(200);
+      expect(reads).toBeLessThanOrEqual(ss.length * 4);
+    } finally { (LIST as any).knownSessions = orig; }
+    // the counts and the fork's title as the full scans gave them
+    const s2 = (id: string) => [...row(id).querySelector("a.session > .s2")!.childNodes].filter((n) => !(n as Element).classList?.contains("st-team-pad")).map((n) => n.textContent).join("");
+    expect([s2("L3"), s2("L4"), s2("L19")]).toEqual([T("sessions.line.team", { working: 3, count: 9 }), T("sb.atWork"), T("sessions.line.team", { working: 3, count: 9 })]);
+    expect(row("L5m0").querySelector("a")!.getAttribute("title")!).toContain(` · ${T("fork.rowTitle", { title: "lead 0" })} · #L5m0`);
+  });
 });
 
 describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", () => {

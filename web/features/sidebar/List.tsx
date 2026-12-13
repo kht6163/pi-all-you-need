@@ -239,6 +239,21 @@ export function SessionList(): ReactNode {
   const locale = (globalThis as any).PiaynI18n?.locale?.() ?? "";
   const lists: string[] = []; // the projects whose own list an expanded group asks for (after the drawing)
   const known = pageList().knownSessions() as any[];
+  // (12.1g, W4) one pass over the known rows per drawing, made when a row first asks: a session by id (the first, as
+  // find gave it) and a lead's listed team members (in the known rows' order, as filter gave them) — no scan per row
+  let maps: { byId: Map<string, any>; teams: Map<string, any[]> } | null = null;
+  const knownMaps = () => {
+    if (maps) return maps;
+    const byId = new Map<string, any>(), teams = new Map<string, any[]>();
+    for (const x of known) {
+      if (!x) continue;
+      if (!byId.has(x.id)) byId.set(x.id, x);
+      if (x.link && x.link.kind === "team" && !x.link.ended) { const m = teams.get(x.link.sessionId); if (m) m.push(x); else teams.set(x.link.sessionId, [x]); }
+    }
+    return (maps = { byId, teams });
+  };
+  const knownById = (id: string) => knownMaps().byId.get(id);
+  const teamOf = (id: string): any[] => knownMaps().teams.get(id) ?? [];
   const projectById = (id: string) => l.projects.find((p: any) => p.id === id);
   const projectOf = (s: any) => projectById(sessionProject(s));
   const keys = new Map<string, number>();
@@ -250,9 +265,9 @@ export function SessionList(): ReactNode {
     keys.set(s.id, n + 1);
     const p = projectOf(s), wt = s.worktree && s.worktree.branch ? s.worktree.branch : "";
     const src = s.forkedFrom && s.forkedFrom.sessionId ? s.forkedFrom.sessionId : "";
-    const fk = src ? known.find((x) => x.id === src) : undefined;
+    const fk = src ? knownById(src) : undefined;
     const mark = rowMark(s, l.seen, l.since, l.marked) || "", c = cards[s.id];
-    const members = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id && !x.link.ended) : [];
+    const members = mark === "linked" ? teamOf(s.id) : [];
     // (Stage 10.6l) a member at work: its own run or its own linked sessions'
     let line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", members.length, members.filter((x) => x.busy || x.linkedBusy).length);
     // (Stage 11.3d, D570) a lead's team: its squares; a member failed, stalled or at a provider's limit says so on the
