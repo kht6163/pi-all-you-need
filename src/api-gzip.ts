@@ -67,20 +67,37 @@ export async function gzipAnswer(req: Request, res: Response): Promise<Response>
 /**
  * One gzip stream over an SSE body: each chunk (the hub enqueues one event, ping or comment per chunk) is written and
  * flushed with Z_FULL_FLUSH, and what that made goes on at once.
+ * (Stage 12.1n) What zlib makes is read while it works (its "readable"), not only once the flush's callback came: zlib
+ * stops at a full output buffer until someone reads, so the callback of an event over about 200 KB never came and the
+ * stream stood still for good, pings too (a session whose first state was 204 KB never opened in a browser).
  */
 export function gzipEvents(): TransformStream<Uint8Array, Uint8Array> {
   const z = createGzip(SSE_ZLIB);
-  const take = (c: TransformStreamDefaultController<Uint8Array>) => { for (let b: Buffer | null; (b = z.read()) !== null;) c.enqueue(new Uint8Array(b)); };
+  let out: TransformStreamDefaultController<Uint8Array> | undefined;
+  let failed: Error | undefined;
+  const take = () => {
+    for (let b: Buffer | null; (b = z.read()) !== null;) {
+      try { out!.enqueue(new Uint8Array(b)); } catch { z.destroy(); return; } // the reader went away (a closed tab)
+    }
+  };
+  z.on("readable", take);
+  z.on("error", (e: Error) => { failed = e; });
+  // a step of zlib's that ends with a callback or an event; a zlib error fails it instead of leaving it waiting
+  const step = (run: (done: () => void) => void) => new Promise<void>((resolve, reject) => {
+    if (failed) return reject(failed);
+    const fail = (e: Error) => reject(e);
+    z.once("error", fail);
+    run(() => { z.off("error", fail); resolve(); });
+  });
   return new TransformStream({
-    async transform(chunk, c) {
-      z.write(chunk);
-      await new Promise<void>((done) => z.flush(zc.Z_FULL_FLUSH, () => done()));
-      take(c);
+    start(c) { out = c; },
+    async transform(chunk) {
+      await step((done) => { z.write(chunk); z.flush(zc.Z_FULL_FLUSH, done); });
+      take(); // the rest of this event's bytes: they go on now, not with the next event
     },
-    async flush(c) {
+    async flush() {
       // until the readable side ends: z.end's callback comes before the gzip trailer is readable (Bun 1.4.3)
-      z.end();
-      for await (const b of z) c.enqueue(new Uint8Array(b as Buffer));
+      await step((done) => { z.once("end", done); z.end(); });
     },
   });
 }

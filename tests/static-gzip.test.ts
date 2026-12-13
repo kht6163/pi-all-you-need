@@ -104,7 +104,7 @@ describe("API and SSE compression (Stage 11.9k, D594)", () => {
     }
   });
 
-  test("an SSE stream: each event comes out at once and unzips alone, the stream still open; another site's stream as it is", async () => {
+  test("an SSE stream: each event comes out at once and unzips alone, the stream still open, an event bigger than zlib's buffer too; another site's stream as it is", async () => {
     const sse = () => {
       let c!: ReadableStreamDefaultController<Uint8Array>;
       const body = new ReadableStream<Uint8Array>({ start(x) { c = x; } });
@@ -117,7 +117,12 @@ describe("API and SSE compression (Stage 11.9k, D594)", () => {
     const un = createGunzip();
     let text = "";
     un.on("data", (b: Buffer) => { text += b.toString("utf8"); });
-    const events = ["retry: 1000\nevent: ping\ndata: {\"every\":15000}\n\n", `data: ${big}\n\n`, "data: {\"d\":1}\n\n", `data: ${big}\n\n`];
+    // (Stage 12.1n) a 400 KB event that gzip barely shrinks, and a ping after it: before, the transform read what zlib made
+    // only once the flush's callback came, and zlib stopped at a full output buffer until it was read, so an event over
+    // about 200 KB stood the stream still for good, pings too (a session whose first state was 204 KB never opened)
+    let seed = 12_345; // xorshift32: the same noise every run
+    const noise = Array.from({ length: 400_000 }, () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return "abcdefghijklmnopqrstuvwxyz0123456789+/=_"[(seed >>> 0) % 40]; }).join("");
+    const events = ["retry: 1000\nevent: ping\ndata: {\"every\":15000}\n\n", `data: ${big}\n\n`, "data: {\"d\":1}\n\n", `data: ${big}\n\n`, `data: {"t":"${noise}"}\n\n`, "event: ping\ndata: {\"every\":15000}\n\n"];
     const sizes: number[] = [], all: Uint8Array[] = [];
     for (const e of events) {
       const before = text.length;
