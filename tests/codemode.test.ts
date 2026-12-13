@@ -17,6 +17,8 @@ import { BACKGROUND_TOOL } from "../src/background.ts";
 import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { registerSecret } from "../src/mask.ts";
+import { extensionDefaults } from "../src/features/extensions.ts";
+import { TODO_EXTENSION } from "../src/todo.ts";
 import { tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
@@ -30,10 +32,12 @@ const SECRET = "cm-known-secret-value-7f3a9c2e5b81d4";
 registerSecret(SECRET, "codemode test secret");
 
 type Opened = Awaited<ReturnType<typeof A.openAgent>>;
+/** (Stage 11.9r) The switches at their defaults but todo (on by default since D598): the offered tools below as before it. */
+const noTodo = { isEnabled: (id: string, sid?: string) => id !== TODO_EXTENSION && extensionDefaults.isEnabled(id, sid) };
 async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[0]> = {}, logs: string[] = []): Promise<{ agent: Opened; dir: string; close: () => Promise<void> }> {
   const dir = join(tmp, name);
   mkdirSync(dir, { recursive: true });
-  const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...a: unknown[]) => { logs.push(a.join(" ")); }, codeMode: "on", ...extra });
+  const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...a: unknown[]) => { logs.push(a.join(" ")); }, codeMode: "on", extensions: noTodo, ...extra });
   agent.harness.resume();
   return { agent, dir, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }

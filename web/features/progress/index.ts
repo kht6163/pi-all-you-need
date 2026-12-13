@@ -25,10 +25,10 @@ const WorkChip = lazyPart(() => withCss("progress", import("./WorkChip.tsx")).th
 part("goal-chip", WorkChip);
 contribute("sessionRow", { order: 32, Component: ProgMark });
 
-/** The progress tool's card: its line first in the body (fillTool rebuilds the body: put back each time). */
+/** The progress tool's card (Stage 11.9r: and the todo tool's): its line first in the body (fillTool rebuilds the body: put back each time). */
 function progCallCard(_n: HTMLElement, item: { name?: string; progress?: unknown }, body: HTMLElement): void {
   let host = body.querySelector<HTMLElement>(":scope > .prog-call-host");
-  if (item.name !== "progress" || !item.progress) { host?.remove(); return; }
+  if ((item.name !== "progress" && item.name !== "todo") || !item.progress) { host?.remove(); return; }
   if (!host) {
     host = document.createElement("div");
     host.className = "prog-call-host";

@@ -1,9 +1,10 @@
 /**
  * Plan progress's state and route (Stage 5.2d, D274; src/progress.ts counts, src/agent.ts writes).
  * - The session state's `progress` (hub contributor, order 42): {done, total, blocked?, now?, nowBlocked?, source,
- *   steps} while the session has a list (the progress tool's, Stage 5.2e, else its newest answer's checklist).
- * - POST /api/sessions/<id>/progress {clear: true} -> 200 {ok}: the lists hidden (the head's popover "Hide"); the next
- *   checklist shows again. 400 bad_progress for any other body.
+ *   steps, nodes?} while the session has a list (Stage 11.9r: the todo plan, source "todo" with its `nodes`, src/todo.ts;
+ *   else its newest answer's checklist).
+ * - POST /api/sessions/<id>/progress {clear: true} -> 200 {ok}: the lists hidden, the todo plan too (the head's popover
+ *   "Hide"); the next checklist or plan shows again. 400 bad_progress for any other body.
  */
 import { SessionGone, sessionProgress, type Agent } from "../agent.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";

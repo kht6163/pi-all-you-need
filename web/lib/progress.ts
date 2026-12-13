@@ -10,13 +10,13 @@ const STATES = ["open", "done", "blocked"];
 const counts = (p: any) => !!p && n(p.done) && n(p.total) && p.total > 0 && p.done <= p.total && (p.blocked === undefined || (n(p.blocked) && p.blocked + p.done <= p.total));
 /**
  * state.progress read safely, or null: {done, total, blocked (0: none), now ("" while every step is done),
- * nowBlocked, source ("answer" | "tool"), steps [{text, state}] (at most 50)}.
+ * nowBlocked, source ("answer" | "tool"; Stage 11.9r: the server's "todo" reads as "tool" until its own view, DG.T3), steps [{text, state}] (at most 50)}.
  */
 export function progressOf(state: any) {
   const p = state && state.progress;
   if (!counts(p)) return null;
   const steps = (Array.isArray(p.steps) ? p.steps : []).filter((s: any) => s && typeof s.text === "string" && STATES.includes(s.state)).slice(0, 50).map((s: any) => ({ text: s.text, state: s.state }));
-  return { done: p.done, total: p.total, blocked: p.blocked || 0, now: typeof p.now === "string" ? p.now : "", nowBlocked: p.nowBlocked === true, source: p.source === "tool" ? "tool" : "answer", steps };
+  return { done: p.done, total: p.total, blocked: p.blocked || 0, now: typeof p.now === "string" ? p.now : "", nowBlocked: p.nowBlocked === true, source: p.source === "tool" || p.source === "todo" ? "tool" : "answer", steps };
 }
 /** A list row's numbers ({done, total, blocked}), or null. */
 export function progressRowOf(row: any) {

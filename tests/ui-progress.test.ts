@@ -70,7 +70,7 @@ describe("plan progress (Stage 5.2d)", () => {
 
   test("every progress key in the four languages, a real translation each", () => {
     // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
-    const keys = ["progress.state.open", "progress.state.done", "progress.state.blocked", "progress.err.bad", "ext.progress.title", "ext.progress.desc"];
+    const keys = ["progress.state.open", "progress.state.done", "progress.state.blocked", "progress.err.bad", "ext.todo.title", "ext.todo.desc"];
     for (const k of keys) for (const l of I18N_LOCALES) expect([l, k, withLocale(l, () => I18N.t(k, { step: "s", count: 2, done: 1, total: 2, error: "e" }))]).not.toEqual([l, k, k]);
     expect(withLocale("en", () => I18N.t("progress.chip", { done: 4, total: 10 }))).toBe("4/10");
     expect(withLocale("en", () => I18N.t("progress.more", { count: 1 }))).toBe("+1 more step");

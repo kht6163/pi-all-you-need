@@ -3,15 +3,15 @@
 // echo ("stub reply: <the message>"): /state's progress, the list row, a newer checklist replacing the older one, an
 // answer without one keeping it, a done list cleared by the person's next message, a tool round's own text
 // (STUB_SAY_TOOL, the afterTools hook), the same key writing nothing, Hide, the `sessions` event's numbers, Running
-// now's pill, a fork without it, a restart keeping it. Stage 5.2e (D275): the progress tool (what a call does, refusals
-// that change nothing, its card), off by default, its list winning over the answers', set [] going back to them, plan
-// mode and read-only sessions allowing it, scripts calling it (code mode on; only: tests/prompt-budget.test.ts), the approval's words while it is
-// on (what it adds to the prompt in the three code modes: tests/prompt-budget.test.ts, Stage 11.7r). Run: bun test tests/progress.test.ts
+// now's pill, a fork without it, a restart keeping it. Stage 11.9r (D598, D599; the progress tool of Stage 5.2e, D275,
+// replaced): the todo tool over HTTP — on by default, its plan winning over the answers' (with `nodes`), its card,
+// refusals changing nothing, set [] going back to them, plan mode allowing it and its words, scripts calling it (code mode
+// on; only and its prompt cost: tests/prompt-budget.test.ts); what a call does: tests/todo.test.ts. Run: bun test tests/progress.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { scannedProgress } from "../src/agent.ts";
-import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
-import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
+import { PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO } from "../src/plan.ts";
+import { checklistOf, nowStep, parseChecklist, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT } from "../src/progress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, runTools, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -92,7 +92,7 @@ describe("a session from before Stage 5.2d (no stored list)", () => {
   });
 });
 
-/** (Stage 11.7r) The progress tool's server (its own home: the switch it turns on), started once, at the latest by its
+/** (Stage 11.7r) The todo tool's server (its own home: the switch it turns off), started once, at the latest by its
  * describe: the over-HTTP describe's beforeAll starts it beside its own. */
 let toolServer: Promise<Srv> | undefined;
 const startToolServer = () => (toolServer ??= startServer({ home: join(tmp, "tool"), seedProject: true }));
@@ -191,80 +191,64 @@ describe("over HTTP (the stub's echo)", () => {
   }, 60_000);
 });
 
-describe("the progress tool (Stage 5.2e)", () => {
-  test("applyProgressCall: set replaces (all open), marks by number; refusals change nothing", () => {
-    const three = applyProgressCall(undefined, { set: ["a", "b", "c"], done: [1], blocked: [3] });
-    expect(three).toEqual({ steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }, { text: "c", state: "blocked" }] });
-    const was = (three as any).steps;
-    expect(applyProgressCall(was, { done: [2], open: [1] })).toEqual({ steps: [{ text: "a", state: "open" }, { text: "b", state: "done" }, { text: "c", state: "blocked" }] });
-    expect(was[0].state).toBe("done"); // (not changed in place)
-    expect(applyProgressCall(was, { set: [] })).toEqual({ steps: null });
-    expect(applyProgressCall(was, {})).toEqual({ steps: was });
-    for (const [w, a, why] of [
-      [undefined, { done: [1] }, /no list yet/], [undefined, {}, /no list yet/], [was, { done: [4] }, /step 4 is not on the list \(1 to 3\)/], [was, { done: [0] }, /step 0/],
-      [was, { done: [1], blocked: [1] }, /step 1 is marked twice/], [was, { done: ["1"] }, /lists of step numbers/], [was, { set: "a" }, /set must be/],
-      [was, { set: Array.from({ length: TOOL_STEPS + 1 }, () => "x") }, /set must be/], [was, { set: ["a", " "] }, /set must be/],
-    ] as const) expect((applyProgressCall(w as any, a) as any).refuse).toMatch(why);
-    expect(progressReply(checklistOf((three as any).steps))).toBe("Progress 1/3 (1 blocked); next: 2. b.");
-    expect(progressReply(checklistOf([{ text: "a", state: "done" }, { text: "b", state: "blocked" }]))).toBe("Progress 1/2 (1 blocked); blocked: 2. b.");
-    expect(progressReply(undefined)).toMatch(/^Progress cleared/);
-    expect([progressCall({ progress: null }), progressCall({ progress: { done: 1, total: 2, now: `x ${SECRET}` } }), progressCall({}), progressCall({ progress: { done: 3, total: 2 } })])
-      .toEqual([{ cleared: true }, { done: 1, total: 2, now: "x [REDACTED]" }, undefined, undefined]);
-  });
-
-  test("plan mode and read-only sessions allow it; the approval's words while it is on", () => {
-    expect(blockedInPlanMode("progress", { set: ["a"] })).toBeUndefined();
-    expect(blockedReadOnly("progress", { set: ["a"] })).toBeUndefined();
-    expect(PLAN_APPROVED_TOOL).toBe("The plan is approved. Go ahead and carry it out, and keep its steps current with the progress tool.");
-    expect(PLAN_APPROVED).not.toBe(PLAN_APPROVED_TOOL);
-  });
-
+describe("the todo tool over HTTP (Stage 11.9r; the progress tool's, Stage 5.2e, before)", () => {
   let s: Srv, c: Client;
   const state = (id: string) => stateOf(c, id);
-  const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:progress ${JSON.stringify(args)}`))[0];
+  const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:todo ${JSON.stringify(args)}`))[0];
   const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => (await pollState(c, id, (st) => !st.busy && want(st.progress) && st, { ms, what: "the progress" })).progress;
   beforeAll(async () => { s = await startToolServer(); c = client(s.base); }, 30_000);
   afterAll(() => s?.stop());
 
-  test("off by default; on: its list wins over the answers', its card, refusals, set [] back to the answers'; scripts call it", async () => {
+  test("on by default: its plan wins over the answers', its card, refusals, set [] back to the answers'; plan mode; scripts call it; off: not offered", async () => {
     const id = await newSession(c);
-    expect(String((await call(id, { set: ["a", "b"] })).output)).toContain("Tool progress is not available");
-    expect((await c.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "Answer:\n- [x] x\n- [x] y\n- [ ] z" })).status).toBe(202);
+    await waitReply(c, id, "stub reply: Answer:");
+    await progressIs(id, (p) => p?.source === "answer" && p.total === 3);
+    const plan = [{ id: "read", title: "read the code", state: "done" }, { id: "fix", title: "fix it", after: ["read"] }, { id: "test", title: "run the tests", after: ["fix"], by: { subagent: "tester" } }];
+    const t = await call(id, { set: plan });
+    expect([t.status, String(t.output), t.progress]).toEqual(["done", 'Plan 1/3 (1 with others). Next for you: fix "fix it".', { done: 1, total: 3, now: "fix it" }]);
+    const p = await progressIs(id, (x) => x?.source === "todo");
+    expect(p).toMatchObject({ done: 1, total: 3, now: "fix it", steps: [{ text: "read the code", state: "done" }, { text: "fix it", state: "open" }, { text: "run the tests", state: "open" }] });
+    expect(p.nodes).toEqual([{ id: "read", title: "read the code", state: "done" }, { id: "fix", title: "fix it", state: "open", after: ["read"] }, { id: "test", title: "run the tests", state: "open", after: ["fix"], by: { subagent: "tester" }, since: expect.any(Number) }]);
+    expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3, now: "fix it" });
+    // a refused call changes nothing
+    const bad = await call(id, { done: ["nine"] });
+    expect([bad.status, String(bad.output)]).toEqual(["error", 'Plan not changed: done: "nine" is not a node of the plan.']);
+    expect((await state(id)).progress).toMatchObject({ source: "todo", done: 1 });
+    // mine done: the node now is the one handed off, with its owner's name (the list row's \"what it does\")
+    expect(String((await call(id, { done: ["fix"] })).output)).toBe("Plan 2/3 (1 with others). None of yours is ready.");
+    expect((await progressIs(id, (x) => x?.done === 2)).now).toBe("run the tests · tester");
+    // {} lists it
+    expect(String((await call(id, {})).output)).toBe('Plan 2/3:\n- read [done] "read the code"\n- fix [done] "fix it" after read\n- test [open] "run the tests" by subagent tester after fix');
+    // a newer answer's checklist does not replace the plan
+    const lines = () => s.log().split(`session ${id} progress `).length - 1, before = lines();
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "Other:\n- [ ] p\n- [ ] q" })).status).toBe(202);
+    await waitReply(c, id, "stub reply: Other:");
+    for (const until = Date.now() + 10_000; lines() === before; await Bun.sleep(20)) if (Date.now() > until) throw new Error("the answer's list was not stored");
+    expect((await state(id)).progress).toMatchObject({ source: "todo", total: 3 });
+    const cleared = await call(id, { set: [] });
+    expect([String(cleared.output), cleared.progress]).toEqual(["Plan cleared.", { cleared: true }]);
+    expect(await progressIs(id, (x) => x?.source === "answer")).toMatchObject({ total: 2, done: 0, now: "p" });
+    // plan mode: allowed, and its section asks for the plan with the tool; the approval to keep it current
+    expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
+    const inPlan = await call(id, { set: [{ id: "look", title: "look" }, { id: "propose", title: "propose", after: ["look"] }] });
+    expect([inPlan.status, String(inPlan.output)]).toEqual(["done", 'Plan 0/2. Next for you: look "look".']);
+    expect(PLANNING_TODO).not.toBe(PLANNING);
+    expect((await c.post(`/api/sessions/${id}/plan`, { approve: true })).status).toBe(202);
+    await waitReply(c, id, "stub reply: The plan is approved");
+    expect([...(await state(id)).items].reverse().find((i: any) => i.type === "user")?.text).toBe(PLAN_APPROVED_TOOL);
+    expect(PLAN_APPROVED_TOOL).toContain("todo tool");
+    // a script calls it (code mode on, the default)
+    const sc = (await runTools(c, id, 'STUB_CODE:return await tools.todo({ set: [{ id: "one", title: "one" }, { id: "two", title: "two", state: "done" }] })'))[0];
+    expect([sc.name, sc.status, String(sc.output)]).toEqual(["codemode", "done", expect.stringContaining('Plan 1/2. Next for you: one "one".')]);
+    expect(await progressIs(id, (x) => x?.total === 2 && x.done === 1 && x.source === "todo")).toMatchObject({ now: "one" });
+    // off: not offered (the plan stays shown)
+    expect((await c.post("/api/extensions", { id: "todo", on: false })).status).toBe(200);
     try {
-      expect((await c.post(`/api/sessions/${id}/messages`, { text: "Answer:\n- [x] x\n- [x] y\n- [ ] z" })).status).toBe(202);
-      await waitReply(c, id, "stub reply: Answer:");
-      await progressIs(id, (p) => p?.source === "answer" && p.total === 3);
-      const t = await call(id, { set: ["read", "fix", "test"], done: [1] });
-      expect([t.status, String(t.output), t.progress]).toEqual(["done", "Progress 1/3; next: 2. fix.", { done: 1, total: 3, now: "fix" }]);
-      expect(await progressIs(id, (p) => p?.source === "tool")).toMatchObject({ done: 1, total: 3, now: "fix" });
-      expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3, now: "fix" });
-      // a refused call changes nothing
-      const bad = await call(id, { done: [9] });
-      expect([bad.status, String(bad.output)]).toEqual(["error", "Progress not changed: step 9 is not on the list (1 to 3)."]);
-      expect((await state(id)).progress).toMatchObject({ source: "tool", done: 1 });
-      // a newer answer's checklist does not replace the tool's list
-      const lines = () => s.log().split(`session ${id} progress `).length - 1, before = lines();
-      expect((await c.post(`/api/sessions/${id}/messages`, { text: "Other:\n- [ ] p\n- [ ] q" })).status).toBe(202);
-      await waitReply(c, id, "stub reply: Other:");
-      for (const until = Date.now() + 10_000; lines() === before; await Bun.sleep(20)) if (Date.now() > until) throw new Error("the answer's list was not stored");
-      expect((await state(id)).progress).toMatchObject({ source: "tool", total: 3 });
-      const cleared = await call(id, { set: [] });
-      expect(cleared.progress).toEqual({ cleared: true });
-      expect(await progressIs(id, (p) => p?.source === "answer")).toMatchObject({ total: 2, done: 0, now: "p" });
-      // plan mode: allowed
-      expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
-      const inPlan = await call(id, { set: ["look", "propose"] });
-      expect([inPlan.status, String(inPlan.output)]).toEqual(["done", "Progress 0/2; next: 1. look."]);
-      // the approval asks to keep the steps with the tool
-      expect((await c.post(`/api/sessions/${id}/plan`, { approve: true })).status).toBe(202);
-      await waitReply(c, id, "stub reply: The plan is approved");
-      expect([...(await state(id)).items].reverse().find((i: any) => i.type === "user")?.text).toBe(PLAN_APPROVED_TOOL);
-      // a script calls it (code mode on, the default)
-      const sc = (await runTools(c, id, 'STUB_CODE:return await tools.progress({ set: ["one", "two"], done: [2] })'))[0];
-      expect([sc.name, sc.status, String(sc.output)]).toEqual(["codemode", "done", expect.stringContaining("Progress 1/2; next: 1. one.")]);
-      expect(await progressIs(id, (p) => p?.total === 2 && p.done === 1 && p.source === "tool")).toMatchObject({ now: "one" });
+      expect(String((await call(id, { set: [] })).output)).toContain("Tool todo is not available");
+      expect((await state(id)).progress).toMatchObject({ source: "todo", total: 2 });
     } finally {
-      expect((await c.post("/api/extensions", { id: "progress", on: null })).status).toBe(200);
+      expect((await c.post("/api/extensions", { id: "todo", on: null })).status).toBe(200);
     }
   }, 60_000);
 });

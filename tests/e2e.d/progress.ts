@@ -1,8 +1,8 @@
 // Stage 5.2d (D274): plan progress. An answer with a checklist (the stub's echo) shows the head chip "1/3 · Now: b" and
 // the row's "1/3"; a click opens the popover (the steps with their marks, focus on Hide), Esc closes it and gives the
 // focus back to the chip; ko -> en rebuilds the chip's words; Hide (POST /progress {clear: true}) takes the chip and the
-// row mark away. Stage 5.2e (D275): with the "progress" switch on, a progress call's card says "Progress 1/3 · Now: …" and
-// the chip follows the tool's list; the switch goes back to its default. (Stage 5.6i, D292) The chip is the work chip
+// row mark away. Stage 5.2e (D275; Stage 11.9r, D598: the todo tool, on by default, in the progress tool's place): a todo
+// call's card says "Progress 1/3 · Now: …" and the chip follows its plan (DG.T3 gives the plan its own words). (Stage 5.6i, D292) The chip is the work chip
 // (its wrapper #goal-chip): a goal alone ("Until: true"), its popover (Change... opens the goal editor), a checklist
 // answer beside it, the goal met (✓) and its end hidden. (Stage 11.7x) A plan approved with the goal row is web-cards'
 // "the bar: …the goal row with the project's last goal, sent with the approval" and plan.test's "approve with a goal".
@@ -68,29 +68,24 @@ export default [
     },
   },
   {
-    name: "progress (Stage 5.2e): the progress tool's card and the chip follow a call; the switch back off",
+    name: "progress (Stage 5.2e; 11.9r: the todo tool): a todo call's card and the chip follow its plan",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       await laterSession(ctx);
-      expect(await postFromPage(page, "/api/extensions", { id: "progress", on: true })).toBe(200);
-      try {
-        await submit(page, `STUB_TOOL:progress ${JSON.stringify({ set: ["read", "fix", "test"], done: [1] })}`);
-        await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector("#log .prog-call") && !${WRAP}.hidden`, "the card and the chip");
-        expect(await page.eval<string>(`document.querySelector("#log .prog-call").textContent`)).toBe(`${await tr(page, "progress.card", { done: 1, total: 3 })} · ${await tr(page, "progress.now", { step: "fix" })}`);
-        expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
-        await page.until(`!document.getElementById("meter").hidden`, "the ring");
-        await overview(page);
-        await page.eval(`${MORE}.click()`);
-        await page.until(`${OV_POP}`, "the popover");
-        expect(await page.eval<string>(`${POP}.querySelector(".pp-src").textContent`)).toBe(await tr(page, "progress.fromTool"));
-        await page.key("Escape", "Escape", 27);
-        await page.until(`${POP}.hidden`, "closed");
-        await page.eval(`document.getElementById("meter").click()`);
-        await page.until(`!document.getElementById("ov")`, "the overview closed");
-      } finally {
-        expect(await postFromPage(page, "/api/extensions", { id: "progress", on: null })).toBe(200);
-      }
+      await submit(page, `STUB_TOOL:todo ${JSON.stringify({ set: [{ id: "read", title: "read", state: "done" }, { id: "fix", title: "fix", after: ["read"] }, { id: "test", title: "test", after: ["fix"] }] })}`);
+      await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector("#log .prog-call") && !${WRAP}.hidden`, "the card and the chip");
+      expect(await page.eval<string>(`document.querySelector("#log .prog-call").textContent`)).toBe(`${await tr(page, "progress.card", { done: 1, total: 3 })} · ${await tr(page, "progress.now", { step: "fix" })}`);
+      expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
+      await page.until(`!document.getElementById("meter").hidden`, "the ring");
+      await overview(page);
+      await page.eval(`${MORE}.click()`);
+      await page.until(`${OV_POP}`, "the popover");
+      expect(await page.eval<string>(`${POP}.querySelector(".pp-src").textContent`)).toBe(await tr(page, "progress.fromTool"));
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${POP}.hidden`, "closed");
+      await page.eval(`document.getElementById("meter").click()`);
+      await page.until(`!document.getElementById("ov")`, "the overview closed");
     },
   },
   {

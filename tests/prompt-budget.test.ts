@@ -11,9 +11,9 @@
 // Tokens (Stage 4.7o, D227, after pi-pocket (MIT) d623bff5): tool schemas and this prose run at about 2.75 characters a
 // real token (Anthropic's count_tokens, as pi-pocket measured), not 4 as the older notes below assumed; piayn's own part
 // of a plain session's prompt (off and on) stays within about 4,000 real tokens (TOKENS_MAX characters).
-// (Stage 11.7r, D586) Three servers (code mode off, on, only) for every test here: the teams, script and progress tests
-// turn a switch on, measure and turn it off again (each started its own server before: 6 here, 3 in progress.test.ts).
-// The progress tool's cost (Stage 5.2e, moved from tests/progress.test.ts): at most TOOL_PROMPT_MAX more in each mode.
+// (Stage 11.7r, D586) Three servers (code mode off, on, only) for every test here: the teams, script and todo tests
+// turn a switch on (or off), measure and put it back (each started its own server before: 6 here, 3 in progress.test.ts).
+// The todo tool's cost (Stage 11.9r, D598; was the progress tool's, Stage 5.2e): at most TODO_PROMPT_MAX in each mode.
 // Run: bun test tests/prompt-budget.test.ts
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -41,8 +41,10 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * "and sandbox" and MCP's "outside the project sandbox" too): 10,433. Stage 6.5d (D353: the local preamble's first words
  * "This project runs without a sandbox: ", -37, in all three cases): 10,396. Stage 6.6b (D356: bash's `timeout` argument
  * says its default and cap, +7 in bash's schema, Pi's tool, not counted here): 10,396. Stage 11.0e (D555: pi-durable 1.9.0
- * and code mode's api() words change nothing here, OFF_SIZES): 10,479 (the waves since 6.6b). */
-const LIMIT_OFF = 10_900;
+ * and code mode's api() words change nothing here, OFF_SIZES): 10,479 (the waves since 6.6b). Stage 11.9r (D598, D599,
+ * the user's decision of 2026-12-12: the todo tool on by default, its section): tool todo 1,274, section todo 756:
+ * 12,509 measured (12,479 before the cwd); the limit raised with it, TOKENS_MAX too. */
+const LIMIT_OFF = 12_700;
 /**
  * (Stage 11.0e, D555) Code mode off's first request, every item but cwd (its folder's path), in characters as
  * STUB_PROMPT_SIZES counts them: measured on main 02067616 (Pi packages 1.8.0) and the same after 1.9.0 and the code mode
@@ -50,8 +52,8 @@ const LIMIT_OFF = 10_900;
  * writes the new number here.
  */
 const OFF_SIZES = {
-  sections: { preamble: 476 },
-  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3725, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655 },
+  sections: { preamble: 476, todo: 756 },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3725, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1274 },
 };
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
@@ -65,8 +67,9 @@ const OFF_SIZES = {
  * (D351, as off): 9,340. Stage 6.5d (D353, as off: -37): 9,303. Stage 6.6b (D356, as off: not counted): 9,303.
  * Stage 11.0e (D555, the user's decision of 2026-12-10): measured before 9,222 (tool codemode 1,636, section codemode
  * 764); pi-durable 1.9.0's codemode tool description (it tells api(): 1,165, -471) and the section's first line and
- * script-only head without what that description says (566, -198): 8,553; the limit lowered with it. */
-const LIMIT_ON = 9_000;
+ * script-only head without what that description says (566, -198): 8,553; the limit lowered with it. Stage 11.9r
+ * (D598, D599, as off: +2,030): 10,595; the limit raised with it. */
+const LIMIT_ON = 10_800;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
  * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
@@ -84,10 +87,12 @@ const LIMIT_ON = 9_000;
  * Stage 11.0e (D555, the user's decision of 2026-12-10): measured before 14,998 (section codemode 6,538, tool codemode
  * 1,636); inlineBudget 0 (the section names the tools, a script asks api() for their declarations: 235, -6,303) and
  * pi-durable 1.9.0's codemode tool (1,165, -471): 8,224, under TOKENS_MAX now; the limit lowered with it.
+ * Stage 11.9r (D598, D599: the todo section 756; the tool is a script's here, a name in the codemode section): 8,986.
  */
-const LIMIT_ONLY = 8_700;
-/** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
-const TOKENS_MAX = 11_000;
+const LIMIT_ONLY = 9_200;
+/** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5); Stage 11.9r
+ * (D598: the todo tool and section on by default, +2,030 off and on): about 4,600. */
+const TOKENS_MAX = 12_700;
 const tokens = (chars: number) => Math.round(chars / 2.75);
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 type Mode = "off" | "on" | "only";
@@ -99,10 +104,11 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => { await Promise.all(Object.values(S).map((s) => s.stop())); });
 
-/** Our items of a new session's first request on `srv` with `switches` on (turned off again after), biggest first, and their sum. */
-async function measure(srv: Srv, switches: string[] = []) {
+/** Our items of a new session's first request on `srv` with `switches` on and `offs` off (back to their defaults after), biggest first, and their sum. */
+async function measure(srv: Srv, switches: string[] = [], offs: string[] = []) {
   const c = client(srv.base);
   for (const id of switches) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
+  for (const id of offs) expect((await c.post("/api/extensions", { id, on: false })).status).toBe(200);
   try {
     const id = await newSession(c);
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
@@ -110,11 +116,11 @@ async function measure(srv: Srv, switches: string[] = []) {
     const sizes = JSON.parse(text.slice("sizes=".length)) as { system?: number; sections: Record<string, number>; tools: Record<string, number> };
     const items = [...Object.entries(sizes.sections).map(([k, n]) => [`section ${k}`, n, k] as const), ...Object.entries(sizes.tools).map(([k, n]) => [`tool ${k}`, n, k] as const)];
     const ours = items.filter(([, , k]) => !NOT_OURS.has(k)).map(([label, n]) => [label, n] as const).sort((a, b) => b[1] - a[1]);
-    /** every item, Pi's own too (the progress test's difference: the same on both sides) */
+    /** every item, Pi's own too (the todo test's difference: the same on both sides) */
     const all = items.reduce((s, [, n]) => s + n, 0);
     return { ours, total: ours.reduce((s, [, n]) => s + n, 0), all, sizes };
   } finally {
-    for (const id of switches) expect((await c.post("/api/extensions", { id, on: null })).status).toBe(200); // (back to its default)
+    for (const id of [...switches, ...offs]) expect((await c.post("/api/extensions", { id, on: null })).status).toBe(200); // (back to its default)
   }
 }
 const over = (what: string, m: { ours: readonly (readonly [string, number])[]; total: number }, limit: number) =>
@@ -148,9 +154,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * +140): tool team 3,423, 13,355 (145 under). Stage 10.9h (D543: LEAD_TEXT's "Answer first" line as pi-pocket 0.33.1,
  * +87): section team_lead 713, 13,380 (120 under; code mode on's items 9,244 by then). Stage 11.0e (D555, as on: -669):
  * 12,692; the limit lowered with it. Stage 11.9u (D603: start's worktree, its parameter +272 and the guide's +127):
- * tool team 3,822, 13,088; the limit 100 over it again.
+ * tool team 3,822, 13,088; the limit 100 over it again. Stage 11.9r (D598, D599: the todo tool and section on by
+ * default, as on +2,042): about 15,130; the limit raised with it.
  */
-const LIMIT_TEAMS = 13_200;
+const LIMIT_TEAMS = 15_300;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const on = await measure(S.on);
@@ -173,32 +180,29 @@ test("code mode on: a script calls the tools left to scripts (background, lsp, l
   expect(String(d.output)).toContain("Tool background is not available");
 }, 60_000);
 
-/** At most this many characters more in a new session's first request with the progress switch on (Stage 5.2e; measured: see the log). */
-const TOOL_PROMPT_MAX = 850;
+/** At most this many characters in a new session's first request for the todo tool and its section (Stage 11.9r, D598; measured: see the log). */
+const TODO_PROMPT_MAX = 2_200;
 
-test(`the progress tool (Stage 5.2e): with the switch on, at most ${TOOL_PROMPT_MAX} more characters in code mode off, on and only; scripts call it in only`, async () => {
+test(`the todo tool (Stage 11.9r, D598; the progress tool before, Stage 5.2e): on by default, at most ${TODO_PROMPT_MAX} characters in code mode off, on and only; off: none of it; scripts call it in only`, async () => {
   const got = await Promise.all(MODES.map(async ([mode]) => {
-    const off = await measure(S[mode]);
-    const on = await measure(S[mode], ["progress"]);
-    return { mode, more: on.all - off.all, offered: "progress" in on.sizes.tools };
+    const off = await measure(S[mode], [], ["todo"]);
+    const on = await measure(S[mode]);
+    return { mode, more: on.all - off.all, offered: "todo" in on.sizes.tools, section: ["todo" in on.sizes.sections, "todo" in off.sizes.sections, "todo" in off.sizes.tools] };
   }));
-  console.log(`progress tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TOOL_PROMPT_MAX})`);
-  for (const g of got) expect([g.mode, g.more > 0, g.more <= TOOL_PROMPT_MAX]).toEqual([g.mode, true, true]);
+  console.log(`todo tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TODO_PROMPT_MAX})`);
+  for (const g of got) expect([g.mode, g.more > 0, g.more <= TODO_PROMPT_MAX, g.section]).toEqual([g.mode, true, true, [true, false, false]]);
   // (Stage 5.3a) the switch's description in every language says about as much: a number no smaller than the largest
-  // cost, at most 15% over it (it said 800 for +569 / +585 / +463)
+  // cost, at most 15% over it
   const most = Math.max(...got.map((g) => g.more));
   for (const l of I18N_LOCALES) {
     require(`../public/i18n/${l}.js`); // (the dictionary as the page loads it: window.PiaynLocales)
-    const desc = String((globalThis as any).PiaynLocales[l]["ext.progress.desc"]);
+    const desc = String((globalThis as any).PiaynLocales[l]["ext.todo.desc"]);
     const n = Number(/(\d{3,})/.exec(desc)?.[1]);
     expect([l, n >= most, n <= most * 1.15]).toEqual([l, true, true]);
   }
   expect(got.map((g) => g.offered)).toEqual([true, true, false]); // (only: a script's tool, in the codemode section)
   const only = client(S.only.base);
-  expect((await only.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
-  try {
-    const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-    const sc = (await runTools(only, id, 'STUB_CODE:return await tools.progress({ set: ["a", "b"] })'))[0];
-    expect(String(sc.output)).toContain("Progress 0/2; next: 1. a.");
-  } finally { expect((await only.post("/api/extensions", { id: "progress", on: null })).status).toBe(200); }
+  const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  const sc = (await runTools(only, id, 'STUB_CODE:return await tools.todo({ set: [{ id: "a", title: "first" }, { id: "b", title: "second", after: ["a"] }] })'))[0];
+  expect(String(sc.output)).toContain('Plan 0/2. Next for you: a "first".');
 }, 90_000);

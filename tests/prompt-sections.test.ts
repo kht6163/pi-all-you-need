@@ -3,7 +3,9 @@
 // section's key, its place and its text, also the sections piayn does not own (codemode: its own extension, after cwd;
 // instructions: pi-durable appends it last) — for representative sessions: plain, project context files + skills +
 // net note + code mode on, code mode only, plan mode, a goal, a scheduled message, per-session instructions, all at once,
-// and the patches when plan mode / a goal / instructions arrive after the first turn. The expected values were captured
+// and the patches when plan mode / a goal / instructions arrive after the first turn. (Stage 11.9r, D599) The plain and
+// lead agents have the todo switch off (their bytes as before it); the full one has it at its default (on): the todo
+// section after project_context, plan mode's words asking for the plan with the tool. The expected values were captured
 // from the code before the refactor (a capture extension's GenerationTask beforeRequest hook sees the request's system
 // messages); only the temp folder is interpolated. Also the registry itself (orders, duplicates, freezing). Run:
 //   bun test tests/prompt-sections.test.ts
@@ -16,7 +18,8 @@ import { codemodeOnSection, ONLY_HEAD } from "../src/codemode.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { sectionTable } from "../src/features/sections.ts";
 import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
-import { PLANNING } from "../src/plan.ts";
+import { PLANNING, PLANNING_TODO } from "../src/plan.ts";
+import { TODO_EXTENSION, TODO_SECTION } from "../src/todo.ts";
 import { createCommandSources } from "../src/prompts.ts";
 import { SCHEDULE_GUIDE } from "../src/schedules.ts";
 import ts from "typescript";
@@ -40,6 +43,9 @@ const PLAIN_PREAMBLE = PRE;
 const projectContext = (ws: string) => `<project_context>\nProject instructions from the project's context files (AGENTS.md / CLAUDE.md), the project root's first and a deeper folder's after it (the deeper one wins where they disagree). Follow them for work in this project unless the user says otherwise.\n\n<file path="${ws}/AGENTS.md">\nUse tabs.\n</file>\n</project_context>`;
 const skills = (ws: string) => `<skills>\nThe following skills provide specialized instructions for specific tasks.\nRead a skill's file (the read tool) when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n  <skill>\n    <name>demo</name>\n    <description>A demo skill</description>\n    <location>${ws}/.pi/skills/demo/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>`;
 const PLAN = `<plan_mode>\n${PLANNING}\n</plan_mode>`;
+/** (Stage 11.9r, D599) with the todo tool offered: plan mode asks for the plan with it, and the todo section. */
+const PLAN_TODO = `<plan_mode>\n${PLANNING_TODO}\n</plan_mode>`;
+const TODO = `<todo>\n${TODO_SECTION}\n</todo>`;
 const GOAL = "<goal>\nThis session has a goal: `test -f done.txt` must pass. It runs in the working directory after each of your final answers; while it fails, you get the end of its output and keep going, for 5 checks at most.\n</goal>";
 const SCHEDULES = `<schedules>\n${SCHEDULE_GUIDE}\n</schedules>`;
 const INSTRUCTIONS = "<instructions>\nAnswer in one line.\n</instructions>";
@@ -84,14 +90,14 @@ async function schedule(agent: Opened, c: any) {
 let plain: Opened, full: Opened;
 let plainWs: string, fullWs: string;
 let mode: "on" | "only" = "on";
-/** The plain agent's "pip" switch (every other switch at its default, as with no extensions given). */
+/** The plain agent's "pip" switch (every other switch at its default, as with no extensions given, but todo: off). */
 let pipOn = true;
 beforeAll(async () => {
   // a plain agent: code mode off, no net note, no skills, a workspace without context files
   plainWs = join(tmp, "plain");
   mkdirSync(plainWs, { recursive: true });
   plain = await A.openAgent({ stub: true, dbPath: join(tmp, "plain.sqlite"), workspace: plainWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any],
-    extensions: { isEnabled: (id, sid) => id === PIP_EXTENSION ? pipOn : extensionDefaults.isEnabled(id, sid) } });
+    extensions: { isEnabled: (id, sid) => id === PIP_EXTENSION ? pipOn : id === TODO_EXTENSION ? false : extensionDefaults.isEnabled(id, sid) } });
   plain.harness.resume();
   // the full agent: AGENTS.md, a project skill, a net note, code mode on (or "only", switched per session)
   fullWs = join(tmp, "full");
@@ -160,7 +166,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     const only: any = await A.createSession(full, fullWs);
     await turn(full, only);
     mode = "on";
-    const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
+    const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["todo", TODO], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
     expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}`, await codemodeOn(on)));
     // (Stage 4.7o, D227: the preamble's hint is the same in "only"; the codemode section's first line says the rest)
     expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}`, "<codemode …>"));
@@ -182,7 +188,8 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     expect(stripCodemode(lastSystem(c))).toEqual([["", [
       ["preamble", `${PRE}\n${CODEMODE_HINT}`],
       ["project_context", projectContext(fullWs)],
-      ["plan_mode", PLAN],
+      ["plan_mode", PLAN_TODO],
+      ["todo", TODO],
       ["goal", GOAL],
       ["schedules", SCHEDULES],
       ["skills", skills(fullWs)],
@@ -267,7 +274,7 @@ describe("team_lead: the lead's section (teams on)", () => {
     ws = join(tmp, "lead");
     mkdirSync(ws, { recursive: true });
     lead = await A.openAgent({ stub: true, dbPath: join(tmp, "lead.sqlite"), workspace: ws, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any], teams: true, legacyProject: () => "p1",
-      extensions: { isEnabled: (id, sid) => id === "teams" ? teamsOn : extensionDefaults.isEnabled(id, sid) } });
+      extensions: { isEnabled: (id, sid) => id === "teams" ? teamsOn : id === TODO_EXTENSION ? false : extensionDefaults.isEnabled(id, sid) } });
     lead.harness.resume();
   });
   afterAll(async () => { await lead?.harness.close(ctx).catch(() => {}); await lead?.codemode.close().catch(() => {}); });

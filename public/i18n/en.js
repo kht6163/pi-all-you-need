@@ -2913,8 +2913,8 @@
     "progress.goalSet": "Set a goal…", // SHORT
     "progress.goalFailed": "Could not drop the goal: {error}",
     "progress.hideEndTitle": "Hide how the last goal ended",
-    "ext.progress.title": "Progress tool",
-    "ext.progress.desc": "The agent can keep a list of its steps itself (set the steps, mark them done or blocked); the header's progress chip, the session's row and Running now show that list instead of the checklist in its answers. Allowed in plan mode, for subagents and team members, and in code mode scripts. Adds about 600 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
+    "ext.todo.title": "To-do",
+    "ext.todo.desc": "The agent plans its work as a to-do graph and sees it through: a third work call without a plan is refused, and open steps wake it again. Adds about 2100 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

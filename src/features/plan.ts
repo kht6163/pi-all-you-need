@@ -8,7 +8,7 @@ import { wakeWorkflows } from "../workflows.ts";
 import { goalCommand, GoalRefused } from "../goals.ts";
 import { personRequest } from "../mcp/tools.ts";
 import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
-import { PROGRESS_EXTENSION } from "../progress.ts";
+import { TODO_EXTENSION } from "../todo.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { isJsonObject, looseRequestId, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
@@ -18,7 +18,7 @@ export type PlanRouteDeps = {
   /** src/server.ts modelGate: the send gate (the model the next message uses must be usable, else its 409). */
   modelGate: (conv: any) => Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }>;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
-  /** (Stage 5.2e) the switches: with "progress" on, the approval asks to keep the steps with the progress tool. */
+  /** (Stage 5.2e; Stage 11.9r, D599: "todo") the switches: with "todo" on, the approval asks to keep the steps with the todo tool. */
   extensions?: { isEnabled(id: string): boolean };
 };
 
@@ -83,7 +83,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       const set = goal !== undefined ? await setGoal(conv, goal, agent) : undefined;
       if (set) { log(`session ${id} goal set with the plan's approval (${goal!.length} characters)`); await pushGoal(); }
       let sent: any;
-      const approved = extensions?.isEnabled(PROGRESS_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
+      const approved = extensions?.isEnabled(TODO_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
       try { sent = await sendMessage(conv, approved, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: "followUp", model: g.next, choose: agent.chooseNext }); }
       catch (e) {
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)

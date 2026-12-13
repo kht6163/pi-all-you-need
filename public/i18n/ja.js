@@ -2909,8 +2909,8 @@
     "progress.goalSet": "設定…", // SHORT
     "progress.goalFailed": "完了条件を解除できませんでした: {error}",
     "progress.hideEndTitle": "前回の完了条件の結果を隠します",
-    "ext.progress.title": "進捗ツール",
-    "ext.progress.desc": "エージェントが自分の手順の一覧を自分で管理します（手順を決め、完了・止まっているを付ける）。ヘッダーの進捗チップ、セッションの行、実行中の画面は回答のチェックリストの代わりにその一覧を表示します。プランモード、サブエージェント・チームメンバー、code mode のスクリプトでも使えます。すべてのセッションのプロンプトが約 600 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
+    "ext.todo.title": "やること",
+    "ext.todo.desc": "エージェントが作業をやることグラフで計画し、最後までやり遂げます。計画なしで3回目の作業ツールを呼ぶと止め、自分のやることが残っていれば再開させます。すべてのセッションのプロンプトが約 2100 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

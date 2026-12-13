@@ -15,6 +15,7 @@ import { extensionDefaults } from "../src/features/extensions.ts";
 import { createRemoteFiles } from "../src/ssh/remote-files.ts";
 import { createRemoteFs } from "../src/ssh/remote-fs.ts";
 import { createSystemFiles, SYSTEM_FILE_MAX, SYSTEM_FILES_EXTENSION } from "../src/system-files.ts";
+import { TODO_EXTENSION } from "../src/todo.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
@@ -53,11 +54,12 @@ describe("the prompt (openAgent)", () => {
   const home = join(tmp, "home"), ws = join(tmp, "ws"), outside = join(tmp, "outside");
   let bare: Opened, sf: Opened;
   let on = true;
-  const open = (name: string, o: Partial<Parameters<typeof A.openAgent>[0]> = {}) => A.openAgent({ stub: true, dbPath: join(tmp, `${name}.sqlite`), workspace: ws, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any], ...o });
+  // (Stage 11.9r) the todo switch off (on by default since D598): the sections below as before it
+  const open = (name: string, o: Partial<Parameters<typeof A.openAgent>[0]> = {}) => A.openAgent({ stub: true, dbPath: join(tmp, `${name}.sqlite`), workspace: ws, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any], extensions: { isEnabled: (id, sid) => id !== TODO_EXTENSION && extensionDefaults.isEnabled(id, sid) }, ...o });
   beforeAll(async () => {
     for (const d of [home, ws, outside]) mkdirSync(d, { recursive: true });
     bare = await open("bare");
-    sf = await open("sf", { systemFiles: createSystemFiles(home), extensions: { isEnabled: (id, sid) => id === SYSTEM_FILES_EXTENSION ? on : extensionDefaults.isEnabled(id, sid) } });
+    sf = await open("sf", { systemFiles: createSystemFiles(home), extensions: { isEnabled: (id, sid) => id === SYSTEM_FILES_EXTENSION ? on : id !== TODO_EXTENSION && extensionDefaults.isEnabled(id, sid) } });
     for (const a of [bare, sf]) a.harness.resume();
   });
   afterAll(async () => { for (const a of [bare, sf]) { await a?.harness.close(ctx).catch(() => {}); await a?.codemode.close().catch(() => {}); } });

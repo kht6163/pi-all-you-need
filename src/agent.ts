@@ -38,8 +38,9 @@ import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitl
 import { SessionActivity } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
-import { blockedInPlanMode, blockedReadOnly, PLANNING, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
-import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, ProgressDoc, progressRow, shownList, type ProgressRow, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
+import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
+import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
+import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
 import { createScheduleTask, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, scheduleKind, ScheduleLate, type ScheduleItem, type SendOutcome } from "./schedules.ts";
@@ -565,9 +566,13 @@ export async function openAgent(opts: AgentOptions) {
     order: 20,
     render: async (input: any) => {
       const meta: any = await sectionMeta(input);
-      return meta?.plan?.on === true ? PLANNING : undefined;
+      // (Stage 11.9r, D599) with the todo tool offered, the plan is written with it
+      return meta?.plan?.on === true ? (todoSection(meta, input?.agent?.tools, input?.agent?.callable) ? PLANNING_TODO : PLANNING) : undefined;
     },
   });
+  // (Stage 11.9r, D599, src/todo.ts) the todo section while the request offers the tool (or scripts can call it): a top
+  // session's asks for a plan, a child's says it may keep one
+  prompt.register("todo", { order: 21, render: async (input: any) => todoSection(await sectionMeta(input), input?.agent?.tools, input?.agent?.callable) });
   // ... and beforeTool blocks what would change something (plan.ts; a script's nested calls too) while it is on
   toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // A read-only session (Stage 3.4v, D112: a subagent spawned with toolset read-only, meta.toolset): plan mode's policy
@@ -858,7 +863,7 @@ export async function openAgent(opts: AgentOptions) {
     return job;
   };
   /** Changes the session's lists with `change` (true: it changed something) in one commit with the row's numbers. */
-  const progressWrite = async (cid: unknown, change: (doc: { answer?: StepList; tool?: StepList; at?: number }) => boolean): Promise<boolean> => {
+  const progressWrite = async (cid: unknown, change: (doc: ProgressLists) => boolean): Promise<boolean> => {
     const id = String(cid);
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv || progressClosing) return false;
@@ -905,12 +910,13 @@ export async function openAgent(opts: AgentOptions) {
     if (!harnessRef || progressClosing) return;
     return progressQueue(String(cid), async () => {
       const was: any = await harnessRef.snapshot(ProgressDoc, Number(cid) as any, context).catch(() => undefined); // (the hook's id is a string)
-      if (was) { if (!allDone(was.answer) && !allDone(was.tool)) return; }
+      if (was) { if (!allDone(was.answer) && !allDone(was.tool) && !todoAllDone(was.todo)) return; }
       else if (!allDone(scanned.get(String(cid))?.list)) return; // (what a view of it read last: no reads here, a message's path)
       await progressWrite(Number(cid), (d) => {
         let changed = !was;
         if (allDone(d.answer)) { delete d.answer; changed = true; }
         if (allDone(d.tool)) { delete d.tool; changed = true; }
+        if (todoAllDone(d.todo)) { delete d.todo; changed = true; } // (Stage 11.9r: the todo plan the same way, D292)
         return changed;
       });
     });
@@ -1335,9 +1341,9 @@ export async function openAgent(opts: AgentOptions) {
   const agyExt = agyTool ? defineExtension({ name: "piayn-antigravity", tools: [agyTool as any] }) : undefined;
   const agyNone = defineExtension({ name: "piayn-antigravity", tools: [] });
   switched(AGY_EXTENSION, agyExt ? () => (ext.isEnabled(BACKGROUND_EXTENSION) ? agyExt : agyNone) : undefined, [BACKGROUND_EXTENSION]);
-  /** The progress tool (Stage 5.2e, D275, src/progress.ts) follows the progress switch the same way (off by default). */
-  const progressExt = defineExtension({ name: "piayn-progress", tools: [createProgressTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
-  switched(PROGRESS_EXTENSION, progressExt);
+  /** The todo tool (Stage 11.9r, D598, src/todo.ts; replaced the progress tool, D275) follows the todo switch the same way (on by default). */
+  const todoExt = defineExtension({ name: "piayn-todo", tools: [createTodoTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
+  switched(TODO_EXTENSION, todoExt);
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
@@ -1361,7 +1367,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(lspExt ? [lspExt] : []),
     ...(backgroundExt ? [backgroundExt] : []),
     ...(agyExt ? [agyExt] : []),
-    progressExt,
+    todoExt,
     ...(opts.extraExtensions ?? []),
   ];
   // (Stage 5.4h, D284) sleeping tasks are woken by piayn's timer (src/durable-wake.ts): pi-durable's own could be
@@ -1553,7 +1559,7 @@ export async function openAgent(opts: AgentOptions) {
     /** (Stage 5.2d) The server shuts down: no new progress job starts (one under way still writes). */
     closeProgress: (): void => { progressClosing = true; },
     /** (Stage 5.2d) Hide the session's lists (POST /api/sessions/:id/progress {clear: true}): an empty doc; false for no session. */
-    clearProgress: (cid: unknown): Promise<boolean> => { let ok = false; return progressQueue(String(cid), async () => { ok = await progressWrite(cid, (d) => { delete d.answer; delete d.tool; return true; }); }).then(() => ok); },
+    clearProgress: (cid: unknown): Promise<boolean> => { let ok = false; return progressQueue(String(cid), async () => { ok = await progressWrite(cid, (d) => { delete d.answer; delete d.tool; delete d.todo; return true; }); }).then(() => ok); },
     /** Prompt cache warming (Stage 3.9w, D181, src/cache-keeper.ts): setAllowed (the spend check), recheck, status, close. */
     cacheKeeper: cacheKeeper.keeper,
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */

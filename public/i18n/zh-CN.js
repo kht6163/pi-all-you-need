@@ -2910,8 +2910,8 @@
     "progress.goalSet": "设置…", // SHORT
     "progress.goalFailed": "无法取消完成条件：{error}",
     "progress.hideEndTitle": "隐藏上一个完成条件的结果",
-    "ext.progress.title": "进度工具",
-    "ext.progress.desc": "代理可以自己维护步骤列表（设定步骤，标记完成或受阻）；标题栏的进度标签、会话行和“正在运行”会显示该列表，而不是回答中的清单。可在计划模式、子代理和团队成员以及 code mode 脚本中使用。每个会话的提示词约增加 600 个字符。关闭：进度只来自代理消息中的清单。",
+    "ext.todo.title": "待办",
+    "ext.todo.desc": "智能体以待办图规划工作并坚持完成:没有计划时第三次工作调用会被拒绝,仍有自己的待办时会被再次唤醒。每个会话的提示词约增加 2100 个字符。关闭:进度只来自代理消息中的清单。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

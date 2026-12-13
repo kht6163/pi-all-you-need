@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { viewState } from "../src/durable-views.ts";
-import { PROGRESS_EXTENSION } from "../src/progress.ts";
+import { TODO_EXTENSION } from "../src/todo.ts";
 import { SUBAGENTS_EXTENSION } from "../src/subagents.ts";
 import { TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, TEAMS_EXTENSION } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -55,10 +55,10 @@ describe("switched tools (Stage 5.5c)", () => {
     expect(await tools()).toBe("read,write,edit,bash,team");
     // back on: installed again (last in the registry now), offered in its place
     flip(SUBAGENTS_EXTENSION, true);
-    flip(PROGRESS_EXTENSION, true);
-    expect(await tools()).toBe("read,write,edit,bash,subagent,team,progress");
+    flip(TODO_EXTENSION, true);
+    expect(await tools()).toBe("read,write,edit,bash,subagent,team,todo");
     flip(TEAMS_EXTENSION, false);
-    flip(PROGRESS_EXTENSION, false);
+    flip(TODO_EXTENSION, false);
     expect(await tools()).toBe("read,write,edit,bash,subagent");
     // another switch's change touches none of them
     flip("sample", true);
@@ -87,6 +87,6 @@ describe("switched tools (Stage 5.5c)", () => {
     const calls = callSites("src/agent.ts");
     expect(calls.filter((c) => c.callee === "registry.uninstall").length).toBe(1);
     const switches = new Set(calls.filter((c) => c.callee === "switched").map((c) => shape(c.args[0])));
-    for (const id of ["MEMORY_EXTENSION", "SUBAGENTS_EXTENSION", "PR_WATCH_EXTENSION", "PR_COMMENT_EXTENSION", "ARCHIFY_ID", "DESIGN_EXTENSION", "ASK_EXTENSION", "LSP_EXTENSION", "BACKGROUND_EXTENSION", "PROGRESS_EXTENSION", "TEAMS_EXTENSION"]) expect([id, switches.has(id)]).toEqual([id, true]);
+    for (const id of ["MEMORY_EXTENSION", "SUBAGENTS_EXTENSION", "PR_WATCH_EXTENSION", "PR_COMMENT_EXTENSION", "ARCHIFY_ID", "DESIGN_EXTENSION", "ASK_EXTENSION", "LSP_EXTENSION", "BACKGROUND_EXTENSION", "TODO_EXTENSION", "TEAMS_EXTENSION"]) expect([id, switches.has(id)]).toEqual([id, true]);
   });
 });

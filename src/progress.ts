@@ -16,24 +16,20 @@
  * (maskAll), then cut (never the other way: half a secret would survive the cut). A message without a checklist keeps
  * the one shown; a list with every step done goes at the person's next message (src/agent.ts).
  *
- * Where it lives: ProgressDoc (the answer's list, `answer`; Stage 5.2e adds the progress tool's own, `tool`, which wins),
+ * Where it lives: ProgressDoc (the answer's list, `answer`; Stage 11.9r, D598: the todo tool's plan, `todo`, which wins),
  * written by src/agent.ts in one commit with SessionMeta.progress (the list row's numbers), only when its key (a hash
  * of the states and names) changes. No import of src/agent.ts.
  *
- * The progress tool (Stage 5.2e, D275): with the switch "progress" on (Settings > Extensions, order 52, off by default)
- * the agent keeps its steps itself: progress({set?, done?, blocked?, open?}) sets the list (every step open) and marks
- * steps by number (1 = the first); `set: []` drops it, and the answers' checklists show again. The tool's list wins over
- * the answers'. A refused call (marks without a list, a number out of range, one number marked twice) changes nothing.
- * Replay safe (a set replaces the list, a mark is the same mark again). It changes nothing in the project: plan mode and
- * read-only sessions allow it (registerReadOnlyCheck below). Subagents and team members get it (their own session's
- * chip); code mode's scripts call it too (default callers). Its description is fixed (D158).
+ * The todo plan (Stage 11.9r, D598, src/todo.ts; src/shared/todo.ts its graph): nodes with dependencies and owners.
+ * Shown as a list too (shownList: its nodes in column order, dropped ones left out of the numbers, doing as open), with
+ * `nodes` in the session state; the node now is todoNow's (mine doing, mine ready, then one handed off " · name"). The
+ * progress tool it replaced (Stage 5.2e, D275) left `tool` lists: read as nodes t1..tn without dependencies (the next
+ * todo call drops it); its cards in old transcripts still draw (progressCall).
  */
 import { createHash } from "node:crypto";
-import { defineDoc, defineTool } from "@earendil-works/pi-durable";
-import { registerExtension } from "./features/extensions.ts";
+import { defineDoc } from "@earendil-works/pi-durable";
 import { maskClip } from "./mask.ts";
-import { registerReadOnlyCheck } from "./plan.ts";
-import { Type } from "./schema.ts";
+import { todoByName, todoCount, todoNow, todoOrder, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
 import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 
@@ -61,10 +57,12 @@ export type StepList = Checklist & { at: number; entry?: number };
 export type ProgressRow = { done: number; total: number; blocked?: number; now?: string };
 
 /**
- * A session's lists: the newest agent message's checklist (answer) and, Stage 5.2e, the progress tool's own (tool), and
- * when it was last written (at). A session without one (from before Stage 5.2d) shows what its newest entries hold.
+ * A session's lists: the newest agent message's checklist (answer), the todo plan (todo, Stage 11.9r; `tool`: the old
+ * progress tool's list, Stage 5.2e–11.9r), and when it was last written (at). A session without one (from before
+ * Stage 5.2d) shows what its newest entries hold.
  */
-export const ProgressDoc = defineDoc<{ answer?: StepList; tool?: StepList; at?: number }>({
+export type ProgressLists = { answer?: StepList; tool?: StepList; todo?: TodoPlan; at?: number };
+export const ProgressDoc = defineDoc<ProgressLists>({
   kind: "piayn.progress",
   version: 1,
   scope: "conversation",
@@ -132,16 +130,35 @@ export function parseChecklist(text: unknown): Checklist | undefined {
 export const messageText = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text).join("\n") : "";
 
-/** The list shown: the tool's when it has one, else the answer's. */
-export const shownList = (doc: { answer?: StepList; tool?: StepList } | undefined): (StepList & { source: "answer" | "tool" }) | undefined =>
-  doc?.tool ? { ...doc.tool, source: "tool" } : doc?.answer ? { ...doc.answer, source: "answer" } : undefined;
+/** (Stage 11.9r) The old progress tool's list as todo nodes t1..tn (no dependencies). */
+export const toolNodes = (list: StepList): TodoNode[] => list.steps.map((s, i) => ({ id: `t${i + 1}`, title: s.text, state: s.state }));
+/** A todo plan as a list: its nodes in column order, dropped ones out of the counts and steps, doing as open. */
+export function todoStepList(plan: TodoPlan): StepList & { nodes: TodoNode[] } {
+  const c = todoCount(plan.nodes);
+  const steps = todoOrder(plan.nodes).filter((n) => n.state !== "dropped").map((n) => ({ text: n.title, state: (n.state === "doing" ? "open" : n.state) as StepState }));
+  return { steps: steps.slice(0, STEPS_KEPT), total: c.total, done: c.done, blocked: c.blocked, key: plan.key, at: plan.at, nodes: plan.nodes };
+}
+/** The shown list's source: an answer's checklist or the todo plan ("tool": a state from before Stage 11.9r). */
+export type ListSource = "answer" | "tool" | "todo";
+export type ShownList = StepList & { source: ListSource; nodes?: TodoNode[] };
+/** The list shown: the todo plan when there is one (the old tool's list read as one), else the answer's. */
+export const shownList = (doc: ProgressLists | undefined): ShownList | undefined =>
+  doc?.todo?.nodes?.length ? { ...todoStepList(doc.todo), source: "todo" }
+    : doc?.tool ? { ...todoStepList({ nodes: toolNodes(doc.tool), key: doc.tool.key, at: doc.tool.at }), source: "todo" }
+    : doc?.answer ? { ...doc.answer, source: "answer" } : undefined;
+
+/** A todo plan's node now as a line: its title, and for one handed off " · name" (D468's "what it does"). */
+export function todoNowText(nodes: readonly TodoNode[]): string | undefined {
+  const n = todoNow(nodes);
+  return n ? n.live === "delegated" && n.by ? `${n.title} · ${n.by}` : n.title : undefined;
+}
 
 /** A list's row numbers, or undefined for none. */
 /** (Stage 10.0e, D468) With the steps, also the step now (cut to NOW_SHOWN; the sidebar row's "what it does"). */
-export function progressRow(list: (Pick<Checklist, "done" | "total" | "blocked"> & { steps?: readonly Step[] }) | undefined): ProgressRow | undefined {
+export function progressRow(list: (Pick<Checklist, "done" | "total" | "blocked"> & { steps?: readonly Step[]; nodes?: readonly TodoNode[] }) | undefined): ProgressRow | undefined {
   if (!list || !(list.total > 0)) return undefined;
-  const now = list.steps ? nowStep(list.steps) : undefined;
-  return { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now && !now.blocked ? { now: stepText(now.text, NOW_SHOWN) } : {}) };
+  const now = list.nodes ? todoNowText(list.nodes) : list.steps ? (((s) => s && !s.blocked ? s.text : undefined)(nowStep(list.steps))) : undefined;
+  return { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now ? { now: stepText(now, NOW_SHOWN) } : {}) };
 }
 
 /** The step "now": the first open one, else (only blocked ones left) the first blocked one. */
@@ -154,104 +171,42 @@ export function nowStep(steps: readonly Step[]): { text: string; blocked?: true 
 
 /** Every step done: what a person's next message clears. */
 export const allDone = (list: Pick<Checklist, "done" | "total"> | undefined): boolean => !!list && list.total > 0 && list.done === list.total;
+/** (Stage 11.9r) A todo plan whose every node is done or dropped (one at least): what a person's next message clears. */
+export const todoAllDone = (plan: Pick<TodoPlan, "nodes"> | undefined): boolean => !!plan?.nodes?.length && plan.nodes.every((n) => n.state === "done" || n.state === "dropped");
+
+/** (Stage 11.9r) A todo node as the session state carries it: title cut to STEP_SHOWN, note to TODO_NOTE_SHOWN. */
+export type TodoNodeView = { id: string; title: string; state: TodoState; after?: string[]; by?: TodoBy; note?: string; since?: number };
+export const TODO_NOTE_SHOWN = 120;
+export const todoNodeView = (n: TodoNode): TodoNodeView => ({
+  id: n.id, title: stepText(n.title, Math.min(STEP_SHOWN, TODO_TITLE)), state: n.state,
+  ...(n.after?.length ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}),
+  ...(n.note ? { note: stepText(n.note, Math.min(TODO_NOTE_SHOWN, TODO_NOTE)) } : {}), ...(n.since !== undefined ? { since: n.since } : {}),
+});
 
 /** The `progress` field of a session's state (the hub contributor, src/features/progress.ts), or nothing. */
-export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: "answer" | "tool"; steps: Step[] };
-export function progressState(list: (StepList & { source: "answer" | "tool" }) | undefined): { progress?: ProgressState } {
+export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: ListSource; steps: Step[]; nodes?: TodoNodeView[] };
+export function progressState(list: ShownList | undefined): { progress?: ProgressState } {
   if (!list || !(list.total > 0)) return {};
   const steps = list.steps.slice(0, STEPS_KEPT).map((s) => ({ text: stepText(s.text, STEP_SHOWN), state: s.state }));
-  const now = nowStep(list.steps);
-  return { progress: { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now ? { now: stepText(now.text, NOW_SHOWN), ...(now.blocked ? { nowBlocked: true as const } : {}) } : {}), source: list.source, steps } };
+  const mine = list.nodes ? todoNowText(list.nodes) : undefined;
+  // (a plan: its node now, else only blocked ones left — or waiting behind them — the first blocked one)
+  const blockedStep = (): { text: string; blocked: true } | undefined => { const b = list.steps.find((s) => s.state === "blocked"); return b ? { text: b.text, blocked: true } : undefined; };
+  const now: { text: string; blocked?: true } | undefined = list.nodes ? (mine !== undefined ? { text: mine } : blockedStep()) : nowStep(list.steps);
+  return { progress: { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now ? { now: stepText(now.text, NOW_SHOWN), ...(now.blocked ? { nowBlocked: true as const } : {}) } : {}), source: list.source, steps, ...(list.nodes ? { nodes: list.nodes.slice(0, STEPS_KEPT).map(todoNodeView) } : {}) } };
 }
 
 /** Running now's pill: the numbers and the step now (cut to NOW_SHOWN). */
 export type RunningProgress = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true };
-export function runningProgress(doc: { answer?: StepList; tool?: StepList } | undefined): RunningProgress | undefined {
+export function runningProgress(doc: ProgressLists | undefined): RunningProgress | undefined {
   const p = progressState(shownList(doc)).progress;
   if (!p) return undefined;
-  const { steps: _s, source: _src, ...rest } = p;
+  const { steps: _s, source: _src, nodes: _n, ...rest } = p;
   return rest;
 }
 
-// ---- the progress tool (Stage 5.2e, D275)
-export const PROGRESS_EXTENSION = "progress";
+// ---- the progress tool's cards (Stage 5.2e, D275; the tool is gone since Stage 11.9r, replaced by todo: src/todo.ts)
+/** The old tool's name: its cards in old transcripts still draw (src/transcript.ts). */
 export const PROGRESS_TOOL = "progress";
-registerExtension(PROGRESS_EXTENSION, { order: 52, default: false });
-registerReadOnlyCheck((tool) => tool === PROGRESS_TOOL);
-/** The most steps the tool sets, and their length. */
-export const TOOL_STEPS = 30;
-export const TOOL_STEP_CHARS = 200;
-const DESCRIPTION = "Show the user your progress through a multi-step task: set lists the steps (all open, replacing the list; [] removes it); done, blocked and open mark steps by number, from 1.";
-const Numbers = Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TOOL_STEPS }));
-
-/** What a call does to the tool's list (`was`): the new list (null: removed), or why it is refused (nothing changes). */
-export function applyProgressCall(was: Step[] | undefined, args: any): { steps: Step[] | null } | { refuse: string } {
-  const a = args && typeof args === "object" ? args : {};
-  let steps: Step[] | undefined = was?.map((x) => ({ ...x }));
-  if (a.set !== undefined) {
-    if (!Array.isArray(a.set) || a.set.length > TOOL_STEPS || a.set.some((x: unknown) => typeof x !== "string" || !x.trim())) return { refuse: `set must be a list of at most ${TOOL_STEPS} step names` };
-    steps = a.set.map((x: string) => ({ text: stepText(x, TOOL_STEP_CHARS), state: "open" as const }));
-  }
-  const marks: [StepState, unknown][] = [["done", a.done], ["blocked", a.blocked], ["open", a.open]];
-  const seen = new Set<number>();
-  for (const [, list] of marks) {
-    if (list === undefined) continue;
-    if (!Array.isArray(list) || list.some((n) => !Number.isSafeInteger(n))) return { refuse: "done, blocked and open are lists of step numbers" };
-    if (!steps?.length) return { refuse: "there is no list yet: call with set first" };
-    for (const n of list as number[]) {
-      if (n < 1 || n > steps.length) return { refuse: `step ${n} is not on the list (1 to ${steps.length})` };
-      if (seen.has(n)) return { refuse: `step ${n} is marked twice` };
-      seen.add(n);
-    }
-  }
-  if (!steps) return { refuse: "there is no list yet: call with set first" };
-  for (const [state, list] of marks) for (const n of (list as number[] | undefined) ?? []) steps[n - 1]!.state = state;
-  return { steps: steps.length ? steps : null };
-}
-
-/** The tool's answer: the numbers and the next step. */
-export function progressReply(list: Checklist | undefined): string {
-  if (!list) return "Progress cleared: the user sees the checklists of your answers again.";
-  const now = nowStep(list.steps);
-  const i = now ? list.steps.findIndex((x) => x.state === (now.blocked ? "blocked" : "open")) + 1 : 0;
-  return `Progress ${list.done}/${list.total}${list.blocked ? ` (${list.blocked} blocked)` : ""}${now ? `; ${now.blocked ? "blocked" : "next"}: ${i}. ${now.text}` : "; all done"}.`;
-}
-
-export type ProgressToolDeps = {
-  /** The session's meta in the call's commit (SessionMeta), to leave out PiP and what is not a session. */
-  meta: unknown;
-  now?: () => number;
-  /** The tool changed a session's list (the server syncs the row's numbers and pushes). */
-  changed: (conversationId: string) => void;
-};
-export function createProgressTool(deps: ProgressToolDeps) {
-  const text = (t: string, more: Record<string, unknown> = {}) => ({ output: [{ type: "text" as const, text: t }], ...more });
-  return defineTool({
-    name: PROGRESS_TOOL,
-    description: DESCRIPTION,
-    parameters: Type.Object({ set: Type.Optional(Type.Array(Type.String({ maxLength: TOOL_STEP_CHARS }), { maxItems: TOOL_STEPS })), done: Numbers, blocked: Numbers, open: Numbers }),
-    replay: "safe",
-    execute: async (args: any, api: any, context: any) => {
-      const cid = Number(api.conversationId);
-      const r: { refuse?: string; list?: Checklist | null; session?: boolean } = await api.commit(async (tx: any) => {
-        const m = await tx.doc(deps.meta, cid);
-        if (!m?.createdAt || m.deletedAt || m.pip) return { session: false };
-        const d = await tx.doc(ProgressDoc, cid);
-        const got = applyProgressCall(d.tool?.steps, args);
-        if ("refuse" in got) return { refuse: got.refuse };
-        if (!got.steps) { delete d.tool; d.at = (deps.now ?? Date.now)(); return { list: null }; }
-        const list = checklistOf(got.steps);
-        if (d.tool?.key !== list.key) { d.tool = { ...list, at: (deps.now ?? Date.now)() }; d.at = d.tool.at; }
-        return { list: JSON.parse(JSON.stringify(list)) };
-      }, context);
-      if (r.session === false) return text("There is no session list to show progress in.", { isError: true });
-      if (r.refuse) return text(`Progress not changed: ${r.refuse}.`, { isError: true });
-      deps.changed(String(cid));
-      const list = r.list ?? undefined;
-      return text(progressReply(list), { details: { progress: list ? runningProgress({ tool: { ...list, at: 0 } }) ?? null : null } });
-    },
-  });
-}
 
 /** A progress call's card (the tool card's line, public/app.d/progress.js): its numbers and step now, or cleared. */
 export type ProgressCall = RunningProgress | { cleared: true };

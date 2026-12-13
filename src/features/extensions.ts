@@ -32,7 +32,7 @@
  *   ssh 49 (src/features/ssh.ts, Stage 3.9c; default off).
  *   lsp 50 (src/lsp/tool.ts, Stage 3.9p; on by default).
  *   design 51 (src/features/design.ts, Stage 4.0a; default off).
- *   progress 52 (src/progress.ts, Stage 5.2e; default off).
+ *   todo 52 (src/todo.ts, Stage 11.9r, D598; default on — was progress 52, Stage 5.2e, default off, gone).
  *   background 53 (src/background.ts, Stage 3.9v; on by default).
  *   antigravity 54 (src/agy-tool.ts, Stage 9.5j, D451; default off; its tool only while background is on too).
  *   ask 57 (src/ask.ts, Stage 4.1d; on by default).

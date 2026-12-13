@@ -23,6 +23,7 @@ import { PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX } from "./pip.ts";
 import { PR_COMMENT_ENTRY_KIND, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts";
 import { PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, prUrlParts } from "./pr-watch.ts";
 import { progressCall, PROGRESS_TOOL } from "./progress.ts";
+import { TODO_TOOL } from "./todo.ts"; // (Stage 11.9r, D598) its cards draw as the progress tool's did
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts";
 import { COMMIT_ENTRY_KIND, commitNote } from "./commit.ts";
 import { PR_CREATE_ENTRY_KIND, prCreateNote } from "./pr-create.ts";
@@ -746,7 +747,8 @@ entryViews.register("pi.tool-result", {
     // ask (Stage 4.1d): the answers a call got, or that it was declined ({answers} | {declined}; its card: public/app.d/ask.js)
     const ask = tool?.name === ASK_TOOL && !message.isError ? askCall(message.details) : undefined;
     // progress (Stage 5.2e): the list a call left ({done, total, blocked?, now?, nowBlocked?} | {cleared}; its card: public/app.d/progress.js)
-    const prg = tool?.name === PROGRESS_TOOL && !message.isError ? progressCall(message.details) : undefined;
+    // (Stage 11.9r) the todo tool's calls the same way (an old transcript's progress calls still draw)
+    const prg = (tool?.name === PROGRESS_TOOL || tool?.name === TODO_TOOL) && !message.isError ? progressCall(message.details) : undefined;
     // workflow (Stage 5.2k): the subagent tool's workflow action ({op, run?, code?}; its card: public/app.d/workflows.js)
     const wfc = tool?.name === SUBAGENT_TOOL ? workflowCall(message.details) : undefined;
     if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, wfc ? { workflow: wfc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});

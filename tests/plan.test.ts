@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
-import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
+import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO, planField, readOnlyCommand } from "../src/plan.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { pollState, sseState, stateOf } from "./helpers/http.ts";
@@ -62,6 +62,9 @@ describe("plan.ts: what may run in plan mode", () => {
     // (Stage 5.2d, D274) the plan as a checklist, and its finished steps marked when reporting (src/progress.ts counts them)
     expect(PLANNING).toContain('End your answer with the plan as a short checklist, one "- [ ] step" line each.');
     expect(PLAN_APPROVED).toBe("The plan is approved. Go ahead and carry it out; when you report, show its checklist with finished steps marked [x].");
+    // (Stage 11.9r, D599) with the todo tool (on by default): the plan written with it, the approval keeps it current
+    expect(PLANNING_TODO).toBe(PLANNING.replace(' End your answer with the plan as a short checklist, one "- [ ] step" line each.', " Write the plan with the todo tool, then summarize it in your answer."));
+    expect(PLAN_APPROVED_TOOL).toBe("The plan is approved. Go ahead and carry it out, and keep its steps current with the todo tool.");
   });
 });
 
@@ -90,7 +93,7 @@ describe("plan mode in the agent (beforeTool, the plan_mode section, the meta)",
       const again = await A.setPlanMode(c, true, agent);
       expect([again.changed, again.plan?.at]).toEqual([false, on.plan?.at]);
       expect(await A.sessionPlan(agent, c)).toEqual({ plan: on.plan });
-      expect(lastText(await run(agent, c, "STUB_PLAN"))).toBe(`plan=${PLANNING}`);
+      expect(lastText(await run(agent, c, "STUB_PLAN"))).toBe(`plan=${PLANNING_TODO}`); // (the todo tool offered: D599)
 
       let s = await run(agent, c, `STUB_TOOL:write {"path": "new.txt", "content": "x"}`);
       expect([lastTool(s).status, lastTool(s).output]).toEqual(["error", expect.stringContaining("Tool call blocked: Plan mode is on: The write tool can change things")]);
@@ -201,7 +204,7 @@ describe("plan mode over HTTP", () => {
     expect((await post(`/api/sessions/${sid}/plan`, { on: true })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_PLAN" })).status).toBe(202);
     let st = await idle();
-    expect(lastText(st)).toBe(`plan=${PLANNING}`);
+    expect(lastText(st)).toBe(`plan=${PLANNING_TODO}`); // (the todo switch on by default: D599)
     // a fork starts with plan mode off
     const answer = [...st.items].reverse().find((i: any) => i.type === "assistant");
     const fk = await post(`/api/sessions/${sid}/fork`, { entryId: answer.entryId });
@@ -235,10 +238,10 @@ describe("plan mode over HTTP", () => {
     expect([r.status, r.j.approved, r.j.id]).toEqual([202, true, approvedId]);
     r = await post(`/api/sessions/${sid}/plan`, { approve: true, requestId: "approve-2" });
     expect([r.status, r.j.code]).toEqual([409, "plan_off"]);
-    expect((await idle()).items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED).length).toBe(1);
+    expect((await idle()).items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED_TOOL).length).toBe(1);
     expect("plan" in st).toBe(false);
-    expect([...st.items].reverse().find((i: any) => i.type === "user")?.text).toBe(PLAN_APPROVED);
-    expect(lastText(st)).toBe(`stub reply: ${PLAN_APPROVED}`);
+    expect([...st.items].reverse().find((i: any) => i.type === "user")?.text).toBe(PLAN_APPROVED_TOOL);
+    expect(lastText(st)).toBe(`stub reply: ${PLAN_APPROVED_TOOL}`);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_PLAN" })).status).toBe(202);
     expect(lastText(await idle())).toBe("plan=(none)");
     await waitLog(s, `session ${sid} plan approved`);
@@ -255,7 +258,7 @@ describe("plan mode over HTTP", () => {
     const id = String(r0.j.id);
     const state = () => stateOf({ get }, id);
     const settled = () => poll("the session to settle", state, { ok: (x: any) => !x.busy && !(x.items ?? []).some((i: any) => i.queued), ms: 30_000 });
-    const approvals = (x: any) => x.items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED).length;
+    const approvals = (x: any) => x.items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED_TOOL).length;
     expect((await post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
     expect((await post(`/api/sessions/${id}/messages`, { text: "STUB_PLAN" })).status).toBe(202);
     const at = (await settled()).plan.at;
