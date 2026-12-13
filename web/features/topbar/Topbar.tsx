@@ -72,7 +72,7 @@ export function Pills(): ReactNode {
   const key = (e: KeyboardEvent) => {
     if ((e.key === "Enter" || e.key === " ") && !e.nativeEvent.isComposing) { e.preventDefault(); openBranchPicker(); }
   };
-  const cls = ["pill", "wt-pill", "bp-pill", p && p.detached ? "detached" : "", p && p.preparing ? "preparing" : ""].filter(Boolean).join(" ");
+  const cls = ["pill", "wt-pill", "bp-pill", p && p.detached ? "detached" : "", p && p.preparing ? "preparing" : "", p && p.gone ? "gone" : ""].filter(Boolean).join(" ");
   return (
     <>
       <span id="archived-pill" className="pill" hidden={!archived}>{t("pill.archived")}</span>

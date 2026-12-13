@@ -75,7 +75,7 @@ export type TopbarState = {
   editing: boolean;
   archived: boolean;
   /** The branch pill (null: hidden). */
-  pill: { text: string; title: string; detached: boolean; preparing: boolean; step?: string } | null; // (step: Stage 10.3e, /state worktreeStep)
+  pill: { text: string; title: string; detached: boolean; preparing: boolean; step?: string; gone?: true } | null; // (step: Stage 10.3e, /state worktreeStep; gone: Stage 11.9w, its folder deleted outside piayn)
   /** The project chip (null: hidden). */
   chip: { pid: string; name: string; color: string; label: string; title: string; warn: boolean } | null;
 };

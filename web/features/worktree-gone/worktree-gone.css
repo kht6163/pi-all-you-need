@@ -1,0 +1,17 @@
+/* The gone worktree folder's card (Stage 11.9w, D605; mock MKW gone-1280-light / gone-390-dark): at the top of the
+   log, sticky under the top bar while the log scrolls; achromatic, its edge the text color; the buttons at the end
+   (a phone: one a line, 44 px). */
+#wt-gone{ position:sticky; top:var(--dock-top, calc(var(--top-h) + 8px)); z-index:3; }
+.wt-gone{ margin:0 0 var(--s-3); padding:var(--s-3); border:1px solid var(--border-strong); border-left:3px solid var(--fg); border-radius:var(--r-md);
+  background:var(--surface); box-shadow:var(--shadow-pop); display:flex; flex-direction:column; gap:var(--s-2); }
+.wt-gone-h{ display:flex; align-items:center; gap:var(--s-2); }
+.wt-gone-h h3{ margin:0; font-size:14px; font-weight:600; }
+.wt-gone-h .i{ width:16px; height:16px; color:var(--fg); flex:none; }
+.wt-gone p{ margin:0; font-size:13px; }
+.wt-gone .wt-gone-sub{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.wt-gone code{ font-family:var(--font-mono); font-size:12px; }
+.wt-gone .wt-gone-err{ font-size:12px; color:var(--danger); }
+.wt-gone-acts{ display:flex; gap:var(--s-2); justify-content:flex-end; flex-wrap:wrap; }
+@media (max-width: 599px){
+  .wt-gone-acts .btn{ flex:1 1 100%; min-height:44px; }
+}

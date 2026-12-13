@@ -56,6 +56,9 @@ export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
     const wt = entry ? entry.worktree : env.worktree(cur);
     const preparing = !(wt && wt.branch) && (env.preparing(cur) || !!(entry && entry.worktreePending && !env.worktree(cur)));
     if (preparing) return { text: env.t("worktree.preparing"), title: env.t("worktree.preparingTitle"), detached: false, preparing: true, step: state && state.worktreeStep };
+    // (Stage 11.9w, D605) its folder deleted outside piayn: its branch, dimmed and struck (no head to read there)
+    const g = state && state.worktreeGone;
+    if (g && typeof g.branch === "string" && g.branch) return { text: g.branch, title: env.t("worktree.gone.title"), detached: false, preparing: false, gone: true };
     const b = branchPill(state, wt);
     return b ? { text: b.text, title: b.title, detached: !!b.detached, preparing: false } : null;
   }
@@ -95,7 +98,7 @@ export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
     /** The header's title as shown ("New session" with none open, in the page's language). */
     title(): string { const v = store.getState().title; return v === null ? env.t("session.new") : v; },
     /** Whether the open session's branch can be switched from here (a branch shows; not while its worktree is made). */
-    branchPickable(): boolean { const p = store.getState().pill; return !!env.current() && !!p && !p.preparing; },
+    branchPickable(): boolean { const p = store.getState().pill; return !!env.current() && !!p && !p.preparing && !p.gone; },
   };
 }
 
