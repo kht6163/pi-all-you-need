@@ -214,8 +214,9 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
   // (Stage 12.1m) StreamingPrefix keeps a window of its own text and is told what each text added (get(text, added)):
   // its output is the pre-12.1m one (oldStreamingPrefix, the code as it was) at every step, given the whole text or the
   // added part, on random chunk sizes (surrogate pairs split), secrets of every shape across the cuts, long stretches
-  // without whitespace, texts that do not extend the last one, a caller ahead of its deltas, and longer secrets
-  // registered mid-stream (the window must reach back further, the cut moves back).
+  // without whitespace, texts that do not extend the last one, a reader behind the writer (an event's text already holds
+  // later deltas, which still come as their own events: stretches of same-length deltas, as the 12.1m review's leak),
+  // and longer secrets registered mid-stream (the window must reach back further, the cut moves back).
   test("S4b (Stage 12.1m): StreamingPrefix, given the text or what it added, equals the pre-12.1m StreamingPrefix and maskedStreamingPrefix at every step", async () => {
     const M = (await import(`../src/mask.ts?eq-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts"); // a known set of its own
     const known: string[] = [];
@@ -235,12 +236,13 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
       return pick(["word ", "two words ", "\n", "\t", "  ", "end.\n\n", "a", "Bearer ", "eq tab\t", "\u{1F600} "]).repeat(1 + Math.floor(rnd() * 8));
     };
     const mask = M.maskExec;
-    const counts = { steps: 0, notExtension: 0, ahead: 0, registered: 0 };
+    const counts = { steps: 0, notExtension: 0, ahead: 0, behind: 0, registered: 0 };
     for (let round = 0; round < 40; round++) {
       // Starts with a secret that starts with whitespace. The pre-12.1m cut has a quirk there that 12.1m keeps (output
       // the same): lastIndexOf at the negative position -1 looks at index 0, so the cut lands after that whitespace and
       // the rest of the secret is masked on its own (not matched): maskedStreamingPrefix of the whole text differs.
       const leading = round % 10 === 3;
+      let learned = false;
       let text = leading ? SECRETS[3]! : "";
       while (text.length < (round % 4 === 0 ? 20000 : 3000)) text += piece();
       const ref = oldStreamingPrefix(mask, known, M.HOLD_BACK), whole = new M.StreamingPrefix(mask), told = new M.StreamingPrefix(mask);
@@ -248,42 +250,73 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
         const want = ref.get(cur);
         expect(whole.get(cur)).toBe(want);
         expect(told.get(cur, added)).toBe(want);
-        if (!leading) expect(M.maskedStreamingPrefix(cur, mask)).toBe(want); // the definition
+        // The definition; not after a value is learned mid-round: its earlier occurrences may be out already (old and new).
+        if (!leading && !learned) expect(M.maskedStreamingPrefix(cur, mask)).toBe(want);
         expect(whole.held).toBe(ref.held);
         expect(told.held).toBe(ref.held);
         counts.steps++;
       };
       check(""); // text_start
-      let len = 0;
+      // len: the deltas told so far; cur: the caller's text (the writer's), as one string object until it grows.
+      let len = 0, cur = "";
+      const show = (n: number) => { n = Math.min(text.length, n); if (n !== cur.length) cur = text.slice(0, n); return cur; };
+      let behind: { size: number; lag: number; left: number } | undefined; // a stretch of same-length deltas, the reader `lag` events behind
       while (len < text.length) {
-        const next = Math.min(text.length, len + 1 + Math.floor(rnd() ** 3 * 400));
+        if (!behind && rnd() < 0.03) behind = { size: pick([1 + Math.floor(rnd() * 40), 64, 170, 300]), lag: 1 + Math.floor(rnd() * 4), left: 3 + Math.floor(rnd() * 25) };
+        const size = behind ? behind.size : 1 + Math.floor(rnd() ** 3 * 400);
+        const next = Math.min(text.length, len + size);
         const r = rnd();
-        if (r < 0.01 && len > 300) { // not an extension: one character anywhere before changes (released or held)
+        if (!behind && r < 0.01 && len > 300) { // not an extension: one character anywhere before changes (released or held)
           const k = Math.floor(rnd() * len);
           text = `${text.slice(0, k)}${text[k] === "Z" ? "Y" : "Z"}${text.slice(k + 1)}`;
-          check(text.slice(0, next)); // models.ts gives no `added` but for a delta event
+          cur = "";
+          check(show(Math.max(next, len))); // models.ts gives no `added` but for a delta event
+          len = cur.length;
           counts.notExtension++;
-        } else if (r < 0.015 && len > 300) { // another text altogether, shorter
+          continue;
+        } else if (!behind && r < 0.015 && len > 300) { // another text altogether, shorter
           text = text.slice(Math.floor(len / 2));
-          check(text.slice(0, Math.min(next, text.length)));
-          len = Math.min(next, text.length);
+          cur = "";
+          check(show(next));
+          len = cur.length;
           counts.notExtension++;
           continue;
-        } else if (r < 0.03) { // the caller's text is ahead of this delta (pi-ai pushed more before we read): lengths differ
-          const ahead = Math.min(text.length, next + 1 + Math.floor(rnd() * 300));
-          check(text.slice(0, ahead), text.slice(len, next));
-          len = ahead;
-          counts.ahead++;
-          continue;
-        } else check(text.slice(0, next), text.slice(len, next));
-        if (rnd() < 0.05) check(text.slice(0, next), rnd() < 0.5 ? "" : undefined); // the same text again (another block's event)
-        if ((round === 20 || round === 33) && len < text.length / 2 && next >= text.length / 2) { add(LATER[round === 20 ? 0 : 1]!); counts.registered++; }
+        }
+        // The writer is `lag` deltas (of this size) past this one, or a stretch of a random length once in a while.
+        const writer = behind ? next + behind.lag * size : r < 0.04 ? next + 1 + Math.floor(rnd() * 300) : next;
+        if (cur.length > next) counts.behind++; // this delta was in the text already
+        if (writer > next) counts.ahead++;
+        const was = cur.length;
+        check(show(Math.max(cur.length, writer)), text.slice(len, next));
+        if (behind && --behind.left === 0) behind = undefined; // the writer stops; the reader catches up delta by delta
+        // The same text again or grown (another block's event: no `added`; or a delta event with an empty delta).
+        if (rnd() < 0.05) { const grow = rnd() < 0.5; check(show(cur.length + (grow ? Math.floor(rnd() * 200) : 0)), grow || rnd() < 0.5 ? undefined : ""); }
+        // Registered right after the writer's text first reaches the middle (as a tool result learns a value mid-answer).
+        if ((round === 20 || round === 33) && was < text.length / 2 && cur.length >= text.length / 2) { add(LATER[round === 20 ? 0 : 1]!); counts.registered++; learned = true; }
         len = next;
       }
+      if (cur.length < text.length) check(show(text.length)); // text_end
       expect(M.knownSecretCount()).toBe(known.length); // nothing learned behind the reference's back
     }
-    // A wrong `added` (lengths agree, the text differs): what is shown is the masked prefix of the text it was told, never
-    // of the caller's; and the caller's text is not read (an object that only has a length).
+    // The review's leak, as it found it: the reader one event behind, and a delta as long as the next one. The 12.1m
+    // commit appended d2 again (the text's length was the copy's plus d2's): the copy got X's first half but not its
+    // rest, and released it unmasked (only X known: the hold-back is 128).
+    const N = (await import(`../src/mask.ts?late-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
+    const X = "sk-live-0123456789abcdefghijklmnopqrstuv";
+    expect(N.registerSecret(X)).toBe(true);
+    const P0 = "start ", d1 = "one ", d2 = `${"word ".repeat(30)}${X.slice(0, 20)}`, d3 = `${X.slice(20)} ${"tail ".repeat(29)}xxxx`;
+    expect(d3.length).toBe(d2.length);
+    const late = new N.StreamingPrefix(N.maskExec), lateRef = oldStreamingPrefix(N.maskExec, [X], N.HOLD_BACK);
+    for (const [cur, added] of [["", undefined], [P0, P0], [P0 + d1 + d2, d1], [P0 + d1 + d2 + d3, d2], [P0 + d1 + d2 + d3, d3]] as [string, string | undefined][]) {
+      const got = late.get(cur, added);
+      expect(got).toBe(lateRef.get(cur));
+      expect(got).toBe(N.maskedStreamingPrefix(cur, N.maskExec));
+      expect(got).not.toContain(X.slice(0, 20));
+    }
+    expect(late.get(P0 + d1 + d2 + d3)).toContain("[REDACTED]");
+    // `added` is believed when nothing is ahead and the lengths agree: the caller's text is not read then (an object that
+    // only has a length), so a wrong `added` shows the masked text it was told, not the caller's. That is the price of
+    // not reading a rope; models.ts gives `added` only for pi-ai's delta events (the contract in StreamingPrefix's head).
     const liar = new M.StreamingPrefix(mask);
     liar.get("");
     const said = "honest words ".repeat(40), other = `${SECRETS[0]} ${"q".repeat(said.length - SECRETS[0]!.length - 1)}`;
@@ -293,40 +326,51 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     blind.get("");
     let t = "";
     for (let i = 0; i < 2000; i++) { const d = i % 7 ? "ab" : "c "; t += d; expect(blind.get(lengthOnly(t.length), d)).toBe(M.maskedStreamingPrefix(t, mask)); }
-    console.log(`S4b: ${counts.steps} steps, ${counts.notExtension} not extensions, ${counts.ahead} ahead of their delta, ${counts.registered} registered mid-stream`);
+    console.log(`S4b: ${counts.steps} steps, ${counts.notExtension} not extensions, ${counts.ahead} with the writer ahead, ${counts.behind} deltas already in their text, ${counts.registered} registered mid-stream`);
     expect(counts.notExtension).toBeGreaterThan(5);
-    expect(counts.ahead).toBeGreaterThan(5);
+    expect(counts.ahead).toBeGreaterThan(100);
+    expect(counts.behind).toBeGreaterThan(100);
     expect(counts.registered).toBe(2);
   }, 60000);
-  test("S4b (Stage 12.1m): maskingModels' partials are maskedStreamingPrefix of each block's text when read, deltas or not (batches ahead of the reader, a replaced text at text_end, two blocks)", async () => {
+  // The writer runs ahead of the reader by `lag` events (0-4, in stretches of same-length deltas): pi-ai's EventStream
+  // queues events whose partial is one shared message, so event k's text can hold the deltas of k + 1.. (the review's
+  // leak needs exactly that and a delta as long as the next). The inner stream applies the writes when masking pulls.
+  test("S4b (Stage 12.1m): maskingModels' partials are maskedStreamingPrefix of each block's text when read, deltas or not (a writer ahead of the reader by same-length deltas, a replaced text at text_end, two blocks)", async () => {
     const { maskedStreamingPrefix } = await import("../src/mask.ts");
-    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
     const sec = "Bearer models-eq-secret-24681357";
     registerSecret(sec);
     let seed = 777;
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-    const want: { thinking: string; text: string }[] = []; // each event's blocks as the masking reads them (after its batch)
-    const fake = { streamSimple: () => { const s = createAssistantMessageEventStream(); (async () => {
-      const th = { type: "thinking", thinking: "" }, tx = { type: "text", text: "" };
-      const m: any = { role: "assistant", content: [th, tx], stopReason: "stop" };
-      let n = 0;
-      while (tx.text.length < 12000) {
-        const batch = 1 + Math.floor(rnd() * 4); // pushed together: the reader sees them after the last one's change
-        for (let b = 0; b < batch; b++) {
-          const d = rnd() < 0.1 ? ` ${sec} ` : rnd() < 0.5 ? "some words " : `x${"y".repeat(Math.floor(rnd() * 40))}\n`;
-          if (rnd() < 0.3) { th.thinking += d; s.push({ type: "thinking_delta", contentIndex: 0, delta: d, partial: m } as any); }
-          else { tx.text += d; s.push({ type: "text_delta", contentIndex: 1, delta: d, partial: m } as any); }
-          n++;
-        }
-        for (let b = 0; b < batch; b++) want.push({ thinking: th.thinking, text: tx.text });
-        await Bun.sleep(0);
+    const th = { type: "thinking", thinking: "" }, tx = { type: "text", text: "" };
+    const m: any = { role: "assistant", content: [th, tx], stopReason: "stop" };
+    const plan: { block: 0 | 1; delta: string; lag: number }[] = [];
+    for (let total = 0; total < 24000;) {
+      const size = [1 + Math.floor(rnd() * 30), 64, 170, 300][Math.floor(rnd() * 4)]!, lag = Math.floor(rnd() * 5);
+      for (let k = 3 + Math.floor(rnd() * 20); k > 0; k--) {
+        let d = "";
+        while (d.length < size) d += rnd() < 0.15 ? ` ${sec} ` : rnd() < 0.6 ? "some words " : `x${"y".repeat(Math.floor(rnd() * 60))}\n`;
+        plan.push({ block: rnd() < 0.3 ? 0 : 1, delta: d.slice(0, size), lag }); // a cut secret too
+        total += size;
       }
-      tx.text = `${"replaced ".repeat(300)}${sec} end`; // openai-responses: the done item's text replaces the deltas'
-      s.push({ type: "text_end", contentIndex: 1, content: tx.text, partial: m } as any);
-      want.push({ thinking: th.thinking, text: tx.text });
-      s.push({ type: "done", reason: "stop", message: m } as any); s.end(m);
-      expect(n).toBeGreaterThan(300);
-    })(); return s; } };
+    }
+    const want: { thinking: string; text: string }[] = []; // each event's blocks as the masking reads them
+    const inner = {
+      async *[Symbol.asyncIterator]() {
+        let applied = 0;
+        for (const [j, e] of plan.entries()) {
+          for (; applied < Math.min(plan.length, j + 1 + e.lag); applied++) { const w = plan[applied]!; if (w.block === 0) th.thinking += w.delta; else tx.text += w.delta; }
+          want.push({ thinking: th.thinking, text: tx.text });
+          yield { type: e.block === 0 ? "thinking_delta" : "text_delta", contentIndex: e.block, delta: e.delta, partial: m };
+        }
+        tx.text = `${"replaced ".repeat(300)}${sec} end`; // openai-responses: the done item's text replaces the deltas'
+        want.push({ thinking: th.thinking, text: tx.text });
+        yield { type: "text_end", contentIndex: 1, content: tx.text, partial: m };
+        yield { type: "done", reason: "stop", message: m };
+      },
+      result: async () => m,
+    };
+    expect(plan.length).toBeGreaterThan(150);
+    const fake = { streamSimple: () => inner };
     const got: { thinking: string; text: string }[] = [];
     for await (const e of (maskingModels(fake) as any).streamSimple()) if (e.type !== "done") got.push({ thinking: e.partial.content[0].thinking, text: e.partial.content[1].text });
     expect(got.length).toBe(want.length);

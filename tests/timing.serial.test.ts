@@ -44,7 +44,7 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   // 25 ms up, below that a scheduler tick or a GC pause could be most of it). StreamingPrefix is told each chunk as
   // models.ts tells it a delta event's (get(text, added)), on a text grown by += as pi-ai's (a rope: reading it copies
   // it all). A run without whitespace too (StreamingPrefix scanned all of it for whitespace at every step).
-  test("1.9: prose and a run without whitespace in 64-character chunks through StreamMasker and StreamingPrefix (exec and display masks): under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB", async () => {
+  test("1.9: prose and a run without whitespace in 64-character chunks through StreamMasker and StreamingPrefix (exec and display masks): under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB (a reader behind the writer, or no added: under 250 ms)", async () => {
     const { maskExec, maskAll, registerSecret, knownSecretCount, StreamMasker, StreamingPrefix } = await freshMask();
     registerSecret("serial-known-secret-24680-xyz"); // as in unit-mask-streams, where earlier tests had registered secrets
     expect(knownSecretCount()).toBe(1);
@@ -73,6 +73,26 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
         }
       }
     }
+    // Quadratic still, known (12.1m review): StreamingPrefix with a reader behind the writer (pi-ai events pushed in
+    // bursts of 3 before the reader runs: the first of each reads the whole text, which holds deltas not told yet), and
+    // without `added` (a whole text each time, as before 12.1m). Bounded only (256 KiB: about 100 and 50 ms at load 4).
+    const prose = big[0]![1];
+    const behind = (mask: (s: string) => string, burst: number, told: boolean) => {
+      const sp = new StreamingPrefix(mask);
+      let t = "";
+      sp.get(t);
+      for (let i = 0; i < prose.length; i += 64 * burst) {
+        const ds: string[] = [];
+        for (let b = 0; b < burst && i + b * 64 < prose.length; b++) { const d = prose.slice(i + b * 64, i + (b + 1) * 64); ds.push(d); t += d; }
+        if (told) for (const d of ds) sp.get(t, d);
+        else sp.get(prose.slice(0, t.length));
+      }
+    };
+    for (const [what, burst, told] of [["behind by bursts of 3", 3, true], ["without added", 1, false]] as const) {
+      const t = cpuNow(); behind(maskExec, burst, told); const b = cpuNow() - t;
+      out.push(`exec StreamingPrefix ${what} ${b.toFixed(1)}ms at 256 KiB`);
+      if (b >= BOUND) slow.push(`exec StreamingPrefix on prose ${what}: ${b.toFixed(1)} ms at 256 KiB`);
+    }
     console.log(`1.9 streams in 64-char steps at 64 / 256 KiB (K=${knownSecretCount()}): ${out.join("; ")}`);
     expect(slow).toEqual([]);
   }, 60000);
@@ -84,7 +104,7 @@ describe("Stage 1.6 (display masking; from unit-mask-streams.test.ts and unit-to
   // piece as slow as before; a superlinear one shows in the ratio (linear: about 4x on 4x the input, quadratic 16x). A
   // piece the old bound caught by a quadratic cost (16x of 256 KiB's time at 1 MiB, 1 s or more) takes 62 ms or more at
   // 256 KiB: so the ratio is checked from 25 ms up (below that, a scheduler tick or a GC pause could be most of it).
-  test("F1: every display regex and maskAll stay linear on every worst case: under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB", async () => {
+  test("F1: every display regex and maskAll stay linear on every worst case: under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB (a reader behind the writer, or no added: under 250 ms)", async () => {
     const { DISPLAY_REGEXES, maskAll } = await freshMask();
     const { displayRegexWorst } = await import("./helpers/timing-cases.ts");
     const fns: [string, (s: string) => unknown][] = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];

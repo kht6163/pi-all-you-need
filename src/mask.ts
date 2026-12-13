@@ -809,9 +809,15 @@ export function maskedStreamingPrefix(text: string, mask: (s: string) => string 
  * (pi-ai's `block.text += delta`), and reading even one character of a rope copies all of it, so comparing or
  * scanning the text at every event made a stream quadratic (1 MiB in 64-character steps: 620 ms). It keeps its own
  * copy instead: the text from `off` on (all a cut can still read) and the part before it in pieces. The output is
- * always maskedStreamingPrefix of that copy: had `added` been wrong, what is shown would still be a correctly masked
- * text (the copy), only not the caller's. Without `added`, or when the lengths do not agree, the text is compared with
- * the released part as before 12.1m (the same string as last time is not read again).
+ * maskedStreamingPrefix of that copy, so the copy must be the caller's text: `added` is trusted on pi-ai's contract
+ * (events in order, each delta appended to its block once, `block.text += delta`, before its event is pushed), and
+ * only when nothing in the copy is still to be told (`ahead`, below). A reader behind the writer (events queued: the
+ * text of event k already has later deltas) gets a text longer than the copy plus this delta: the text is then read
+ * whole, and the deltas it already holds are counted off as their events come, never appended again (appending one
+ * twice made a copy with a secret's start but not its end, released unmasked: the 12.1m review). A wrong `added` (a
+ * caller off that contract) would show a copy that is not its text; models.ts gives it only for delta events.
+ * Without `added`, or while `ahead` is unknown, the text is compared with the released part as before 12.1m (the same
+ * string as last time is not read again).
  */
 export class StreamingPrefix {
     private head: string[] = []; // the text before `off`, in pieces (joined only to start over)
@@ -820,6 +826,9 @@ export class StreamingPrefix {
     private rel = 0; // the text before `rel` is masked and released: `out`
     private out = "";
     private given: string | undefined; // the text as the last call got it
+    // Characters at the copy's end that deltas not told yet will tell (the reader is behind); undefined: not known (the
+    // block's first text was not empty, a text shrank or a delta was not in its text), and `added` is not used.
+    private ahead: number | undefined;
     // The last cut computed (cutAgain): the known set's size then (it only grows), its limit, and the indexes of the
     // whitespace at or after that limit (those then and those added since).
     private doneSize = -1;
@@ -830,11 +839,22 @@ export class StreamingPrefix {
     constructor(private mask: (s: string) => string = maskExec) {}
     /**
      * The masked safe prefix of `text` (maskedStreamingPrefix). `added`: what `text` added to the last call's text,
-     * when the caller knows it; used (and `text` not read) only when the lengths agree.
+     * when the caller knows it (a delta event's delta, the event's text possibly holding later deltas too); used (and
+     * `text` not read) only when nothing is ahead and the lengths agree.
      */
     get(text: string, added?: string): string {
-        if (added !== undefined && this.given !== undefined && text.length === this.off + this.tail.length + added.length) this.append(added);
-        else if (text !== this.given) this.take(text);
+        const len = this.off + this.tail.length, ahead = this.ahead;
+        if (this.given === undefined) { this.take(text); this.ahead = text.length === 0 ? 0 : undefined; }
+        else if (added !== undefined && ahead !== undefined) {
+            const told = len - ahead + added.length; // the text's length through this delta
+            if (ahead === 0 && text.length === told) this.append(added);
+            else if (text === this.given) this.ahead = ahead >= added.length ? ahead - added.length : undefined; // told before
+            else { this.take(text); this.ahead = text.length >= Math.max(told, len) ? text.length - told : undefined; }
+        } else if (text !== this.given) {
+            this.take(text);
+            // Another event's (another block's, a start or end): it grew by deltas still to be told, if it grew.
+            this.ahead = ahead !== undefined && added === undefined && text.length >= len ? ahead + text.length - len : undefined;
+        }
         this.given = text;
         return this.cutAgain();
     }
