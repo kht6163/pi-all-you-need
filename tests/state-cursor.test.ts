@@ -300,6 +300,13 @@ describe("every push (src/state-cursor.ts, Stage 4.6a)", () => {
     const m = pushMessage(out, json, "r.2", { rev: "r.1", items: [{ type: "user", text: "a", entryId: 1 }, { type: "assistant", text: "", live: true }] });
     expect(JSON.parse(m)).toEqual({ busy: true, items: [out.items[1]], cursor: "c", rev: "r.2", delta: { base: "r.1", from: 0, to: 1 } });
     expect(Object.keys(JSON.parse(m))).toEqual(["busy", "items", "cursor", "rev", "delta"]);
+    // (Stage 12.1c) the whole state's JSON given lazily: made only when the whole state goes
+    let made = 0;
+    const lazy = () => { made++; return json; };
+    expect(pushMessage(out, lazy, "r.2", { rev: "r.1", items: [out.items[0]] })).toBe(m);
+    expect(made).toBe(0);
+    expect(pushMessage(out, lazy, "r.2", { rev: "r.1", items: [{ type: "note" }] })).toBe(withRev(json, "r.2"));
+    expect(made).toBe(1);
   });
 
   test("a sequence: a streaming answer, a tool call then its result, a queued message, an interrupted call, a newly masked item, a git branch switch, a compaction, a reset", () => {

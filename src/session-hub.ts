@@ -52,10 +52,12 @@ export function createSessionHub(deps: SessionHubDeps) {
   // 5.7t5, D311).
   // win: the stream's own window (?win=N, Stage 8.6b, D425): its states hold only the newest N items (windowState).
   type HubClient = { send: (s: string) => void; deltas: boolean; grows?: boolean; base?: PushBase; win?: number };
-  // (Stage 5.3g) last: the state of the last push (latest is its JSON): a state the same as JSON (sameJson) is not made
-  // into JSON again; cursor: the cursor's memo (src/state-cursor.ts CursorMemo: the same settled items are not hashed
-  // again); work: the states it made and the JSON texts it made of them (GET /api/debug/streams?work=1, tests only).
-  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; last?: Record<string, any>; cursor: CursorMemo; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void; work: { states: number; json: number } };
+  // (Stage 5.3g) last: the state of the last push (latest is its JSON, when that push made it: Stage 12.1c): a state the
+  // same as JSON (sameJson) is not made into JSON again; cursor: the cursor's memo (src/state-cursor.ts CursorMemo: the
+  // same settled items are not hashed again); work: the states it made and the whole states' JSON texts it made of them
+  // (GET /api/debug/streams?work=1, tests only). disposed: its last client left (Stage 12.1c): a read that ends later
+  // (the head, the run's start) pushes nothing.
+  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest?: string; last?: Record<string, any>; cursor: CursorMemo; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void; disposed?: boolean; work: { states: number; json: number } };
   const nextRev = (h: Hub) => `${h.revs.token}.${++h.revs.n}`;
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   // billed (Stage 4.7m, D225): the conversation's booked cost and its billed part, for the meter's "billed" / "estimated"
@@ -87,8 +89,8 @@ export function createSessionHub(deps: SessionHubDeps) {
     return { out, first, bind };
   };
   /**
-   * Load state contributor `key` again for every open hub of a session (hubs are keyed by the URL's id: "07" and "7"
-   * are one session) and push it. Its feature calls it after changing what the contributor loads.
+   * Load state contributor `key` again for every open hub of a session (hubs are keyed by the session's number: "07"
+   * and "7" are one session and one hub, Stage 12.1c) and push it. Its feature calls it after changing what the contributor loads.
    */
   const refreshState: RefreshStateFn = async (id, key) => {
     // looked up before the hubs: a key that is not a hub contributor throws on every call, open stream or not
@@ -121,6 +123,7 @@ export function createSessionHub(deps: SessionHubDeps) {
     for (const id of new Set([...hubs.keys()].map((k) => String(Number(k))))) await refreshState(id, key);
   };
   async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false, grows = false, win?: number) {
+    id = String(Number(id)); // (Stage 12.1c) "07" is session 7: its hub (refreshState and hubWork read keys so)
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
@@ -133,42 +136,53 @@ export function createSessionHub(deps: SessionHubDeps) {
         return owning(view, async () => {
           const firstHead = headFor(conv);
           const first = await headWithin(firstHead);
-          const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", cursor: cursorMemo(), revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0, work: { states: 0, json: 0 } };
+          const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), cursor: cursorMemo(), revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0, work: { states: 0, json: 0 } };
           // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
           // since its base (Stage 4.6a: one cut per base, and after a push they all share this one; Stage 5.7t5: one per
           // base for the clients that asked for a growing item's growth, delta=2, and one for those that did not)
           // (Stage 8.6b, D425) a stream with its own window (?win=N) gets that window of the state: one cut and JSON per
           // window, its own snap (the clients of one window share their base after a push, as before)
+          // (Stage 12.1c) the whole state's JSON only when it is sent (a client that gets states whole, a delta client's
+          // push whose items do not continue its base): with only delta clients a push cuts the state and makes no JSON
+          // of all of it; with a whole client it is made and compared with the last one made, as before. A hub its last
+          // client left pushes nothing.
           const push = () => {
+            if (h.disposed) return;
             const { out, bind } = hubState(h);
             if (h.last !== undefined && sameJson(out, h.last)) return; // (Stage 5.3g) the same state: no JSON made
             h.last = out;
-            const next = JSON.stringify(out);
-            h.work.json++;
-            if (next === h.latest) return;
-            h.latest = next;
-            type Win = { out: Record<string, any>; next: string; snap?: PushBase; cuts: Map<PushBase | undefined, string>; growCuts: Map<PushBase | undefined, string> };
+            let next: string | undefined;
+            const whole = () => {
+              if (next === undefined) { next = JSON.stringify(out); h.work.json++; }
+              return next;
+            };
+            const latest = h.latest;
+            h.latest = undefined;
+            if ([...h.clients].some((c) => !c.deltas) && whole() === latest) { h.latest = next; return; }
+            type Win = { out: Record<string, any>; json: () => string; snap?: PushBase; cuts: Map<PushBase | undefined, string>; growCuts: Map<PushBase | undefined, string> };
             const wins = new Map<number, Win>();
             const winOf = (n = 0): Win => {
               let w = wins.get(n);
               if (!w) {
                 const o = n ? windowState(out, n) : out;
                 if (o !== out) cursorState(o, bind);
-                w = { out: o, next: o === out ? next : JSON.stringify(o), cuts: new Map(), growCuts: new Map() };
+                let cut: string | undefined;
+                w = { out: o, json: o === out ? whole : () => (cut ??= JSON.stringify(o)), cuts: new Map(), growCuts: new Map() };
                 wins.set(n, w);
               }
               return w;
             };
             for (const c of h.clients) {
               const w = winOf(c.win);
-              if (!c.deltas) { c.send(w.next); continue; }
+              if (!c.deltas) { c.send(w.json()); continue; }
               w.snap ??= { rev: nextRev(h), items: w.out.items };
               const by = c.grows ? w.growCuts : w.cuts;
               let m = by.get(c.base);
-              if (m === undefined) by.set(c.base, (m = pushMessage(w.out, w.next, w.snap.rev, c.base, c.grows)));
+              if (m === undefined) by.set(c.base, (m = pushMessage(w.out, w.json, w.snap.rev, c.base, c.grows)));
               c.base = w.snap;
               c.send(m);
             }
+            h.latest = next;
           };
           h.push = push;
           const trackRun = (): Promise<void> | undefined => {
@@ -197,9 +211,7 @@ export function createSessionHub(deps: SessionHubDeps) {
           h.retrackHead = () => { void trackHead(); }; // headsChanged (a branch switch, Stage 3.1e)
           void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
           await trackRun();
-          h.last = hubState(h).out;
-          h.latest = JSON.stringify(h.last);
-          h.work.json++;
+          h.last = hubState(h).out; // (Stage 12.1c: its JSON is made by the first push that sends it whole)
           const unsub = view.subscribe(() => {
             h.timer ??= setTimeout(() => {
               h.timer = undefined;
@@ -226,6 +238,7 @@ export function createSessionHub(deps: SessionHubDeps) {
       done = true;
       hub.clients.delete(client);
       if (hub.clients.size === 0 && hubs.get(id) === p) {
+        hub.disposed = true;
         clearTimeout(hub.timer);
         clearTimeout(hub.headTimer);
         hub.unsubscribe?.();

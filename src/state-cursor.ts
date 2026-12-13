@@ -241,12 +241,12 @@ export function itemGrowth(prev: any, next: any): { key: string; at: number; tex
  * The message a push sends to a stream that asked for deltas: state `out` (its JSON `json`, its cursor last) as
  * `rev`, only what changed since `base` when its items continue base's (itemsDelta), else the whole state with `rev`.
  * `grow` (a stream that asked delta=2, Stage 5.7t5): the item after the kept ones as what it grew by, when it did
- * (itemGrowth of base's next item).
+ * (itemGrowth of base's next item). `json` may be given as a function (Stage 12.1c): called only when the whole state goes.
  */
-export function pushMessage(out: Record<string, any>, json: string, rev: string, base?: PushBase, grow = false): string {
+export function pushMessage(out: Record<string, any>, json: string | (() => string), rev: string, base?: PushBase, grow = false): string {
   const items: any[] = Array.isArray(out.items) ? out.items : [];
   const d = base ? itemsDelta(base.items, items) : undefined;
-  if (!d || !base) return withRev(json, rev);
+  if (!d || !base) return withRev(typeof json === "string" ? json : json(), rev);
   const j = d.to - d.from; // the state's first item that is not one of base's
   const g = grow && j < items.length && d.to < base.items.length ? itemGrowth(base.items[d.to], items[j]) : undefined;
   if (g) return JSON.stringify({ ...out, items: items.slice(j + 1), rev, delta: { base: base.rev, from: d.from, to: d.to, grow: g } });
