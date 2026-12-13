@@ -213,6 +213,22 @@ describe("the chat's cards", () => {
     more.focus();
     await sync({ subagents: [kid("16", "failed", { error: "model gone" })] });
     expect([n.dataset.status, n.querySelector(".sa-badge")!.textContent, n.querySelector(".sa-more") === more, document.activeElement === more, n.querySelector(".sa-now")!.textContent]).toEqual(["failed", T("sa.status.failed"), true, true, "model gone"]);
+    // (Stage 12.1l) a state that changes nothing of the linked sessions (most of a stream's: the answer's words, busy)
+    // tells the store's subscribers nothing; one that does (progress, a "!cmd" changed in place in the state) still draws
+    let told = 0;
+    const un = S.saStore.subscribe(() => { told++; });
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })], busy: true, live: { text: "words" } });
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })], busy: false });
+    const quiet = told;
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })], linkedProgress: { 16: { turns: 2, tools: 1 } } });
+    const sh = { command: "make" };
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })], linkedProgress: { 16: { turns: 2, tools: 1 } }, shell: { running: sh } });
+    const was = told;
+    sh.command = "make test";
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })], linkedProgress: { 16: { turns: 2, tools: 1 } }, shell: { running: sh } });
+    un();
+    expect([quiet, was > quiet + 1, told > was, S.saStore.getState().progress["16"]?.turns]).toEqual([0, true, true, 2]);
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })] });
     await sync({ subagents: [kid("16", "deleted")] });
     expect([n.querySelector(".sa-open"), n.querySelector(".sa-more"), n.dataset.status]).toEqual([null, null, "deleted"]);
     // a card whose child the state does not list (a fork's copy, no state yet): no status, no menu, its Open stays
@@ -412,6 +428,10 @@ describe("the child's parent line (#sa-parent)", () => {
     expect([box.textContent!.includes("Other"), box.querySelector(".sa-parent-more") === more, document.activeElement === more]).toEqual([true, true, true]);
     fireEvent.click(more);
     expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "9", title: "Child" }, more]]);
+    // (Stage 12.1l) its ⋯ names the header's title as it is after a rename (with no state since)
+    await act(async () => { stores().topbar.setState({ title: "Renamed" }); });
+    expect(more.getAttribute("aria-label")).toBe(T("menu.rowLabel", { title: "Renamed" }));
+    await act(async () => { stores().topbar.setState({ title: null }); });
     // the link goes up: no parent's entry under this one, the parent takes the child's place
     const replaced: string[] = [];
     const real = location.replace;

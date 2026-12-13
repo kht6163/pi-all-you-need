@@ -52,7 +52,8 @@ export function Progress({ p }: { p: any }) {
 /** A child's model when it is not the open session's (Stage 3.4s): its name from the model list, "provider/modelId" in the title. */
 export function ModelChip({ m }: { m: { provider: string; modelId: string } }) {
   const t = useT();
-  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{modelRefLabel(m, stores().me.getState().models)}</span>;
+  const models = useStore(stores().me, (s) => s.models); // (Stage 12.1l: the list's name once it loads — a state no longer draws every row again)
+  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{modelRefLabel(m, models)}</span>;
 }
 /** A read-only child's chip (Stage 3.4v): a lock and the word (a narrow card hides the word from sight, not from screen readers). */
 export function ReadOnlyChip() {
@@ -221,6 +222,7 @@ function goUp(e: MouseEvent<HTMLAnchorElement>, id: string): void {
 export function ParentLine({ host }: { host: HTMLElement }) {
   const t = useT();
   const p = useStore(saStore, (s) => s.parent);
+  const head = useStore(stores().topbar, (s) => s.title); // (Stage 12.1l: a rename draws it again — a state no longer does each time)
   useLayoutEffect(() => { host.hidden = !p; }, [host, p]);
   if (!p) return null;
   const team = saTeam(p);
@@ -239,7 +241,7 @@ export function ParentLine({ host }: { host: HTMLElement }) {
         </span>
       ) : null}
       {/* (the open child: its header's title, as the export names its file) */}
-      <MoreButton cls="sa-parent-more" title={document.getElementById("title")?.textContent || p.name} row={() => page.currentRow()} />
+      <MoreButton cls="sa-parent-more" title={head || document.getElementById("title")?.textContent || p.name} row={() => page.currentRow()} />
     </div>
   );
 }

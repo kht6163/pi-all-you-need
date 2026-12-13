@@ -31,7 +31,7 @@ export type SaState = {
   shell: { command: string; at?: number; id?: string; context?: boolean } | null;
   /** Counts the fold's changes (the fold itself is read from the storage and the screen's width). */
   fold: number;
-  /** The chat's cards' groups by their row's key (saSyncCards: a new object on each sync, so every card draws again). */
+  /** The chat's cards' groups by their row's key (saSyncCards: a new object, so every card draws again; a state's: only when they changed, Stage 12.1l). */
   runs: Record<string, { run: SaRun | null; fold: boolean }>;
 };
 export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, shell: null, fold: 0, runs: {} }));
@@ -108,6 +108,25 @@ export function saSheetClose(refocus = false): void {
   flushSync(() => closeSheet(sheetStore, refocus));
 }
 
+/**
+ * (Stage 12.1l) The store takes `patch` (drawn before it returns) unless it changes nothing: its JSON is that of the last
+ * patch of this `part` and the store still holds those values (the JSON of what it has now — nothing set or changed them
+ * meanwhile: saClear, setSaChildren, a step's child changed in place). JSON, not references: the patch's values are
+ * new objects on each state, and the state's own (shell, relay) may be changed in place. A state that changed nothing
+ * here (most of a stream's) draws nothing and tells no subscriber.
+ */
+const lastSet = new Map<string, string>();
+function setChanged(part: string, patch: Partial<SaState>, always = false): void {
+  const json = JSON.stringify(patch);
+  if (!always && lastSet.get(part) === json) {
+    const s = get(), now: Partial<Record<keyof SaState, unknown>> = {};
+    for (const k of Object.keys(patch) as (keyof SaState)[]) now[k] = s[k];
+    if (JSON.stringify(now) === json) return;
+  }
+  flushSync(() => saStore.setState(patch));
+  lastSet.set(part, json);
+}
+
 /** The open session's state: its children (cards, the area) and, for a child, its parent's line. Drawn before it returns. */
 export function syncSubagents(state: unknown): void {
   const on = !!cur();
@@ -116,8 +135,8 @@ export function syncSubagents(state: unknown): void {
   const tm = on && state ? teamOf(state) : null;
   const run = on && state ? (state as { shell?: { running?: SaState["shell"] } }).shell?.running : null;
   const shell = run && typeof run.command === "string" ? run : null;
-  flushSync(() => saStore.setState({ children, progress, shell, relay: tm && tm.role === "lead" ? tm.relay : null }));
-  saSyncCards(on ? state : null);
+  setChanged("linked", { children, progress, shell, relay: tm && tm.role === "lead" ? tm.relay : null });
+  syncCards(on ? state : null, false);
   saSyncArea();
   saSyncParent(state);
 }
@@ -148,7 +167,7 @@ export function saSyncParent(state: unknown): void {
       page.setOwnTitle(id, p.ownTitle);
     }
   }
-  flushSync(() => saStore.setState({ parent: p }));
+  setChanged("parent", { parent: p });
 }
 
 // ---- the chat's cards (items "subagent" and "team-member"): log row views (Cards.tsx SaCardRow, Stage 8.6l)
@@ -214,10 +233,12 @@ let shownState: unknown = null; // the open session's last state (its items: the
  * The chat's cards: grouped by the log's rows (saRunsOf `state`, else the last one), each drawn again before it returns
  * (its status follows the children, also when a child changed in place; its group's head from `runs`).
  */
-export function saSyncCards(state: unknown = shownState): void {
+export function saSyncCards(state: unknown = shownState): void { syncCards(state, true); }
+/** (Stage 12.1l) The same; from a state (`always` false): only when a group changed (a card's status follows the
+ *  children and their progress, which it reads from the store itself — they are new objects when they changed). */
+function syncCards(state: unknown, always: boolean): void {
   shownState = state;
-  const runs = saRunsOf(state);
-  flushSync(() => saStore.setState({ runs }));
+  setChanged("runs", { runs: saRunsOf(state) }, always);
 }
 /** A group's fold opened or closed again. */
 export function saToggleRun(key: string): void {
