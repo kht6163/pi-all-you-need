@@ -10,7 +10,7 @@
 // Stage 4.8e (D241): a window resize that leaves its size as it was (Chrome sends one late after a load that followed
 // device emulation) closes neither a row's session menu nor the project header menu; a real size change closes them.
 import { expect } from "bun:test";
-import { freshSession, headMenu, laterSession, layers, shown, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, laterSession, layers, shown, twoFrames, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** A real click (CDP mouse pressed + released) at the centre of the first element `sel` matches. */
 async function clickAt(ctx: E2ECtx, sel: string): Promise<void> {
@@ -163,7 +163,7 @@ export default [
         for (const [id, open] of menus) {
           await open();
           expect(await page.eval<string>(sameSize)).toBe(await page.eval<string>(`[innerWidth, innerHeight].join("x")`));
-          await Bun.sleep(100); // (a close would have been at once: the listener runs inside dispatchEvent)
+          await twoFrames(page); // (a close would have been at once: the listener runs inside dispatchEvent, React draws it next)
           expect([id, await page.eval<boolean>(`!document.getElementById("${id}").hidden`)]).toEqual([id, true]);
           // the window's size changed: it closes (its place would be stale; viewport() waits for that resize event);
           // then the window's own size again

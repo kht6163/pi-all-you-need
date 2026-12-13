@@ -102,7 +102,9 @@ export default [
         // the drawer, open
         await page.eval(`document.getElementById("menu").click()`);
         await page.until(`document.body.classList.contains("drawer-open") && !document.getElementById("sidebar").inert`, "the drawer");
-        await page.eval(`new Promise((r) => setTimeout(r, 350))`);
+        // (Stage 12.1b) its slide over: the page's finite animations and transitions finished (was a 350 ms sleep; the
+        // working ring turns forever)
+        await page.eval(`Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => true)`);
         found.drawer = await page.eval<string[]>(small(`document.getElementById("sidebar")`));
         found.toggle = [String(await page.eval<boolean>(`(() => { const r = document.querySelector('#sessions .s-row[data-id="${lead}"] .st-team').getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`))];
         await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);

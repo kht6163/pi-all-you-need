@@ -5,7 +5,7 @@
 // the agent (web/core/composer.ts keydown / escKey: isComposing or keyCode 229) - and once it is committed Ctrl+Enter
 // sends exactly the committed words.
 import { expect } from "bun:test";
-import { freshSession, laterSession, MOD, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, MOD, postFromPage, submit, twoFrames, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 10.6n) the send chord's modifier is the platform's, MOD (⌘ on a Mac, Ctrl elsewhere: "Ctrl" below)
 const CTRL = MOD;
@@ -39,7 +39,7 @@ export default [
         expect(await value(page)).toBe("안녕 한글");
         await press(page, "Enter", "Enter", 229, CTRL); // (what an IME's held Enter reports)
         await press(page, "Enter", "Enter", 13, CTRL); // (a Ctrl+Enter Blink marks isComposing: the composition is open)
-        await page.eval(`new Promise((r) => setTimeout(r, 150))`);
+        await twoFrames(page); // (a send starts in the key's task: data-sending, its POST)
         expect([await sent(page), await page.eval<boolean>(`document.getElementById("form").hasAttribute("data-sending")`)]).toEqual([[], false]);
         await page.send("Input.insertText", { text: "한글" }); // committed
         expect(await value(page)).toBe("안녕 한글");

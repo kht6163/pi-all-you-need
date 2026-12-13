@@ -176,14 +176,15 @@ export default [
         for (const act of ["bg", "panel", "tab-info", "panel", "tab-comments", "bg"]) await page.eval(`document.querySelector('#design [data-act="${act}"]').click()`);
         for (const k of ["size:tablet", "mode:comment", "size:phone", "mode:view"]) await page.eval(`document.querySelector('#design [data-ui-key="dsn-${k}"]').click()`);
         await page.until(`${width} === "390" && document.getElementById("design").dataset.bg === "dark" && document.getElementById("design").dataset.panel === "on" && document.querySelector('#design [data-ui-key="dsn-mode:view"]').getAttribute("aria-checked") === "true"`, "drawn again");
-        await Bun.sleep(300);
-        expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
         // (the canvas drawn first: the frame's scale follows the board once the panel and the list are drawn; Stage 9.3m:
         // the app says so, window.__piayn.dsn.drawn. Then, as before, its place the same 150 ms apart: the floor of what
         // is left a guess, the browser hit-testing the out-of-process frame as now drawn — design-archify.ts settle)
         await page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
         for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
+        // (D420's check; Stage 12.1b: after the waits above, at least 150 ms, instead of a 300 ms sleep of its own) no
+        // reload came of the draws
+        expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
         const clickH1 = async () => {
           const r = await page.eval<{ x: number; y: number }>(`(() => { const f = ${frame}.getBoundingClientRect(), s = Number(${frame}.dataset.scale) / 100; return { x: f.left + 1 + 30 * s, y: f.top + 1 + 30 * s }; })()`);
           for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });

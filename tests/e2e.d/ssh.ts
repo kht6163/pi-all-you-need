@@ -49,13 +49,16 @@ export const fake = fakeSsh(FAKE_ROOT, {
   config: `Host ${ALIAS}\n  HostName ${HOSTNAME}\n  IdentityFile ${join(FAKE_ROOT, "no-such-key")}\n  UserKnownHostsFile ${join(FAKE_ROOT, "no-such-kh")}\n`,
 });
 /**
- * The fragment server's ssh: the fake (the only way a test server gets one). (Stage 10.6ao: no longer a backoff of a
- * minute, Stage 10.6aj's — a failed host's project row keeps its reason past the backoff, src/ssh/remote.ts shown.)
+ * The fragment server's first SSH backoff (ms; Stage 12.1b, a stub server's PIAYN_SSH_BACKOFF_MS, src/ssh/state.ts
+ * sshBackoffFirstMs): "the host down" waits until a failure is past it, which was 2 s (SSH_LIMITS.backoffMs.first).
  */
-export const serverEnv = sshEnv(fake);
-
-/** A server's first SSH backoff when nothing sets it (src/ssh/types.ts SSH_LIMITS.backoffMs.first). */
-const DEFAULT_BACKOFF_MS = 2000;
+const BACKOFF_MS = 500;
+/**
+ * The fragment server's ssh: the fake (the only way a test server gets one), and its first backoff. (Stage 10.6ao: no
+ * longer a backoff of a minute, Stage 10.6aj's — a failed host's project row keeps its reason past the backoff,
+ * src/ssh/remote.ts shown.)
+ */
+export const serverEnv = { ...sshEnv(fake), PIAYN_SSH_BACKOFF_MS: String(BACKOFF_MS) };
 
 /** What the steps made (the last step removes it). */
 const made: { hostId?: string; pid?: string; sid?: string } = {};
@@ -209,7 +212,7 @@ export default [
       const id = made.hostId;
       if (!id || !made.pid) throw new Error("no host or project (an earlier step failed)");
       // (Stage 10.6aj) the page's project list, asked again at the host's event, answered late as on macOS's runner under
-      // load: held until the failure is older than the server's first backoff (2 s; before Stage 10.6ao the row never
+      // load: held until the failure is past its retry time (the server's backoff, BACKOFF_MS; before Stage 10.6ao the row never
       // turned there — a failed host past its retryAt was listed available, with no later event to ask again; now the
       // row is the host's last connection, src/ssh/remote.ts shown)
       const hold = await holdRequests(page, "*/api/projects*");
@@ -233,7 +236,7 @@ export default [
         expect(await page.eval(`!!${q(`[data-ui-key="retry:${id}"]`)}`)).toBe(true);
         const h = (await hostsOf(ctx)).find((x) => x.id === id);
         held = `the host ${h?.state} ${h?.reason ?? ""} since ${h?.since}, retry at ${h?.retryAt}; ${hold.ids.length} project list request(s) held`;
-        while (h && Date.now() < Number(h.since) + DEFAULT_BACKOFF_MS + 500) await Bun.sleep(50);
+        while (h && Date.now() < Number(h.retryAt ?? Number(h.since) + BACKOFF_MS) + 300) await Bun.sleep(50);
       } finally { await hold.release(Math.max(1, hold.ids.length)).catch((e) => { throw new Error(`${held}: ${e}`); }); }
       // the project row follows the host's event (no session list refresh): unavailable, the reason in its tooltip; its
       // "+" open (Stage 10.6ao: a new session there dials the host again, tests/ssh-row.test.ts)

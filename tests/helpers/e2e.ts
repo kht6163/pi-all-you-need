@@ -195,6 +195,12 @@ export type ViewportSize = { width: number; height: number; deviceScaleFactor: n
 const VIEWPORT_ARM = `(() => { const v = window.__e2eViewport || (window.__e2eViewport = { log: [] }); if (!v.on) { v.on = () => v.log.push(innerWidth + "x" + innerHeight); addEventListener("resize", v.on); } v.log = []; return innerWidth + "x" + innerHeight; })()`;
 /** Two animation frames: the rendering update that ran the resize and its media query listeners, then one more. */
 const TWO_FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
+/**
+ * (Stage 12.1b) Two animation frames in the page: what a step waits before it checks that something did NOT happen
+ * when that thing would have come in the same task as the input (a listener run inside dispatchEvent, a click's
+ * handler) and drawn by React in the next rendering update. Not for what waits on the network or a timer.
+ */
+export const twoFrames = (page: Page): Promise<unknown> => page.eval(TWO_FRAMES);
 
 /**
  * (Stage 5.9a) The page's viewport set to `size` (Emulation.setDeviceMetricsOverride; null: the window's own again,

@@ -5,7 +5,7 @@
 // The page's fetch holds the POST (not DevTools' Fetch: its pattern cannot tell the POST from the list's GET of the
 // same path).
 import { expect } from "bun:test";
-import { freshSession, osMedia, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, osMedia, tr, twoFrames, type E2EStep } from "../helpers/e2e.ts";
 
 const HOLD = `(() => {
   window.__nbPosts = 0; window.__nbFetch = window.fetch;
@@ -58,7 +58,7 @@ export default [
         await page.until(`!document.getElementById("project-menu").hidden && !!${opt}`, "the project menu");
         expect(await page.eval<string | null>(`${opt}.getAttribute("aria-busy")`)).toBe("true");
         await page.eval(`${opt}.click()`);
-        await page.eval(`new Promise((r) => setTimeout(r, 300))`);
+        await twoFrames(page); // (a POST goes in the click's own task, as the first one did)
         expect(await page.eval<[number, string]>(`[window.__nbPosts, __piayn.current]`)).toEqual([1, sid]);
         // a list redraw keeps the "+" busy
         await page.eval(`__piayn.renderSessions()`);
