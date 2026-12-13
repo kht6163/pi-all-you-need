@@ -54,6 +54,15 @@ const wf = (op: string, extra: Record<string, unknown> = {}) => ({ action: "work
 const wfReports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report").flatMap((r: any) => String(r.text ?? "").split("\n\n").filter((t: string) => t.startsWith("[workflow ")));
 const kid = (st: any, name: string) => (st.subagents ?? []).find((s: any) => s.name === name);
 const folder = () => realpathSync(join(home, "workspace"));
+/** The live durable tasks of `kind` in `parent` (the stub's debug route: state, checkpoint, wake keys, ownership). */
+const tasksOf = async (cl: Client, kind: string, parent: string) => ((await cl.get(`/api/debug/tasks?kind=${kind}`)).j.records ?? []).filter((r: any) => String(r.conversationId) === parent);
+/**
+ * (Stage 12.1f) Nothing left that could tell `parent` of a run again: its workflows' scheduler and the courier of its
+ * reports have both ended (a report is put in the outbox by the scheduler's pass, carried by the courier). Was a sleep of
+ * 300-400 ms before counting the reports.
+ */
+const quiet = (cl: Client, parent: string) => poll("no scheduler or courier left in the parent", async () =>
+  (await tasksOf(cl, "piayn.workflow-scheduler", parent)).length === 0 && (await tasksOf(cl, "piayn.subagent-courier", parent)).length === 0, { ms: 10_000, every: 50 });
 
 describe("the pure parts", () => {
   test("scheduling: dependencies, no slots, overlapping writes, plan mode, the skip cascade only when quiet, the run's status", () => {
@@ -206,8 +215,8 @@ describe("over HTTP (stub server)", () => {
       "Operations: retry, send, amend (op guide has their form).",
     ]);
     expect((await call(parent, wf("status", { run: "wf9" }))).output).toStartWith("no_such_workflow");
-    // one report only, a while later
-    await Bun.sleep(300);
+    // one report only, once nothing could send another
+    await quiet(c, parent);
     expect(wfReports(await state(parent)).length).toBe(1);
   }, 60_000);
 
@@ -359,7 +368,7 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
     expect(wfReports(st)[2]).toStartWith("[workflow wf2 cancelled: 2 cancelled]");
     await until(long, (s) => !s.busy);
-    await Bun.sleep(300);
+    await quiet(c, parent);
     expect(wfReports(await state(parent)).length).toBe(3);
   }, 90_000);
 });
@@ -560,7 +569,7 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
 
 describe("Stage 10.4g (D495): the scheduler sleeps between its passes; a node ending or plan mode ending wakes it", () => {
   /** The live tasks of `kind` in `parent` (the stub's debug route: state, checkpoint, wake keys, ownership). */
-  const records = async (kind: string, parent: string) => ((await c.get(`/api/debug/tasks?kind=${kind}`)).j.records ?? []).filter((r: any) => String(r.conversationId) === parent);
+  const records = (kind: string, parent: string) => tasksOf(c, kind, parent);
   const asleep = (parent: string) => poll("the scheduler asleep", async () => (await records("piayn.workflow-scheduler", parent)).find((r: any) => r.status === "sleeping"), { ms: 10_000, every: 50 });
 
   // (Stage 10.9t, D552: no slots — a node waits here for one at work writing the same files)
@@ -647,7 +656,7 @@ describe("a restart while a node works", () => {
       work.open();
       const c3 = client(s2.base);
       await pollState(c3, parent, (s) => !s.busy && wfReports(s).length >= 1, { ms: 30_000, every: 50 });
-      await Bun.sleep(400);
+      await quiet(c3, parent);
       const st = await stateOf(c3, parent);
       expect(wfReports(st).length).toBe(1);
       expect(wfReports(st)[0]).toStartWith("[workflow wf1 completed: 2/2 nodes");

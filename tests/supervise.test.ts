@@ -223,6 +223,8 @@ const serveProc = (home: string, extra: string[], env: Record<string, string> = 
 const listening = (out: string) => [...out.matchAll(/\[pid (\d+)\] piayn listening/g)].map((m) => Number(m[1]));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const me = async (base: string) => { try { const r = await fetch(`${base}/api/me`); return r.ok ? await r.json() : null; } catch { return null; } };
+/** A supervisor's output and exit code: its "piayn: " lines, how many `last` lines, whether it started again, the code. */
+const once = (out: string, code: number, last: string) => [out.split("\n").filter((l) => l.startsWith("piayn: ")).length, out.split(last).length - 1, /starting it again|restarting the server/.test(out), code];
 const restart = (base: string, headers: Record<string, string> = { origin: base, "content-type": "application/json" }, method = "POST") =>
   fetch(`${base}/api/restart`, { method, headers, body: method === "POST" ? "{}" : undefined }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
 
@@ -359,9 +361,11 @@ const serveProcs = (home: string) => {
   return r.stdout.toString().split("\n").filter((l) => l.includes("bin/piayn.ts serve") && l.includes(` --home ${home} `)).map((l) => Number(l.trim().split(/\s+/)[0])).sort((a, b) => a - b);
 };
 describe("serve's default: supervised (Stage 10.9l, D547)", () => {
-  test("no flag: the server is the supervisor's child (/api/me supervised), its address line once, no supervisor under it; SIGINT to the supervisor alone stops both, exit 0", async () => {
+  // (Stage 12.1f) with PIAYN_SUPERVISED=1 left in the shell: it does not stop a no-flag serve from supervising (was a
+  // server of its own in the --no-supervise test; a no-flag serve without it: the Ctrl+C and exit-code tests below)
+  test("no flag, PIAYN_SUPERVISED=1 left in the shell: the server is the supervisor's child (/api/me supervised), its address line once, no supervisor under it; SIGINT to the supervisor alone stops both, exit 0", async () => {
     const home = join(tmp, "home-def");
-    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome, PIAYN_SUPERVISED: "1" } });
     try {
       await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
       const [pid] = listening(s.out());
@@ -382,20 +386,29 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
     } finally { s.p.kill("SIGKILL"); await s.p.exited; }
   }, 60_000);
 
-  test("--no-supervise: one process, not supervised; PIAYN_SUPERVISED=1 left in the shell does not stop a no-flag serve from supervising", async () => {
-    const plain = await spawnServe({ home: join(tmp, "home-nosv"), args: ["--no-supervise"], env: { HOME: testHome } });
+  // (Stage 12.1f) one plain server for what was three: this test's, "POST /api/restart without --supervise"'s (the same
+  // server with PIAYN_SUPERVISED=1) and the held home's holder of the exit-code test below. Nothing here changes it:
+  // the restart is refused, the supervisor on its home ends before any child.
+  test("--no-supervise, PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor): one process, not supervised, 409, still running; the usual Origin / content-type / method checks; a no-flag serve on its held home: exit 3, the server started once", async () => {
+    const home = join(tmp, "home-nosv");
+    const plain = await spawnServe({ home, args: ["--no-supervise"], env: { HOME: testHome, PIAYN_SUPERVISED: "1" } });
     try {
       await poll("the plain server", () => listening(plain.out()).length === 1, { ms: 30_000, every: 50 });
       expect(listening(plain.out())).toEqual([plain.p.pid]);
       expect((await me(plain.base))!.supervised).toBe(false);
       expect(await restart(plain.base)).toMatchObject({ status: 409, j: { code: "not_supervised" } });
+      expect((await restart(plain.base, { "content-type": "application/json" })).status).toBe(403); // no Origin
+      expect((await restart(plain.base, { origin: "http://evil.example", "content-type": "application/json" })).status).toBe(403);
+      expect((await restart(plain.base, { origin: plain.base, "content-type": "text/plain" })).status).toBe(415);
+      expect((await restart(plain.base, {}, "GET")).status).toBe(405);
+      expect(alive(plain.p.pid)).toBe(true);
+      // a held home (exit 3): the supervisor ends with the code, the server started once
+      const b = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+      const code = await b.p.exited;
+      await poll("the supervisor's last line", () => b.out().includes("(code 3); exiting"), { ms: 5000, every: 50 });
+      expect(once(b.out(), code, "the server cannot start (code 3); exiting")).toEqual([1, 1, false, 3]);
+      expect((await me(plain.base))!.supervised).toBe(false); // (still the one server of that home)
     } finally { plain.p.kill("SIGTERM"); await plain.p.exited; }
-    const left = await spawnServe({ home: join(tmp, "home-left"), supervise: "default", env: { HOME: testHome, PIAYN_SUPERVISED: "1" } });
-    try {
-      await poll("the supervised server", () => listening(left.out()).length === 1, { ms: 30_000, every: 50 });
-      expect(listening(left.out())[0]).not.toBe(left.p.pid);
-      expect((await me(left.base))!.supervised).toBe(true);
-    } finally { left.p.kill("SIGTERM"); await left.p.exited; }
   }, 60_000);
 
   test("--supervise with --no-supervise: exit 2 before the home", () => {
@@ -404,17 +417,8 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
     expect([r.exitCode, r.stderr.toString().includes("--supervise and --no-supervise"), existsSync(home)]).toEqual([2, true, false]);
   }, 30_000);
 
-  test("a held home (exit 3), a taken port (exit 4), an address not up (exit 1): the supervisor ends with the code, the server started once", async () => {
-    const once = (out: string, code: number, last: string) => [out.split("\n").filter((l) => l.startsWith("piayn: ")).length, out.split(last).length - 1, /starting it again|restarting the server/.test(out), code];
-    const home = join(tmp, "home-def-lock");
-    const a = await spawnServe({ home, args: ["--no-supervise"], env: { HOME: testHome } });
-    try {
-      await poll("the plain server", () => listening(a.out()).length === 1, { ms: 30_000, every: 50 });
-      const b = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
-      const code = await b.p.exited;
-      await poll("the supervisor's last line", () => b.out().includes("(code 3); exiting"), { ms: 5000, every: 50 });
-      expect(once(b.out(), code, "the server cannot start (code 3); exiting")).toEqual([1, 1, false, 3]);
-    } finally { a.p.kill("SIGTERM"); await a.p.exited; }
+  // (a held home's exit 3: "--no-supervise, PIAYN_SUPERVISED=1 alone ..." above, on its server's home)
+  test("a taken port (exit 4), an address not up (exit 1): the supervisor ends with the code, the server started once", async () => {
     const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     try {
       const c = await spawnServe({ home: join(tmp, "home-def-port"), supervise: "default", port: held.port, env: { HOME: testHome } });
@@ -461,22 +465,8 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
   }, 60_000);
 });
 
-describe("POST /api/restart without --supervise", () => {
-  // (a plain --no-supervise server's supervised false and 409: "serve's default > --no-supervise: ...")
-  test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor) with --no-supervise: not supervised, 409, still running; the usual Origin / content-type / method checks", async () => {
-    const s = await serveProc(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
-    try {
-      await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
-      expect((await me(s.base))!.supervised).toBe(false);
-      expect(await restart(s.base)).toMatchObject({ status: 409, j: { code: "not_supervised" } });
-      expect((await restart(s.base, { "content-type": "application/json" })).status).toBe(403); // no Origin
-      expect((await restart(s.base, { origin: "http://evil.example", "content-type": "application/json" })).status).toBe(403);
-      expect((await restart(s.base, { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
-      expect((await restart(s.base, {}, "GET")).status).toBe(405);
-      expect(alive(s.p.pid)).toBe(true);
-    } finally { s.p.kill("SIGTERM"); await s.p.exited; }
-  }, 60000);
-});
+// (POST /api/restart without --supervise — PIAYN_SUPERVISED=1 alone, 409, the Origin / content-type / method checks:
+// "serve's default > --no-supervise, PIAYN_SUPERVISED=1 alone ...", Stage 12.1f)
 
 describe("Settings > General > Restart server", () => {
   for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
