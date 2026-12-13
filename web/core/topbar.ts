@@ -33,8 +33,21 @@ export type TopbarEnv = {
   after?: () => void;
 };
 
+/** (Stage 12.1l) Two values of the store's fields alike: the same, or flat objects (chip, pill, status) of the same
+ *  primitive values (each is made new here, never changed in place). */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) || Array.isArray(b)) return false;
+  const ka = Object.keys(a), o = a as Record<string, unknown>, p = b as Record<string, unknown>;
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && Object.is(o[k], p[k]));
+}
+
 export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
-  const set = (patch: Partial<TopbarState>): void => { store.setState(patch); };
+  /** The store takes `patch` unless it changes nothing (a stream's states mostly do not: then nothing draws again). */
+  const set = (patch: Partial<TopbarState>): void => {
+    const s = store.getState() as Record<string, unknown>;
+    if (Object.entries(patch).some(([k, v]) => !same(s[k], v))) store.setState(patch);
+  };
 
   /** The project chip: the open session's project (with none open: where the next one goes); null: hidden. */
   function chip(): TopbarState["chip"] {

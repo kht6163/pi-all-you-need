@@ -93,6 +93,21 @@ describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/fea
     act(() => bar.sync({ items: [], branch: "main" }));
     expect([$("title").textContent, ($("title-btn") as HTMLButtonElement).disabled, $("wt-pill").hidden, $("wt-branch").textContent, p.last.branch]).toEqual(["Fix the tests", false, false, "main", "main"]);
     expect([$("wt-pill").classList.contains("detached"), $("wt-pill").getAttribute("aria-busy"), $("wt-pill").getAttribute("role"), $("wt-pill").tabIndex]).toEqual([false, null, "button", 0]);
+    // (Stage 12.1l) a state that changes nothing of the header (most of a stream's) tells the store's subscribers nothing
+    // (the chip and the pill made again are alike); one that does still draws. after() runs each time, as before.
+    let told = 0;
+    const un = stores().topbar.subscribe(() => { told++; });
+    p.pid = "p1";
+    act(() => bar.sync({ items: [], branch: "main" }));
+    const after = p.after;
+    act(() => bar.sync({ items: [{ type: "text" }], branch: "main", busy: true }));
+    act(() => bar.sync({ items: [], branch: "main" }));
+    const quiet = told;
+    act(() => bar.sync({ items: [], branch: "dev" }));
+    un();
+    expect([quiet, told, $("wt-branch").textContent, p.after - after]).toEqual([1, 2, "dev", 3]);
+    act(() => bar.sync({ items: [], branch: "main" }));
+    p.pid = null;
     act(() => bar.tip({ model: "a/m" }));
     expect($("title").title).toBe(`#7 · ${tt("session.lastModel", { model: "a/m" })}`);
     p.model = "a/m"; // (the footer names the same: only the id)
