@@ -4649,7 +4649,7 @@
     "note.time_gap_days": "About {count, plural, one {# day} other {# days}} since the previous message",
 
     // ---- todo
-    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    // the to-do graph's words (Stage 11.9y, D607): the agent map; (Stage 12.0a, D608) the work popover, the overview's to-do row, the todo tool's card
     "todo.title": "To-do",
     "todo.live.waiting": "Waiting",
     "todo.live.ready": "Ready",
@@ -4665,6 +4665,10 @@
     "todo.done": "{done}/{total} done",
     "todo.handed": "{count} handed off",
     "todo.check": "{count} to check",
+    "todo.src": "The agent's to-do graph",
+    "todo.openMap": "Map", // SHORT
+    "todo.card": "To-do {done}/{total}",
+    "todo.next": "Next: {step}",
 
     // ---- topbar
     // sidebar footer, top bar

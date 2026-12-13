@@ -1,7 +1,8 @@
 // Plan progress's small parts (Stage 5.2d, D274; 5.2e, D275; React since Stage 8.6h: was public/app.d/progress.js): a
 // list row's "3/7" before its status mark (sessionRow 32; data-state done once every step is, blocked with a blocked
 // one) and the progress tool's card line (toolCard 52): the list a call left ("Progress 3/7 · Now: …") or that it
-// removed it. Step names are the server's: text only.
+// removed it. Step names are the server's: text only. (Stage 12.0a, D608) The todo tool's card says its plan in the
+// plan's words: "To-do 2/9 · Next: t2 …" (src/todo.ts todoCardOf: what the call left, not what the children do now).
 import type { ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { progressRowOf } from "../../lib/progress.ts";
@@ -18,15 +19,16 @@ export function ProgMark({ args }: { args: unknown[] }): ReactNode {
   );
 }
 
-export function ProgCall({ item }: { item: { progress?: any } }): ReactNode {
+export function ProgCall({ item }: { item: { name?: string; progress?: any } }): ReactNode {
   const t = useT();
   const p = item.progress;
   if (!p) return null;
   if (p.cleared) return <p className="prog-call">{t("progress.cardCleared")}</p>;
-  const now = p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone");
+  const todo = item.name === "todo";
+  const now = p.now ? t(p.nowBlocked ? "progress.blockedNow" : todo ? "todo.next" : "progress.now", { step: p.now }) : t("progress.allDone");
   return (
     <p className="prog-call" data-state={!p.now ? "done" : p.nowBlocked ? "blocked" : "open"}>
-      {`${t("progress.card", { done: p.done, total: p.total })}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`}
+      {`${t(todo ? "todo.card" : "progress.card", { done: p.done, total: p.total })}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`}
     </p>
   );
 }

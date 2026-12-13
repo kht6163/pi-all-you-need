@@ -38,6 +38,26 @@
 .pp-state{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; } /* (the mark's words, for a screen reader) */
 .pp-text{ min-width:0; overflow-wrap:anywhere; }
 .pp-hide{ margin-top:var(--s-2); font-size:12px; }
+/* (Stage 12.0a, D608; mock MKA) the todo plan's nodes: mark, id, title, state (or "← t2") on a line, whose and the note
+   under it; achromatic — the doing one and one back with a report bold, done struck, waiting muted; Hide and Map in a row */
+.pp-nodes{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+.pp-node{ display:flex; flex-direction:column; gap:1px; padding:2px 0; font-size:13px; line-height:1.4; color:var(--fg); min-width:0; }
+.pp-nl1, .pp-nl2{ display:flex; align-items:baseline; gap:6px; min-width:0; }
+.pp-nsym{ width:1.1em; flex:none; text-align:center; color:var(--fg-muted); }
+.pp-nid{ flex:none; font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); }
+.pp-node .pp-text{ flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pp-nst{ flex:none; font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.pp-nl2{ align-items:center; padding-left:calc(1.1em + 6px); font-size:12px; color:var(--fg-subtle); }
+.pp-nby{ display:inline-flex; align-items:center; gap:3px; flex:0 1 auto; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 5px; line-height:16px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--fg-muted); }
+.pp-nby--plan{ border-style:dashed; }
+.pp-nbi{ width:10px; height:10px; flex:none; }
+.pp-nnote{ min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pp-node--doing .pp-text, .pp-node--doing .pp-nsym, .pp-node--reported .pp-nst, .pp-node--blocked .pp-nst{ font-weight:600; color:var(--fg); }
+.pp-node--done .pp-text{ color:var(--fg-muted); text-decoration:line-through; }
+.pp-node--waiting .pp-text, .pp-node--dropped .pp-text{ color:var(--fg-muted); }
+.pp-node--failed .pp-nst, .pp-node--failed .pp-nsym{ color:var(--danger); }
+.pp-acts{ display:flex; gap:var(--s-3); }
+.pp-acts .link-btn{ margin-top:var(--s-2); font-size:12px; }
 /* (Stage 5.6i) the goal's part: its command, its state, Change… / Drop or Set a goal… */
 .pp-goal{ display:flex; flex-direction:column; gap:2px; margin-top:var(--s-2); padding-top:var(--s-2); border-top:1px solid var(--border); font-size:13px; }
 .pp-goal:first-child{ margin-top:0; padding-top:0; border-top:0; }
@@ -47,7 +67,7 @@
 .pp-goal[data-goal=gave_up] .pp-goal-state{ color:var(--danger); }
 .pp-goal-acts{ display:flex; flex-direction:column; margin-top:2px; }
 .pp-goal-acts .link-btn{ font-size:12px; }
-@media (hover: none), (pointer: coarse){ .pp-hide, .pp-goal-acts .link-btn{ min-height:44px; } }
+@media (hover: none), (pointer: coarse){ .pp-hide, .pp-map, .pp-goal-acts .link-btn{ min-height:44px; } }
 .s-prog{ flex:none; font:500 11px/1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--fg-subtle); }
 .s-prog[data-state=done]{ color:var(--fg); }
 .s-prog[data-state=blocked]{ color:var(--danger); }

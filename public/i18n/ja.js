@@ -4644,7 +4644,7 @@
     "note.time_gap_days": "前のメッセージから約 {count} 日",
 
     // ---- todo
-    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    // the to-do graph's words (Stage 11.9y, D607): the agent map; (Stage 12.0a, D608) the work popover, the overview's to-do row, the todo tool's card
     "todo.title": "やること",
     "todo.live.waiting": "待機",
     "todo.live.ready": "次に着手",
@@ -4660,6 +4660,10 @@
     "todo.done": "{done}/{total} 完了",
     "todo.handed": "委任 {count}",
     "todo.check": "確認待ち {count}",
+    "todo.src": "エージェントのやることグラフ",
+    "todo.openMap": "マップ", // SHORT
+    "todo.card": "やること {done}/{total}",
+    "todo.next": "次: {step}",
 
     // ---- topbar
     // sidebar footer, top bar

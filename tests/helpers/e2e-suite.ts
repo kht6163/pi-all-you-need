@@ -45,7 +45,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   incoming: 3300, "lang-load": 3200, limits: 3100, "log-visibility": 14400, mcp: 18000, "mcp-remote": 13800,
   "memory-call": 4900, "new-busy": 2300, overview: 2100, "page-scroll": 12700,
   peek: 11600, "phone-keyboard": 28900, pip: 36500, "pr-comment": 4000, "pr-create": 7100, "pr-watch": 4300,
-  priority: 5600, progress: 8400, push: 7200, "queue-modes": 8600, "queue-phone": 4400, "quote-reply": 9000,
+  priority: 5600, progress: 7400, push: 7200, "queue-modes": 8600, "queue-phone": 4400, "quote-reply": 9000,
   render: 4400, "run-failure": 3500, "running-now": 5300, schedules: 4500, "session-ctx": 9000,
   "session-tags": 3300, "sidebar-tree": 2100, spend: 10900, ssh: 12900, "ssh-keychain": 9300,
   "stream-park": 2100, "stream-watch": 3500, subagents: 14800, "subagents-board": 13000, teams: 20800, thinking: 1100,
@@ -56,6 +56,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   skills: 2700, // (Stage 11.1e: twice its local time, until the next refresh)
   "bare-paths": 2400, // (Stage 11.1r: twice its local time, until the next refresh)
   "cleanup-git": 6200, // (Stage 11.9z: twice its local time, until the next refresh)
+  todo: 3400, // (Stage 12.0a, with progress's todo step: twice its local time, until the next refresh)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time (on CI's macOS runner). */
 export const E2E_WEIGHT_NEW = 5000;

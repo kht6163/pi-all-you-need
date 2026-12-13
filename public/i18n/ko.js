@@ -4672,7 +4672,7 @@
     "note.time_gap_days": "지난 메시지 뒤 약 {count}일이 지났어요",
 
     // ---- todo
-    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    // the to-do graph's words (Stage 11.9y, D607): the agent map; (Stage 12.0a, D608) the work popover, the overview's to-do row, the todo tool's card
     "todo.title": "할 일",
     "todo.live.waiting": "기다림",
     "todo.live.ready": "할 차례",
@@ -4688,6 +4688,10 @@
     "todo.done": "{done}/{total} 완료",
     "todo.handed": "맡김 {count}",
     "todo.check": "확인 필요 {count}",
+    "todo.src": "에이전트의 할 일 그래프",
+    "todo.openMap": "지도", // SHORT
+    "todo.card": "할 일 {done}/{total}",
+    "todo.next": "다음: {step}",
 
     // ---- topbar
     // sidebar footer, top bar

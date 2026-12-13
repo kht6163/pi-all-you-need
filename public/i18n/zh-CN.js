@@ -4645,7 +4645,7 @@
     "note.time_gap_days": "距上一条消息约 {count} 天",
 
     // ---- todo
-    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    // the to-do graph's words (Stage 11.9y, D607): the agent map; (Stage 12.0a, D608) the work popover, the overview's to-do row, the todo tool's card
     "todo.title": "待办",
     "todo.live.waiting": "等待",
     "todo.live.ready": "可开始",
@@ -4661,6 +4661,10 @@
     "todo.done": "{done}/{total} 已完成",
     "todo.handed": "已委派 {count}",
     "todo.check": "待核对 {count}",
+    "todo.src": "智能体的待办图",
+    "todo.openMap": "图", // SHORT
+    "todo.card": "待办 {done}/{total}",
+    "todo.next": "下一步: {step}",
 
     // ---- topbar
     // sidebar footer, top bar

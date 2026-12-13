@@ -1529,7 +1529,10 @@ progress, else its next one, else one handed to someone else (with that one's na
 team member is done only when the agent marks it after checking the report. A call with an unknown id, a node waiting
 for itself or for one that waits for it, or one id marked twice changes nothing and says why. Plan mode asks for the
 plan with the tool, and an approved plan asks the agent to keep it current. Subagents, team members and code mode
-scripts (`tools.todo`) can use it too. Its card says `Progress 1/3 · Now: fix it`. The switch adds about 2,100
+scripts (`tools.todo`) can use it too. Its card says `To-do 1/3 · Next: fix it` (Stage 12.0a). In the overview the
+row is named To-do, with what is next and how many steps are handed off or back with a report to check; its Details
+lists the nodes in the plan's order (a mark, the id, the title, the state or `← t2, t4` while one waits, whose it is
+and its note) with Hide and Map, and the row's map icon opens the agent map on the plan. The switch adds about 2,100
 characters to every session's prompt; off, progress comes from the checklists in the agent's messages only. (It
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 

@@ -9,6 +9,8 @@
 // (Stage 9.9a, D464) The chip is hidden in the top bar (web/features/topbar/topbar.css): the overview's progress / goal
 // row says it and its Details opens the popover, drawn into the overview's box (progUi.host, a portal) with the focus
 // back on that button (progUi.opener); a click on the chip (code, the e2e) opens the overview on it.
+// (Stage 12.0a, D608) The todo tool's plan: the popover lists its nodes (./TodoNodes.tsx), says where it comes from (the
+// agent's to-do graph) and has Map beside Hide (the agent map, web/features/agent-graph).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../core/api.ts";
@@ -24,6 +26,8 @@ import { ProgBar, progState } from "./Bar.tsx";
 import { openAside } from "../aside/aside.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { progressOf, workChipOf, workGoalState } from "../../lib/progress.ts";
+import { openAgentMap } from "../agent-graph/store.ts";
+import { TodoNodes, todoCounts, todoOf } from "./TodoNodes.tsx";
 
 const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 
@@ -38,9 +42,10 @@ function goalLine(w: any, t: typeof tt): string {
   return t(w.end.event === "met" ? "progress.goalMetState" : "progress.goalGaveUpState", { tries: w.end.tries, max: w.end.max });
 }
 
-function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (f: () => Promise<void>) => void; close: (refocus: boolean) => void }): ReactNode {
+function Pop({ p, w, busy, run, close, state }: { p: any; w: any; busy: boolean; run: (f: () => Promise<void>) => void; close: (refocus: boolean) => void; state: unknown }): ReactNode {
   const t = useT();
   const sid = stores().session.getState().sid;
+  const m = p && p.source === "todo" ? todoOf(state) : null;
   const btn = (pp: string, label: string, title: string, onClick: () => void) => (
     <button key={pp} type="button" className={`link-btn pp-${pp}`} data-pp={pp} title={title || undefined} aria-disabled={busy ? "true" : undefined} onClick={onClick}>{label}</button>
   );
@@ -73,21 +78,27 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
       {p ? (
         <>
           <div className="pp-head">
-            <span className="pp-title">{t("progress.title")}</span>
-            <span className="pp-count">{`${t("progress.chip", { done: p.done, total: p.total })}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""}`}</span>
+            <span className="pp-title">{t(p.source === "todo" ? "todo.title" : "progress.title")}</span>
+            <span className="pp-count">{m ? [t("progress.chip", { done: p.done, total: p.total }), ...todoCounts(m, t, p.blocked)].join(" · ") : `${t("progress.chip", { done: p.done, total: p.total })}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""}`}</span>
           </div>
-          <p className="pp-src">{t(p.source === "tool" ? "progress.fromTool" : "progress.fromAnswer")}</p>
-          <ol className="pp-steps">
+          <p className="pp-src">{t(p.source === "todo" ? "todo.src" : p.source === "tool" ? "progress.fromTool" : "progress.fromAnswer")}</p>
+          {m ? <TodoNodes m={m} /> : <ol className="pp-steps">
             {p.steps.map((s: any, i: number) => (
               <li key={i} className="pp-step" data-state={s.state}>
                 <span className="pp-mark" aria-hidden="true" /><span className="pp-state">{t(`progress.state.${s.state}`)}</span><span className="pp-text">{s.text}</span>
               </li>
             ))}
-          </ol>
-          {p.total > p.steps.length ? <p className="pp-more">{t("progress.more", { count: p.total - p.steps.length })}</p> : null}
+          </ol>}
+          {!m && p.total > p.steps.length ? <p className="pp-more">{t("progress.more", { count: p.total - p.steps.length })}</p> : null}
         </>
       ) : null}
-      {p || w.end ? btn("hide", t("progress.hide"), t(p ? "progress.hideTitle" : "progress.hideEndTitle"), hide) : null}
+      {m ? (
+        <div className="pp-acts">
+          {btn("hide", t("progress.hide"), t("progress.hideTitle"), hide)}
+          {/* (the focus back on Details first: the map gives it back there) */}
+          {btn("map", t("todo.openMap"), t("ag.openTitle"), () => { close(true); openAgentMap(); })}
+        </div>
+      ) : p || w.end ? btn("hide", t("progress.hide"), t(p ? "progress.hideTitle" : "progress.hideEndTitle"), hide) : null}
       <div className="pp-goal" data-goal={g || "none"}>
         <span className="pp-title">{t("progress.goalHead")}</span>
         {w.goal ? <code className="pp-goal-cmd">{w.goal.command}</code> : null}
@@ -131,7 +142,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   if (w && p) {
     count = t("progress.chip", { done: p.done, total: p.total });
     now = p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone");
-    labels.push(`${t("progress.title")}: ${count}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`);
+    labels.push(`${t(p.source === "todo" ? "todo.title" : "progress.title")}: ${count}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`);
   }
   if (w) {
     g = workGoalState(w);
@@ -139,10 +150,10 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   }
   const label = labels.join(" · ");
   const box = (
-    <div ref={pop} id="progress-pop" className="menu progress-pop" role="dialog" hidden={!(open && w)} aria-label={w ? t(p ? "progress.title" : "progress.goalHead") : undefined}
+    <div ref={pop} id="progress-pop" className="menu progress-pop" role="dialog" hidden={!(open && w)} aria-label={w ? t(p ? (p.source === "todo" ? "todo.title" : "progress.title") : "progress.goalHead") : undefined}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); } }}
       onBlur={(e) => { const to = e.relatedTarget as Node | null; if (!to || pop.current?.contains(to) || chip.current?.contains(to) || progUi.getState().opener?.contains(to)) return; close(false); }}>
-      {open && w ? <Pop p={p} w={w} busy={busy} run={run} close={close} /> : null}
+      {open && w ? <Pop p={p} w={w} busy={busy} run={run} close={close} state={state} /> : null}
     </div>
   );
   return (
