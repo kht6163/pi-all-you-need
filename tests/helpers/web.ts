@@ -6,12 +6,19 @@
 //   W.fakeApi({ "/api/version": {...} }) // answers by path (an Error value: thrown)
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach } from "bun:test";
+import type { IFetchInterceptor } from "happy-dom";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../../src/static.ts";
 import { domPrintOff, domPrintOn } from "./dom-print.ts";
 import { ROOT } from "./env.ts";
 
 type Answer = unknown | Error | (() => unknown);
+
+const PAGE_URL = "http://localhost/";
+/** (Stage 12.1a) happy-dom's fetch interceptor: a request to the page's origin gets a bare 404 (no network, no log line). */
+const pageOriginAnswer: NonNullable<IFetchInterceptor["beforeAsyncRequest"]> = async ({ request, window }) => {
+  if (new URL(request.url).origin === new URL(PAGE_URL).origin) return new window.Response(null, { status: 404, statusText: "Not Found" });
+};
 
 /**
  * (Stage 8.5a, D421; design 8.5 §6 "async render flake") React's "An update to X inside a test was not wrapped in
@@ -49,7 +56,11 @@ export async function webEnv() {
     if (a.some((x) => typeof x === "string" && x.includes(ACT_WARNING))) actWarnings++;
     consoleError.apply(console, a as []);
   };
-  if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
+  // (Stage 12.1a, E8) the page's own origin is answered here, never on the network: happy-dom fetched index.html's
+  // <link rel=preload> (/api/me, /api/sessions, /api/projects) and a few direct GETs from the real localhost:80 — on CI
+  // ECONNREFUSED / "Failed to preload resource" lines (23–52 pairs a run) in the failure logs, on a machine with a
+  // server on port 80 that server's 404s. Answered 404 as no server here would; other origins (a test's own server) pass.
+  if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: PAGE_URL, settings: { fetch: { interceptor: { beforeAsyncRequest: pageOriginAnswer } } } });
   // (Stage 8.8y6) a failed expect with a node inside prints it short, not happy-dom's whole graph (tests/helpers/dom-print.ts)
   domPrintOn();
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
