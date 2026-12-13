@@ -49,6 +49,8 @@ setPage({
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/background/index.ts"); });
 await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
+// (Stage 12.1j) the panel's frame as drawn before its lazy chunk (BgParts.tsx) is here: the first test compares it
+const beforeChunk = document.getElementById("bg-panel")?.outerHTML ?? null;
 await W.partsKept("composer.afterForm");
 // (Stage 9.1g: the requests are ./requests.ts, a lazy chunk — imported first, so they run as they did, in the act they start in)
 const S = { ...(await import("../web/features/background/store.ts")), ...(await import("../web/features/background/requests.ts")) };
@@ -86,8 +88,13 @@ describe("background tasks (React)", () => {
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
     expect(typeof TW.exposed().openBg).toBe("function"); // (window.__piayn.openBg)
     // (Stage 10.4m, D502: no pill under the composer — the third column lists the running tasks, web/features/subagents)
-    // (Stage 12.1e) the panel's frame is a lazy chunk (BgParts.tsx): drawn once it is here
+    // (Stage 12.1e) the panel's sheet is a lazy chunk (BgParts.tsx); (Stage 12.1j) until it is here, its closed frame
+    // (#bg-panel, hidden: the e2e and the CSS find it by its id, web/core/sheet.tsx) — the same markup as the closed sheet
     await W.waitFor(() => expect([partsOf("composer.afterForm").length, document.getElementById("bg-pill"), $("bg-panel").hidden]).toEqual([0, null, true]));
+    const { BgSheet } = await import("../web/features/background/BgParts.tsx");
+    const closed = W.render(createElement(BgSheet)); // (a second one, portaled to the body's end)
+    expect([beforeChunk, document.querySelectorAll("#bg-panel").length]).toEqual([document.body.lastElementChild!.outerHTML, 2]);
+    closed.unmount();
   });
 
   test("the counts: GET /api/background answered after a `background` event keeps the event's count; answers in the order asked; the open session's state wins", async () => {

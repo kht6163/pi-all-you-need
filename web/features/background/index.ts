@@ -4,6 +4,7 @@
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
 // sessionOpen 183, sessionClose 173). openBg for window.__piayn (bridge provided).
+import { createElement } from "react";
 import { hook } from "../../core/hub.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
@@ -17,14 +18,19 @@ import { registerTranscriptView } from "../transcript/views.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { withCss } from "../../core/css.ts";
 import { chunk } from "../../core/chunk.ts";
+import { Sheet, sheetClosed } from "../../core/sheet.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel, withReq } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { icon as libIcon } from "../../lib/core-markdown.ts";
 
 // (Stage 12.1e, W9) the panel's frame, the log row and a session row's mark are a lazy chunk (BgParts.tsx: its rules
-// with it); the panel's at the first idle after boot, the others at their first mount
+// with it); the panel's at the first idle after boot, the others at their first mount. (Stage 12.1j) Until the panel's
+// chunk is here, its frame closed (#bg-panel, hidden: the sheet BgParts.tsx draws, closed — the e2e and the CSS find it by
+// its id, web/core/sheet.tsx), as PiP's #pip
+const shut = sheetClosed();
+const Closed = () => createElement(Sheet, { id: "bg-panel", box: "bg-board", panel: "bg-pnl", title: "bg-title", layer: "background", state: shut, onBack: () => {} });
 const parts = () => chunk(withCss("background", import("./BgParts.tsx")));
-const BgSheet = lazyPart(() => parts().then((m) => m.BgSheet), { early: true });
+const BgSheet = lazyPart(() => parts().then((m) => m.BgSheet), { frame: Closed, early: true });
 const BgRow = lazyPart(() => parts().then((m) => m.BgRow));
 const BgRowMark = lazyPart(() => parts().then((m) => m.BgRowMark));
 part("layers", BgSheet, { order: 20 }); // (Stage 8.9g, D438)
