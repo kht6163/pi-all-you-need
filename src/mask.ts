@@ -800,32 +800,103 @@ export function maskedStreamingPrefix(text: string, mask: (s: string) => string 
 
 /**
  * maskedStreamingPrefix for one growing text (a streamed text/thinking block), incremental: the part already released
- * is cached and only the newly safe part is masked, so a long stream costs O(n) masking instead of O(n^2). Cuts are at
- * whitespace and never inside a known secret (even one containing whitespace), so masking piece by piece gives the same
- * result. If the text does not extend the cached prefix, or the safe point moves back (a longer secret was registered
- * meanwhile), it starts over.
+ * is cached and only the newly safe part is masked. Cuts are at whitespace and never inside a known secret (even one
+ * containing whitespace), so masking piece by piece gives the same result. If the text does not extend the released
+ * part, or the safe point moves back (a longer secret was registered meanwhile), it starts over.
+ *
+ * (Stage 12.1m) Linear over a stream when the caller says what each text added (`get(text, added)`; models.ts: the
+ * delta of a text_delta/thinking_delta event). The text itself is then not read: a streamed block's text is a rope
+ * (pi-ai's `block.text += delta`), and reading even one character of a rope copies all of it, so comparing or
+ * scanning the text at every event made a stream quadratic (1 MiB in 64-character steps: 620 ms). It keeps its own
+ * copy instead: the text from `off` on (all a cut can still read) and the part before it in pieces. The output is
+ * always maskedStreamingPrefix of that copy: had `added` been wrong, what is shown would still be a correctly masked
+ * text (the copy), only not the caller's. Without `added`, or when the lengths do not agree, the text is compared with
+ * the released part as before 12.1m (the same string as last time is not read again).
  */
 export class StreamingPrefix {
-    private src = ""; // the raw prefix already masked and released
+    private head: string[] = []; // the text before `off`, in pieces (joined only to start over)
+    private tail = ""; // the text from `off` on
+    private off = 0;
+    private rel = 0; // the text before `rel` is masked and released: `out`
     private out = "";
-    private last = 0; // length of the last text
+    private given: string | undefined; // the text as the last call got it
+    // The last cut computed (cutAgain): the known set's size then (it only grows), its limit, and the indexes of the
+    // whitespace at or after that limit (those then and those added since).
+    private doneSize = -1;
+    private doneLimit = 0;
+    private ws: number[] = [];
     /** Characters of the last text not released yet. */
-    get held(): number { return this.last - this.src.length; }
+    get held(): number { return this.off + this.tail.length - this.rel; }
     constructor(private mask: (s: string) => string = maskExec) {}
-    get(text: string): string {
-        // Streamed blocks only grow; if this text does not extend the cached prefix (full comparison), start over.
-        if (this.src && !text.startsWith(this.src)) { this.src = ""; this.out = ""; }
-        this.last = text.length;
-        let cut = safeCut(text);
-        if (cut < this.src.length) { this.src = ""; this.out = ""; cut = safeCut(text); }
-        if (cut > this.src.length) {
-            this.out += this.mask(text.slice(this.src.length, cut));
-            this.src = text.slice(0, cut);
+    /**
+     * The masked safe prefix of `text` (maskedStreamingPrefix). `added`: what `text` added to the last call's text,
+     * when the caller knows it; used (and `text` not read) only when the lengths agree.
+     */
+    get(text: string, added?: string): string {
+        if (added !== undefined && this.given !== undefined && text.length === this.off + this.tail.length + added.length) this.append(added);
+        else if (text !== this.given) this.take(text);
+        this.given = text;
+        return this.cutAgain();
+    }
+    private append(added: string) {
+        const at = this.off + this.tail.length;
+        this.tail += added;
+        for (let i = 0; i < added.length; i++) if (isWsCode(added.charCodeAt(i))) this.ws.push(at + i);
+    }
+    /** A text given whole: the released part is kept if the text starts with it (full comparison), else start over. */
+    private take(text: string) {
+        if (this.rel && !this.extendsReleased(text)) { this.rel = 0; this.out = ""; }
+        this.head = [];
+        this.off = 0;
+        this.tail = text;
+        this.doneSize = -1; // it may differ anywhere from the last text: the last cut says nothing
+    }
+    /** Whether `text` starts with the released part (compared piece by piece: off <= rel always). */
+    private extendsReleased(text: string): boolean {
+        let at = 0;
+        for (const p of this.head) { if (!text.startsWith(p, at)) return false; at += p.length; }
+        return text.startsWith(this.tail.slice(0, this.rel - this.off), at);
+    }
+    /** The whole text as one string (the window becomes all of it). */
+    private whole(): string {
+        if (this.head.length) { this.tail = this.head.join("") + this.tail; this.head = []; this.off = 0; }
+        return this.tail;
+    }
+    private cutAgain(): string {
+        const total = this.off + this.tail.length, size = known.size, longest = longestKnownSecret();
+        const limit = total - Math.max(HOLD_BACK, longest - 1);
+        // The same known set, and the text only grew with no whitespace in [doneLimit, limit]: safeCut's first point (the
+        // last whitespace at or before the limit) is the one it found then, before doneLimit; every window its secret
+        // search reads from there ends by doneLimit + longest - 1, inside the text of then. So it reads the same
+        // characters and gives the same cut, which is `rel` (every call leaves rel = safeCut of its text).
+        if (size === this.doneSize && this.doneLimit > 0 && !(this.ws.length && this.ws[0] <= limit)) return this.out;
+        // safeCutAt reads from rel - max(1, longest - 1) on: a secret longer than when the window was trimmed needs
+        // the whole text.
+        const reach = Math.max(1, longest - 1);
+        if (this.off > 0 && this.off > this.rel - reach) this.whole();
+        let cut = safeCutAt(this.tail, this.off, this.rel);
+        if (cut < this.rel) { this.rel = 0; this.out = ""; cut = safeCutAt(this.whole(), 0, 0); }
+        if (cut > this.rel) {
+            this.out += this.mask(this.tail.slice(this.rel - this.off, cut - this.off));
+            this.rel = cut;
+        }
+        this.doneSize = size;
+        this.doneLimit = limit;
+        this.ws = [];
+        if (limit > 0) for (let i = Math.max(limit, this.off); i < total; i++) if (isWsCode(this.tail.charCodeAt(i - this.off))) this.ws.push(i);
+        // Drop from the window what the next cut does not read (at least TRIM_MIN at a time: each trim copies the rest).
+        const keep = this.rel - reach;
+        if (keep - this.off >= TRIM_MIN) {
+            this.head.push(this.tail.slice(0, keep - this.off));
+            this.tail = this.tail.slice(keep - this.off);
+            this.off = keep;
         }
         return this.out;
     }
 }
+const TRIM_MIN = 1024;
 
+const isWsCode = (c: number) => c === 32 || c === 10 || c === 9;
 /**
  * Length of the prefix that can be masked and released now: up to the last whitespace at least
  * max(HOLD_BACK, longest known secret - 1) characters before the end, and never inside an occurrence of a known secret
@@ -834,16 +905,35 @@ export class StreamingPrefix {
  * straddling occurrence is found by search and the cut moves before it; nothing released can end in a secret's prefix.
  */
 function safeCut(text: string): number {
-    const limit = text.length - Math.max(HOLD_BACK, longestKnownSecret() - 1);
+    return safeCutAt(text, 0, 0);
+}
+/**
+ * (Stage 12.1m) safeCut of a text S of which `text` is the part from `off` on, for a caller that needs only a result
+ * of at least `floor`: safeCut(S) when that is >= floor, else some number below floor. It reads S only from floor - 1
+ * and from floor - (longest known secret - 1) on, so `off` must be 0 or at most both. Below floor it stops: the cut
+ * only moves back (each step goes to the whitespace before an occurrence that starts before the cut).
+ */
+function safeCutAt(text: string, off: number, floor: number): number {
+    const total = off + text.length;
+    const limit = total - Math.max(HOLD_BACK, longestKnownSecret() - 1);
     if (limit <= 0) return 0;
-    const wsBefore = (i: number) => Math.max(text.lastIndexOf(" ", i), text.lastIndexOf("\n", i), text.lastIndexOf("\t", i)) + 1;
+    const lo = Math.max(0, floor - 1);
+    // The last space, \n or \t at or before i, plus one; 0 if none (before 12.1m the largest of three lastIndexOf, which
+    // take a position past the end as the last character and a negative one as 0). Nothing below lo is read: the answer
+    // would be below floor.
+    const wsBefore = (i: number) => {
+        for (let j = Math.min(Math.max(i, 0), total - 1); j >= lo; j--) if (isWsCode(text.charCodeAt(j - off))) return j + 1;
+        return 0;
+    };
     let cut = wsBefore(limit);
     for (let prev = -1; cut > 0 && cut !== prev;) {
+        if (cut < floor) return cut;
         prev = cut;
         for (const sec of known) { // an occurrence straddling the cut lies within sec.length - 1 of it (bounded search)
             const from = Math.max(0, cut - sec.length + 1);
-            const i = text.slice(from, cut + sec.length - 1).indexOf(sec);
+            const i = text.slice(from - off, cut + sec.length - 1 - off).indexOf(sec);
             if (i >= 0) cut = wsBefore(from + i - 1); // back to whitespace before the secret
+            if (cut < floor) return cut;
         }
     }
     return Math.max(0, cut);
@@ -851,7 +941,6 @@ function safeCut(text: string): number {
 
 /** Most a stream holds without whitespace before StreamMasker.forcedFlush releases all but a safe tail. */
 export const STREAM_HOLD_MAX = 64 * 1024;
-const isWsCode = (c: number) => c === 32 || c === 10 || c === 9;
 /**
  * Masks streamed chunks: holds back the unsafe tail (see safeCut) until more text arrives or flush() is called. With no
  * whitespace for STREAM_HOLD_MAX characters a safe part is released anyway (forcedFlush), so memory stays at most

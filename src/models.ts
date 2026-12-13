@@ -147,7 +147,7 @@ export function createCliproxyModels() {
 // Execution-level masking (see mask.ts): what is persisted is also what the model sees next turn and what tools
 // execute, so only exact secret values the server knows are replaced; vendor patterns and heuristics are display-only.
 // `prefix` (streaming only): the block's incremental masker, so each partial masks only the newly released text.
-const streamed = (text: string, prefix?: StreamingPrefix) => (prefix ? prefix.get(text) : maskedStreamingPrefix(text));
+const streamed = (text: string, prefix?: StreamingPrefix, added?: string) => (prefix ? prefix.get(text, added) : maskedStreamingPrefix(text));
 /**
  * (Stage 10.4v, SR4 O2; design 10.4 §6-3) The largest thinking signature stored and sent again: a Responses reasoning
  * item (its encrypted content, its summary) is a proxy's opaque blob; past this it is dropped (the thinking text stays,
@@ -159,13 +159,13 @@ const signatureHasSecret = (sig: string) => {
   if (containsKnownSecret(sig)) return true;
   try { return containsKnownSecretDeep(JSON.parse(sig)); } catch { return false; }
 };
-const maskContent = (part: any, streaming: boolean, prefix?: StreamingPrefix) => {
-  if (part?.type === "text") return { ...part, text: streaming ? streamed(part.text ?? "", prefix) : maskExec(part.text) };
+const maskContent = (part: any, streaming: boolean, prefix?: StreamingPrefix, added?: string) => {
+  if (part?.type === "text") return { ...part, text: streaming ? streamed(part.text ?? "", prefix, added) : maskExec(part.text) };
   if (part?.type === "thinking") {
     const { thinkingSignature: sig, ...unsigned } = part;
     // While streaming, a secret could arrive split across chunks: release only the safe prefix (as for text). (Stage
     // 10.4v) No signature: only the final message is stored and sent again, and a signature holds the summary unmasked.
-    if (streaming && !part.redacted) return { ...unsigned, thinking: streamed(part.thinking ?? "", prefix) };
+    if (streaming && !part.redacted) return { ...unsigned, thinking: streamed(part.thinking ?? "", prefix, added) };
     // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
     // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
     // block as plain text instead of a signed thinking block (see thinkingGuard: the next request then runs without
@@ -193,9 +193,10 @@ const maskContent = (part: any, streaming: boolean, prefix?: StreamingPrefix) =>
 export const SECRET_REFUSED = "piaynSecretRefused";
 /**
  * An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text and
- * thinking and carry no tool arguments.
+ * thinking and carry no tool arguments. `delta`: the text a text_delta/thinking_delta event added to its block
+ * (StreamingPrefix.get's `added`: a long block is then masked without reading its whole text at every event).
  */
-export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false, prefixes?: Map<string, StreamingPrefix>): T {
+export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false, prefixes?: Map<string, StreamingPrefix>, delta?: StreamDelta): T {
   if (!message || typeof message !== "object") return message;
   const prefixOf = (p: any, i: number) => {
     if (!prefixes || (p?.type !== "text" && p?.type !== "thinking")) return undefined;
@@ -204,7 +205,8 @@ export function maskMessage<T extends { content?: unknown; errorMessage?: string
     if (!sp) prefixes.set(key, (sp = new StreamingPrefix()));
     return sp;
   };
-  const content = Array.isArray(message.content) ? message.content.map((p, i) => maskContent(p, streaming, streaming ? prefixOf(p, i) : undefined)) : message.content;
+  const addedTo = (p: any, i: number) => (delta && delta.index === i && delta.type === p?.type ? delta.text : undefined);
+  const content = Array.isArray(message.content) ? message.content.map((p, i) => maskContent(p, streaming, streaming ? prefixOf(p, i) : undefined, streaming ? addedTo(p, i) : undefined)) : message.content;
   return { ...message, content, ...(message.errorMessage ? { errorMessage: maskExec(message.errorMessage) } : {}) };
 }
 
@@ -222,9 +224,15 @@ function errorMessageFor(e: unknown): any {
 // (Stage 11.4o) A completed call is masked once and reused by the later partials while it and what masking depends on
 // (mask.ts maskEpoch) stay the same: a long answer after a big write checked the write's arguments at every event.
 type Completed = { part?: unknown; args?: unknown; epoch?: string; masked?: unknown };
+/** What a text_delta/thinking_delta event added to its block (pi-ai: `block.text += delta` before the event). */
+type StreamDelta = { index: number; type: "text" | "thinking"; text: string };
+const streamDelta = (event: any): StreamDelta | undefined => {
+  const type = event?.type === "text_delta" ? "text" : event?.type === "thinking_delta" ? "thinking" : undefined;
+  return type && Number.isInteger(event.contentIndex) && typeof event.delta === "string" ? { index: event.contentIndex, type, text: event.delta } : undefined;
+};
 function maskPartial(event: any, completed: Map<number, Completed>, prefixes?: Map<string, StreamingPrefix>) {
   if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.set(event.contentIndex, {});
-  const partial = maskMessage(event.partial, true, prefixes);
+  const partial = maskMessage(event.partial, true, prefixes, streamDelta(event));
   const orig = event.partial?.content;
   if (completed.size && Array.isArray(partial?.content) && Array.isArray(orig)) {
     const epoch = maskEpoch();

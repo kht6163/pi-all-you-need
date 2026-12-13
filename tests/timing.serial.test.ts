@@ -38,27 +38,43 @@ const cpuNow = typeof threadCpuUsage === "function"
 const freshMask = async () => (await import(`../src/mask.ts?own-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
 
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
-  test("1 MiB of prose in 64-character chunks streams in < 1 s (StreamMasker and StreamingPrefix, exec and display masks)", async () => {
+  // (Stage 12.1m) On two sizes, 64 KiB and 256 KiB, as F1 below (12.1f), instead of 1 MiB under 1 s: StreamingPrefix
+  // was quadratic (it compared and scanned the whole text at every step: 3.6 ms at 64 KiB, 39 ms at 256 KiB, 620 ms at
+  // 1 MiB, inside that bound), which only the ratio shows (linear: about 4x on 4x the input, quadratic 16x; checked from
+  // 25 ms up, below that a scheduler tick or a GC pause could be most of it). StreamingPrefix is told each chunk as
+  // models.ts tells it a delta event's (get(text, added)), on a text grown by += as pi-ai's (a rope: reading it copies
+  // it all). A run without whitespace too (StreamingPrefix scanned all of it for whitespace at every step).
+  test("1.9: prose and a run without whitespace in 64-character chunks through StreamMasker and StreamingPrefix (exec and display masks): under 250 ms at 256 KiB, and from 25 ms up at most 8x their time at 64 KiB", async () => {
     const { maskExec, maskAll, registerSecret, knownSecretCount, StreamMasker, StreamingPrefix } = await freshMask();
     registerSecret("serial-known-secret-24680-xyz"); // as in unit-mask-streams, where earlier tests had registered secrets
     expect(knownSecretCount()).toBe(1);
-    const prose = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n".repeat(Math.ceil((1 << 20) / 80));
-    const out: string[] = [];
+    const SMALL = 64 * 1024, BIG = 256 * 1024, BOUND = 250, FLOOR = 25, RATIO = 8;
+    const line = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n";
+    const texts = (n: number): [string, string][] => [["prose", line.repeat(Math.ceil(n / line.length)).slice(0, n)], ["one run", "abcdefghij".repeat(Math.ceil(n / 10)).slice(0, n)]];
+    const pieces: [string, (mask: (s: string) => string, text: string) => void][] = [
+      ["StreamMasker", (mask, text) => { const sm = new StreamMasker(() => {}, mask); for (let i = 0; i < text.length; i += 64) sm.push(text.slice(i, i + 64)); sm.flush(); }],
+      ["StreamingPrefix", (mask, text) => {
+        const sp = new StreamingPrefix(mask);
+        let t = "";
+        sp.get(t);
+        for (let i = 0; i < text.length; i += 64) { const d = text.slice(i, i + 64); t += d; sp.get(t, d); }
+      }],
+    ];
+    const small = texts(SMALL), big = texts(BIG);
+    const out: string[] = [], slow: string[] = [];
     for (const mask of [maskExec, maskAll]) {
-      let t = cpuNow();
-      const sm = new StreamMasker(() => {}, mask);
-      for (let i = 0; i < prose.length; i += 64) sm.push(prose.slice(i, i + 64));
-      sm.flush();
-      const a = cpuNow() - t;
-      t = cpuNow();
-      const sp = new StreamingPrefix(mask);
-      for (let i = 64; i <= prose.length; i += 64) sp.get(prose.slice(0, i));
-      const b = cpuNow() - t;
-      out.push(`${mask === maskExec ? "exec" : "all"}: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
-      expect(a).toBeLessThan(1000);
-      expect(b).toBeLessThan(1000);
+      for (const [i, [label, text]] of big.entries()) {
+        for (const [name, fn] of pieces) {
+          let t = cpuNow(); fn(mask, small[i]![1]); const a = cpuNow() - t;
+          t = cpuNow(); fn(mask, text); const b = cpuNow() - t;
+          const what = `${mask === maskExec ? "exec" : "all"} ${name} on ${label}`;
+          out.push(`${what} ${a.toFixed(1)}/${b.toFixed(1)}ms`);
+          if (b >= BOUND || (b >= FLOOR && b > RATIO * a)) slow.push(`${what}: ${a.toFixed(1)} ms at 64 KiB, ${b.toFixed(1)} ms at 256 KiB`);
+        }
+      }
     }
-    console.log(`1.9 1 MiB prose, 64-char steps (K=${knownSecretCount()}): ${out.join("; ")}`);
+    console.log(`1.9 streams in 64-char steps at 64 / 256 KiB (K=${knownSecretCount()}): ${out.join("; ")}`);
+    expect(slow).toEqual([]);
   }, 60000);
 });
 
