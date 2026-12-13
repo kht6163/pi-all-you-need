@@ -365,6 +365,15 @@ async function checkSupport(runner: WtBackend, root: string): Promise<string> {
  * Written by the project's run() on this computer (Stage 6.4a: the agent may have made info/exclude a link, which is
  * followed, as the agent's own tools could write there anyway, D348).
  */
+/**
+ * (Stage 12.0g, brief-dagfix DF3 7) The same for what piayn writes under <root>/.piayn/ in a project with no worktree yet
+ * (a workflow's result files and scratch folders): only when the root has a .git folder (not a repository: nothing).
+ */
+export async function excludePiaynData(b: ProjectBackend): Promise<void> {
+  const P = b.path ?? POSIX_PATHS;
+  if ((await b.pathKind(P.join(b.root, ".git"))) !== "dir") return;
+  await excludeDataFolder(b, b.root);
+}
 async function excludeDataFolder(runner: WtBackend, root: string): Promise<void> {
   if (runner.batch) return runner.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
   const script = 'f=$1; mkdir -p -- "${f%/*}" || exit 1; [ -f "$f" ] && grep -qxF "/.piayn/" -- "$f" && exit 0; ' +

@@ -40,6 +40,7 @@ import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
 import { ONE_LINE, oneLine } from "./fence.ts";
 import { Refusal, refuse } from "./refusal.ts";
+import { excludePiaynData } from "./worktrees.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
 export const MAX_ACTIVE_WORKFLOWS = 4;
@@ -533,6 +534,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     return { b, folder: typeof cwd === "string" ? cwd : undefined };
   };
   const okValue = (r: any) => (r && r.ok ? r.value : undefined);
+  /**
+   * (Stage 12.0g, brief-dagfix DF3 7) /.piayn/ in the project's .git/info/exclude the first time this server makes a
+   * run's folder there (until then only a worktree's make wrote it: the results and scratch folders showed in git
+   * status); once per project root, a failure logged only.
+   */
+  const excluded = new Set<string>();
+  const excludeOnce = async (b: ProjectBackend) => {
+    const key = `${b.envId}\u0000${b.root}`;
+    if (excluded.has(key)) return;
+    excluded.add(key);
+    await excludePiaynData(b).catch((e: any) => { excluded.delete(key); deps.log(`workflows: /.piayn/ not put in ${maskAll(b.root)}'s .git/info/exclude: ${errLine(e)}`); });
+  };
   /** A run's folder of handoff files (made when `create`), confined to the project by real path. */
   const runDir = async (p: Place, rid: string, create: boolean) => {
     const P = p.b.path ?? pathsOf("posix");
@@ -541,6 +554,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (create) {
       const r: any = await p.b.fs.call("createDir", [dir, { recursive: true }]);
       if (!r?.ok) throw new Error(`cannot make ${WORKFLOWS_DIR}/${rid}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 120, { exec: true })}`);
+      await excludeOnce(p.b);
     }
     const real = await loc.safe(dir);
     return { P, dir: real, safe: loc.safe };

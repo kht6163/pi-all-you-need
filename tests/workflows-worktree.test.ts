@@ -170,6 +170,17 @@ describe("worktree nodes over HTTP (Stage 12.0g, D615)", () => {
     expect(await firstMessage(two.sessionId)).toContain(`[You work in a git worktree of your own: ${wPath}, branch ${one.branch}. Your writes`);
   }, 60_000);
 
+  test("(DF3 7) a git project with no worktree: a workflow's files under .piayn/ are not in git status (/.piayn/ in .git/info/exclude)", async () => {
+    if (!Bun.which("git")) return;
+    const [pid, proj] = await gitProject("wtnone");
+    const parent = await sessionIn(pid);
+    await call(parent, wf("start", { nodes: [{ id: "look", brief: "look", toolset: "read-only" }] }));
+    await until(parent, (st) => nodesOf(st).look?.state === "completed");
+    expect(existsSync(join(proj, ".piayn", "workflows", "wf1", "look.md"))).toBe(true);
+    expect(hostGit(proj, ["status", "--short"])).toBe("");
+    expect(readFileSync(join(proj, ".git", "info", "exclude"), "utf8").split("\n").filter((l) => l === "/.piayn/")).toEqual(["/.piayn/"]);
+  }, 40_000);
+
   test("refused before anything starts: a project that cannot have worktrees (start and check), a read-only node with one", async () => {
     const parent = await sessionIn(TEST_PROJECT);
     const def = { nodes: [{ id: "n", brief: "x", writes: ["src/**"], worktree: true }] };
