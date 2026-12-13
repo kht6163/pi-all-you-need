@@ -404,10 +404,11 @@ export function hostHelper(helperJs: string, env: Record<string, string>): Helpe
 export const HELPER_ENV: Readonly<Record<string, string>> = { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: utf8Locale() };
 /**
  * (Stage 6.4b) A pool of hostHelper()s: `env` their environment (default HELPER_ENV), `log`, `timeoutMs` (the per-call
- * deadline, default FS_CALL_TIMEOUT_MS) and the pool's options (a `spawn` given replaces hostHelper).
+ * deadline, default FS_CALL_TIMEOUT_MS) and the pool's options (a `spawn` given replaces hostHelper). (Stage 12.1k) `env` a
+ * function: read as each helper starts (ProjectRunners: its run marker given then, src/run-mark.ts).
  */
-export function hostHelperPool(helperJs: string, o: PoolOptions & { env?: Record<string, string>; log?: (s: string) => void; timeoutMs?: number } = {}): HelperPool {
+export function hostHelperPool(helperJs: string, o: PoolOptions & { env?: Record<string, string> | (() => Record<string, string>); log?: (s: string) => void; timeoutMs?: number } = {}): HelperPool {
   const { env, log, timeoutMs, ...pool } = o;
   const e = env ?? HELPER_ENV;
-  return new HelperPool(log ?? (() => {}), timeoutMs ?? FS_CALL_TIMEOUT_MS, { ...pool, spawn: pool.spawn ?? (async () => hostHelper(helperJs, e)) });
+  return new HelperPool(log ?? (() => {}), timeoutMs ?? FS_CALL_TIMEOUT_MS, { ...pool, spawn: pool.spawn ?? (async () => hostHelper(helperJs, typeof e === "function" ? e() : e)) });
 }

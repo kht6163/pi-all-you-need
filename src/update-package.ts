@@ -56,6 +56,7 @@ import { LEGACY_PACKAGE_NAME, PACKAGE_NAME, type InstallKind } from "./install-k
 import { maskClip } from "./mask.ts";
 import { RUN_MARK } from "./platform/proc.ts";
 import { Refusal, refuse } from "./refusal.ts";
+import type { RunMark } from "./run-mark.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { pkgVersion } from "./version.ts";
 import type { UpdateStep } from "./shared/update.ts";
@@ -331,8 +332,8 @@ export type PackageApplyOptions = {
   /** $PIAYN_HOME/data/run/update: the install's cwd (made empty, 700). */
   runDir: string;
   env: Env;
-  /** The server's run nonce (PIAYN_RUN). */
-  nonce?: string;
+  /** The server's run marker (PIAYN_RUN; Stage 12.1k, D616: given as the install starts). */
+  mark?: RunMark;
   log: (line: string) => void;
   /** When a release (its tag) was published, ms (the update book's list): a GitHub install's gate. */
   published?: (tag: string) => number | undefined;
@@ -352,7 +353,7 @@ async function install(o: PackageApplyOptions, bunInstall: string, spec: string,
   const argv = installArgv(o.installer.bun, spec, gate);
   try { mkdirSync(o.runDir, { recursive: true, mode: 0o700 }); } catch {}
   o.log(`update: running ${["bun", ...argv.slice(1)].join(" ")} (BUN_INSTALL ${bunInstall})`);
-  const env = installPackageEnv(o.env, bunInstall, { mark: o.nonce, ...(o.installer.loopback ? { registry: o.installer.registry } : {}), ...(o.installer.loopback && o.source.loopback ? { githubApi: new URL(o.source.api).origin } : {}) });
+  const env = installPackageEnv(o.env, bunInstall, { mark: o.mark?.give(), ...(o.installer.loopback ? { registry: o.installer.registry } : {}), ...(o.installer.loopback && o.source.loopback ? { githubApi: new URL(o.source.api).origin } : {}) });
   const r = await runChild(argv, { cwd: o.runDir, env, ms: o.installMs ?? PACKAGE_INSTALL_MS });
   o.log(`update: bun add finished in ${(r.ms / 1000).toFixed(1)} s (${r.timedOut ? "stopped at its time limit" : `exit ${r.code}`})`);
   return r;

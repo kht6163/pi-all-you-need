@@ -63,8 +63,8 @@ import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
 import { pruneDeadAsync } from "./reap-async.ts";
 import { buildLifeline, lifelineDir, readNonces, startLifeline, writeNonces } from "./lifeline.ts";
-import { newNonce } from "./mcp/procs.ts";
 import { psProblem, psWarning } from "./platform/proc.ts";
+import { RunMark } from "./run-mark.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { startupClock } from "./startup-time.ts"; // the start's steps in one log line (Stage 7.9g)
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
@@ -334,8 +334,8 @@ export async function serve(opts: ServeOptions) {
   const reaped = reapProcessGroups(paths.pgids, false, { nonces: oldNonces });
   log(`startup: reaped ${reaped.killed.length} leftover process(es) (commands, MCP servers, host launches) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
   if (reaped.kept) log(`warning: ${reaped.kept}`);
-  const runNonce = newNonce();
-  writeNonces(lifeDir, reaped.kept ? [...oldNonces, runNonce] : [runNonce]);
+  // (Stage 12.1k, D616) its value goes to what starts a process with it through give() only (src/run-mark.ts)
+  const runMark = new RunMark((n) => writeNonces(lifeDir, reaped.kept ? [...oldNonces, n] : [n]));
   { const why = psProblem(); if (why) log(`warning: ${psWarning(why)}`); }
   // (Stage 7.0c, D376) the kill of the sandboxes a dead server of this home left with PPID 1 (Stage 5.8h, D314) is gone,
   // and (Stage 7.0d, D377) the removal of the files an older version's sandbox kept in data/run (Stage 6.4f, D351);
@@ -356,7 +356,7 @@ export async function serve(opts: ServeOptions) {
   try { await Promise.all([buildFsHelper(helperJs), buildLifeline(lifelineJs)]); } catch (e) { lock.release(); throw e; }
   const lifeline = startLifeline({ js: lifelineJs, dir: lifeDir, pgids: paths.pgids, log: (l) => log(l) });
   const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
-  const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome, nonce: runNonce });
+  const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome, mark: runMark });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its runner (project-runner.ts)
   const backends = new Backends(runners);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
@@ -1097,7 +1097,7 @@ export async function serve(opts: ServeOptions) {
   const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
   // (D551) a bun global package's [Update]: `bun add -g` by the server's bun (a stub server's: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM, else off), cwd data/run/update
   const pkg = { installer: packageInstaller(process.env, !!opts.stub, process.execPath).installer, runDir: join(paths.data, "run", "update"), published: (tag: string) => { const s = update.status(); return (s.releases.find((r) => r.tag === tag) ?? (s.latest?.tag === tag ? s.latest : undefined))?.publishedAt; } };
-  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, gitHome: join(paths.data, "run", "update-home"), nonce: runNonce, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }), pkg }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
+  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, gitHome: join(paths.data, "run", "update-home"), mark: runMark, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }), pkg }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
   registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE), drain }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
@@ -1109,8 +1109,8 @@ export async function serve(opts: ServeOptions) {
   registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, ssh: () => ssh }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
-  registerSkillInstallRoutes({ route, json, log, extensions, home: paths.root, env: process.env, nonce: runNonce, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills from git: /api/skills/preview, /api/skills/install (Stage 11.1c, D560)
-  registerSkillNpxRoutes({ route, json, log, extensions, home: paths.root, env: process.env, nonce: runNonce, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills with the npx skills CLI: /api/skills/npx/preview, /api/skills/npx/install, the manager "npx" (Stage 11.1g, D562)
+  registerSkillInstallRoutes({ route, json, log, extensions, home: paths.root, env: process.env, mark: runMark, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills from git: /api/skills/preview, /api/skills/install (Stage 11.1c, D560)
+  registerSkillNpxRoutes({ route, json, log, extensions, home: paths.root, env: process.env, mark: runMark, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills with the npx skills CLI: /api/skills/npx/preview, /api/skills/npx/install, the manager "npx" (Stage 11.1g, D562)
   const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), skillModes: (pid) => skillModes.overrides(pid), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   // (Stage 6.9a) a project's backend for work nobody waits for (what a worktree make left): an SSH project's only while
   // its host is ready, and it asks no login question

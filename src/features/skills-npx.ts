@@ -26,6 +26,7 @@
  */
 import { maskDeep } from "../mask.ts";
 import { isJsonObject, Refusal, refuse, refusalReply } from "../refusal.ts";
+import type { RunMark } from "../run-mark.ts";
 import { skillJob } from "../skills/job.ts";
 import { registerSkillManager, setSkillsAnswerHook } from "../skills/managers.ts";
 import { createNpxSkills } from "../skills/npx.ts";
@@ -44,8 +45,8 @@ export type SkillNpxRouteDeps = {
   home: string;
   /** The server's environment (PATH for git; PIAYN_STUB, PIAYN_SKILLS_CLI for tests): none of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
-  /** The server's run nonce (PIAYN_RUN of every CLI run). */
-  nonce: string;
+  /** The server's run marker (PIAYN_RUN of every CLI run, src/run-mark.ts). */
+  mark: RunMark;
   /** Pushes `event: <name>` to every open stream. */
   notify: (data: string, event: string) => void;
   /** Tests: shorter limits. */
@@ -55,7 +56,7 @@ export type SkillNpxRouteDeps = {
 export function registerSkillNpxRoutes(d: SkillNpxRouteDeps) {
   const { route, json, log, extensions } = d;
   const on = () => extensions.isEnabled(SKILLS_INSTALL_EXTENSION);
-  const npx = createNpxSkills({ home: d.home, env: d.env, nonce: d.nonce, kind: NPX_KIND, on, log: (l) => log(l), limits: d.limits });
+  const npx = createNpxSkills({ home: d.home, env: d.env, mark: d.mark, kind: NPX_KIND, on, log: (l) => log(l), limits: d.limits });
   registerSkillManager(NPX_KIND, npx.manager);
   setSkillsAnswerHook((body) => { body.cli = npx.cliState(); }, NPX_KIND);
   const changed = () => d.notify(JSON.stringify({}), "skills");

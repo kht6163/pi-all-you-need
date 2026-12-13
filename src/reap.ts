@@ -326,6 +326,9 @@ export function reapProcessGroups(pgidDir: string, onlyDead = false, o: ReapOpti
  * released): reapFiles over their pidfiles (tests/helpers/server.ts too, once a test server exited).
  */
 export function reapHostSessions(root: string, o: ReapOptions & { one?: boolean } = {}): Reaped {
-  const files = o.one ? dirPidfiles(root) : entries(root).filter((e) => e.isDirectory()).flatMap((e) => dirPidfiles(join(root, e.name)));
-  return reapFiles(files, o);
+  return reapFiles(o.one ? dirPidfiles(root) : hostSessionFiles(root), o);
+}
+/** The pidfiles of the local projects' shells (data/run/pgids/host/<project id>/<pid>). */
+export function hostSessionFiles(root: string): string[] {
+  return entries(root).filter((e) => e.isDirectory()).flatMap((e) => dirPidfiles(join(root, e.name)));
 }

@@ -10,13 +10,14 @@ import { writeFileSync } from "node:fs";
 import { buildLifeline, lifelineDir, startLifeline, writeNonces } from "../../src/lifeline.ts";
 import { newNonce } from "../../src/mcp/procs.ts";
 import { ProjectRunners, run } from "../../src/project-runner.ts";
+import { RunMark } from "../../src/run-mark.ts";
 
 const [kind, runDir, folder, tag] = process.argv.slice(2) as [string, string, string, string];
 const nonce = newNonce(), dir = lifelineDir(runDir);
 writeNonces(dir, [nonce]);
 await buildLifeline(join(dir, "lifeline.js"));
 startLifeline({ js: join(dir, "lifeline.js"), dir, pgids: join(runDir, "pgids"), log: () => {} });
-const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }), nonce });
+const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }), mark: new RunMark(undefined, nonce) });
 const runner = runners.get({ id: "pstandinaaa", path: folder });
 const cmd = ["sleep", `600.${tag}`];
 if (kind === "run") void run(runner, cmd, { timeoutMs: 600_000 }).catch(() => {});

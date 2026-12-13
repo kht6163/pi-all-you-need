@@ -24,6 +24,7 @@ import { GIT_SAFE_ARGS } from "../git-safe.ts";
 import { fetchConfig, runGit, updateGitEnv } from "../update-apply.ts";
 import { COMMIT_RE, resolvePin, type GitSource } from "./source.ts";
 import { refuse } from "../refusal.ts";
+import type { RunMark } from "../run-mark.ts";
 import { SkillError } from "./job.ts";
 
 export const SKILL_GIT_LIMITS = {
@@ -105,8 +106,8 @@ export type SkillGitOptions = {
   /** $PIAYN_HOME/data */
   dataDir: string;
   env: Env;
-  /** The server's run nonce (PIAYN_RUN). */
-  nonce?: string;
+  /** The server's run marker (PIAYN_RUN; Stage 12.1k, D616: given as each git starts). */
+  mark?: RunMark;
   log?: (line: string) => void;
   limits?: Partial<SkillGitLimits>;
   /** Tests: each git's pid (its group's id) as it starts. */
@@ -116,7 +117,7 @@ export type SkillGitOptions = {
 export function createSkillGit(o: SkillGitOptions) {
   const L = { ...SKILL_GIT_LIMITS, ...o.limits };
   const home = gitHomeOf(o.dataDir);
-  const env = skillGitEnv(o.env, o.nonce, home);
+  const env = skillGitEnv(o.env, undefined, home);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
   /** One git (src/update-apply.ts runGit; see the head of this file); `watch`: the folder measured while it runs. */
@@ -125,7 +126,7 @@ export function createSkillGit(o: SkillGitOptions) {
     if (!bin) throw refuse(SkillError, "skills_no_git", "git was not found", { status: 409 });
     const over = () => folderBytes(opts.watch!, L.repoMax) > L.repoMax;
     const r = await runGit(bin, args, {
-      cwd: "/", env, home, ms, max, errMax: L.outMax, stdin: opts.stdin, onSpawn: (pid) => o.onSpawn?.(pid, args),
+      cwd: "/", env: skillGitEnv(o.env, o.mark?.give(), home), home, ms, max, errMax: L.outMax, stdin: opts.stdin, onSpawn: (pid) => o.onSpawn?.(pid, args),
       ...(opts.watch ? { stop: { every: L.watchMs, when: over } } : {}),
     });
     const tooLarge = r.stopped || (!!opts.watch && over());

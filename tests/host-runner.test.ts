@@ -9,7 +9,7 @@
 // checks run() and spawnLong() share (Stage 5.5h); git() with its fixed safety options and no global config (Stage
 // 4.7h). HOME is always a temporary folder: no test runs anything with the developer's real HOME. Run:
 //   bun test tests/host-runner.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectRunners, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectRunner, type RunResult } from "../src/project-runner.ts";
@@ -17,6 +17,8 @@ import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { HOST_PATH, hostPidDir, hostShellScript, hostToolEnv } from "../src/host-shell.ts";
 import { reapProcessGroups } from "../src/reap.ts";
+import * as reapAsync from "../src/reap-async.ts";
+import { RunMark } from "../src/run-mark.ts";
 import { argsOf, startupEnvNames } from "../src/platform/proc.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -60,8 +62,8 @@ describe("a project's entry", () => {
     // (Stage 10.5b, D512) the one piayn variable: the server's marker, PIAYN_RUN=<nonce> (src/reap.ts sweeps it)
     expect([r.code, ns, pwd, vars]).toEqual([0, "sees-us", proj.path, `HOME=${hostHome} LEAK=none PIAYN=1`]);
     expect(Object.keys(runner.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN"].includes(k))).toEqual([]);
-    expect(runner.env.PIAYN_RUN).toBe(runners.nonce);
-    expect(runners.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(runners.mark.sweeps()).toEqual([runner.env.PIAYN_RUN]);
+    expect(runner.env.PIAYN_RUN).toMatch(/^[0-9a-f]{32}$/);
     expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(runner.env), "EXTRA_VAR"].sort());
     expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", (0o666 & ~process.umask()).toString(8)]);
     expect(readFileSync(runner.shellPath, "utf8")).not.toContain("bwrap");
@@ -358,8 +360,18 @@ describe("a project's entry", () => {
     await env.exec(`env -u PIAYN_RUN sleep 47.${TAG} > /dev/null 2>&1 & echo $! > ${out}`, {}, { abortSignal: new AbortController().signal });
     const child = Number(readFileSync(out, "utf8"));
     expect(alive(child)).toBe(true);
-    await rs.stop();
-    await until(() => !alive(child), 3000, "the child without the marker killed by stop()");
+    const reaps = spyOn(reapAsync, "reapHostSessionsAsync");
+    try {
+      await rs.stop();
+      await until(() => !alive(child), 3000, "the child without the marker killed by stop()");
+      expect(reaps.mock.calls.map((c) => c[1]?.nonces)).toEqual([rs.mark.sweeps()]);
+      // (Stage 12.1k, D616) runners that started nothing (no entry, no file helper: the marker never given, no pidfile):
+      // stop() reaps nothing — no worker, no ps
+      reaps.mockClear();
+      const idle = new ProjectRunners({ runDir: join(tmp, "run-idle"), pgids: join(tmp, "run-idle", "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+      await idle.stop();
+      expect([idle.mark.given, reaps.mock.calls.length]).toEqual([false, 0]);
+    } finally { reaps.mockRestore(); }
   });
 
   test("a session whose leader is gone: kept by the periodic prune, killed by the startup reaper; another process's pid is left alone", async () => {

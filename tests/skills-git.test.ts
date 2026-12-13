@@ -10,6 +10,7 @@ import { GIT_SAFE_ARGS } from "../src/git-safe.ts";
 import { findSkills, pathRefusal, SKILL_LIMITS, SKILLS_MAX, tidySkillsFolder, type TreeEntry } from "../src/skills/extract.ts";
 import { bareDirOf, FETCH_REF, skillGitArgs, skillGitEnv } from "../src/skills/git.ts";
 import { createGitSkills, PREVIEW_MS, SKILL_MDS_MAX } from "../src/skills/install.ts";
+import { RunMark } from "../src/run-mark.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
 import { createSkillLock, LOCK_MAX } from "../src/skills/lock.ts";
 import { registerSkillManager } from "../src/skills/managers.ts";
@@ -211,7 +212,7 @@ describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend 
   afterAll(() => remote?.stop());
   const mk = (name: string, o: Partial<Parameters<typeof createGitSkills>[0]> = {}) => {
     const spawned: { pid: number; args: string[] }[] = [];
-    const gs = createGitSkills({ home: join(tmp, name), env: STUB, nonce: NONCE, onSpawn: (pid, args) => spawned.push({ pid, args }), ...o });
+    const gs = createGitSkills({ home: join(tmp, name), env: STUB, mark: new RunMark(undefined, NONCE), onSpawn: (pid, args) => spawned.push({ pid, args }), ...o });
     return { gs, spawned, home: join(tmp, name) };
   };
 
@@ -370,7 +371,7 @@ describe.skipIf(!HTTP_BACKEND)("(c2, D561) check, update, roll back, remove", ()
   let remote: GitHttpRemote;
   beforeAll(() => { remote = gitHttpRemote(join(tmp, "remote2"), null); });
   afterAll(() => remote?.stop());
-  const mk = (name: string) => createGitSkills({ home: join(tmp, name), env: STUB, nonce: NONCE });
+  const mk = (name: string) => createGitSkills({ home: join(tmp, name), env: STUB, mark: new RunMark(undefined, NONCE) });
 
   test("a branch: check finds a new commit only when the skill's files changed; update refuses a changed folder (409 skill_modified) unless forced (a backup); roll back without the network; history; remove", async () => {
     const gs = mk("u1");

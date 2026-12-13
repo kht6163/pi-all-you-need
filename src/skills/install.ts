@@ -35,6 +35,7 @@ import { createSkillLock, HISTORY_MAX, type LockedSkill } from "./lock.ts";
 import { managedBy, skillManager, type CheckFinding, type ManagedSkill, type SkillManager, type UpdateDone } from "./managers.ts";
 import { checkSourceAddress, parseGitSource, type GitSource } from "./source.ts";
 import { refuse } from "../refusal.ts";
+import type { RunMark } from "../run-mark.ts";
 
 export const PREVIEW_MS = 10 * 60_000;
 export const PREVIEWS_MAX = 8;
@@ -52,7 +53,8 @@ export type GitSkillsOptions = {
   /** $PIAYN_HOME */
   home: string;
   env: Readonly<Record<string, string | undefined>>;
-  nonce?: string;
+  /** The server's run marker (PIAYN_RUN of every git, src/run-mark.ts). */
+  mark?: RunMark;
   log?: (line: string) => void;
   lookup?: LookupFn;
   limits?: Partial<SkillGitLimits>;
@@ -65,7 +67,7 @@ export function createGitSkills(o: GitSkillsOptions) {
   const dataDir = join(o.home, "data");
   const skillsDir = join(o.home, "skills");
   const log = o.log ?? (() => {});
-  const git = createSkillGit({ dataDir, env: o.env, nonce: o.nonce, log, limits: o.limits, onSpawn: o.onSpawn });
+  const git = createSkillGit({ dataDir, env: o.env, ...(o.mark ? { mark: o.mark } : {}), log, limits: o.limits, onSpawn: o.onSpawn });
   const lock = createSkillLock(dataDir, log);
   const previews = new Map<string, Preview>();
   /** (AU2 #7) The bare repository of `url` removed once no locked skill and no live preview uses it. */

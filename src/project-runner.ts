@@ -25,9 +25,10 @@ import { worktreeGoneText } from "./worktree-gone.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
 import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
-import { newNonce } from "./mcp/procs.ts";
 import { groupHasMembersAsync, psTableAsync, RUN_MARK, type ProcTable } from "./platform/proc.ts";
 import { reapHostSessionsAsync } from "./reap-async.ts";
+import { hostSessionFiles } from "./reap.ts";
+import { RunMark } from "./run-mark.ts";
 import { endTreeAsync } from "./ssh/remote-tree.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
@@ -113,9 +114,10 @@ export type ProjectRunnersOptions = {
   timeoutMs?: number;
   /**
    * (Stage 10.5b, D512) The marker in every command's and helper's environment, PIAYN_RUN=<nonce> (the server's, which
-   * its lifeline and next start sweep; default a new one per ProjectRunners): stop() ends what carries it.
+   * its lifeline and next start sweep; default a new one per ProjectRunners): stop() ends what carries it. (Stage
+   * 12.1k, D616) Given (RunMark.give) as an entry is made and as a file helper starts.
    */
-  nonce?: string;
+  mark?: RunMark;
 };
 
 type Entry = { path: string; runner: ProjectRunner; written: string; lastUsed: number };
@@ -128,20 +130,26 @@ export class ProjectRunners {
    */
   readonly fs: HelperPool;
   private hostHome: string;
-  private env: Record<string, string>;
-  /** The marker's value (RUN_MARK) in this.env. */
-  readonly nonce: string;
+  /** The commands' and helpers' environment without the marker (markedEnv adds it). */
+  private baseEnv: Record<string, string>;
+  /** The marker (RUN_MARK) of every command and helper. */
+  readonly mark: RunMark;
   private timer: ReturnType<typeof setInterval>;
   private stopped = false;
   constructor(private o: ProjectRunnersOptions) {
     writeHostFiles(o.runDir, o.pgids);
     mkdirSync(join(o.runDir, "sh"), { recursive: true, mode: 0o700 });
     this.hostHome = o.hostHome ?? homedir();
-    this.nonce = o.nonce ?? newNonce();
-    this.env = { ...(o.hostEnv ?? hostToolEnv)(this.hostHome), [RUN_MARK]: this.nonce };
-    this.fs = hostHelperPool(o.helperJs, { env: this.env, log: (l) => o.log?.(l), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), max: o.poolMax ?? FS_HELPER_MAX, maxIdle: o.poolIdle ?? 2 });
+    this.mark = o.mark ?? new RunMark();
+    this.baseEnv = (o.hostEnv ?? hostToolEnv)(this.hostHome);
+    this.fs = hostHelperPool(o.helperJs, { env: () => this.markedEnv(), log: (l) => o.log?.(l), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), max: o.poolMax ?? FS_HELPER_MAX, maxIdle: o.poolIdle ?? 2 });
     this.timer = setInterval(() => this.sweep(), 60_000);
     (this.timer as any).unref?.();
+  }
+
+  /** (Stage 12.1k, D616) The commands' and helpers' environment, the marker given from now on (stop() sweeps it). */
+  private markedEnv(): Record<string, string> {
+    return { ...this.baseEnv, [RUN_MARK]: this.mark.give() };
   }
 
   /** The project's entry, created on first use (its shell script; its file calls go to the one pool). */
@@ -156,8 +164,9 @@ export class ProjectRunners {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
       const shellPath = join(this.o.runDir, "sh", p.id);
       mkdirSync(hostPidDir(this.o.pgids, p.id), { recursive: true, mode: 0o700 });
-      const shellScript = hostShellScript(this.o.runDir, this.o.pgids, this.env, p.id);
-      e = { path: p.path, runner: localRunner(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
+      const env = this.markedEnv();
+      const shellScript = hostShellScript(this.o.runDir, this.o.pgids, env, p.id);
+      e = { path: p.path, runner: localRunner(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env, running: new Set() }), written: "", lastUsed: Date.now() };
       this.entries.set(p.id, e);
     }
     e.lastUsed = Date.now();
@@ -235,8 +244,14 @@ export class ProjectRunners {
     // the marker (src/reap.ts; the lifeline would do it too once the server's pipe ends) — off the event loop (Stage
     // 10.5l, src/reap-async.ts). (Stage 10.5p) Their pidfiles are data/run/pgids/host/<project id>/<pid>: reapHostSessions
     // reads that layout (reapAll of pgids/host looked for pgids/host/host and found none — only the marker was swept, and
-    // on macOS ps does not show a hardened program's environment: a `sleep &` whose shell had ended stayed)
-    const r = await reapHostSessionsAsync(join(this.o.pgids, "host"), { nonces: [this.nonce] });
+    // on macOS ps does not show a hardened program's environment: a `sleep &` whose shell had ended stayed).
+    // (Stage 12.1k, D616) No reap when this run gave its marker to nothing (src/run-mark.ts: the only way to its value)
+    // and no shell's pidfile is there: nothing can carry the marker or lead a group of ours — the worker and its ps of
+    // every process' environment would find nothing (14-22% of a test server's CPU). The update's and the skills' git
+    // and bun share the mark: once one of them started, the stop reaps as before.
+    const root = join(this.o.pgids, "host"), nonces = this.mark.sweeps();
+    if (!nonces.length && !hostSessionFiles(root).length) return;
+    const r = await reapHostSessionsAsync(root, { nonces });
     if (r.kept) this.o.log?.(r.kept);
   }
   /** Whether an entry currently exists for the id (tests). */

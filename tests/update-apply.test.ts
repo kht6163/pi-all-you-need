@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createRestartGate, registerAboutRoutes } from "../src/features/about.ts";
 import { createUpdater, fetchArgs, fetchConfig, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
 import { getGithubJson, updateSource } from "../src/update.ts";
+import { RunMark } from "../src/run-mark.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
 import { copyRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
@@ -143,9 +144,12 @@ describe.skipIf(!have)("the git it runs", () => {
   });
 
   test("(Stage 10.9w, SR13 F1) the server's marker in the update git's environment: the lifeline ends it and what it started when the server dies", async () => {
-    const { u } = updater(checkout(), { nonce: NONCE });
+    const mark = new RunMark(undefined, NONCE);
+    const { u } = updater(checkout(), { mark });
+    expect(mark.given).toBe(false); // (Stage 12.1k, D616: given as a git starts, so the stop knows to sweep it)
     const r = await u.git(["-c", "alias.envdump=!env", "envdump"]);
     expect(r.out.split("\n")).toContain(`PIAYN_RUN=${NONCE}`);
+    expect(mark.sweeps()).toEqual([NONCE]);
   });
 });
 

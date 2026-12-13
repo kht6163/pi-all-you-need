@@ -12,6 +12,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareRestart } from "../src/deps.ts";
+import { RunMark } from "../src/run-mark.ts";
 import { installKind } from "../src/install-kind.ts";
 import { createUpdater } from "../src/update-apply.ts";
 import {
@@ -172,7 +173,7 @@ function pkgUpdater(root: string, o: { published?: (tag: string) => number | und
   const dataDir = o.dataDir ?? join(tmp, `data-${++n}`);
   mkdirSync(dataDir, { recursive: true });
   const u = createUpdater({
-    root, source: source(), env: env(), gitHome: join(dataDir, "run", "update-home"), log: (l) => lines.push(l), nonce: NONCE,
+    root, source: source(), env: env(), gitHome: join(dataDir, "run", "update-home"), log: (l) => lines.push(l), mark: new RunMark(undefined, NONCE),
     getJson: (url) => getGithubJson(url),
     prepare: (onCheck) => prepareRestart(root, { dataDir, env: { PATH: process.env.PATH, HOME: join(tmp, "home") }, execPath: BUN, log: (l) => lines.push(l), onCheck, start: { home: dataDir, auth: "off" } }),
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }),

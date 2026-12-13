@@ -14,6 +14,7 @@ import { tidySkillsFolder } from "../src/skills/extract.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
 import { registerSkillManager, skillManager } from "../src/skills/managers.ts";
 import { createNpxSkills, folderRefused } from "../src/skills/npx.ts";
+import { RunMark } from "../src/run-mark.ts";
 import { readNpxLock } from "../src/skills/npx-lock.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -49,7 +50,7 @@ function setup(cfg: Record<string, unknown> = {}) {
 function npxOf(s: ReturnType<typeof setup>, limits?: Record<string, number>) {
   const state = { on: true };
   const lines: string[] = [];
-  const x = createNpxSkills({ home: s.home, env: { PATH: process.env.PATH, PIAYN_STUB: "1", PIAYN_SKILLS_CLI: s.cli }, nonce: "nonce-t", kind: "npx", on: () => state.on, log: (l) => lines.push(l), ...(limits ? { limits } : {}) });
+  const x = createNpxSkills({ home: s.home, env: { PATH: process.env.PATH, PIAYN_STUB: "1", PIAYN_SKILLS_CLI: s.cli }, mark: new RunMark(), kind: "npx", on: () => state.on, log: (l) => lines.push(l), ...(limits ? { limits } : {}) });
   return { x, state, lines };
 }
 const why = async (f: () => Promise<unknown>): Promise<string> => {

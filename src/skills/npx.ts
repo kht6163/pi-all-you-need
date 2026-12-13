@@ -40,6 +40,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Refusal, refuse } from "../refusal.ts";
+import type { RunMark } from "../run-mark.ts";
 import { findSkillsCli } from "./cli-pin.ts";
 import { asidePath, backupPath, SKILL_LIMITS } from "./extract.ts";
 import { changedFiles, folderHash, hashFolder, type FileHashes } from "./hash.ts";
@@ -74,8 +75,8 @@ export type NpxSkillsOptions = {
   home: string;
   /** The server's environment (PATH for git; PIAYN_STUB and PIAYN_SKILLS_CLI for tests) — none of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
-  /** The server's run nonce (PIAYN_RUN). */
-  nonce: string;
+  /** The server's run marker (PIAYN_RUN; Stage 12.1k, D616: given as each CLI run starts). */
+  mark: RunMark;
   /** The manager's kind (its ids "<kind>:<name>"). */
   kind: string;
   /** The switch "skills-install". */
@@ -205,7 +206,7 @@ export function createNpxSkills(o: NpxSkillsOptions) {
 
   /** One CLI run (refusals as SkillError); the run's own result judged by the caller. */
   async function run(cmd: NpxCommand): Promise<NpxRun> {
-    try { return await runNpx(cmd, { piaynHome: o.home, runNonce: o.nonce, env: o.env, ...(o.limits ? { limits: o.limits } : {}) }); } catch (e) { throw asSkill(e); }
+    try { return await runNpx(cmd, { piaynHome: o.home, runNonce: o.mark.give(), env: o.env, ...(o.limits ? { limits: o.limits } : {}) }); } catch (e) { throw asSkill(e); }
   }
   /** A run's result: the size cap, the time, the output's cap, the exit code (see the head of this file). */
   function judge(r: NpxRun, what: string, okCodes: number[] = [0]): void {

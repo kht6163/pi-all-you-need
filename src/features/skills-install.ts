@@ -35,6 +35,7 @@ import { join } from "node:path";
 import type { LookupFn } from "../addresses.ts";
 import { maskDeep } from "../mask.ts";
 import { isJsonObject, Refusal, refuse, refusalReply } from "../refusal.ts";
+import type { RunMark } from "../run-mark.ts";
 import { tidySkillsFolder } from "../skills/extract.ts";
 import type { SkillGitLimits } from "../skills/git.ts";
 import { createGitSkills } from "../skills/install.ts";
@@ -57,8 +58,8 @@ export type SkillInstallRouteDeps = {
   /** $PIAYN_HOME */
   home: string;
   env: Readonly<Record<string, string | undefined>>;
-  /** The server's run nonce (PIAYN_RUN of every git). */
-  nonce?: string;
+  /** The server's run marker (PIAYN_RUN of every git, src/run-mark.ts). */
+  mark?: RunMark;
   /** Pushes `event: <name>` to every open stream. */
   notify: (data: string, event: string) => void;
   /** Tests: DNS, shorter limits, each git's pid. */
@@ -70,7 +71,7 @@ export type SkillInstallRouteDeps = {
 export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
   const { route, json, log, extensions } = d;
   try { for (const l of tidySkillsFolder(join(d.home, "skills"))) log(`skills: start tidy: ${l}`); } catch (e: any) { log(`skills: start tidy failed: ${e?.message ?? e}`); }
-  const gs = createGitSkills({ home: d.home, env: d.env, nonce: d.nonce, log: (l) => log(l), lookup: d.lookup, limits: d.limits, onSpawn: d.onSpawn });
+  const gs = createGitSkills({ home: d.home, env: d.env, ...(d.mark ? { mark: d.mark } : {}), log: (l) => log(l), lookup: d.lookup, limits: d.limits, onSpawn: d.onSpawn });
   const on = () => extensions.isEnabled(SKILLS_INSTALL_EXTENSION);
   const off = () => json(...refusalReply(refuse(Refusal, "skills_install_off", "skill installs are off (Settings > Extensions)", { status: 409 }), "none"));
   const answer = async (fn: () => Promise<unknown>): Promise<Response> => {

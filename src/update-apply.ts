@@ -48,6 +48,7 @@ import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
 import { RUN_MARK } from "./platform/proc.ts";
 import { groupOrphaned } from "./reap.ts";
 import { refuse } from "./refusal.ts";
+import type { RunMark } from "./run-mark.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
 import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
@@ -234,8 +235,11 @@ export type UpdaterOptions = {
   prepare: (onCheck: () => void) => Promise<PrepareResult>;
   /** After a roll back that followed an install: the old bun.lock's dependencies again (best effort). */
   ensureDeps: () => Promise<EnsureResult>;
-  /** (Stage 10.9w) The server's run nonce: PIAYN_RUN in every update git's environment (src/lifeline.ts sweeps it). */
-  nonce?: string;
+  /**
+   * (Stage 10.9w) The server's run marker: PIAYN_RUN in every update git's environment (src/lifeline.ts sweeps it;
+   * Stage 12.1k, D616: given as each git starts).
+   */
+  mark?: RunMark;
   /** (Stage 11.1j, SR16 F4) Every update git's HOME: piayn's own empty folder ($PIAYN_HOME/data/run/update-home). */
   gitHome: string;
   /**
@@ -257,14 +261,14 @@ export type GitRecord = { from: GitDone["from"]; to: GitDone["to"]; ok: boolean;
 export function createUpdater(o: UpdaterOptions) {
   const log = o.log ?? (() => {});
   if (typeof o.gitHome !== "string" || !isAbsolute(o.gitHome)) throw new Error("the update git's home is an absolute folder");
-  const env = updateGitEnv(o.env, o.nonce, o.gitHome);
+  const env = updateGitEnv(o.env, undefined, o.gitHome);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
   /** One git in the root (runGit): GIT_SAFE_ARGS, the made environment, stdin closed, output capped. */
   async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX): Promise<GitResult> {
     const bin = gitBin();
     if (!bin) throw refused("update_no_git", undefined, 409);
-    const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, home: o.gitHome, ms, max, errMax: max });
+    const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env: updateGitEnv(o.env, o.mark?.give(), o.gitHome), home: o.gitHome, ms, max, errMax: max });
     return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8"), ...(r.timedOut ? { timedOut: true } : {}), ...(r.outOver || r.errOver ? { over: true } : {}) };
   }
   const line = (r: GitResult) => maskClip(((`${r.err}\n${r.out}`.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
@@ -345,7 +349,7 @@ export function createUpdater(o: UpdaterOptions) {
     if (kind.kind === "package") {
       const pk = o.pkg;
       if (!pk?.installer) throw refused("update_off");
-      return applyPackage({ root: o.root, kind, tag, source: o.source, getJson: o.getJson, installer: pk.installer, runDir: pk.runDir, env: o.env, nonce: o.nonce, log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
+      return applyPackage({ root: o.root, kind, tag, source: o.source, getJson: o.getJson, installer: pk.installer, runDir: pk.runDir, env: o.env, ...(o.mark ? { mark: o.mark } : {}), log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
     }
     const pre = await preflight(tag);
     if (!pre.ok) throw refuse(ApplyError, pre.code, sentence(pre.code), { status: 409, params: pre.params });
