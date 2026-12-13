@@ -43,8 +43,11 @@ if (mode === "hang") {
   await new Promise(() => {});
 }
 if (mode === "big") {
+  // (Stage 12.0h) every write waits for the pipe (drain) and it exits only after stdout's end has flushed: process.exit
+  // right after the writes dropped what the pipe had not taken — a reader late by 100 ms got 93 KiB, under the 256 KiB cap
   const line = `${"x".repeat(1023)}\n`;
-  for (let i = 0; i < 2560; i++) process.stdout.write(line);
+  for (let i = 0; i < 2560; i++) if (!process.stdout.write(line)) await new Promise((r) => process.stdout.once("drain", r));
+  await new Promise((r) => process.stdout.end(r));
   process.exit(0);
 }
 if (mode === "bigdisk") {
