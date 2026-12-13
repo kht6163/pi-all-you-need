@@ -156,7 +156,7 @@ function ReportPart({ p }: { p: any }) {
  */
 export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
-  useFolds();
+  useFolds(rowKey);
   const [, cb] = useRow<HTMLDetailsElement>(rowRef, {});
   const choice = cardChoice(rowKey);
   const open = choice ?? false;

@@ -24,6 +24,10 @@ const items = await import("../web/features/transcript/items.tsx");
 const { itemView, NoteView } = items;
 const folds = await import("../web/features/transcript/folds.ts");
 const { stores } = await import("../web/core/store.ts");
+// (Stage 12.1i) the feature cards that share the log's folds (the redraw test below)
+const { ShellRow } = await import("../web/features/shell/Shell.tsx");
+const { BgRow } = await import("../web/features/background/BgParts.tsx");
+const { SaReportRow } = await import("../web/features/subagents/Cards.tsx");
 
 const g = globalThis as any;
 let fold = false;
@@ -347,8 +351,10 @@ describe("folding cards", () => {
     // each row's view in a Profiler named by its key: what it rendered in a commit, the row itself or a member inside it
     const drawn = new Set<string>();
     const wrapped = new Map<unknown, unknown>();
+    // (Stage 12.1i) the feature cards in the log too: a shell card, a background task's, the parent's reports
+    const featureViews: Record<string, unknown> = { shell: ShellRow, background: BgRow, "subagent-report": SaReportRow };
     const profiled = (item: any) => {
-      const V = itemView(item);
+      const V = (featureViews[item.type] ?? itemView(item)) as any;
       if (!V) return undefined;
       if (!wrapped.has(V)) wrapped.set(V, (p: any) => createElement(Profiler, { id: p.rowKey, onRender: (id: string) => drawn.add(id) }, createElement(V, p)));
       return wrapped.get(V) as any;
@@ -359,6 +365,9 @@ describe("folding cards", () => {
       if (i === 0) return ["g", { type: "group", members: Array.from({ length: 30 }, (_, j) => member(j)), memberKeys: Array.from({ length: 30 }, (_, j) => `t:m${j}`), live: false, recent: true }];
       if (i % 4 === 1) return [`u${i}`, { type: "user", text, entryId: i }];
       if (i % 4 === 2) return [`th${i}`, { type: "thinking", text: "hm" }];
+      if (i === 15) return ["sh15", { type: "shell", entryId: i, command: "echo hi", context: true, status: "done", code: 0, output: "hi\n", ms: 5, at }];
+      if (i === 19) return ["bg19", { type: "background", entryId: i, command: "sleep 1", status: "done", code: 0 }];
+      if (i === 23) return ["sa23", { type: "subagent-report", entryId: i, reports: [{ name: "a", status: "answered" }], text: "[subagent a answered] ok" }];
       return [`t${i}`, { type: "tool", id: `x${i}`, name: "bash", args: { command: `ls ${i}` }, status: "done", output: "out" }];
     });
     const col = document.createElement("div");
@@ -372,6 +381,12 @@ describe("folding cards", () => {
     expect(after(() => toggle(row("t7") as HTMLDetailsElement))).toEqual(["t7"]);
     expect([(row("t7") as HTMLDetailsElement).open, row("t7").dataset.user, folds.cardChoice("t7")]).toEqual([true, "1", true]);
     expect(after(() => toggle(row("th6") as HTMLDetailsElement))).toEqual(["th6"]);
+    // the feature cards: each redraws on its own fold alone (the old code: on any row's, with t7 above)
+    for (const k of ["sh15", "bg19", "sa23"]) {
+      const d = row(k) as HTMLDetailsElement, was = d.open;
+      expect(after(() => toggle(d))).toEqual([k]);
+      expect([d.open, d.dataset.user, folds.cardChoice(k)]).toEqual([!was, "1", !was]);
+    }
     expect(after(() => (row("g").querySelector(".tool-group-head") as HTMLButtonElement).click())).toEqual(["g"]);
     expect(row("g").className).toBe("tool-group");
     expect(after(() => (row("g").querySelector(".tool-group-head") as HTMLButtonElement).click())).toEqual(["g"]);

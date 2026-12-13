@@ -87,7 +87,7 @@ function BgGroupHead({ h }: { h: { count: number; failed: number } }) {
 
 /** The card: a fold card like "!cmd"'s, open unless the reader folded it (kept by its row's key). */
 function BgFold({ item, rowKey, row }: { item: CardItem; rowKey: string; row?: (n: HTMLElement | null) => void }) {
-  useFolds();
+  useFolds(rowKey);
   const choice = cardChoice(rowKey);
   const open = choice ?? true;
   const toggle = useFold(rowKey, open);

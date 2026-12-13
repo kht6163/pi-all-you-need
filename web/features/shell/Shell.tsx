@@ -42,7 +42,7 @@ function Copy({ text }: { text: () => string }): ReactNode {
 
 export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const tt = useT();
-  useFolds();
+  useFolds(rowKey);
   const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
   const choice = cardChoice(rowKey), open = choice ?? true;
   const toggle = useFold(rowKey, open);
