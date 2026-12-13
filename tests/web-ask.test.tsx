@@ -76,7 +76,7 @@ describe("the dock", () => {
     const cards = [...d.host.querySelectorAll(".ask-card")];
     expect(cards.map((c) => c.querySelector(".ask-auto")?.textContent ?? null)).toEqual([W.I18N.t("ask.auto", { source: W.I18N.t("prc.auto.webhook") }), null]);
     expect(W.I18N.t("ask.auto", { source: W.I18N.t("prc.auto.webhook") })).toContain(W.I18N.t("prc.auto.webhook"));
-    expect(cards[0]!.querySelector(".ask-head + .ask-auto + .ask-q")).not.toBeNull();
+    expect(cards[0]!.querySelector(".ask-head + .ask-auto + .ask-qs > .ask-q:first-child")).not.toBeNull();
   });
 
   test("picks: one replaces the other and a second tap takes it back; any toggles; own words drop a single pick; Send once every question has an answer", async () => {

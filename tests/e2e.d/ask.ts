@@ -11,6 +11,17 @@ const QUESTIONS = [
   { header: "Parts", question: "Which parts?", options: [{ label: "API" }, { label: "UI" }, { label: "CLI" }], multiSelect: true },
 ];
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
+// (Stage 12.1q) the card a person reported: one long question, four answers with long descriptions
+const LONG_Q = {
+  header: "노션 읽기",
+  question: "일반 서브에이전트는 이미 노션을 씁니다. 막힌 건 읽기 전용 서브에이전트와 plan mode로, MCP 도구는 사용자가 '읽기 전용'으로 표시한 것만 허용하고 서버가 말하는 readOnlyHint는 일부러 믿지 않기 때문입니다(§5.11). 어떻게 풀까요?",
+  options: [
+    { label: "노션 도구를 읽기 전용으로 표시", description: "설정의 MCP 화면에서 노션 서버의 읽기 도구들(search, fetch 등)을 사용자가 직접 '읽기 전용'으로 표시합니다. 코드는 바꾸지 않고 지금 규칙대로 갑니다." },
+    { label: "readOnlyHint를 믿는 옵션", description: "서버별로 '이 서버의 readOnlyHint를 믿음' 스위치를 두어, 켠 서버는 힌트가 붙은 도구를 읽기 전용으로 봅니다. §5.11의 예외가 되므로 설정 화면에 경고를 둡니다." },
+    { label: "노션만 내장 허용 목록", description: "노션 공식 서버의 읽기 도구 이름을 코드에 목록으로 넣어 읽기 전용으로 허용합니다. 서버가 도구 이름을 바꾸면 목록을 고쳐야 하고, 다른 서버에는 적용되지 않습니다." },
+    { label: "지금처럼 둠", description: "읽기 전용 서브에이전트와 plan mode에서는 노션을 쓰지 않고, 필요하면 일반 서브에이전트에 맡깁니다. 아무것도 바꾸지 않습니다." },
+  ],
+};
 const CARD = `document.querySelector("#ask-dock .ask-card")`;
 const ROW = (sid: string) => `document.querySelector('#sessions .s-row[data-id="${sid}"]')`;
 const OPT = (q: number, label: string) => `${CARD}.querySelector('.ask-q[data-q="${q}"] .ask-opt[data-label="${label}"]')`;
@@ -108,6 +119,38 @@ export default [
       await page.until(`!${CARD}`, "the card leaves", 15_000);
       await page.until(`${KEPT} === null`, "nothing kept after the send");
       await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'Postgres|CLI; Other: "and the tests"'`, "the call lists the answers", 15_000);
+    },
+  },
+  {
+    // (Stage 12.1q) a person got the card below with no input box in sight: the whole card scrolled inside the dock and
+    // its own words and Send answer were under the dock's foot on a phone (input top 937 px, the dock's foot 728)
+    name: "ask (Stage 12.1q): a card taller than the dock keeps own words and Send answer in sight, phone and desktop",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const inDock = (sel: string) => page.eval<string>(`(() => { const d = document.getElementById("ask-dock").getBoundingClientRect(), n = ${CARD}.querySelector(${JSON.stringify(sel)}); const r = n.getBoundingClientRect(); return r.top >= d.top - 0.5 && r.bottom <= d.bottom + 0.5 && r.bottom <= innerHeight ? "in" : "out: " + Math.round(r.top) + "-" + Math.round(r.bottom) + " of " + Math.round(d.top) + "-" + Math.round(d.bottom); })()`);
+      const sizes = [{ width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }];
+      try {
+        await submit(page, `STUB_TOOL:ask ${JSON.stringify({ questions: [LONG_Q] })}`);
+        await page.until(`${CARD} && ${CARD}.querySelector(".ask-send")`, "the long card shows", 15_000);
+        for (const size of sizes) {
+          await viewport(page, size);
+          expect([size.width, await inDock(".ask-other"), await inDock(".ask-send")]).toEqual([size.width, "in", "in"]);
+        }
+        await page.eval(`${CARD}.querySelector(".ask-decline").click()`);
+        await page.until(`!${CARD}`, "declined", 15_000);
+        // four long questions: Send answer stays in sight (each question's own words scroll with it)
+        const four = [0, 1, 2, 3].map((i) => ({ ...LONG_Q, header: `Q${i + 1}`, options: LONG_Q.options.slice(0, i % 2 ? 2 : 4) }));
+        await submit(page, `STUB_TOOL:ask ${JSON.stringify({ questions: four })}`);
+        await page.until(`${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 4`, "the four-question card shows", 15_000);
+        for (const size of sizes) {
+          await viewport(page, size);
+          expect([size.width, await inDock(".ask-send")]).toEqual([size.width, "in"]);
+        }
+        await page.eval(`${CARD}.querySelector(".ask-decline").click()`);
+        await page.until(`!${CARD}`, "declined", 15_000);
+      } finally { await viewport(page, null); }
     },
   },
 ] satisfies E2EStep[];

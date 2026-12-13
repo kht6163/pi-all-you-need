@@ -21,8 +21,9 @@ function Other({ sid, card, qi, d, off }: { sid: string; card: AskCardData; qi: 
     if (inp && inp.value !== v && document.activeElement !== inp) inp.value = v;
   }, [v]);
   const q = card.questions[qi]!;
+  // (Stage 12.1q) .ask-other-row: a single question's own words stay in sight at the foot of .ask-qs (ask.css)
   return (
-    <div className="ui-input ask-other">
+    <div className="ask-other-row"><div className="ui-input ask-other">
       <input
         ref={ref} className="ui-input-field" type="text" defaultValue={v} data-ui-key={`ask-other-${qi}`}
         autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={ASK_OTHER_MAX} enterKeyHint="done"
@@ -34,7 +35,7 @@ function Other({ sid, card, qi, d, off }: { sid: string; card: AskCardData; qi: 
           if (askReady(card, draftOf(sid, card))) void askSend(sid, card, false);
         }}
       />
-    </div>
+    </div></div>
   );
 }
 
@@ -56,6 +57,9 @@ export function AskCard({ sid, card, head }: { sid: string; card: AskCardData; h
       {/* (Stage 10.6m, SR6 F1) asked in a turn a person did not start: where its words came from, as a PR comment's card
           says it (prc.auto.<source>, the same names) */}
       {card.auto ? <p className="ask-auto">{t("ask.auto", { source: t(`prc.auto.${card.auto}`) })}</p> : null}
+      {/* (Stage 12.1q) the questions scroll inside the card when it is taller than the dock: the .card-f band (and a single
+          question's own words) stay in sight (a person did not see either below a long question: ask.css) */}
+      <div className="ask-qs" data-one={card.questions.length === 1 ? "1" : undefined}>
       {card.questions.map((q, qi) => (
         <fieldset key={qi} className="ask-q" data-q={String(qi)}>
           <legend className="ask-legend"><span className="ask-chip">{q.header}</span><span className="ask-question">{q.question}</span></legend>
@@ -75,6 +79,7 @@ export function AskCard({ sid, card, head }: { sid: string; card: AskCardData; h
           <Other sid={sid} card={card} qi={qi} d={d} off={off} />
         </fieldset>
       ))}
+      </div>
       {/* (Stage 9.8e, D462) an action card: its footer band (.card-f) with one main button; Decline a glyph button */}
       <div className="ask-acts card-f">
         <p className="ask-msg" role="status">{msg}</p>
