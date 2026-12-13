@@ -10,7 +10,9 @@
  * marks take ids, by changes owners, note keeps a result line. Applied in the order the call writes its keys; a refused
  * call (an unknown or bad id, one id twice, more than TODO_NODES nodes, an `after` that is unknown, itself or goes round,
  * an id marked twice, marks without a plan) changes nothing. todo({}) lists the plan. A node is done only when the
- * parent marks it (a report from a child is a claim: "needs a check", todoLive). It changes nothing in the project:
+ * parent marks it (a report from a child is a claim: "needs a check", todoLive). A handed node follows its owner (Stage
+ * 12.0f, D614: a {workflow, node} follows that node): doing on it is left out and the answer says so; with none of mine
+ * ready the answer names my next node and what it waits for. It changes nothing in the project:
  * plan mode and read-only sessions allow it (registerReadOnlyCheck), children get it, scripts call it. Its description
  * is fixed (D158).
  *
@@ -41,10 +43,10 @@ export const TODO_NAME = 64;
 /** The node now on a card (as src/progress.ts NOW_SHOWN). */
 const CARD_NOW = 80;
 
-const DESCRIPTION = "Your plan as a graph the user watches. set replaces it with nodes {id, title, after?: ids it waits for, by?: {subagent|team: name} or {workflow: run name}, none for you}; add adds nodes; doing, done, blocked, open, drop take ids; by {id: owner} hands a node on ({} back to you); note {id: text} keeps a result line; {} shows the plan.";
+const DESCRIPTION = "Your plan as a graph the user watches. set replaces it with nodes {id, title, after?: ids it waits for, by?: {subagent|team: name} or {workflow: run name} (one node per run; node: id to follow one of its nodes), none for you}; add adds nodes; doing, done, blocked, open, drop take ids; by {id: owner} hands a node on ({} back to you); note {id: text} keeps a result line; {} shows the plan.";
 
 /** The prompt section of a top session (D599). */
-export const TODO_SECTION = "Keep your work as a todo plan with the todo tool. Before a job of more than two steps, set its steps as nodes; after says what a node waits for; by says who does it (you unless you hand it to a subagent, a team member or a workflow). Mark a node doing when you start it and done only after you checked its result: a report from someone else is a claim. When the work changes, change the plan; drop steps no longer needed. A question or a one- or two-step change needs no plan. Past two work calls in a turn (three when you start by handing work to others), piayn asks for a plan first, and while steps of yours are open, ending your answer does not end the work: you are asked to go on. If a step needs the user, mark it blocked and say why.";
+export const TODO_SECTION = "Keep your work as a todo plan with the todo tool. Before a job of more than two steps, set its steps as nodes; after says what a node waits for; by says who does it (you unless you hand it to a subagent, a team member or a workflow: one node per workflow). Mark a node of yours doing when you start it and done only after you checked its result: a report from someone else is a claim. When the work changes, change the plan; drop steps no longer needed. A question or a one- or two-step change needs no plan. Past two work calls in a turn (three when you start by handing work to others), piayn asks for a plan first, and while steps of yours are open, ending your answer does not end the work: you are asked to go on. If a step needs the user, mark it blocked and say why.";
 /** The prompt section of a child (subagent, team member, workflow node; design-fix §3.7). */
 export const TODO_SECTION_CHILD = "You may keep your steps as a todo plan with the todo tool: set nodes with after and by, mark them doing and done.";
 /** The section for a session: none without the tool (offered or callable), the child's for one with a parent, else the top one's. */
@@ -125,11 +127,13 @@ const sameNode = (a: TodoNode, b: TodoNode) => a.title === b.title && JSON.strin
  * What a call does to the plan (`was`): the new nodes (null: removed), the soft warnings (a node marked done before one
  * it waits for), or why it is refused (nothing changes). `now` stamps `since` and `doneAt`.
  */
-export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknown, now: number): { nodes: TodoNode[] | null; warn: string[] } | { refuse: string } {
+export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknown, now: number): { nodes: TodoNode[] | null; warn: string[]; handed?: string[] } | { refuse: string } {
   const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
   let nodes: TodoNode[] | undefined = was?.length ? was.map((n) => ({ ...n, ...(n.after ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}) })) : undefined;
   const marked = new Set<string>();
   const warn: string[] = [];
+  // (Stage 12.0f, D614) doing on a node handed to someone: its live state follows its owner, so it stays as it is
+  const handed: string[] = [];
   const find = (id: unknown, what: string): TodoNode | { refuse: string } => {
     if (!nodes?.length) return { refuse: "there is no plan yet: call with set first" };
     const n = typeof id === "string" ? nodes.find((x) => x.id === id) : undefined;
@@ -162,6 +166,7 @@ export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknow
         if (marked.has(n.id)) return { refuse: `node ${n.id} is marked twice` };
         marked.add(n.id);
         const state = MARK_STATE[key as (typeof MARKS)[number]];
+        if (state === "doing" && !todoMine(n)) { handed.push(n.id); continue; }
         if (state === "doing" && n.state !== "doing") n.since = now;
         if (state === "done") n.doneAt = n.state === "done" ? n.doneAt ?? now : now; else delete n.doneAt;
         n.state = state;
@@ -198,19 +203,44 @@ export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknow
     const before = (n.after ?? []).filter((d) => { const s = nodes!.find((x) => x.id === d)!.state; return s !== "done" && s !== "dropped"; });
     if (before.length) warn.push(`${n.id} done before ${before.join(", ")}`);
   }
-  return { nodes, warn };
+  // (one handed back to me later in the call, by: its doing was left out; the parent marks it again)
+  const still = handed.filter((id) => nodes!.some((n) => n.id === id && !todoMine(n)));
+  return { nodes, warn, ...(still.length ? { handed: still } : {}) };
 }
 
-/** The tool's short answer: the numbers, the next node of mine, how many are with others; no list (the user sees it). */
-export function todoReply(nodes: readonly TodoNode[] | undefined, warn: readonly string[] = []): string {
+/**
+ * The tool's short answer: the numbers, the next node of mine, how many are with others; no list (the user sees it).
+ * With none of mine ready (Stage 12.0f, D614): my next one and what it waits for (whose, when it is someone else's);
+ * `handed`: the nodes a doing mark left as they are (handed to someone: they follow their owner).
+ */
+export function todoReply(nodes: readonly TodoNode[] | undefined, warn: readonly string[] = [], handed: readonly string[] = []): string {
   if (!nodes?.length) return "Plan cleared.";
   const c = todoCount(nodes);
   const others = nodes.filter((n) => !todoMine(n) && (n.state === "open" || n.state === "doing")).length;
   const mine = todoNow(nodes, {});
   const parts = [`Plan ${c.done}/${c.total}${others ? ` (${others} with others)` : ""}${c.blocked ? `, ${c.blocked} blocked` : ""}.`];
   parts.push(mine && mine.live !== "delegated" ? `Next for you: ${mine.id} "${mine.title}".` : c.done === c.total ? "Every node is done." : "None of yours is ready.");
+  if (!mine && c.done < c.total) {
+    const next = todoOrder(nodes).find((n) => todoMine(n) && n.state === "open");
+    const waits = (next?.after ?? []).map((id) => nodes.find((x) => x.id === id)).filter((x): x is TodoNode => !!x && x.state !== "done" && x.state !== "dropped");
+    if (next && waits.length) parts.push(`Next of yours: ${next.id} — waits for ${waits.map((x) => { const by = todoByName(x.by); return by ? `${x.id} (${by})` : x.id; }).join(", ")}.`);
+  }
+  for (const [by, ids] of handedBy(nodes, handed)) {
+    const one = ids.length === 1;
+    parts.push(`${ids.join(", ")} ${one ? "is" : "are"} handed to ${by}: ${one ? "its" : "their"} state follows it; mark ${one ? "it" : "them"} done after you check the report.`);
+  }
   if (warn.length) parts.push(`Note: ${warn.join("; ")}.`);
   return parts.join(" ");
+}
+
+/** The handed ids by their owner's name, in the order first named. */
+function handedBy(nodes: readonly TodoNode[], handed: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const id of handed) {
+    const by = todoByName(nodes.find((n) => n.id === id)?.by);
+    if (by) out.set(by, [...(out.get(by) ?? []), id]);
+  }
+  return out;
 }
 
 /** todo({}): the plan, one line a node in column order (id, state, title, owner, what it waits for, note). */
@@ -257,7 +287,7 @@ export function createTodoTool(deps: TodoToolDeps) {
       const cid = Number(api.conversationId);
       const now = (deps.now ?? Date.now)();
       const list = !args || typeof args !== "object" || !Object.values(args).some((v) => v !== undefined);
-      const r: { refuse?: string; nodes?: TodoNode[] | null; warn?: string[]; session?: boolean; changed?: boolean } = await api.commit(async (tx: any) => {
+      const r: { refuse?: string; nodes?: TodoNode[] | null; warn?: string[]; handed?: string[]; session?: boolean; changed?: boolean } = await api.commit(async (tx: any) => {
         const m = await tx.doc(deps.meta, cid);
         if (!m?.createdAt || m.deletedAt || m.pip) return { session: false };
         const d = await tx.doc(ProgressDoc, cid);
@@ -275,13 +305,13 @@ export function createTodoTool(deps: TodoToolDeps) {
         const plan = todoPlanOf(got.nodes, now);
         const changed = d.todo?.key !== plan.key || !!d.tool;
         if (changed) { d.todo = plan; delete d.tool; d.at = now; }
-        return { nodes: JSON.parse(JSON.stringify(got.nodes)), warn: got.warn, changed };
+        return { nodes: JSON.parse(JSON.stringify(got.nodes)), warn: got.warn, ...(got.handed ? { handed: [...got.handed] } : {}), changed };
       }, context);
       if (r.session === false) return text("There is no session plan to keep.", { isError: true });
       if (r.refuse) return text(`Plan not changed: ${r.refuse}.`, { isError: true });
       if (r.changed) deps.changed(String(cid));
       const nodes = r.nodes ?? undefined;
-      return text(list ? todoList(nodes) : todoReply(nodes, r.warn), { details: { progress: todoCardOf(nodes), todo: true } });
+      return text(list ? todoList(nodes) : todoReply(nodes, r.warn, r.handed), { details: { progress: todoCardOf(nodes), todo: true } });
     },
   });
 }

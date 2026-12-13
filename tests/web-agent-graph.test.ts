@@ -82,6 +82,32 @@ describe("the bands", () => {
     s.subagents[0].status = "working";
     expect(agentMap(s).todo.find((c) => c.node.id === "t4")!.live).toBe("delegated");
   });
+  test("a to-do node by {workflow, node} is that run node's card (Stage 12.0f, D614): out of the run's band, the run's band gone when none is left", () => {
+    const s = mka();
+    // t7 hands the run wf1 its node a; a new t10 its node b: wf1 has nothing left for a band
+    s.progress.nodes[2].by = { workflow: "auth", node: "a" };
+    s.progress.nodes.push(node("t10", "open", { by: { workflow: "auth", node: "b" } }), node("t11", "open", { by: { workflow: "auth", node: "b" } }));
+    let m = agentMap(s);
+    const card = (id: string) => m.todo.find((c) => c.node.id === id)!;
+    expect([card("t7").live, card("t10").live]).toEqual(["delegated", "waiting"]);
+    expect(card("t7").owner).toMatchObject({ kind: "workflow", name: "auth", run: { id: "wf1" }, node: { id: "a", sessionId: "21", model: "p/sonnet" } });
+    expect((card("t11").owner as any).node).toBeUndefined(); // (b is t10's already: one card a node)
+    expect(m.under).toEqual({});
+    expect([...m.live, ...m.ended].map((r) => r.id)).toEqual(["wf3", "wf2"]);
+    expect(mapFollow(m)).toBe("todo/t7");
+    // only a named: the run's band keeps b, under the first node naming it
+    s.progress.nodes.splice(-2);
+    m = agentMap(s);
+    expect(Object.keys(m.under)).toEqual(["t7"]);
+    expect(m.under.t7!.nodes.map((x) => x.id)).toEqual(["b"]);
+    // a node completed: reported (to check); a node not in the run: the whole run under it
+    s.workflows[0].nodes[0].state = "completed";
+    expect(agentMap(s).todo.find((c) => c.node.id === "t7")!.live).toBe("reported");
+    s.progress.nodes[2].by = { workflow: "auth", node: "zz" };
+    m = agentMap(s);
+    expect(m.under.t7!.nodes.map((x) => x.id)).toEqual(["a", "b"]);
+    expect((m.todo.find((c) => c.node.id === "t7")!.owner as any).node).toBeUndefined();
+  });
   test("todoWaits: the open ones it waits for", () => {
     const nodes = mapTodo(mka());
     expect(todoWaits(nodes.find((n) => n.id === "t6")!, nodes)).toEqual(["t5", "t7"]);

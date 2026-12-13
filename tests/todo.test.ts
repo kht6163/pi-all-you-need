@@ -94,7 +94,7 @@ describe("applyTodoCall", () => {
     expect(todoReply(undefined)).toBe("Plan cleared.");
     const done = nodes(apply(plan, { done: ["a", "b", "c"] }));
     expect(todoReply(done)).toBe("Plan 3/3. Every node is done.");
-    expect(todoReply(nodes(apply(plan, { blocked: ["a"] })))).toBe("Plan 0/3 (1 with others), 1 blocked. None of yours is ready.");
+    expect(todoReply(nodes(apply(plan, { blocked: ["a"] })))).toBe("Plan 0/3 (1 with others), 1 blocked. None of yours is ready. Next of yours: b — waits for a.");
     expect(todoList(nodes(apply(plan, { note: { a: "ok" } })))).toBe('Plan 0/3:\n- a [open] "read" — ok\n- b [open] "fix" after a\n- c [open] "test" by subagent runner after b');
     expect(todoList(undefined)).toMatch(/^There is no plan/);
     expect([todoCardOf(plan), todoCardOf(undefined), todoCardOf(nodes(apply(plan, { drop: ["a", "b", "c"] })))]).toEqual([{ done: 0, total: 3, now: "read" }, null, null]);
@@ -186,6 +186,43 @@ describe("the graph (src/shared/todo.ts)", () => {
     expect(progressState(shownList({ tool, answer })).progress).toMatchObject({ source: "todo", done: 1, total: 3, now: "three", nodes: [{ id: "t1" }, { id: "t2" }, { id: "t3" }] });
     // no plan: the answer's, without nodes
     expect(progressState(shownList({ answer })).progress).toEqual({ done: 0, total: 2, now: "p", source: "answer", steps: answer.steps });
+  });
+});
+
+describe("a workflow's node (Stage 12.0f, D614)", () => {
+  const run = (nodes: Record<string, any>, status: any = "running"): TodoWho => ({ runs: { wf1: { id: "wf1", status, name: "review", nodes } } });
+  const n = (node?: string, more: Partial<TodoNode> = {}): TodoNode => ({ id: "n", title: "n", state: "open", by: { workflow: "review", ...(node ? { node } : {}) }, ...more });
+  test("todoLive: a named node's state (not the run's); a node not in the run, or none named: the run's", () => {
+    const rows: [string, string, string][] = [
+      ["running", "running", "delegated"], ["queued", "running", "delegated"], ["held", "paused", "delegated"],
+      ["completed", "running", "reported"], ["failed", "running", "failed"], ["skipped", "running", "failed"],
+      ["stopped", "running", "failed"], ["cancelled", "cancelled", "failed"], ["pending", "running", "waiting"],
+    ];
+    for (const [node, status, want] of rows) expect([node, todoLive(n("lint"), [n("lint")], run({ lint: node, other: "completed" }, status))]).toEqual([node, want]);
+    expect(todoOwner(n("lint").by, run({ lint: "running" }))).toMatchObject({ run: { id: "wf1" }, node: "running" });
+    expect(todoLive(n("ghost"), [n("ghost")], run({ lint: "completed" }))).toBe("delegated");
+    expect(todoLive(n(), [n()], run({ lint: "running" }, "completed"))).toBe("reported");
+    expect(todoLive(n("constructor"), [n("constructor")], run({}))).toBe("delegated");
+  });
+  test("doing on a handed node changes nothing and says why; the answer names my next node and what it waits for", () => {
+    const plan = nodes(apply(undefined, { set: [
+      { id: "plan", title: "plan", by: { workflow: "wf1" } }, { id: "r-web", title: "web", by: { workflow: "wf1", node: "web" } },
+      { id: "r-db", title: "db", by: { subagent: "kid" } }, { id: "report", title: "report", after: ["plan", "r-db"] },
+    ] }, T0));
+    const r = apply(plan, { doing: ["plan", "r-web", "r-db"] });
+    if ("refuse" in r) throw new Error(r.refuse);
+    expect(r.nodes).toEqual(plan);
+    expect(r.handed).toEqual(["plan", "r-web", "r-db"]);
+    expect(todoReply(r.nodes!, r.warn, r.handed)).toBe("Plan 0/4 (3 with others). None of yours is ready. Next of yours: report — waits for plan (wf1), r-db (kid). plan, r-web are handed to wf1: their state follows it; mark them done after you check the report. r-db is handed to kid: its state follows it; mark it done after you check the report.");
+    // done stays the parent's; doing on mine as before; a mark twice still refused
+    expect(nodes(apply(plan, { done: ["plan"] }))[0]!.state).toBe("done");
+    const mine = apply(plan, { doing: ["report"] });
+    expect("refuse" in mine ? mine : [mine.nodes![3]!.state, mine.handed]).toEqual(["doing", undefined]);
+    expect(refusal(apply(plan, { doing: ["plan"], done: ["plan"] }))).toMatch(/node plan is marked twice/);
+  });
+  test("the words: one node per workflow, no doing on a handed node", () => {
+    expect(TODO_SECTION).toContain("one node per workflow");
+    expect(TODO_SECTION).toContain("Mark a node of yours doing");
   });
 });
 

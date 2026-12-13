@@ -176,6 +176,15 @@ describe("the waking's parts", () => {
     expect(todoDue(plan, working).map((d) => d.id)).toEqual(["b"]);
     expect(todoDue(plan.map((n) => ({ ...n, state: n.state === "open" && !n.by ? "done" : n.state })), working)).toEqual([]);
   });
+  test("a run's nodes (Stage 12.0f, D614): a node by {workflow, node} follows that node, not the run", () => {
+    const who = todoWhoOf(undefined, undefined, { runs: { wf1: { name: "review", status: "running", nodes: { lint: { state: "completed" }, docs: { state: "running" }, bad: null } } } });
+    expect(who.runs?.wf1).toEqual({ id: "wf1", status: "running", name: "review", nodes: { lint: "completed", docs: "running" } });
+    const two: TodoNode[] = [
+      { id: "l", title: "lint", state: "open", by: { workflow: "review", node: "lint" } },
+      { id: "d", title: "docs", state: "open", by: { workflow: "review", node: "docs" } },
+    ];
+    expect(todoDue(two, who).map((d) => [d.id, d.live, d.by])).toEqual([["l", "reported", "review"]]);
+  });
   test("its message: fixed words, ids and one-line titles; its ids read back", () => {
     const text = todoNudgeText([{ id: "b", title: "fix \"the\" bug\nnow", live: "ready" }, { id: "d", title: "docs", live: "reported", by: "writer" }]);
     expect(text).toBe(`${TODO_NUDGE_PREFIX}Steps of your plan are still open: b "fix 'the' bug now" (ready), d "docs" (reported by writer: check it). Go on with them without asking whether to. If one needs the user, mark it blocked and say why; if the user changed course, drop the steps no longer wanted; if you think all is done, check each step and mark it.`);

@@ -239,6 +239,27 @@ describe("the agent map pane", () => {
     }
   });
 
+  // (Stage 12.0f, D614) old code: the to-do card and the run's band show the node twice
+  test("a to-do node by {workflow, node}: one card, that node's (its session, its state, its Retry); the run's band without it", async () => {
+    try { localStorage.clear(); } catch {}
+    const s = mapState();
+    s.progress.nodes[3] = node("t7", "open", { by: { workflow: "auth", node: "b" } });
+    s.progress.nodes.push(node("t8", "open", { by: { workflow: "auth", node: "a" } }));
+    await open(s);
+    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "agents", "run:wf2"]);
+    expect(document.querySelectorAll('#amap-map [data-f^="wf1/"]').length).toBe(0);
+    const t8 = band("todo")!.querySelector<HTMLAnchorElement>('[data-f="todo/t8"]')!;
+    expect([t8.tagName, t8.dataset.peek, t8.dataset.peekKind, t8.dataset.peekName, t8.className]).toEqual(["A", "21", "workflow", "auth · a", "amap-n amap-t amap-n--delegated"]);
+    expect(t8.querySelector(".amap-by")!.textContent).toBe(`${tt("wf.card", { name: "auth" })} · a`);
+    const t7 = band("todo")!.querySelector<HTMLElement>('[data-f="todo/t7"]')!;
+    expect([t7.tagName, t7.className]).toEqual(["DIV", "amap-n amap-t amap-n--failed"]);
+    W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": {} });
+    await act(async () => { t7.parentElement!.querySelector<HTMLElement>(".amap-retry")!.click(); });
+    await waitFor(() => expect(W.calls).toEqual(["/api/sessions/5/workflows/wf1/retry"]));
+    expect(document.querySelectorAll("#amap-map a button").length).toBe(0);
+    await act(async () => { closeAgentMap(); });
+  });
+
   test("opened for a run: that run's band shows unfolded (an ended one too)", async () => {
     try { localStorage.clear(); } catch {}
     await W.shell();

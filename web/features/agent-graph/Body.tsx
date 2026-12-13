@@ -90,17 +90,22 @@ function Box({ cls, sid, name, kind, label, k, children, onOpen, open }: { cls: 
 
 const since = (now: number, at?: number): string => (at && at > 0 ? fmtElapsed(Math.max(0, now - at)) : "");
 
-function TodoCardView({ c, plan, prog, now, graph, folded, onFold }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; now: number; graph: boolean; folded?: boolean; onFold?: () => void }) {
+function TodoCardView({ c, plan, prog, now, graph, folded, onFold, asking }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; now: number; graph: boolean; folded?: boolean; onFold?: () => void; asking: string[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const n = c.node, o = c.owner;
   const waits = todoWaits(n, plan.map((x) => x.node));
   const word = t(`todo.live.${c.live}`);
   const child = (o.kind === "subagent" || o.kind === "team") ? o.child : undefined;
-  const p = child ? prog[child.id] : undefined;
-  const time = c.live === "doing" || c.live === "delegated" ? since(now, n.since) : "";
+  // (Stage 12.0f, D614) by {workflow, node}: this card is that run node's too (its session, its line, its Retry)
+  const rn = o.kind === "workflow" && o.run ? o.node : undefined, run = o.kind === "workflow" ? o.run : undefined;
+  const sid = child?.id ?? rn?.sessionId;
+  const p = sid ? prog[sid] : undefined;
+  const rnLine = rn && run ? (wfNodeLine(rn, run, now, p || null) as { kind: string; text: string }[]) : [];
+  const rnTime = rnLine.find((x) => x.kind === "elapsed" || x.kind === "took")?.text || "";
+  const time = rn ? rnTime : c.live === "doing" || c.live === "delegated" ? since(now, n.since) : "";
   const chip = o.kind === "me" ? <span className="amap-by amap-by--me">{t("todo.byMe")}</span>
-    : o.kind === "workflow" ? <span className="amap-by"><Icon name="activity" cls="amap-bi" />{t("wf.card", { name: o.name })}</span>
+    : o.kind === "workflow" ? <span className="amap-by"><Icon name="activity" cls="amap-bi" />{t("wf.card", { name: o.name })}{rn ? ` · ${rn.id}` : ""}</span>
     : child ? <span className="amap-by"><Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" />{o.name}</span>
     : <span className="amap-by amap-by--plan">{t("todo.byPlanned", { name: o.name })}</span>;
   const third = [
@@ -108,19 +113,22 @@ function TodoCardView({ c, plan, prog, now, graph, folded, onFold }: { c: TodoCa
     n.note || "",
     p && child?.status === "working" ? subagentNowText(p.now, child.asked) : "",
     p?.todo ? `☑ ${p.todo.done}/${p.todo.total}` : "",
-    o.kind === "workflow" && o.run ? wfHead(o.run) : "",
+    rn ? rnLine.filter((x) => x.kind !== "elapsed" && x.kind !== "took" && x.kind !== "turn").map((x) => x.text).join(" · ") : o.kind === "workflow" && o.run ? wfHead(o.run) : "",
   ].filter(Boolean).join(" · ");
   const label = `${n.id} ${n.title}, ${word}${waits.length ? `, ${t("ag.needs", { ids: waits.join(", ") })}` : ""}`;
   return (
     <>
-      <Box cls={`amap-t ${amapCls(c.live)}`} sid={child?.id} name={o.kind !== "me" ? o.name : undefined} kind={o.kind} label={label} k={`todo/${n.id}`}
-        onOpen={child ? undefined : n.note ? () => setOpen(!open) : undefined} open={open}>
+      <Box cls={`amap-t ${amapCls(c.live)}`} sid={sid} name={rn && run ? `${run.name || run.id} · ${rn.id}` : o.kind !== "me" ? o.name : undefined} kind={o.kind} label={label} k={`todo/${n.id}`}
+        onOpen={sid ? undefined : n.note ? () => setOpen(!open) : undefined} open={open}>
         <span className="amap-l1"><span className="amap-sym" aria-hidden="true">{TODO_SYMBOL[c.live]}</span><span className="amap-id">{n.id}</span><span className="amap-tt">{n.title}</span></span>
         <span className="amap-l2">{chip}<span className="amap-st">{time ? `${word} · ${time}` : word}</span></span>
         {third ? <span className="amap-l3">{third}</span> : null}
         {open && n.note ? <span className="amap-note">{n.note}</span> : null}
       </Box>
       {onFold ? <button className="amap-fold" type="button" aria-expanded={!folded} onClick={onFold}>{t(folded ? "ag.unfold" : "ag.fold")}</button> : null}
+      {rn && run && rn.retryable && (rn.state === "failed" || rn.state === "stopped") ? (
+        <button className="chip-btn amap-retry" type="button" disabled={asking.includes(run.id) || asking.includes(`${run.id}/${rn.id}`)} onClick={() => void wfAsk(run, "retry", [rn.id])}>{t("wf.retry")}</button>
+      ) : null}
     </>
   );
 }
@@ -248,7 +256,7 @@ export function AgBody() {
               card: (id) => {
                 const c = m.todo.find((x) => x.node.id === id)!, r = m.under[id];
                 const key = `under:${id}`, dflt = !!r && ended.has(r.status);
-                return <TodoCardView c={c} plan={m.todo} prog={prog} now={now} graph={graph} {...(r ? { folded: !(want === r.id) && folded(key, dflt), onFold: () => fold(key, dflt) } : {})} />;
+                return <TodoCardView c={c} plan={m.todo} prog={prog} now={now} graph={graph} asking={asking} {...(r ? { folded: !(want === r.id) && folded(key, dflt), onFold: () => fold(key, dflt) } : {})} />;
               },
             }} />
             {m.todo.filter((c) => m.under[c.node.id]).map((c) => {

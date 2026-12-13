@@ -41,7 +41,9 @@ export const TODO_NOTE = 300;
 
 /** An owner's state now: a child (subagent or team member) or a workflow run. */
 export type TodoChild = { status: "working" | "queued" | "idle" | "failed" | "stopped"; answeredAt?: number; sessionId?: string };
-export type TodoRun = { id: string; status: "running" | "paused" | "completed" | "failed" | "cancelled"; name?: string; nodes?: Record<string, TodoChild["status"] | "pending" | "completed" | "skipped"> };
+/** A workflow node's state (src/workflows.ts NodeState). */
+export type TodoRunNode = "pending" | "queued" | "running" | "held" | "completed" | "failed" | "stopped" | "cancelled" | "skipped";
+export type TodoRun = { id: string; status: "running" | "paused" | "completed" | "failed" | "cancelled"; name?: string; nodes?: Record<string, TodoRunNode> };
 /** What the owners do now, normalized (the server builds it from its docs, the web from its stores). */
 export type TodoWho = { agents?: Record<string, TodoChild>; members?: Record<string, TodoChild>; runs?: Record<string, TodoRun> };
 
@@ -56,16 +58,18 @@ export const todoByName = (by: TodoBy | undefined): string | undefined =>
 /**
  * The owner a `by` names, in this session's own (only the kind written: a subagent and a team member of the same name
  * are two): a child, a run (the newest of that name, else the one with that id), or undefined (not there yet: "to hand
- * to"). A run's node, when named, stands for the run.
+ * to"). A run's node, when named and in the run, comes with its state (Stage 12.0f, D614); else the run stands for it.
  */
-export function todoOwner(by: TodoBy | undefined, who: TodoWho): { child: TodoChild } | { run: TodoRun } | undefined {
+export function todoOwner(by: TodoBy | undefined, who: TodoWho): { child: TodoChild } | { run: TodoRun; node?: TodoRunNode } | undefined {
   if (!by || "me" in by) return undefined;
   if ("subagent" in by) { const c = who.agents?.[by.subagent]; return c ? { child: c } : undefined; }
   if ("team" in by) { const c = who.members?.[by.team]; return c ? { child: c } : undefined; }
   const runs = Object.values(who.runs ?? {});
   const named = runs.filter((r) => r.name === by.workflow);
   const run = named.length ? named.reduce((a, b) => (runOrder(b.id) > runOrder(a.id) ? b : a)) : runs.find((r) => r.id === by.workflow);
-  return run ? { run } : undefined;
+  if (!run) return undefined;
+  const node = by.node !== undefined && run.nodes && Object.hasOwn(run.nodes, by.node) ? run.nodes[by.node] : undefined;
+  return node ? { run, node } : { run };
 }
 /** A run id's number (wf12 -> 12) for "the newest". */
 const runOrder = (id: string): number => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
@@ -85,6 +89,9 @@ export function todoLive(n: TodoNode, plan: readonly TodoNode[], who: TodoWho): 
   const owner = todoOwner(n.by, who);
   if (!owner) return due ? "ready" : "waiting";
   if ("run" in owner) {
+    // its node, when named: at work (or waiting for a slot) is handed off, not started yet is waiting, ended is its end
+    const k = owner.node;
+    if (k) return k === "completed" ? "reported" : k === "pending" ? "waiting" : k === "running" || k === "queued" || k === "held" ? "delegated" : "failed";
     const s = owner.run.status;
     return s === "completed" ? "reported" : s === "failed" || s === "cancelled" ? "failed" : "delegated";
   }

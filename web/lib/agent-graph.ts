@@ -3,11 +3,12 @@
 // the todo tool's, Stage 11.9r), its children and team members (state.subagents, state.team), their runs so far
 // (state.linkedProgress, with Stage 11.9s's stall mark and plan row), its workflow runs (state.workflows, a node's model).
 // The bands in order: the to-do plan, a run a node handed work to (opened under that node), the other runs at work, the
-// agents no node names (folded), the ended runs (folded). A band's columns are the longest path from its roots
+// agents no node names (folded), the ended runs (folded). A to-do node by {workflow, node} is that run node's card, left
+// out of the run's band (Stage 12.0f, D614: a run each of whose nodes a to-do node stands for has no band). A band's columns are the longest path from its roots
 // (todoRanks: a node's `after`, a run's `dependsOn` — the server's wave by the same definition), the order within a
 // column a barycenter sweep (four times each way), the edges cubic curves from a card's right middle to the next one's
 // left middle. Only numbers go into an edge's path; a state goes into a class only through the allowed words (agState, D589).
-import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
+import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
 import { subagentProgress } from "./subagents";
 import { teamMembers } from "./teams";
 import { workflowRuns } from "./workflows-first";
@@ -100,18 +101,22 @@ export function mapWho(children: MapChild[], runs: MapRun[]): TodoWho {
     const status = (["working", "queued", "idle", "failed", "stopped"].includes(c.status) ? c.status : "idle") as TodoChild["status"];
     (c.kind === "team" ? members : agents)[c.name] = { status, sessionId: c.id, ...(c.answeredAt ? { answeredAt: c.answeredAt } : {}) };
   }
-  for (const r of runs) rs[r.id] = { id: r.id, status: r.status as TodoRun["status"], ...(r.name ? { name: r.name } : {}) };
+  for (const r of runs) rs[r.id] = { id: r.id, status: r.status as TodoRun["status"], ...(r.name ? { name: r.name } : {}), nodes: Object.fromEntries(r.nodes.map((n) => [n.id, n.state as TodoRunNode])) };
   return { agents, members, runs: rs };
 }
 
 // ---- the bands
-export type TodoOwnerView = { kind: "me" } | { kind: "subagent" | "team"; name: string; child?: MapChild } | { kind: "workflow"; name: string; run?: MapRun };
+/** A workflow owner: its run when there; `node` (Stage 12.0f, D614) the run's node a {workflow, node} names, when the run has it — the card is that node's too. */
+export type TodoOwnerView = { kind: "me" } | { kind: "subagent" | "team"; name: string; child?: MapChild } | { kind: "workflow"; name: string; run?: MapRun; node?: MapNode };
 export type TodoCard = { node: TodoNode; live: TodoLive; owner: TodoOwnerView };
 export type AgentMap = {
   todo: TodoCard[];
   /** The plan's numbers: done of those not dropped, handed off (delegated), back with a report (reported). */
   count: { done: number; total: number; handed: number; check: number };
-  /** The runs a node handed work to: by node id. */
+  /**
+   * The runs a node handed work to: by node id (the first node naming the run whole, else the first naming one of its
+   * nodes), without the nodes a to-do node stands for (a run with none left is in no band: its plan is the to-do one).
+   */
   under: Record<string, MapRun>;
   /** The other runs at work (running, paused), then the ended ones. */
   live: MapRun[];
@@ -126,6 +131,8 @@ export function agentMap(state: any): AgentMap {
   const nodes = mapTodo(state), children = mapChildren(state), runs = mapRuns(state);
   const who = mapWho(children, runs);
   const named = new Set<string>(), under: Record<string, MapRun> = {}, taken = new Set<string>();
+  // (Stage 12.0f, D614) a to-do node by {workflow, node} is that run node's card: the run's band leaves the node out
+  const merged = new Map<string, Set<string>>(), whole = new Map<string, string>(), first = new Map<string, string>();
   const todo: TodoCard[] = nodes.map((n) => {
     const live = todoLive(n, nodes, who);
     let owner: TodoOwnerView = { kind: "me" };
@@ -133,8 +140,13 @@ export function agentMap(state: any): AgentMap {
       const o = todoOwner(n.by, who);
       if ("workflow" in n.by) {
         const run = o && "run" in o ? runs.find((r) => r.id === o.run.id) : undefined;
-        owner = { kind: "workflow", name: n.by.workflow, ...(run ? { run } : {}) };
-        if (run && !taken.has(run.id)) { under[n.id] = run; taken.add(run.id); }
+        const want = n.by.node;
+        const rn = run && o && "run" in o && o.node ? run.nodes.find((x) => x.id === want) : undefined;
+        const joined = rn && !merged.get(run!.id)?.has(rn.id);
+        owner = { kind: "workflow", name: n.by.workflow, ...(run ? { run } : {}), ...(joined ? { node: rn } : {}) };
+        if (run && joined) merged.set(run.id, new Set([...(merged.get(run.id) ?? []), rn!.id]));
+        if (run && !first.has(run.id)) first.set(run.id, n.id);
+        if (run && !rn && !whole.has(run.id)) whole.set(run.id, n.id);
       } else {
         const kind = "team" in n.by ? "team" : "subagent", name = "team" in n.by ? n.by.team : (n.by as { subagent: string }).subagent;
         const child = children.find((c) => c.kind === kind && c.name === name && c.status !== "deleted");
@@ -144,6 +156,12 @@ export function agentMap(state: any): AgentMap {
     }
     return { node: n, live, owner };
   });
+  for (const [rid, at] of first) {
+    const run = runs.find((r) => r.id === rid)!, gone = merged.get(rid);
+    taken.add(rid);
+    const left = gone ? { ...run, nodes: run.nodes.filter((x) => !gone.has(x.id)) } : run;
+    if (left.nodes.length) under[whole.get(rid) ?? at] = left;
+  }
   const c = todoCount(nodes);
   const inRun = new Set(runs.flatMap((r) => r.nodes.map((n) => n.sessionId).filter(Boolean) as string[]));
   const rest = runs.filter((r) => !taken.has(r.id));

@@ -25,7 +25,7 @@
  */
 import { commandWords, readOnlyCall, readOnlyCommand } from "./plan.ts";
 import { oneLine } from "./fence.ts";
-import { todoByName, todoLive, todoMine, todoOrder, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoWho } from "./shared/todo.ts";
+import { todoByName, todoLive, todoMine, todoOrder, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoWho } from "./shared/todo.ts";
 import { worktreeGoneText } from "./worktree-gone.ts";
 
 /** Work calls a turn makes without a plan. */
@@ -408,7 +408,10 @@ export function todoWhoOf(subagents: any, team: any, workflows: any): TodoWho {
   }
   for (const [id, r] of Object.entries<any>(workflows?.runs ?? {})) {
     if (!r) continue;
-    runs[id] = { id, status: r.status, ...(typeof r.name === "string" ? { name: r.name } : {}) };
+    // (Stage 12.0f, D614) each node's state: a todo node by {workflow, node} follows that node
+    const nodes: Record<string, TodoRunNode> = {};
+    for (const [nid, n] of Object.entries<any>(r.nodes ?? {})) if (n && typeof n.state === "string") nodes[nid] = n.state;
+    runs[id] = { id, status: r.status, ...(typeof r.name === "string" ? { name: r.name } : {}), nodes };
   }
   return { agents, members, runs };
 }
