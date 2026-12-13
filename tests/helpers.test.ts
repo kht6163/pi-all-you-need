@@ -58,6 +58,31 @@ const testSources = (...ext: string[]) => [
   ...readdirSync(join(ROOT, "tests")).filter((f) => ext.some((x) => f.endsWith(x)) && f !== "helpers.test.ts"),
   ...readdirSync(E2E_DIR).filter((f) => f.endsWith(".ts")).map((f) => `e2e.d/${f}`),
 ];
+/** testSources(".ts") and tests/helpers/*.ts (`helpers/<name>`). */
+const withHelpers = () => [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+/** (Stage 12.1a) A file's text under tests/, read once for all the scans of this file (each read the tree again). */
+const texts = new Map<string, string>();
+const testText = (f: string) => { let s = texts.get(f); if (s === undefined) texts.set(f, (s = readFileSync(join(ROOT, "tests", f), "utf8"))); return s; };
+
+/**
+ * (Stage 12.1a) A stand-in for bin/piayn.ts serve, as startServer's / spawnServe's `bin`, for the tests of the helpers'
+ * own work (a port picked again, a fixed one not, a test server's tracking and its parent-death signal), where a real
+ * server's start (bun loading the app, ~0.4 CPU-s each) checked nothing more: it binds --host/--port (exit 4 and the
+ * server's "already in use" when taken: tests/cli.test.ts pins the real server's), answers /api/version, prints
+ * "piayn listening", and on SIGTERM exits after FAKE_SERVE_STOP_MS (a server writing its home as it stops). Its command
+ * line has `serve --home <home>` as a server's. Every start appends its port to FAKE_SERVE_LOG when set.
+ */
+const FAKE_SERVE = join(tmp, "fake-serve");
+writeFileSync(`${FAKE_SERVE}.ts`, `import { appendFileSync } from "node:fs";
+const a = process.argv, at = (k: string) => a[a.indexOf(k) + 1]!;
+const host = at("--host"), port = Number(at("--port"));
+if (process.env.FAKE_SERVE_LOG) appendFileSync(process.env.FAKE_SERVE_LOG, port + "\\n");
+try { Bun.serve({ hostname: host, port, fetch: (r) => new Response(new URL(r.url).pathname === "/api/version" ? "{}" : "", { status: new URL(r.url).pathname === "/api/version" ? 200 : 404 }) }); }
+catch { process.stderr.write("piayn: port " + port + " on " + host + " is already in use\\n"); process.exit(4); }
+process.on("SIGTERM", () => { setTimeout(() => process.exit(0), Number(process.env.FAKE_SERVE_STOP_MS ?? 0)); });
+console.log("piayn listening on http://" + host + ":" + port);
+`);
+writeFileSync(FAKE_SERVE, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(`${FAKE_SERVE}.ts`)} "$@"\n`, { mode: 0o755 });
 
 describe("env", () => {
   test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_PORT and CLIPROXYAPI_* stay (Stage 6.6t: PIAYN_TEST_NET goes too)", () => {
@@ -139,7 +164,7 @@ describe("env", () => {
     expect(run("e2e", ROOT, "tests/e2e", "-t", "no such e2e step").left).toEqual([]);
     // no test file calls it in a hook (tests/render.test.ts did: its afterAll ran as soon as the beforeAll ended, and
     // the server's home was removed under it)
-    expect(testSources(".ts").filter((f) => /\b(beforeAll|beforeEach|afterEach)\([^\n]*\btmpHome\(/.test(readFileSync(join(ROOT, "tests", f), "utf8")))).toEqual([]);
+    expect(testSources(".ts").filter((f) => /\b(beforeAll|beforeEach|afterEach)\([^\n]*\btmpHome\(/.test(testText(f)))).toEqual([]);
   }, 60_000);
 
   // (Stage 11.9g) Stage 11.9f's race: an afterAll that called a server's stop() without awaiting it let tmpHome's
@@ -149,8 +174,10 @@ describe("env", () => {
     mkdirSync(fx);
     const helpers = (f: string) => JSON.stringify(join(ROOT, "tests", "helpers", f));
     // (bun runs a scope's afterAll hooks in the order they were registered: `end` before tmpHome's, or after it when `later`)
+    // (Stage 12.1a) the servers are the stand-in (FAKE_SERVE), 300 ms from SIGTERM to its exit: still stopping when
+    // tmpHome's removal comes right after an unawaited stop() (a real server's start was ~0.8 CPU-s each)
     const scope = (name: string, end: string, later = false) =>
-      `describe(${JSON.stringify(name)}, () => { let s: any; ${later ? "" : `afterAll(${end}); `}const top = tmpHome("piayn-fx-srv-"); ${later ? `afterAll(${end}); ` : ""} beforeAll(async () => { s = await startServer({ home: join(top, ${JSON.stringify(name)}) }); }, 30_000); test("${name}: up", () => { expect(s.pid > 0).toBe(true); }); });`;
+      `describe(${JSON.stringify(name)}, () => { let s: any; ${later ? "" : `afterAll(${end}); `}const top = tmpHome("piayn-fx-srv-"); ${later ? `afterAll(${end}); ` : ""} beforeAll(async () => { s = await startServer({ home: join(top, ${JSON.stringify(name)}), bin: ${JSON.stringify(FAKE_SERVE)}, env: { FAKE_SERVE_STOP_MS: "300" } }); }, 30_000); test("${name}: up", () => { expect(s.pid > 0).toBe(true); }); });`;
     writeFileSync(join(fx, "srv.test.ts"), [
       `import { afterAll, beforeAll, describe, expect, test } from "bun:test";`,
       `import { join } from "node:path";`,
@@ -205,7 +232,7 @@ describe("source", () => {
 
   test("missingKeys (Stage 5.4m): the keys the source dictionary lacks; no test file compares the languages' placeholders itself (tests/unit-ui-lib.test.ts parity does, for the whole dictionary)", () => {
     expect(missingKeys(["rename.failed", "sample.nokey", "stop"])).toEqual(["sample.nokey"]);
-    const bad = testSources(".test.ts").filter((f) => /^\s*const holes = /m.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const bad = testSources(".test.ts").filter((f) => /^\s*const holes = /m.test(testText(f)));
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
 
@@ -259,7 +286,7 @@ describe("source", () => {
     for (const l of ['    expect(I18N.setLocale("fr", { persist: false })).toBe(false);', 'withLocale("en", () => I18N.t("k"))']) expect([l, switches(l)]).toEqual([l, false]);
     const bad: string[] = [];
     for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e") && f !== "ui-i18n-load.test.ts" && f !== "web-i18n-split.test.ts")) {
-      readFileSync(join(ROOT, "tests", f), "utf8").split("\n").forEach((line, i) => { if (switches(line)) bad.push(`${f}:${i + 1}`); });
+      testText(f).split("\n").forEach((line, i) => { if (switches(line)) bad.push(`${f}:${i + 1}`); });
     }
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
@@ -296,11 +323,15 @@ describe("server", () => {
         expect((await fetch(`${s.base}/api/version`)).status).toBe(200);
         expect(s.log()).toContain("piayn listening");
       } finally { await s.stop(); }
-      await expect(startServer({ home: join(tmp, "fixed"), env: { HOME: testHome }, port: busy.port })).rejects.toThrow("(exit 4)");
+      // (Stage 12.1a) the no-retry cases with the stand-in (FAKE_SERVE): one start each, not ATTEMPTS (the real server's
+      // exit 4 and its line: the retry above, tests/cli.test.ts)
+      const log = join(tmp, "fixed-starts");
+      await expect(startServer({ home: join(tmp, "fixed"), bin: FAKE_SERVE, env: { HOME: testHome, FAKE_SERVE_LOG: log }, port: busy.port })).rejects.toThrow("(exit 4)");
       process.env.PIAYN_TEST_PORT = String(busy.port);
       try {
-        await expect(startServer({ home: join(tmp, "pinned"), env: { HOME: testHome }, pickPort: () => busy.port })).rejects.toThrow("already in use");
+        await expect(startServer({ home: join(tmp, "pinned"), bin: FAKE_SERVE, env: { HOME: testHome, FAKE_SERVE_LOG: log }, pickPort: () => busy.port })).rejects.toThrow("already in use");
       } finally { delete process.env.PIAYN_TEST_PORT; }
+      expect(readFileSync(log, "utf8")).toBe(`${busy.port}\n${busy.port}\n`);
     } finally {
       busy.stop(true);
       if (prevPort === undefined) delete process.env.PIAYN_TEST_PORT; else process.env.PIAYN_TEST_PORT = prevPort;
@@ -315,7 +346,9 @@ describe("parallel runs (Stage 3.0c)", () => {
     const busy = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     try {
       let picks = 0;
-      const s = await spawnServe({ home: join(tmp, "sp-retry"), env: { HOME: testHome }, pickPort: () => (++picks === 1 ? busy.port : freePort()) });
+      // (Stage 12.1a) with the stand-in (FAKE_SERVE): the real server's exit 4 is startServer's test above and tests/cli.test.ts's
+      const log = join(tmp, "sp-starts");
+      const s = await spawnServe({ home: join(tmp, "sp-retry"), bin: FAKE_SERVE, env: { HOME: testHome, FAKE_SERVE_LOG: log }, pickPort: () => (++picks === 1 ? busy.port : freePort()) });
       try {
         expect(picks).toBe(2);
         expect(s.port).not.toBe(busy.port);
@@ -323,9 +356,10 @@ describe("parallel runs (Stage 3.0c)", () => {
         expect(s.out()).toContain("piayn listening");
         expect((await fetch(`${s.base}/api/version`)).status).toBe(200);
       } finally { s.p.kill("SIGTERM"); await s.p.exited; }
-      const fixed = await spawnServe({ home: join(tmp, "sp-fixed"), env: { HOME: testHome }, port: busy.port });
+      const fixed = await spawnServe({ home: join(tmp, "sp-fixed"), bin: FAKE_SERVE, env: { HOME: testHome, FAKE_SERVE_LOG: log }, port: busy.port });
       expect(await fixed.p.exited).toBe(4);
       expect(fixed.out()).toContain("already in use"); // stderr is in out() too
+      expect(readFileSync(log, "utf8")).toBe(`${busy.port}\n${s.port}\n${busy.port}\n`); // (the fixed one: one start)
     } finally {
       busy.stop(true);
       if (prevPort === undefined) delete process.env.PIAYN_TEST_PORT; else process.env.PIAYN_TEST_PORT = prevPort;
@@ -336,7 +370,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const files = testSources(".test.ts");
     const bad: string[] = [];
     for (const f of files) {
-      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      const src = testText(f);
       if (/\bfreePort\b/.test(src)) bad.push(`${f}: freePort`);
       if (/function (startServer|spawnServe|freePort|pickFreePort)\b/.test(src)) bad.push(`${f}: own server helper`);
     }
@@ -381,7 +415,7 @@ describe("parallel runs (Stage 3.0c)", () => {
       .toEqual([true, true, false]);
     const bad: string[] = [];
     for (const f of testSources(".test.ts", ".test.tsx").filter((f) => !f.startsWith("e2e.d/"))) {
-      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      const src = testText(f);
       for (const n of loops(src)) bad.push(`${f}: ${n} (a wait loop: tests/helpers/poll.ts poll)`);
       if (STATE_COPY.test(src)) bad.push(`${f}: a copy of stateOf`);
       if (SUMMARY_COPY.test(src)) bad.push(`${f}: a copy of summarizedState`);
@@ -394,7 +428,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const bad: string[] = [];
     // (tests/e2e.test.ts and its header are left as they are: code rules §2)
     for (const f of testSources(".test.ts", ".test.tsx").filter((f) => !f.startsWith("e2e"))) {
-      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      const src = testText(f);
       if (/fetch\(`[^`]*\/events/.test(src) && /\.getReader\(\)/.test(src)) bad.push(`${f}: an SSE reader of its own`);
       // (Stage 11.4g: Bun's or node:child_process's spawnSync, the argv as one array or "git" and the rest)
       if (/spawnSync\(\[?"git", \[?"-c", "user\.name=t"/.test(src)) bad.push(`${f}: a copy of hostGitFor`);
@@ -408,7 +442,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("no test file reads a server's log once for a line it expects (Stage 5.4j): the line can come after the answer, so waitLog polls for it; a line that must not be there is read as it is", () => {
     const ONCE = /expect\(\w+\.log\(\)\)\.(?:toContain|toMatch)\(/;
     expect([ONCE.test('expect(s.log()).toContain("x");'), ONCE.test('expect(s.log()).not.toContain("x");'), ONCE.test('await waitLog(s, "x");')]).toEqual([true, false, false]);
-    const bad = testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/") && ONCE.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const bad = testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/") && ONCE.test(testText(f)));
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
 
@@ -457,9 +491,9 @@ describe("parallel runs (Stage 3.0c)", () => {
     ] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
     expect(ok(JSON.stringify(NO_PRICES.PIAYN_PRICES_URL))).toBe(true);
     const bad: string[] = [];
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const sources = withHelpers();
     let seen = 0;
-    for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
+    for (const f of sources) for (const v of values(testText(f))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
     expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_PRICES and the price test's fixture URL: the scan reaches tests/helpers
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
@@ -482,9 +516,9 @@ describe("parallel runs (Stage 3.0c)", () => {
       ['env.PIAYN_UPDATE_SOURCE = "https://api.github.com/repos/o/n";', ['"https://api.github.com/repos/o/n"']],
     ] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
     const bad: string[] = [];
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const sources = withHelpers();
     let seen = 0;
-    for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
+    for (const f of sources) for (const v of values(testText(f))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
     expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_UPDATE and the update test's fake: the scan reaches tests/helpers
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
@@ -495,8 +529,8 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect([e.PIAYN_SKILLS_GIT, e.PIAYN_SKILLS_CHECK, e.PIAYN_SKILLS_CLI]).toEqual(["loopback", "off", "off"]);
     // every value a test file or helper gives PIAYN_SKILLS_GIT / _CHECK: the helper's own only (a test that wants the
     // check passes its own option to the module, not the env); PIAYN_SKILLS_CLI is Stage 11.1d's (its fake's path)
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
-    const where = sources.filter((f) => /PIAYN_SKILLS_(?:GIT|CHECK)["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const sources = withHelpers();
+    const where = sources.filter((f) => /PIAYN_SKILLS_(?:GIT|CHECK)["']?\]?\s*[:=](?!=)/.test(testText(f)));
     expect(where.sort()).toEqual(["helpers/server.ts", "skills-git.test.ts"]);
   }, TREE_LINT_MS);
 
@@ -538,9 +572,9 @@ describe("parallel runs (Stage 3.0c)", () => {
     ] as const) expect(values(src).filter((kv) => !ok(kv)).map(([k, v]) => `${k} ${v}`)).toEqual([...bad]);
     for (const [k, v] of Object.entries(NO_MCP)) expect([k, ok([k.slice("PIAYN_MCP_".length), JSON.stringify(v)])]).toEqual([k, true]);
     const bad: string[] = [];
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const sources = withHelpers();
     let seen = 0;
-    for (const f of sources) for (const kv of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(kv)) bad.push(`${f}: PIAYN_MCP_${kv[0]} ${kv[1]}`); }
+    for (const f of sources) for (const kv of values(testText(f))) { seen++; if (!ok(kv)) bad.push(`${f}: PIAYN_MCP_${kv[0]} ${kv[1]}`); }
     expect(seen).toBeGreaterThanOrEqual(Object.keys(NO_MCP).length); // the helper's own NO_MCP is read, so the scan reaches tests/helpers
     expect(bad).toEqual([]);
   }, TREE_LINT_MS);
@@ -569,10 +603,10 @@ describe("parallel runs (Stage 3.0c)", () => {
       ['env["PIAYN_PUSH_REMOTE"] = "https://github.com/";', ['"https://github.com/"']],
     ] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
     const bad: string[] = [];
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const sources = withHelpers();
     let seen = 0, own = 0;
     for (const f of sources) {
-      for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) {
+      for (const v of values(testText(f))) {
         seen++;
         if (f === "helpers/server.ts" && v === "undefined") { own++; continue; } // (NO_PUSH itself)
         if (!ok(v)) bad.push(`${f}: ${v}`);
@@ -596,9 +630,9 @@ describe("parallel runs (Stage 3.0c)", () => {
       ['{ PIAYN_SSH_SELF: "allow", PIAYN_SFTP: x }', [["PIAYN_SSH_SELF", '"allow"'], ["PIAYN_SFTP", "x"]]], ['env["PIAYN_SSH"] = b;', [["PIAYN_SSH", "b"]]],
       ["expect(e.PIAYN_SSH).toBe(f.bin);", []], ["const { PIAYN_SSH_CONFIG } = sshEnv(f);", []],
     ] as const) expect(values(src)).toEqual(want.map(([k, v]) => [k, v]));
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const sources = withHelpers();
     const where = new Map<string, number>();
-    for (const f of sources) for (const _ of values(readFileSync(join(ROOT, "tests", f), "utf8"))) where.set(f, (where.get(f) ?? 0) + 1);
+    for (const f of sources) for (const _ of values(testText(f))) where.set(f, (where.get(f) ?? 0) + 1);
     expect([...where.keys()].sort()).toEqual(["helpers/server.ts", "helpers/ssh.ts"]);
     expect(where.get("helpers/server.ts")).toBe(4); // NO_SSH itself
     expect(where.get("helpers/ssh.ts")).toBe(3); // sshEnv's answer
@@ -618,10 +652,10 @@ describe("parallel runs (Stage 3.0c)", () => {
 
   test("NO_LSP (Stage 3.9p, D176): every test server runs no language server; only tests/helpers/lsp.ts names a fixture of fake ones", () => {
     expect(NO_LSP).toEqual({ PIAYN_LSP_DIR: "off" });
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
-    const where = sources.filter((f) => /PIAYN_LSP_DIR["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const sources = withHelpers();
+    const where = sources.filter((f) => /PIAYN_LSP_DIR["']?\]?\s*[:=](?!=)/.test(testText(f)));
     expect(where.sort()).toEqual(["helpers/lsp.ts", "helpers/server.ts"]);    // the rust-analyzer download (Stage 3.9s): a manifest only from tests/helpers/lsp.ts rustRelease (loopback; lsp.test.ts sets its value for the hash check)
-    expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
+    expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(testText(f))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
   }, TREE_LINT_MS);
 
   test("hostHomeEnv (Stage 4.7c, D220; Stage 6.3a): a test server's HOME and its host-mode commands' are <home>/test-host-home, writable, never the developer's; no test names its own PIAYN_HOST_HOME (tests/host-mode.test.ts did until Stage 11.7q)", () => {
@@ -634,8 +668,8 @@ describe("parallel runs (Stage 3.0c)", () => {
     // a test's own HOME is the server's; its host-mode commands' stays the test home's
     const own = serverEnv(home, { HOME: join(tmp, "own") });
     expect([own.HOME, own.PIAYN_HOST_HOME]).toEqual([join(tmp, "own"), want]);
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
-    const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const sources = withHelpers();
+    const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(testText(f)));
     expect(where.sort()).toEqual(["helpers/server.ts"]);
   }, TREE_LINT_MS);
 
@@ -652,8 +686,8 @@ describe("parallel runs (Stage 3.0c)", () => {
 
   test("NO_ENDPOINTS (Stage 4.7q, D229): every test server reaches loopback OpenAI-compatible endpoints only; only tests/endpoints.test.ts names the limit itself", () => {
     expect(NO_ENDPOINTS).toEqual({ PIAYN_ENDPOINT_NET: "loopback" });
-    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
-    const where = sources.filter((f) => /PIAYN_ENDPOINT_NET["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    const sources = withHelpers();
+    const where = sources.filter((f) => /PIAYN_ENDPOINT_NET["']?\]?\s*[:=](?!=)/.test(testText(f)));
     expect(where.sort()).toEqual(["endpoints.test.ts", "helpers/server.ts"]);
   }, TREE_LINT_MS);
 
@@ -1316,7 +1350,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     const want = Array.from({ length: E2E_FILES }, (_, i) => `e2e-${i + 1}.test.ts`);
     expect(readdirSync(join(ROOT, "tests")).filter((f) => /^e2e-.*\.test\.ts$/.test(f)).sort()).toEqual([...want].sort());
     want.forEach((f, i) => {
-      const calls = [...codeText(readFileSync(join(ROOT, "tests", f), "utf8")).matchAll(/(?<![.\w$])(\w+)\s*\(([^)]*)\)/g)].map((m) => `${m[1]}(${m[2]})`);
+      const calls = [...codeText(testText(f)).matchAll(/(?<![.\w$])(\w+)\s*\(([^)]*)\)/g)].map((m) => `${m[1]}(${m[2]})`);
       expect([f, calls]).toEqual([f, [`e2eModuleFile(${i + 1})`]]);
     });
     // the main file keeps its own steps only (a module run there too would run twice)
@@ -1590,7 +1624,8 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
 // (Stage 6.4g) a test server goes with the test process that started it, whatever ends that process: two servers of
 // tests/server-projects-http.test.ts were left running for an hour after a failed run (started in its first test,
 // stopped in its last, which the failure skipped). tests/helpers/server.ts starts each under setpriv's parent-death
-// signal (SIGTERM), so even a test process killed outright takes its servers with it.
+// signal (SIGTERM), so even a test process killed outright takes its servers with it. (Stage 12.1a: the servers are the
+// stand-in FAKE_SERVE, which ends on SIGTERM as a server does: the parent-death signal is the helpers' launch.)
 // Linux only: util-linux's setpriv (tests/helpers/server.ts WITH_TEST, only where the machine has it) — macOS has no
 // parent-death signal; there a test server killed with its test process outright stays (tests/test-platform-lint.test.ts L2).
 const LINUX_ONLY = process.platform === "linux";
@@ -1601,8 +1636,8 @@ describe.skipIf(!LINUX_ONLY)("a test server outlives no test process (Stage 6.4g
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "child.ts"), `
       import { spawnServe, startServer } from ${JSON.stringify(join(ROOT, "tests/helpers/server.ts"))};
-      const a = await startServer({ home: ${JSON.stringify(join(dir, "home-a"))} });
-      const b = await spawnServe({ home: ${JSON.stringify(join(dir, "home-b"))} });
+      const a = await startServer({ home: ${JSON.stringify(join(dir, "home-a"))}, bin: ${JSON.stringify(FAKE_SERVE)} });
+      const b = await spawnServe({ home: ${JSON.stringify(join(dir, "home-b"))}, bin: ${JSON.stringify(FAKE_SERVE)} });
       console.log("pids " + a.pid + " " + b.p.pid);
       setInterval(() => {}, 1 << 30);
     `);
