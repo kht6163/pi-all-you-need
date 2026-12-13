@@ -305,20 +305,36 @@ describe("pure parts", () => {
     expect(pin(n)).toBe("pin_changed");
   });
 
-  test("processes: a group kill goes by the spawn's handle (reaped and its group empty: nothing sent); the nonce sweep kills only its nonce; the boot reap sweeps every record", async () => {
-    // (Stage 10.6d) bun waiting, not /usr/bin/sleep (macOS has /bin/sleep only, and ps -E hides its environment: a
-    // hardened system program's)
-    const sleeper = (nonce: string) => { const p = Bun.spawn([process.execPath, "--no-env-file", "-e", "setTimeout(() => {}, 600_000)"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
+  // (Stage 12.0b) the processes' scenarios are a test each: one test held all four (4 bun sleepers, 4 nonce sweeps of
+  // about 5 ps runs each) in the default 5 s, about 0.7-1.1 s alone and over 5 s at the merge lane's load (37/12 cores:
+  // the file's other tests ran 5-7 times slower there) — then bun killed its sleepers and the body, still running,
+  // waited 10 s for one of them (an unhandled error between tests)
+  // (Stage 10.6d) bun waiting, not /usr/bin/sleep (macOS has /bin/sleep only, and ps -E hides its environment: a
+  // hardened system program's)
+  const sleeper = (nonce: string) => { const p = Bun.spawn([process.execPath, "--no-env-file", "-e", "setTimeout(() => {}, 600_000)"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
+
+  test("processes: a group kill goes by the spawn's handle (reaped and its group empty: nothing sent)", async () => {
     const a = sleeper(newNonce());
     expect(killGroup(a.pid, "SIGKILL", a)).toBe(true);
     await a.exited;
     expect(killGroup(a.pid, "SIGKILL", a)).toBe(false); // reaped, its group empty: the PID may come round again
+  });
+
+  test("processes: the nonce sweep kills only its nonce", async () => {
     const n1 = newNonce(), n2 = newNonce();
     const b = sleeper(n1), c = sleeper(n2);
     await waitFor(() => psEnv(b.pid).includes(n1) && psEnv(c.pid).includes(n2)); // (exec'd: the marker is in its environment)
     expect(await sweepByNonce([n1, "not-a-nonce"])).toEqual([b.pid]); // (Stage 10.5e: from ps' environment output, not /proc)
     await b.exited;
     expect(alive(c.pid)).toBe(true);
+    process.kill(c.pid, "SIGKILL");
+    await c.exited;
+  });
+
+  test("processes: the boot reap sweeps every record (a forged one kills nothing that does not carry its nonce)", async () => {
+    const n2 = newNonce();
+    const c = sleeper(n2);
+    await waitFor(() => psEnv(c.pid).includes(n2));
     const mp = mcpPaths({ root: join(tmp, "reap-root"), run: join(tmp, "reap-root", "run"), logs: join(tmp, "reap-root", "logs") });
     ensureMcpDirs(mp);
     // (Stage 3.7r) npm's user and global config: two empty 600 files (npm 11 refuses one file loaded as both)
@@ -328,13 +344,16 @@ describe("pure parts", () => {
     expect(await reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
     expect(readdirSync(mp.runs)).toEqual([]);
-    // (Stage 10.3x) a process the first pass killed but that has not died yet (a SIGKILL takes effect when the process
-    // next runs: under load it is still in the table at the next look) is neither killed nor counted again. The signal
-    // here sends no SIGKILL (the process stays, stopped) as such a process would look: reapRuns said killed 2 for one
-    // process (the full run's flake, load 15-18). (Stage 10.5e) The sweep stops what it finds first, then kills.
-    const d = sleeper(n2), sent: number[] = [];
-    await waitFor(() => psEnv(d.pid).includes(n2));
-    expect(await sweepByNonce([n2], { signal: (pid, sig) => { if (sig === "SIGKILL") sent.push(pid); else process.kill(pid, sig); } })).toEqual([d.pid]);
+  });
+
+  test("processes: (Stage 10.3x) a process the sweep killed that has not died yet is neither killed nor counted again", async () => {
+    // A SIGKILL takes effect when the process next runs: under load it is still in the table at the next look. The
+    // signal here sends no SIGKILL (the process stays, stopped) as such a process would look: reapRuns said killed 2 for
+    // one process (the full run's flake, load 15-18). (Stage 10.5e) The sweep stops what it finds first, then kills.
+    const n3 = newNonce();
+    const d = sleeper(n3), sent: number[] = [];
+    await waitFor(() => psEnv(d.pid).includes(n3));
+    expect(await sweepByNonce([n3], { signal: (pid, sig) => { if (sig === "SIGKILL") sent.push(pid); else process.kill(pid, sig); } })).toEqual([d.pid]);
     expect([sent, alive(d.pid)]).toEqual([[d.pid], true]);
     process.kill(d.pid, "SIGKILL");
     await d.exited;
