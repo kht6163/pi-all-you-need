@@ -205,10 +205,13 @@ export function close(refocus: boolean): void {
   grip.hidden = true;
   document.querySelector(".main")!.classList.remove("dsn-open");
   void page.backStack?.close("design");
-  render();
+  // (Stage 12.1h) a person's close draws the pill now (the focus goes to it when it shows). Its own drawing is what
+  // shows it: a pill whose lazy chunk (Stage 12.1e) has not drawn yet stays hidden, as it had no click then (shown
+  // here before, a click on it was lost: tests/e2e.d/design-phone.ts "the same design again")
+  if (refocus) flushSync(render);
+  else render();
   if (refocus) {
     const p = document.getElementById("design-btn");
-    if (p) p.hidden = pillHidden();
     const more = document.getElementById("top-more"); // (Stage 9.9a3: the pill hidden in the top bar, the ⋯ that has it)
     if (p && !p.hidden && p.getClientRects().length) p.focus({ preventScroll: true });
     else if (more && !more.hidden && more.getClientRects().length) more.focus({ preventScroll: true });

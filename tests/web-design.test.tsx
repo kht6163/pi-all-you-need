@@ -156,6 +156,20 @@ describe("design mode (web/features/design)", () => {
     await act(async () => { $("#design").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect([store.cv, page.layers, main.classList.contains("dsn-open"), $("#design").hidden, $("#design").childElementCount, page.log.at(-1), document.activeElement?.id]).toEqual([null, [], false, true, 0, ["pnlNote", SID, "d", 0], "design-btn"]);
     expect($("#design-btn").getAttribute("aria-pressed")).toBe("false");
+    // (Stage 12.1h) the pill's lazy chunk not drawn yet: its button as its host makes it (hidden, no click). A person's
+    // close leaves it hidden (shown, a click on it was lost: tests/e2e.d/design-phone.ts "the same design again") and
+    // focuses the composer; the drawn pill is not touched
+    const real = $("#design-btn"), bare = document.createElement("button");
+    bare.id = "design-btn";
+    bare.hidden = true;
+    real.replaceWith(bare);
+    try {
+      await shown();
+      await act(async () => { close(true); });
+      expect([bare.hidden, bare.onclick, document.activeElement?.id, store.cv]).toEqual([true, null, "text", null]);
+    } finally { bare.replaceWith(real); }
+    await act(async () => { render(); });
+    expect([real.hidden, real.getAttribute("aria-pressed")]).toEqual([false, "false"]);
     // quiet (a session's panels put back): nothing recorded; another session's open closes it, unrecorded
     page.log.length = 0;
     await shown({ quiet: true });
