@@ -1,23 +1,52 @@
-// The top bar's map button (#amap-btn, Stage 12.0c, D610): shown while the open session has something the map shows
-// (or the pane is open); it opens or closes the pane (aria-pressed). In the pane's lazy chunk (fetched at the first
-// idle): until then the button stays hidden.
-import { useLayoutEffect } from "react";
+// The top bar's map button (#amap-btn, Stage 12.0c, D610): shown on a desktop while the open session has something the
+// map shows (or the pane is open); it opens or closes the pane (aria-pressed). In the pane's lazy chunk (fetched at the
+// first idle): until then the button stays hidden.
+// (Stage 12.0d, D611) A phone's switch instead (#amap-sw, under 900 px, on the same terms): [Conversation | Map], two
+// 44 px buttons (aria-pressed): Map shows the map screen in the log's and the composer's place (Pane.tsx — one history
+// step: Back, Esc or Conversation return), Conversation the conversation again. A plan that changed while the
+// conversation showed: a dot on Map (store `dot`, ./auto.ts) — no automatic switch.
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { agm, closeAgentMap, openAgentMap } from "./store.ts";
-import { mapAny } from "./auto.ts";
+import { desktop, mapAny, subWide } from "./auto.ts";
+
+const useWide = () => useSyncExternalStore(subWide, desktop, () => true);
 
 export function MapToggle({ el }: { el: HTMLButtonElement }) {
   const t = useT();
   const open = useStore(agm, (s) => s.open);
   const any = useStore(stores().session, (s) => !!s.sid && mapAny(s.state));
+  const wide = useWide();
   useLayoutEffect(() => {
-    el.hidden = !(any || open);
+    el.hidden = !wide || !(any || open);
     el.setAttribute("aria-pressed", String(open));
     el.setAttribute("aria-label", t("ag.title"));
     el.title = t("ag.title");
     el.onclick = () => { if (agm.getState().open) closeAgentMap(); else { el.focus(); openAgentMap(); } };
-  }, [el, any, open, t]);
+  }, [el, any, open, wide, t]);
   return <Icon name="map" />;
+}
+
+export function MapSwitch({ el }: { el: HTMLElement }) {
+  const t = useT();
+  const open = useStore(agm, (s) => s.open), dot = useStore(agm, (s) => s.dot);
+  const any = useStore(stores().session, (s) => !!s.sid && mapAny(s.state));
+  const wide = useWide();
+  useLayoutEffect(() => {
+    el.hidden = wide || !(any || open);
+    el.setAttribute("aria-label", t("ag.switch"));
+    // Esc on the switch: the conversation again (in the map its own keys do it)
+    el.onkeydown = (e) => { if (e.key === "Escape" && agm.getState().open && !e.defaultPrevented) { e.preventDefault(); closeAgentMap(); el.querySelector<HTMLElement>(".amap-sw-chat")?.focus(); } };
+  }, [el, any, open, wide, t]);
+  return (
+    <>
+      <button type="button" className="amap-sw-b amap-sw-chat" aria-pressed={!open} onClick={() => { if (agm.getState().open) closeAgentMap(); }}>{t("ag.chat")}</button>
+      <button type="button" className="amap-sw-b amap-sw-map" aria-pressed={open} aria-controls="amap-map" aria-label={dot ? t("ag.mapChanged") : undefined}
+        onClick={() => { if (!agm.getState().open) openAgentMap(); }}>
+        {t("ag.map")}{dot ? <span className="amap-dot" aria-hidden="true" /> : null}
+      </button>
+    </>
+  );
 }

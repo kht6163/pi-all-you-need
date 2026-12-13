@@ -126,6 +126,10 @@
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "에이전트 지도",
     "ag.resize": "지도 폭 조절",
+    "ag.switch": "대화와 지도 전환",
+    "ag.chat": "대화",
+    "ag.map": "지도",
+    "ag.mapChanged": "지도 — 계획이 바뀌었어요",
     "ag.open": "그래프",
     "ag.openTitle": "이 세션의 할 일과 에이전트를 그래프로 봐요",
     "ag.viewList": "목록",

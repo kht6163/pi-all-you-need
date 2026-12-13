@@ -104,6 +104,10 @@
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "エージェントマップ",
     "ag.resize": "マップの幅を変える",
+    "ag.switch": "会話とマップの切り替え",
+    "ag.chat": "会話",
+    "ag.map": "マップ",
+    "ag.mapChanged": "マップ — 計画が変わりました",
     "ag.open": "グラフ",
     "ag.openTitle": "このセッションのやることとエージェントをグラフで見ます",
     "ag.viewList": "リスト",

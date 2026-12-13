@@ -105,6 +105,10 @@
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "智能体图",
     "ag.resize": "调整地图宽度",
+    "ag.switch": "在对话和地图之间切换",
+    "ag.chat": "对话",
+    "ag.map": "地图",
+    "ag.mapChanged": "地图 — 计划已更改",
     "ag.open": "图",
     "ag.openTitle": "以图查看此会话的待办和智能体",
     "ag.viewList": "列表",

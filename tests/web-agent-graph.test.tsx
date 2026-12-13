@@ -13,7 +13,13 @@ import { stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
-setPage({ currentRow: () => ({ id: "5", title: "pay refactor" }) });
+// (Stage 12.0d) the page's back stack: the phone's map screen is one layer (`close`: what Back does)
+const layers: [string, () => void][] = [];
+setPage({ currentRow: () => ({ id: "5", title: "pay refactor" }), backStack: {
+  open: (k: string, c: () => void) => { if (!layers.some(([x]) => x === k)) layers.push([k, c]); },
+  close: async (k: string) => { const i = layers.findIndex(([x]) => x === k); if (i >= 0) layers.splice(i, 1); },
+  has: (k: string) => layers.some(([x]) => x === k),
+} });
 afterAll(() => { setPage(null); });
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
@@ -168,6 +174,69 @@ describe("the agent map pane", () => {
     await setState({});
     expect([$("#amap-map .amap-empty")!.textContent, document.querySelectorAll("#amap-map [data-band]").length]).toEqual([tt("ag.empty"), 0]);
     await act(async () => { closeAgentMap(); });
+  });
+
+  // (Stage 12.0d, D611) old code: no #amap-sw, the phone's pane over the whole screen (no layer, no dot)
+  test("a phone: the [Conversation | Map] switch in the top bar, the map screen in the log's place (one history step: Back, Esc, Conversation), the dot when the plan changes", async () => {
+    try { localStorage.clear(); } catch {}
+    const vp = (width: number, height = 800) => act(() => { (window as any).happyDOM.setViewport({ width, height }); });
+    const was = [innerWidth, innerHeight];
+    await vp(390);
+    try {
+      await W.shell();
+      await act(async () => { stores().session.setState({ sid: "5", state: {} }); agmSession("5"); agmState({}); });
+      const sw = $("#amap-sw")!, btn = $("#amap-btn") as HTMLButtonElement;
+      expect([sw.hidden, sw.parentElement!.classList.contains("topbar") || !!sw.closest(".topbar")]).toEqual([true, true]);
+      // a plan shows: the switch (not the desktop's button), no automatic opening on a phone — a dot on Map (the plan is new)
+      const s = mapState();
+      await setState(s);
+      await act(async () => { agmState(s); });
+      await waitFor(() => expect(sw.hidden).toBe(false));
+      const chat = sw.querySelector<HTMLButtonElement>(".amap-sw-chat")!, map = sw.querySelector<HTMLButtonElement>(".amap-sw-map")!;
+      expect([btn.hidden, agm.getState().open, sw.getAttribute("role"), sw.getAttribute("aria-label"), chat.textContent, chat.getAttribute("aria-pressed"), map.textContent, map.getAttribute("aria-pressed"), !!map.querySelector(".amap-dot")])
+        .toEqual([true, false, "group", tt("ag.switch"), tt("ag.chat"), "true", tt("ag.map"), "false", true]);
+      expect(map.getAttribute("aria-label")).toBe(tt("ag.mapChanged"));
+      // the same plan again: nothing new (the dot stays until the map shows)
+      await act(async () => { agmState(mapState()); });
+      expect([agm.getState().open, agm.getState().dot]).toEqual([false, true]);
+      // Map: the map screen (no edge, the log's place: #app.amap-phone), one layer, the dot gone
+      await act(async () => { map.click(); });
+      await waitFor(() => expect($("#amap-map .amap-body")).not.toBeNull());
+      expect([$("#amap-map")!.hidden, $("#app")!.classList.contains("amap-phone"), $("#app")!.classList.contains("amap-on"), $("#amap-map .amap-sep"), layers.map(([k]) => k), map.getAttribute("aria-pressed"), chat.getAttribute("aria-pressed"), !!map.querySelector(".amap-dot")])
+        .toEqual([false, true, false, null, ["agent-map"], "true", "false", false]);
+      // Back (the layer's close): the conversation again, the focus to where it was opened from
+      await act(async () => { layers[0][1](); });
+      await waitFor(() => expect(layers.length).toBe(0));
+      expect([$("#amap-map")!.hidden, $("#app")!.classList.contains("amap-phone"), chat.getAttribute("aria-pressed"), document.activeElement]).toEqual([true, false, "true", map]);
+      // Conversation returns too; Esc on the switch or in the map too
+      await act(async () => { map.click(); });
+      await act(async () => { chat.click(); });
+      await waitFor(() => expect([agm.getState().open, layers.length]).toEqual([false, 0]));
+      await act(async () => { map.click(); });
+      await act(async () => { sw.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      await waitFor(() => expect([agm.getState().open, layers.length, document.activeElement]).toEqual([false, 0, chat]));
+      await act(async () => { map.click(); });
+      await act(async () => { $("#amap-map")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      await waitFor(() => expect([agm.getState().open, layers.length]).toEqual([false, 0]));
+      // the plan changes while the conversation shows: the dot again (still no switch); a state with no change: none
+      const s2 = mapState();
+      s2.progress.nodes[1] = node("t2", "done", { after: ["t1"] });
+      await setState(s2);
+      await act(async () => { agmState(s2); });
+      expect([agm.getState().open, !!map.querySelector(".amap-dot"), map.getAttribute("aria-label")]).toEqual([false, true, tt("ag.mapChanged")]);
+      await act(async () => { map.click(); });
+      await act(async () => { chat.click(); agmState(s2); });
+      expect([agm.getState().open, agm.getState().dot, map.getAttribute("aria-label")]).toEqual([false, false, null]);
+      // a way in (a workflow card's Graph): the map screen with that run; another session: closed, no dot
+      await act(async () => { openAgentMap({ run: "wf1" }); });
+      await waitFor(() => expect([$("#amap-map")!.hidden, layers.length]).toEqual([false, 1]));
+      await act(async () => { agmState(mapState()); });
+      await act(async () => { stores().session.setState({ sid: "6", state: s }); agmSession("6"); agmState(s); });
+      await waitFor(() => expect([agm.getState().open, agm.getState().dot, layers.length]).toEqual([false, false, 0]));
+    } finally {
+      await act(async () => { closeAgentMap(); stores().session.setState({ sid: "5", state: {} }); });
+      await vp(was[0], was[1]);
+    }
   });
 
   test("opened for a run: that run's band shows unfolded (an ended one too)", async () => {

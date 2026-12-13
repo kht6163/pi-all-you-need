@@ -3,8 +3,9 @@
 // runs; a card of a linked session previews it (data-peek).
 // (Stage 12.0c, D610) A pane beside the conversation, not a sheet over it: #amap-map is a column of #app (place
 // "app.end" at 10: its frame here, its inside a lazy chunk fetched at the first idle — Pane.tsx) between the
-// conversation and the right panel (#aside), its width dragged at its edge; on a phone (under 900 px) the whole screen
-// until UL2's switch. The top bar's button (#amap-btn, place "topbar.beforeStatus" at 10, drawn by the same chunk) opens and closes it. It opens
+// conversation and the right panel (#aside), its width dragged at its edge. (Stage 12.0d, D611) On a phone (under
+// 900 px) the map screen in the log's and composer's place, reached by the top bar's [Conversation | Map] switch
+// (#amap-sw, place "topbar.beforeStatus" at 20, the same chunk). The top bar's button (#amap-btn, place "topbar.beforeStatus" at 10, drawn by the same chunk) opens and closes it. It opens
 // by itself on a desktop when a session's to-do plan first shows (auto.ts agmState, state 120 — the hooks import it), a session opened shows
 // it as the person left it there (agmSession, sessionOpen 20), no session hides it (sessionClose 40). Its ways in: a
 // workflow card's Graph (web/features/workflows), the Agents group's link (web/features/subagents Area), the work
@@ -20,6 +21,8 @@ hostPart("app.end", { tag: "section", id: "amap-map", className: "amap-pane", hi
   lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.AgPane), { early: true }), { order: 10, props: (el) => ({ host: el as HTMLElement }) });
 hostPart("topbar.beforeStatus", { tag: "button", id: "amap-btn", className: "icon-btn amap-btn", type: "button", hidden: true, "aria-controls": "amap-map", "aria-pressed": "false" },
   lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.MapToggle), { early: true }), { order: 10, props: (el) => ({ el: el as HTMLButtonElement }) });
+hostPart("topbar.beforeStatus", { tag: "span", id: "amap-sw", className: "amap-sw", role: "group", hidden: true },
+  lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.MapSwitch), { early: true }), { order: 20, props: (el) => ({ el: el as HTMLElement }) });
 
 if (page.has("on")) {
   const auto = () => chunk(import("./auto.ts"));

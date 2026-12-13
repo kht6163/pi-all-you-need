@@ -1544,7 +1544,11 @@ Graph, the overview's map icon and the Agents group's link. Drag its left edge (
 the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel
 open too and no room for the three, the one opened earlier closes. It opens by itself when a session's to-do plan with
 open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). Narrow, it shows a
-list ("← t1, t2"), wide enough a graph (List | Graph). On a phone it covers the screen while open.
+list ("← t1, t2"), wide enough a graph (List | Graph). On a phone (Stage 12.0d) the top bar has a [Chat | Map]
+switch while the session has a plan, a workflow run or other agents: Map shows the map in the conversation's place
+(the top bar stays), Chat, Back or Esc return. It never switches by itself: when the plan changes while the
+conversation shows, Map gets a dot until you look. The ways in (the overview's map icon, a workflow card's Graph, the
+Agents link) switch to the map.
 
 **Plan first and going on** (Stage 11.9x): in a session you started (not a subagent, team member, workflow node or
 PiP; not in plan mode), a turn's third work call without a plan is refused, and its card says "Plan first" — the agent

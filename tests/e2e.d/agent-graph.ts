@@ -2,8 +2,9 @@
 // and that run (a at work, b after a): the workflow card's Graph opens the map (Stage 12.0c, D610: a pane beside the
 // conversation, opened by itself already — the plan shows; its edge widens it with ← and keeps the width) — the plan's band first, t2 right of t1,
 // the run's band under it with b right of a and an edge per dependsOn; a's card previews a's session over the sheet (Esc
-// back to the sheet); at 390 px the same cards flow in a list with no edges; a language switch redraws the words; Esc
-// closes it. The run is cancelled at the end.
+// back to the sheet); at 390 px the same cards flow in a list with no edges (Stage 12.0d, D611: the map screen under the
+// top bar, in the log's place, its switch [Conversation | Map] on Map, one history step — Back, then Conversation,
+// return); a language switch redraws the words; Esc closes it. The run is cancelled at the end.
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
@@ -53,7 +54,20 @@ export default [
         // a phone: the same cards in a list, no edges
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && !document.querySelector("#amap-map svg.amap-edges")`, what: "the list with no edges" });
         expect(await page.eval<boolean>(`!!${CARD("todo/t2")} && ${MAP}.getBoundingClientRect().width <= 390`)).toBe(true);
-        await viewport(page, null);
+        // (D611) the map screen: the switch on Map, the log hidden, the top bar over the map's head, one history step
+        const SW = (b: string) => `document.querySelector("#amap-sw .amap-sw-${b}")`;
+        const LOG = (v: string) => `getComputedStyle(document.getElementById("log")).visibility === "${v}"`;
+        await page.until(`!document.getElementById("amap-sw").hidden && ${SW("map")}.getAttribute("aria-pressed") === "true" && ${LOG("hidden")} && ${layers(1)}`, "the map screen, the switch on Map");
+        expect(await page.eval<number[]>(`[${SW("chat")}.getBoundingClientRect().height, ${SW("map")}.getBoundingClientRect().height, document.querySelector(".topbar").getBoundingClientRect().bottom <= ${MAP}.querySelector(".amap-head").getBoundingClientRect().top ? 1 : 0, document.getElementById("amap-btn").getClientRects().length]`)).toEqual([44, 44, 1, 0]);
+        await page.eval(`history.back()`);
+        await page.until(`${MAP}.hidden && ${LOG("visible")} && ${layers(0)} && ${SW("chat")}.getAttribute("aria-pressed") === "true"`, "the conversation again (Back)");
+        await page.eval(`${SW("map")}.click()`);
+        await page.until(`${SHOWN} && ${layers(1)}`, "the map screen again (Map)");
+        await page.eval(`${SW("chat")}.click()`);
+        await page.until(`${MAP}.hidden && ${LOG("visible")} && ${layers(0)}`, "the conversation again (Conversation)");
+        await page.eval(`${SW("map")}.click()`);
+        await page.until(`${SHOWN} && ${layers(1)}`, "the map screen once more");
+        await viewport(page, null, { until: `${SHOWN} && ${layers(0)} && document.getElementById("amap-sw").getClientRects().length === 0`, what: "the pane beside the conversation again" });
         // the language: the band's title follows
         const was = await page.eval<string>(`PiaynI18n.locale()`);
         try {

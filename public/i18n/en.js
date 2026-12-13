@@ -104,6 +104,10 @@
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "Agent map",
     "ag.resize": "Resize the map",
+    "ag.switch": "Switch between the conversation and the map",
+    "ag.chat": "Chat",
+    "ag.map": "Map",
+    "ag.mapChanged": "Map — the plan changed",
     "ag.open": "Graph",
     "ag.openTitle": "See this session's to-do and agents as a graph",
     "ag.viewList": "List",

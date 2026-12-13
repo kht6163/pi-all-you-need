@@ -5,20 +5,22 @@
 // the sidebar, the right panel or the pane's width. The rule for three: the pane is the width the person gave it
 // (this browser's) within the room the conversation leaves (at least MAIN_MIN beside it), never under MAP_MIN; with
 // the right panel open and no room for the conversation, the pane and the panel each at their least, the one opened
-// earlier closes. Under 900 px it covers the screen (UL2 makes it a switch). Esc in it, or its Close, closes it, the
-// focus back to where it was opened from; the pane's measured width picks the graph or the list (store pw).
+// earlier closes. Esc in it, or its Close, closes it, the focus back to where it was opened from; the pane's measured
+// width picks the graph or the list (store pw).
+// (Stage 12.0d, D611) Under 900 px it is the map screen: the top bar stays (its switch, Toggle.tsx MapSwitch), the pane
+// takes the log's and the composer's place (#app.amap-phone: they are hidden, out of the focus order), an open right
+// panel (the overview's sheet) closes, and it is one step of history: Back returns to the conversation.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { useT } from "../../core/i18n.ts";
+import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
 import { asideOpen, closeAside, subscribeAside } from "../aside/aside.ts";
 import { AgBody } from "./Body.tsx";
 import { agm, closeAgentMap } from "./store.ts";
-import { MAIN_MIN, MAP_MIN, hideAgentMap, mapWidth, setMapWidth } from "./auto.ts";
-export { MapToggle } from "./Toggle.tsx";
+import { MAIN_MIN, MAP_MIN, desktop, hideAgentMap, mapWidth, setMapWidth, subWide } from "./auto.ts";
+export { MapSwitch, MapToggle } from "./Toggle.tsx";
 
 const STEP = 16;
-const wideQ = typeof matchMedia === "function" ? matchMedia("(min-width: 900px)") : null;
-const subWide = (f: () => void) => { wideQ?.addEventListener("change", f); return () => wideQ?.removeEventListener("change", f); };
 
 /** The room beside the conversation: the pane's most (px; under MAP_MIN: no room for both) and an open right panel's room. */
 function room(): { max: number; aside: number } {
@@ -34,7 +36,7 @@ export function AgPane({ host }: { host: HTMLElement }) {
   const t = useT();
   const open = useStore(agm, (s) => s.open), focus = useStore(agm, (s) => s.focus), seq = useStore(agm, (s) => s.seq);
   const side = useSyncExternalStore(subscribeAside, asideOpen);
-  const wide = useSyncExternalStore(subWide, () => !!wideQ?.matches, () => true);
+  const wide = useSyncExternalStore(subWide, desktop, () => true);
   const [w, setW] = useState(mapWidth);
   const [max, setMax] = useState(Infinity);
   const later = useRef<"map" | "aside">("map"), was = useRef<{ side: string | null; open: boolean }>({ side, open: false }), want = useRef(w);
@@ -45,6 +47,7 @@ export function AgPane({ host }: { host: HTMLElement }) {
     if (!app) return;
     const on = open && wide;
     app.classList.toggle("amap-on", on);
+    app.classList.toggle("amap-phone", open && !wide);
     if (!on) { app.classList.remove("amap-beside"); app.style.removeProperty("--amap-col"); app.style.removeProperty("--amap-r"); return; }
     const r = room();
     if (r.aside && r.max < MAP_MIN) { if (later.current === "map") closeAside(); else hideAgentMap(); return; }
@@ -59,6 +62,8 @@ export function AgPane({ host }: { host: HTMLElement }) {
     // which of the pane and the right panel opened later (the other closes when both do not fit)
     if (open && !was.current.open) later.current = "map";
     else if (open && side !== null && was.current.side === null) later.current = "aside";
+    // a phone: the map screen in place of the conversation — the overview's sheet (from its Map) closes
+    if (open && !wide && side !== null && !was.current.open) closeAside();
     was.current = { side, open };
     host.hidden = !open;
     host.tabIndex = -1;
@@ -78,7 +83,9 @@ export function AgPane({ host }: { host: HTMLElement }) {
     pane.observe(host);
     return () => { ro.disconnect(); pane.disconnect(); };
   }, [open, wide, side]);
-  useEffect(() => () => { const app = document.getElementById("app"); app?.classList.remove("amap-on", "amap-beside"); app?.style.removeProperty("--amap-col"); app?.style.removeProperty("--amap-r"); }, []);
+  // a phone's map screen: one step of history (Back: the conversation again, the focus where it was opened from)
+  useLayer(open && !wide, "agent-map", () => closeAgentMap(true));
+  useEffect(() => () => { const app = document.getElementById("app"); app?.classList.remove("amap-on", "amap-beside", "amap-phone"); app?.style.removeProperty("--amap-col"); app?.style.removeProperty("--amap-r"); }, []);
   // opened by a person: the focus into it (an automatic opening leaves it where it is)
   useLayoutEffect(() => { if (open && focus) host.focus({ preventScroll: true }); }, [open, seq]);
   useEffect(() => {

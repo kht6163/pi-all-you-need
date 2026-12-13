@@ -105,9 +105,23 @@ a.amap-n:hover, .amap-n:focus-visible{ background:var(--hover); }
 @media (prefers-reduced-motion: no-preference){ .amap-n--running .amap-sym, .amap-n--doing .amap-sym{ animation:amap-pulse 2s ease-in-out infinite; } }
 @keyframes amap-pulse{ 50%{ opacity:.45; } }
 
-/* a phone: the whole screen, 44 px targets */
+/* (Stage 12.0d, D611) a phone's switch in the top bar (#amap-sw: [Conversation | Map], 44 px; Toggle.tsx): its id wins
+   over shell.css's phone rule that keeps only the title, the state and the menus in the bar; a dot on Map (the plan
+   changed while the conversation showed) */
+.amap-sw{ display:none; }
 @media (max-width: 899px){
-  .amap-pane:not([hidden]){ position:fixed; inset:0; z-index:20; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .topbar > #amap-sw:not([hidden]){ display:inline-flex; flex:none; gap:0; }
+}
+.amap-sw-b{ position:relative; min-width:44px; height:44px; padding:0 10px; border-radius:var(--r-full); font-size:var(--fs-sm); color:var(--fg-muted); white-space:nowrap; }
+.amap-sw-b:hover{ color:var(--fg); }
+.amap-sw-b[aria-pressed=true]{ background:var(--active); color:var(--fg); font-weight:500; }
+.amap-dot{ position:absolute; top:8px; right:2px; width:7px; height:7px; border-radius:50%; background:var(--fg); }
+
+/* a phone: the map screen — under the top bar (it stays, z-index 5), in the log's and the composer's place (hidden:
+   no focus there); the drawer (20) and its scrim (10) over it; 44 px targets */
+@media (max-width: 899px){
+  .amap-pane:not([hidden]){ position:fixed; inset:0; z-index:4; padding:calc(env(safe-area-inset-top) + var(--top-h) + 16px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #app.amap-phone .main > :is(.find-bar, .log, .empty, .composer-wrap){ visibility:hidden; }
   .amap-head{ padding-left:var(--s-3); }
   .amap-x, .amap-follow{ min-width:44px; min-height:44px; }
   .amap-tog{ min-height:44px; }
