@@ -115,7 +115,7 @@ describe("agent guides (D148)", () => {
       // (Stage 5.0h, D266) a member's final answer to the lead's message comes back by itself; nothing else does
       "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself",
       "A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.",
-      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
+      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member))",
       `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       // (Stage 3.8f, D149: a member may start in another folder of the lead's checkout)
@@ -137,7 +137,7 @@ describe("agent guides (D148)", () => {
     for (const s of [
       "do not poll and do not acknowledge",
       "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself",
-      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
+      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member))",
       `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       "A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript",
@@ -168,11 +168,11 @@ describe("agent guides (D148)", () => {
     // (Stage 5.2j, D277: the workflow pointer +75, two parentheses the reports and list say themselves -115)
     expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
     // (Stage 5.0h, D266: a member's answer that comes back by itself, +126; Stage 5.2a: how to verify it, when to stop +32)
-    // (Stage 9.5e, D450: the stop action +100: 1,768 and 1,499)
-    expect(TEAM_GUIDE.length).toBeLessThan(1780);
+    // (Stage 9.5e, D450: the stop action +100: 1,768 and 1,499; Stage 11.9u, D603: start's worktree +127: 1,895 and 1,626)
+    expect(TEAM_GUIDE.length).toBeLessThan(1910);
     // (Stage 5.6f: alone 1,609, with the subagent tool 1,340; Stage 6.0r, D338: list's background tasks +59 to 1,668 and
     // 1,399, the subagent guide's +29 to 1,958)
-    expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1510);
+    expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1640);
   });
 
   // (Stage 4.7n, D226; after pi-pocket (MIT) d01a97b3, 1a07e391, its #239): agents write to each other in the person's

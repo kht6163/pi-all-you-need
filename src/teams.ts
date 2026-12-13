@@ -2,7 +2,8 @@
  * Agent Teams (Stage 3.3g, D97; adapted from pi-pocket (MIT) src/server/linked-sessions.ts and extensions/agent-teams.ts).
  * One `team` tool: a session (the lead) starts named members, and the lead and its members message each other.
  * A member is a REAL piayn session, listed like any other: the lead's project, folder (inside the lead's worktree when it
- * has one; never a worktree of its own; since Stage 3.8f a `cwd` the start names inside it: memberFolder) and model
+ * has one; since Stage 3.8f a `cwd` the start names inside it: memberFolder; since Stage 11.9u, D603, with `worktree: true`
+ * a git worktree of its own made from the lead's folder's HEAD: TeamDeps.memberWorktree) and model
  * (or, since Stage 3.4t, one of the owner's allowed models the start names: src/linked-models.ts), at the lead's thinking level or the one the start names (any level since
  * Stage 3.9x, D182); its meta links it to the lead
  * (`parent: {sessionId, kind: "team", name}`, src/links.ts). A person can open it and talk to it as to any session.
@@ -91,6 +92,8 @@ export const MESSAGE_TAG = "team-message";
  */
 export type TeamMember = {
   sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string; folder?: string; agent?: string;
+  /** (Stage 11.9u, D603) the branch of its own worktree (start with worktree: true; display-masked). `folder` then is inside it. */
+  worktree?: string;
   /** (Stage 5.0h, D266) the runs whose end the team reporter told the lead (keys: "a<answer entry>", "r<run task>", "s<submission>"; the newest 50). */
   reported?: string[];
   /** (Stage 5.0i, D265) the stall the watch told the lead last (src/stall.ts stallStep): not told twice, a restart too. */
@@ -239,7 +242,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 // alone, what a brief holds, its language and the model rule: one sentence points there instead of saying them again
 const TEAM_HEAD = "Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer";
 const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
-const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
 /**
@@ -313,7 +316,27 @@ export type TeamDeps = {
    * bgSupervision: the running ones; `detail`, the member named: its kept ones with the end of their output). Absent: none.
    */
   background?: (sessionId: string, detail: boolean) => Promise<string[]>;
+  /**
+   * (Stage 11.9u, D603) A member's own worktree (start with worktree: true; src/server.ts memberWorktree). Before the
+   * start's commit: the project checked (a refusal makes nothing), the lead's folder `from` read (its branch, HEAD, how
+   * many uncommitted changes stay behind) and the make's claim, which the member's meta's first commit holds with
+   * worktreePending (D365, D368: a server that stops meanwhile deletes the member at its next start). Right after the
+   * commit, in the same synchronous stretch, `attach(memberId, sub)` takes the member's lock (a message sent to it
+   * waits) and makes the worktree from `from`'s HEAD without its changes; `sub` (a cwd the start named, relative to the
+   * lead's checkout): the member's folder inside the new worktree when it is there. A failure has deleted the member
+   * (not in the trash). Absent: worktree: true is refused.
+   */
+  memberWorktree?: (o: { projectId: string; from: string }) => Promise<MemberWorktreePlan | { refuse: string }>;
 };
+/** (Stage 11.9u, D603) The lead's folder as a member's worktree starts from it, and the make (TeamDeps.memberWorktree). */
+export type MemberWorktreePlan = {
+  claim: string;
+  /** The lead's folder's branch (undefined: a detached HEAD), short HEAD id, uncommitted changes (`git status --porcelain` lines). */
+  from: { branch?: string; head: string; changes: number };
+  attach: (memberId: string, sub?: string) => Promise<MemberWorktreeMade | { refuse: string }>;
+};
+/** A member's worktree as made: its branch and path, whether `sub` is its folder, the setup command's end (none: the project has none). */
+export type MemberWorktreeMade = { branch: string; path: string; inSub: boolean; setup?: { status: string; code: number | null } };
 
 /** How long a team reporter over the relay count sleeps before it looks again (a person's word or Continue resets it). */
 export const RELAY_WAIT_MS = 30_000;
@@ -563,6 +586,8 @@ export function createTeams(deps: TeamDeps) {
       model: Type.Optional(Type.String({ description: "start only: provider/modelId, one the user allows." })),
       // (Stage 3.8f, D149)
       cwd: Type.Optional(Type.String({ description: "start only: the folder it works in, relative to yours (absolute allowed): one in the project, or in your worktree if you have one. Leave it out for your folder." })),
+      // (Stage 11.9u, D603)
+      worktree: Type.Optional(Type.Boolean({ description: "start only: true gives the member its own git worktree and branch, made from your folder's last commit (uncommitted changes stay with you); piayn removes it when the member is deleted. Do not make worktrees with git yourself." })),
       // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions; Stage 5.3i, D281: how a call's
       // values go with it is the agent_defs section's)
       agent: Type.Optional(Type.String({ description: "start only: the name of an agent definition your instructions list." })),
@@ -607,7 +632,7 @@ export function createTeams(deps: TeamDeps) {
           const held = await heldCount(api, rec.sessionId, context); // (Stage 5.0d: what a person's Stop holds there)
           // (Stage 9.5e, D450) the lead's last stop, to the lead only
           const stopped = !link && rec.stop ? `, stopped by you at ${clock(rec.stop.at)}${rec.stop.reason ? ` (${rec.stop.reason})` : ""}` : "";
-          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${stopped}${rec.sessionId === callerId ? " (you)" : ""}`);
+          lines.push(`${name} (session ${rec.sessionId}${rec.worktree ? `, worktree ${rec.worktree}` : ""}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${stopped}${rec.sessionId === callerId ? " (you)" : ""}`);
           if (!link && deps.background) lines.push(...await deps.background(rec.sessionId, want === name).catch(() => [] as string[]));
         }
         if (!lines.length && !gone) return reply("No team yet: start a member.");
@@ -722,6 +747,21 @@ export function createTeams(deps: TeamDeps) {
       // its folder (Stage 3.8f, D149): the lead's, or a cwd inside the lead's checkout; a refusal makes nothing
       const where = await memberFolder({ asked: args?.cwd, leadCwd: typeof lead?.cwd === "string" ? lead.cwd : undefined, worktree: typeof meta.worktree?.path === "string" ? meta.worktree.path : undefined, root: deps.projectPath?.(pid) }, deps.folderIo?.(pid));
       if ("refuse" in where) return reply(`${where.refuse}${DONT}`, true);
+      // (Stage 11.9u, D603) its own worktree, from the lead's checkout's HEAD (its uncommitted changes stay with the lead):
+      // the project checked and the lead's folder read before anything exists (a refusal makes nothing)
+      if (args?.worktree !== undefined && typeof args.worktree !== "boolean") return reply("worktree must be true or false.", true);
+      let wt: MemberWorktreePlan | undefined, sub: string | undefined;
+      if (args?.worktree === true) {
+        const top = typeof meta.worktree?.path === "string" ? meta.worktree.path : deps.projectPath?.(pid) ?? (typeof lead?.cwd === "string" ? lead.cwd : undefined);
+        if (!deps.memberWorktree) return reply(`A member's own worktree does not work here.${DONT}`, true);
+        if (!top) return reply("This session has no folder: a member starts only in it.", true);
+        const got = await deps.memberWorktree({ projectId: pid, from: top });
+        if ("refuse" in got) return reply(`${got.refuse}${DONT}`, true);
+        wt = got;
+        // a cwd it named: the same place in the new worktree (relative to the lead's checkout)
+        const asked = typeof args?.cwd === "string" && args.cwd.trim() && where.cwd ? relative(top, where.cwd) : "";
+        if (asked && !asked.startsWith("..")) sub = asked;
+      }
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();
       let notify: Notify | undefined;
@@ -741,8 +781,10 @@ export function createTeams(deps: TeamDeps) {
           // (Stage 3.9l: a definition's instructions instead of the lead's own)
           instructions: def ? withDefInstructions(memberInstructions(name), applied!.instructions) : leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
           removeTools: deps.removeTools?.(), toolset,
+          // (Stage 11.9u, D603) its worktree is being made (D365, D368): a server that stops meanwhile deletes it at its next start
+          ...(wt ? { extraMeta: { worktreePending: true, worktreeClaim: wt.claim } } : {}),
         });
-        state.members[name] = { sessionId: cid, startedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
+        state.members[name] = { sessionId: cid, startedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder && !wt ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // (Stage 5.0h) its first run's end comes back to the lead by itself (tables read above: tx.doc only below)
         notify = await follow(tx, api.conversationId, name, cid, requestId);
@@ -751,12 +793,42 @@ export function createTeams(deps: TeamDeps) {
         return { id: cid };
       }, context);
       if (!made.id) { changed(callerId); return reply(made.why!, true); }
-      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${where.folder ? `, in ${where.folder}` : ""}${toolset ? ", read-only" : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""})`);
+      // (Stage 11.9u) at once, in the same synchronous stretch as the commit's end: the member's lock, so a message sent to
+      // it meanwhile (a person who opened it) waits for its worktree instead of starting a run in the lead's folder
+      const attaching = wt?.attach(made.id, sub);
+      let mine: MemberWorktreeMade | undefined;
+      if (attaching) {
+        const got = await attaching;
+        if ("refuse" in got) {
+          // the member is deleted (not in the trash); the start counts nothing toward the relay
+          await api.commit(async (tx: any) => {
+            const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
+            if (state.relay) state.relay.sent = Math.max(0, state.relay.sent - 1);
+            const r = own(state.members, name) as TeamMember | undefined;
+            if (r && r.sessionId === made.id && !r.deletedAt) r.deletedAt = Date.now();
+          }, context);
+          changed(callerId);
+          deps.log(`session ${callerId}: team member ${name} (session ${made.id}) not started: its worktree could not be made`);
+          return reply(`${name} was not started: its worktree could not be made (${got.refuse}).${DONT}`, true, { action, name, sessionId: made.id });
+        }
+        mine = got;
+        await api.commit(async (tx: any) => {
+          const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
+          const r = own(state.members, name) as TeamMember | undefined;
+          if (r && r.sessionId === made.id) { r.worktree = maskClip(got.branch, 200); if (got.inSub && sub) r.folder = maskClip(sub, 300); }
+        }, context);
+      }
+      const placed = !mine ? (where.folder ? ` in ${where.folder}` : "")
+        : ` in its own worktree on branch ${maskClip(mine.branch, 200)}${mine.inSub && sub ? `, in ${maskClip(sub, 300)}` : sub ? ` (no ${maskClip(sub, 300)} there: in its top folder)` : ""} (from ${wt!.from.branch ? maskClip(wt!.from.branch, 200) : "a detached HEAD"} at ${wt!.from.head}${wt!.from.changes ? `; your ${wt!.from.changes} uncommitted change${wt!.from.changes === 1 ? " is" : "s are"} not in it: commit what it needs first` : ""})`;
+      // (Stage 11.9u, design-fix §4.5) a new worktree has dependencies only when the project's setup command installs them
+      const depsNote = !mine ? "" : !mine.setup ? " This worktree has no installed dependencies (the project has no setup command): install them before you run tests or builds there."
+        : mine.setup.status !== "done" || mine.setup.code !== 0 ? ` The project's setup command did not finish there (${mine.setup.status}${mine.setup.code !== null ? ` ${mine.setup.code}` : ""}): check its dependencies before you run tests or builds there.` : "";
+      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${mine ? `, worktree ${maskClip(mine.branch, 200)}` : ""}${where.folder ? `, in ${where.folder}` : ""}${toolset ? ", read-only" : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""})`);
       changed(callerId);
       const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal, notify);
       changed(callerId);
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
-      return reply(`Started ${name} (session ${made.id})${where.folder ? ` in ${where.folder}` : ""} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${deps.harness ? "Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question." : "Nothing comes back by itself: ask it to send you what it finds."}`, false, { action, name, sessionId: made.id });
+      return reply(`Started ${name} (session ${made.id})${placed} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${deps.harness ? "Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question." : "Nothing comes back by itself: ask it to send you what it finds."}${depsNote}`, false, { action, name, sessionId: made.id });
     },
   });
 

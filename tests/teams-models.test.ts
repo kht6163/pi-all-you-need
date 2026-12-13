@@ -46,7 +46,7 @@ describe("the tool's schema and text", () => {
     expect(p.required ?? []).not.toContain("model");
     for (const s of schemas) expect(JSON.stringify(s)).toBe(JSON.stringify(p));
     expect(TEAM_GUIDE).toContain("A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.");
-    expect(TEAM_GUIDE).toContain("start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))");
+    expect(TEAM_GUIDE).toContain("start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member))");
   });
 });
 

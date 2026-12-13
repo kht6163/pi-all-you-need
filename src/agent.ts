@@ -51,7 +51,7 @@ import { blockedWrite } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, type StallNews } from "./subagents.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
-import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION } from "./teams.ts";
+import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION, type TeamDeps } from "./teams.ts";
 import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
@@ -147,6 +147,8 @@ export type AgentOptions = {
   teams?: boolean;
   /** A lead's team changed (Stage 3.3g, teams.ts: a member started, a message sent): the server pushes its sessions' state. */
   onTeams?: (leadId: string) => void;
+  /** (Stage 11.9u, D603) A team member's own worktree (teams.ts TeamDeps.memberWorktree; the server: src/server.ts). Absent: a start's worktree: true is refused. */
+  teamWorktree?: TeamDeps["memberWorktree"];
   /**
    * MCP servers (Stage 3.7f, D140; src/mcp/tools.ts): the manager (src/mcp/manager.ts; tests: a fake over the SDK's
    * InMemoryTransport). Each project's servers' tools become that project's extension `piayn-mcp:<projectId>`, which its
@@ -1123,6 +1125,7 @@ export async function openAgent(opts: AgentOptions) {
     harness: () => harnessRef, // (the team reporter, Stage 5.0h)
     background: superviseBackground, // (the lead's list: its members' background tasks, read-only: Stage 6.0r, D338)
     stopBackground, // (the lead's stop stops a member's background tasks first: Stage 10.9g, D540)
+    memberWorktree: opts.teamWorktree, // (a member's own worktree: Stage 11.9u, D603)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   // (Stage 9.5d, D450) a session the user talks to leads: answer first, hand the long work to members, trust their checks

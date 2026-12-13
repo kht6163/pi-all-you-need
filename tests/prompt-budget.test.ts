@@ -147,9 +147,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * teams is off by default. Stage 9.5e (D450: the stop action, +100 in the description, the reason parameter and the enum
  * +140): tool team 3,423, 13,355 (145 under). Stage 10.9h (D543: LEAD_TEXT's "Answer first" line as pi-pocket 0.33.1,
  * +87): section team_lead 713, 13,380 (120 under; code mode on's items 9,244 by then). Stage 11.0e (D555, as on: -669):
- * 12,692; the limit lowered with it.
+ * 12,692; the limit lowered with it. Stage 11.9u (D603: start's worktree, its parameter +272 and the guide's +127):
+ * tool team 3,822, 13,088; the limit 100 over it again.
  */
-const LIMIT_TEAMS = 13_100;
+const LIMIT_TEAMS = 13_200;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const on = await measure(S.on);

@@ -10,18 +10,19 @@ import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/com
 import { archiveSession, context, createSession, deleteSession, settleDeleted, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
-import { ProjectRunners } from "./project-runner.ts";
+import { git, ProjectRunners } from "./project-runner.ts";
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
 import { SshError } from "./ssh/errors.ts";
 import type { SshRemote } from "./ssh/remote.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
-import type { FolderIo } from "./teams.ts";
+import type { FolderIo, MemberWorktreeMade, MemberWorktreePlan } from "./teams.ts";
 import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./branch.ts";
 import { checkWorktreeSupport, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
 import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
-import { checkNewBranch, copyPlan } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
+import { POSIX_PATHS } from "./path-flavor.ts"; // (a team member's worktree folder, Stage 11.9u)
+import { checkNewBranch, copyPlan, setupChoice } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
 import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -542,6 +543,7 @@ export async function serve(opts: ServeOptions) {
     subagents: true,
     systemFiles, // $PIAYN_HOME's and the project's .piayn/ SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
     teams: true,
+    teamWorktree: (o) => memberWorktree(o), // a team member's own worktree (Stage 11.9u, D603); called only on a tool call, after memberWorktree exists
     thinkingLevel: opts.thinkingLevel,
   });
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
@@ -945,6 +947,56 @@ export async function serve(opts: ServeOptions) {
     const made = await attached;
     madeLine(made);
     return { conv, made };
+  };
+  /**
+   * (Stage 11.9u, D603; design-worktree-life §4.5) A team member's own worktree (teams.ts TeamDeps.memberWorktree): the
+   * project checked as for a new session's worktree (a refusal: the tool's text, nothing made) and the lead's folder
+   * `from` read (branch, short HEAD, uncommitted changes: they stay with the lead); then `attach`, called right after the
+   * start's commit, takes the member's lock at once and makes the worktree from `from`'s HEAD without its changes
+   * (decision 2 A), the project's ignored-file copy and setup command as for a new session, its steps on /state and
+   * `event: worktree` as a new session's. A failure deletes the member (makeSessionWorktree: not in the trash).
+   */
+  const memberWorktree = async ({ projectId, from }: { projectId: string; from: string }): Promise<MemberWorktreePlan | { refuse: string }> => {
+    let p: Project, checked: WorktreeCheck;
+    try {
+      p = projects.resolveChecked(projectId);
+      checked = await checkWorktreeSupport(backends.get(p), p.path);
+    } catch (e: any) { return { refuse: `A worktree cannot be made in this project: ${maskAll(String(e?.message ?? e))}.` }; }
+    const b = backends.get(p), set = fullWorktreeSettings(p.worktree), copy = copyPlan(set), setup = setupChoice(set, undefined);
+    const [br, head, st] = await Promise.all([["symbolic-ref", "-q", "--short", "HEAD"], ["rev-parse", "--short", "HEAD"], ["status", "--porcelain"]].map((a) => git(b, from, a).catch(() => undefined)));
+    if (head?.code !== 0 || st?.code !== 0) return { refuse: `Your folder's git state could not be read (${maskAll((head?.code !== 0 ? head : st)?.stderr.trim().split("\n")[0] || "git failed")}).` };
+    const changes = st.stdout.split("\n").filter((l) => l.trim()).length;
+    const claim = newClaim();
+    const attach = (memberId: string, sub?: string): Promise<MemberWorktreeMade | { refuse: string }> => {
+      const sid = String(Number(memberId));
+      // (synchronously, as newSession's: the send gate and the list see it being made, the lock is queued now)
+      let ended!: () => void;
+      prepares.set(sid, new Promise<void>((r) => { ended = r; }));
+      worktreeSteps.set(sid, "add");
+      const stepTo = (step: WorktreeMakeStep | "setup") => { worktreeSteps.set(sid, step); tellWorktree({ id: sid, step }); void refreshState(sid, "worktree").catch(() => {}); };
+      return withSessionLock(sid, async (): Promise<MemberWorktreeMade> => {
+        try {
+          const conv = await getSession(agent, sid);
+          if (!conv) throw new SessionGone("no such session");
+          const made = await makeSessionWorktree({
+            b, root: p.path, conv, from, claim, log, who: `${sid} (team member)`, quiet: () => quietBackend(p),
+            set, checked, plan: { base: { kind: "head" }, carry: false, ...(copy ? { copy } : {}) }, setup, step: stepTo,
+          });
+          log(`session ${sid} (team member) created in a worktree on branch ${maskAll(made.worktree.branch)} (${statsText(made.stats)})`);
+          tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.setup ? { setup: made.setup } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
+          // a cwd the start named: the same folder in the new worktree, when it is there (only committed files are)
+          const P = b.path ?? POSIX_PATHS, want = sub ? P.join(made.worktree.path, sub) : "";
+          const inSub = !!want && P.within(want, made.worktree.path) && (await b.pathKind(want, { follow: true }).catch(() => "missing")) === "dir";
+          if (inSub) await conv.configure({ cwd: want }, context);
+          return { branch: made.worktree.branch, path: made.worktree.path, inSub, ...(made.setup ? { setup: made.setup } : {}) };
+        } finally { prepares.delete(sid); worktreeSteps.delete(sid); ended(); } // (before the lock goes: a send then sees no gate of it)
+      }).catch((e: any) => {
+        tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : refusalBody(refuse(Refusal, "worktree_failed", "the worktree could not be made", { status: 500 }), "none") });
+        closeStreamsOf(sid);
+        return { refuse: maskAll(String(e?.message ?? e)) };
+      });
+    };
+    return { claim, from: { ...(br?.code === 0 && br.stdout.trim() ? { branch: br.stdout.trim() } : {}), head: head.stdout.trim(), changes }, attach };
   };
   /**
    * Stop (POST /abort; PiP's session_stop, Stage 3.3h; a spend limit's stop, 3.4i). pi-durable's Conversation.abort also
