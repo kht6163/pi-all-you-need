@@ -20,7 +20,7 @@
 // (37.5 s). The step now holds that refresh until the card shows (a fixed order), lets it go and leaves the session only
 // once no list request is on its way (DevTools Network) and the page took the newest answer.
 import { expect } from "bun:test";
-import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, setValue, submit, viewport, type E2EStep, type ListRequests } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, newSession, postFromPage, setValue, submit, viewport, type E2EStep, type ListRequests } from "../helpers/e2e.ts";
 import { holdRequests, type Hold, type Page } from "../helpers/browser.ts";
 
 /** Every shown target inside `root` (and the screen) smaller than `min` either way: "<label> <w>x<h>". */
@@ -77,7 +77,8 @@ export default [
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await postFromPage(page, `/api/sessions/${lead}/messages`, { text: `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "e2e-touch", message: "hi" })}` })).toBe(202);
       await page.until(`!__piayn.busy && document.querySelector('#sessions .s-row[data-id="${lead}"] .st-team')`, "the lead's team squares", 15_000);
-      const sid = await freshSession(ctx);
+      // (Stage 12.1b) the lead's squares came in this document: the session under test needs no load of its own
+      const sid = await newSession(ctx);
       await submit(page, "STUB_READ_EDIT:a.txt");
       await page.until(`!__piayn.busy && !!document.querySelector("#col .tool-group")`, "the steps", 15_000);
       await submit(page, "Phone:\n\n```ts\nconst a = 1;\n```");

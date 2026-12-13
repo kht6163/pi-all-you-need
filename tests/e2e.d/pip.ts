@@ -34,9 +34,9 @@
 // piayn.pip.quotes; a tab's old one-quote store (sessionStorage piayn.pip.quote) shows in the list after a reload and its
 // key goes; the composer's strips' Send to PiP moves them over PiP's box. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
-// per server) stays on the fragment server with what these steps said to it. (Stage 10.6az) A step that does not reload
-// on its own starts, after a step that passed, with a new session in the same document (nextSession): PiP's lazy panel
-// stays drawn; after a failure, or alone, with freshSession.
+// per server) stays on the fragment server with what these steps said to it. (Stage 10.6az) A later step starts, after a
+// step that passed, with a new session in the same document (nextSession): PiP's lazy panel stays drawn; after a
+// failure, or alone, with freshSession (Stage 12.1b: also the steps that reload on their own, which load after it).
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -137,7 +137,8 @@ let passed = false, chain = false;
  * new session in the same document (New, as freshSession's end; the history emptied as there). A new document draws
  * PiP's lazy panel again at its first open, about 0.3 s of it React holding the Suspense boundary's content after its
  * fallback, and the load itself: 0.4-0.5 s a step here, 2-3 times that on the macOS runner. After a failure, or alone
- * (-t), freshSession. Steps that reload on their own (3.3i's #<PiP's id>, 4.7z, 3.6b's head) start with freshSession.
+ * (-t), freshSession. (Stage 12.1b) Steps that reload on their own (3.3i's #<PiP's id>, 4.7z, 3.6b's head) start with
+ * it too: what they check is after their own reload (leave), so a load before it was a second one.
  */
 async function nextSession(ctx: E2ECtx): Promise<string> {
   const { page } = ctx;
@@ -298,7 +299,7 @@ const steps = [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await nextSession(ctx);
       const pip = await pipId(ctx);
       // (Stage 4.7v) seen once under load (4.7u), not since: 409s of GET /changes and /files for PiP's id (a page's
       // requests), then this step's and the next ones' page.errors. Every such request is recorded with its call path
@@ -354,7 +355,7 @@ const steps = [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await nextSession(ctx);
       const pip = await pipId(ctx);
       // the races that opened PiP as a page (4.7u's one 409, D236), forced: GET /api/pip held by pipHold, so the page does
       // not know PiP's id when a route names it; before 4.7z both opened a page (GET /changes and /files: 409)
@@ -408,7 +409,7 @@ const steps = [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button"); // (alone with -t, the step can start on a loading page)
       try {
         expect(await page.eval(geoNow)).toEqual([null, null, null]); // (the default: docked, nothing stored)

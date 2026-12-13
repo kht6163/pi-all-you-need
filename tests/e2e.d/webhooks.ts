@@ -1,7 +1,7 @@
 // Stage 3.2g: Settings > Webhooks (public/app.d/webhooks.js): the switch on, a generic hook made for the open session in
 // the form; its address shows once (Copy clicked) and a post to it becomes the session's message; Rotate (confirmed)
-// shows a new address and the old one is dead; Done, then Delete (confirmed) empties the list; the session picker's
-// project groups; a GitHub hook's secret Copy button. Posts go from the test process (a 404 from the page would be a
+// shows a new address and the old one is dead; Done, then Delete (confirmed) empties the list; a GitHub hook's secret
+// Copy button. Posts go from the test process (a 404 from the page would be a
 // console error).
 // Stage 3.3b: moved here verbatim from tests/e2e.test.ts; it starts in a fresh session (freshSession) instead of the
 // previous step's. It leaves the fragment server's webhooks switch on (harmless to the other modules: nothing else
@@ -10,6 +10,8 @@
 // changed), Edit again, typing kept through a render (renderWebhooks(): what a focus catch-up or relocalize 188 does),
 // a chosen session gone meanwhile (the select and the draft agree on the hook's own one), Save; the card's new name, the
 // same address, and the next post carries the new name.
+// Stage 12.1b: the session picker's groups and the events field's toggle went to tests/web-webhooks.test.tsx (the same
+// inputs and answers there).
 // Stage 3.4y: the create form's events field shows only while the kind is GitHub; the GitHub hook is made with " Push "
 // (its card: only push), a signed post of another event (from the test process) is answered 200 ignored and the card
 // counts it after a catch-up; its edit form holds "push", saved as "push, Issues.opened" (the card: only push,
@@ -88,15 +90,10 @@ export default [
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`!!document.querySelector("#swh-list .swh-empty") && !document.getElementById("swh-msg").hidden`, "the list empty again");
       expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => j.hooks.length)`)).toBe(0);
-      // the picker: the open session under its project's group, named as the cards name it (never the raw "(untitled)")
-      expect(await page.eval(`(() => { const o = document.querySelector("#swh-session option[value=" + JSON.stringify(${JSON.stringify(wsid)}) + "]"); return [o.parentElement.tagName, o.textContent.includes("(untitled)"), !!o.textContent]; })()`)).toEqual(["OPTGROUP", false, true]);
-      // the events field (Stage 3.4y): shown only while the kind is GitHub
-      const kind = (k: string) => page.eval(setValue("#swh-kind", k, { events: ["change"] }));
-      const eventsShown = `[document.getElementById("swh-events-field").hidden, document.getElementById("swh-events-hint").hidden]`;
-      await kind("generic");
-      expect(await page.eval(eventsShown)).toEqual([true, true]);
-      await kind("github");
-      expect(await page.eval(eventsShown)).toEqual([false, false]);
+      // (Stage 12.1b) the picker's project groups and the events field shown only for GitHub: tests/web-webhooks.test.tsx
+      // "the picker: … grouped by project; the events field only for GitHub"
+      await page.eval(setValue("#swh-kind", "github", { events: ["change"] }));
+      await page.until(`!document.getElementById("swh-events-field").hidden`, "the GitHub kind's events field");
       // a GitHub hook (taking push only): its made card has the secret with its own Copy button (clicked: copied or "could
       // not copy", no error)
       await page.eval(`(() => { ${setValue("#swh-name", "e2e github")}; ${setValue("#swh-events", " Push ")}; document.getElementById("swh-add-ok").click(); })()`);

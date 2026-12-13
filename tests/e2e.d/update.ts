@@ -5,7 +5,7 @@
 // checkout's HEAD says 0.0.0 (the server found no checkout when it started: no restart to show before the update), two
 // releases are newer. The steps: the daily look off (the server's first look is an hour away, PIAYN_UPDATE_FIRST_MS:
 // nothing tried the port before the fake listened, nothing makes [Check] too soon); [Check for updates] in the page;
-// the gear's dot (the providers' dot, no colour) and the gear opening General; the notes folded, then open, their
+// the gear's dot (the providers' dot, no colour) and the gear opening General; the notes opened, their
 // markup text; [Update] -> the confirmation (its button outlined, red) -> the server is not supervised, so "restart it yourself", the checkout's HEAD at the tag,
 // the dot gone; 390 px: nothing wider than the window. It leaves the daily look off (harmless: this server's other
 // modules check nothing). Without git-http-backend the steps check nothing. (Stage 11.4k) A changed file (no [Update],
@@ -76,11 +76,11 @@ export default [
       await page.eval(`document.getElementById("sg-update-check").click()`);
       // a newer release, [Update] (the checkout is clean)
       await page.until(`${txt("sg-update-status")} === PiaynI18n.t("update.available", { version: "2026.1.2" }) && ${vis("sg-update-apply")} && !${vis("sg-update-commands")}`, "a newer release, [Update]");
-      // the notes: folded, then open; their markup is text; one link per release (the server's GitHub URL)
-      const tg = `document.getElementById("sg-update-notes-toggle")`;
-      expect(await page.eval(`[${tg}.getAttribute("aria-expanded"), ${vis("sg-update-notes")}]`)).toEqual(["false", false]);
-      await page.eval(`${tg}.click()`);
-      await page.until(`${tg}.getAttribute("aria-expanded") === "true" && ${vis("sg-update-notes")}`, "the notes open");
+      // the notes opened: the server's notes come through, their markup is text in Chrome; one link per release (the
+      // server's GitHub URL). (Stage 12.1b) Their fold (aria-expanded, shown, folded again): tests/web-update.test.tsx
+      // "the notes: folded (aria-expanded), opened by their toggle; …"
+      await page.eval(`document.getElementById("sg-update-notes-toggle").click()`);
+      await page.until(vis("sg-update-notes"), "the notes open");
       expect(await page.eval(`(() => { const n = document.getElementById("sg-update-notes"); return [n.querySelectorAll("script, img").length, n.textContent.includes(${JSON.stringify(EVIL)}), [...n.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.rel]), window.__updPwned ?? null]; })()`))
         .toEqual([0, true, ["v2026.1.2", "v2026.1.1"].map((t) => [`https://github.com/${REPO}/releases/tag/${t}`, "noopener noreferrer"]), null]);
       // closed: the gear has its dot (the SSE event), and opens General (its tab's dot)
