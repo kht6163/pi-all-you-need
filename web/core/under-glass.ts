@@ -4,9 +4,10 @@
 // under the glass as they are. One IntersectionObserver: root #log, its margins the floating parts' room (.main's
 // --dock-top / --dock, web/core/Shell.tsx useDock, plus a gap), threshold 1 — a face not wholly in the clear room is
 // under glass. The room changes (another composer height): a new observer (its rootMargin is fixed). New faces: a
-// MutationObserver on the log. Loaded after boot (web/features/glass): until then a face under glass is not faded.
+// MutationObserver on the log, looking only at what a change added (12.1g, W7: not the whole log at each streamed
+// chunk) and at a button whose class made it a face. Loaded after boot (web/features/glass): until then a face under glass is not faded.
 // A find match (::highlight) is no element: not covered (it scrolls into the clear room, the log's scroll-padding).
-const FACES = ".btn-primary";
+const FACE = "btn-primary", FACES = `.${FACE}`;
 const GAP_TOP = 8, GAP_BOTTOM = 12;
 
 let io: IntersectionObserver | null = null;
@@ -26,6 +27,24 @@ export function underGlassMargin(main: HTMLElement): string {
 
 function observeAll(log: HTMLElement): void {
   for (const n of log.querySelectorAll<HTMLElement>(FACES)) io?.observe(n);
+}
+
+/** The faces a change of the log brought: in the nodes it added (they and their insides), a button made one by its class. */
+function observeNew(records: MutationRecord[]): void {
+  if (!io) return;
+  for (const r of records) {
+    if (r.type === "attributes") {
+      const el = r.target as Element, was = (r.oldValue ?? "").split(/\s+/).includes(FACE);
+      if (!was && el.isConnected && el.classList.contains(FACE)) io.observe(el);
+      continue;
+    }
+    for (const n of r.addedNodes) {
+      if (n.nodeType !== 1 || !n.isConnected) continue; // (added and taken away again in the same batch: not in the log)
+      const el = n as Element;
+      if (el.classList.contains(FACE)) io.observe(el);
+      if (el.firstElementChild) for (const f of el.querySelectorAll(FACES)) io.observe(f);
+    }
+  }
 }
 
 function renew(log: HTMLElement, main: HTMLElement): void {
@@ -49,8 +68,8 @@ export function watchUnderGlass(): () => void {
   const log = document.getElementById("log"), main = document.querySelector<HTMLElement>(".main");
   if (!log || !main || typeof IntersectionObserver !== "function" || typeof MutationObserver !== "function") return () => {};
   renew(log, main);
-  const faces = new MutationObserver(() => observeAll(log));
-  faces.observe(log, { childList: true, subtree: true });
+  const faces = new MutationObserver(observeNew);
+  faces.observe(log, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
   const room = new MutationObserver(() => renew(log, main));
   room.observe(main, { attributes: true, attributeFilter: ["style"] });
   stop = () => {

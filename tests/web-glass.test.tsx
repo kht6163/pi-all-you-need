@@ -15,9 +15,10 @@ type Entry = { target: Element; isIntersecting: boolean; intersectionRatio: numb
 class FakeIO {
   static made: FakeIO[] = [];
   targets = new Set<Element>();
+  calls = 0;
   off = false;
   constructor(public cb: (es: Entry[]) => void, public opts: { root: Element; rootMargin: string; threshold: number[] }) { FakeIO.made.push(this); }
-  observe(t: Element) { this.targets.add(t); }
+  observe(t: Element) { this.calls++; this.targets.add(t); }
   unobserve(t: Element) { this.targets.delete(t); }
   disconnect() { this.off = true; this.targets.clear(); }
   fire(es: Entry[]) { this.cb(es); }
@@ -65,6 +66,19 @@ describe("under-glass (Stage 9.8d, D461)", () => {
       document.getElementById("col")!.append(f2);
       await tick();
       expect([...io2.targets].map((t) => t.id).sort()).toEqual(["f1", "f2"]);
+      // (12.1g, W7) a change looks at what it added only: text streamed into the log observes nothing again; a face
+      // inside an added block is found; a button that becomes a face (its class) is observed
+      const calls = io2.calls, col = document.getElementById("col")!;
+      for (let i = 0; i < 3; i++) { const p = document.createElement("p"); p.textContent = `chunk ${i}`; col.append(p); await tick(); }
+      expect(io2.calls - calls).toBe(0);
+      const card = document.createElement("div");
+      card.innerHTML = `<div><button class="btn btn-primary" id="f3">Answer</button></div>`;
+      col.append(card);
+      await tick();
+      expect([io2.calls - calls, [...io2.targets].map((t) => t.id).sort()]).toEqual([1, ["f1", "f2", "f3"]]);
+      document.getElementById("plain")!.className = "btn btn-primary";
+      await tick();
+      expect([io2.calls - calls, [...io2.targets].map((t) => t.id).sort()]).toEqual([2, ["f1", "f2", "f3", "plain"]]);
       // once: a second start is the same watch
       expect(watchUnderGlass()).toBe(stop);
     } finally {
