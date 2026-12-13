@@ -14,7 +14,7 @@ import { hostSlotDom } from "../../core/host-slot.tsx";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { cardChoice, foldActivity, foldStore, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
+import { cardChoice, foldActivity, foldStore, foldVersion, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
 import { moreView } from "./more.tsx";
@@ -51,8 +51,11 @@ export const LogScopeCtx = createContext<LogScope | null>(null);
 export const useScope = (): LogScope | null => useContext(LogScopeCtx);
 /** The session of the log the row is in. */
 export function useSid(): string | null { const sc = useScope(), sid = useStore(stores().session, (s) => s.sid); return sc ? sc.sid : sid; }
-/** Re-render on a hand's fold change or Keep activity folded. */
-export const useFolds = () => useStore(foldStore, (s) => s.rev);
+/**
+ * Re-render on a hand's fold change of row `rowKey` or Keep activity folded (Stage 12.1d, W1: not on another row's; with
+ * no key, on any fold change).
+ */
+export const useFolds = (rowKey?: string) => useStore(foldStore, (s) => (rowKey === undefined ? s.writes : foldVersion(s, rowKey)));
 /** The stored entry a row shows (not a queued one). */
 export const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
 
@@ -129,7 +132,7 @@ function Attachments({ sid, atts }: { sid: string | null; atts: unknown[] }): Re
  * fits after all (a wide column) shows whole, without the fade or the button (re-checked as its width changes).
  */
 function UserBubble({ rowKey, text }: { rowKey: string; text: string }): ReactNode {
-  useFolds();
+  useFolds(rowKey);
   const long = longMessage(text);
   const open = unfoldedText(rowKey) === text;
   const ref = useRef<HTMLDivElement>(null);
@@ -259,7 +262,7 @@ export function thoughtSecs(key: string, open: boolean, now = Date.now()): numbe
   return t0?.secs;
 }
 const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
-  useFolds();
+  useFolds(rowKey);
   useLocale();
   const sid = useSid();
   const secs = thoughtSecs(`${sid}\u0000${rowKey}`, !!item.open);
@@ -341,7 +344,7 @@ function Peek({ p }: { p: NonNullable<ReturnType<typeof toolPeek>> }): ReactNode
 }
 const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
-  useFolds();
+  useFolds(rowKey);
   const loc = useLocale();
   const [full, setFull] = useState<{ id: number; text: string; cut: boolean } | null>(null);
   // (RV6 #2) arguments the server cut (argsClipped: a long string's start), loaded whole on Show full
@@ -454,7 +457,7 @@ const Member = ({ item, rowKey }: { item: any; rowKey: string; sig: string }): R
 };
 const noRef = () => {};
 const GroupView: RowView = ({ item, rowKey, rowRef }) => {
-  useFolds();
+  useFolds(rowKey);
   const loc = useLocale();
   const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __item: item });
   const open = groupOpen(item, groupChoice(rowKey), foldActivity());

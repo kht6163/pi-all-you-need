@@ -9,7 +9,7 @@
 // Stage 8.6f: the working row (its slot workingRow), a run failure, a PR watch card, an @agent call (more.tsx).
 // Run: bun test tests/web-items.test.tsx
 import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { createElement, Profiler } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
@@ -339,6 +339,56 @@ describe("folding cards", () => {
     act(() => { earlier.click(); });
     expect([gEl().querySelectorAll(".tool-group-body > *").length, earlier.hidden, folds.groupWholeHas(folds.foldKey("g:t:m0"))]).toEqual([30, true, true]);
     d.done();
+  });
+
+  test("(Stage 12.1d, W1) a fold redraws its own row only: of 200 rows, a card, a group's line, a member card, a long message, Show earlier; Keep activity folded redraws them all", () => {
+    act(() => { stores().session.setState({ sid: "4" }); });
+    fold = false; stores().ui.setState({ foldActivity: fold });
+    // each row's view in a Profiler named by its key: what it rendered in a commit, the row itself or a member inside it
+    const drawn = new Set<string>();
+    const wrapped = new Map<unknown, unknown>();
+    const profiled = (item: any) => {
+      const V = itemView(item);
+      if (!V) return undefined;
+      if (!wrapped.has(V)) wrapped.set(V, (p: any) => createElement(Profiler, { id: p.rowKey, onRender: (id: string) => drawn.add(id) }, createElement(V, p)));
+      return wrapped.get(V) as any;
+    };
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    const member = (i: number) => ({ type: "tool", id: `m${i}`, name: "bash", args: { command: `c${i}` }, status: "done", output: "o" });
+    const list: [string, any][] = Array.from({ length: 200 }, (_, i): [string, any] => {
+      if (i === 0) return ["g", { type: "group", members: Array.from({ length: 30 }, (_, j) => member(j)), memberKeys: Array.from({ length: 30 }, (_, j) => `t:m${j}`), live: false, recent: true }];
+      if (i % 4 === 1) return [`u${i}`, { type: "user", text, entryId: i }];
+      if (i % 4 === 2) return [`th${i}`, { type: "thinking", text: "hm" }];
+      return [`t${i}`, { type: "tool", id: `x${i}`, name: "bash", args: { command: `ls ${i}` }, status: "done", output: "out" }];
+    });
+    const col = document.createElement("div");
+    document.body.append(col);
+    const r = render(createElement(KeyedRows, { container: col, rows: list.map(([key, item]) => ({ key, item, sig: `en${JSON.stringify(item)}` })), views: profiled }), { container: document.createElement("div") });
+    const row = (k: string) => col.querySelector(`[data-key="${k}"]`) as HTMLElement;
+    expect(drawn.size).toBe(200);
+    const after = (go: () => void) => { drawn.clear(); act(go); return [...drawn].sort(); };
+    const toggle = (d: HTMLDetailsElement) => { d.open = !d.open; d.dispatchEvent(new Event("toggle")); };
+    // (the old code: every row selected the one revision — 200 rows drawn for each)
+    expect(after(() => toggle(row("t7") as HTMLDetailsElement))).toEqual(["t7"]);
+    expect([(row("t7") as HTMLDetailsElement).open, row("t7").dataset.user, folds.cardChoice("t7")]).toEqual([true, "1", true]);
+    expect(after(() => toggle(row("th6") as HTMLDetailsElement))).toEqual(["th6"]);
+    expect(after(() => (row("g").querySelector(".tool-group-head") as HTMLButtonElement).click())).toEqual(["g"]);
+    expect(row("g").className).toBe("tool-group");
+    expect(after(() => (row("g").querySelector(".tool-group-head") as HTMLButtonElement).click())).toEqual(["g"]);
+    expect(after(() => toggle(row("g").querySelector('[data-key="t:m20"]') as HTMLDetailsElement))).toEqual(["g"]); // (its member card, inside the group's row)
+    expect(after(() => (row("g").querySelector(".tool-group-earlier") as HTMLButtonElement).click())).toEqual(["g"]);
+    expect(row("g").querySelectorAll(".tool-group-body > *").length).toBe(30);
+    expect(after(() => (row("u5").querySelector(".msg-more") as HTMLButtonElement).click())).toEqual(["u5"]);
+    expect(row("u5").querySelector(".msg-more")!.getAttribute("aria-expanded")).toBe("true");
+    // the vanilla page's write by the full key (find, the context panel): that group alone
+    expect(after(() => folds.setGroupChoiceByKey(folds.foldKey("g"), false))).toEqual(["g"]);
+    // Keep activity folded: every row reads it
+    fold = true; stores().ui.setState({ foldActivity: fold });
+    expect(after(() => folds.foldsChanged()).length).toBe(200);
+    expect([(row("t7") as HTMLDetailsElement).open, (row("t11") as HTMLDetailsElement).open]).toEqual([true, false]);
+    fold = false; stores().ui.setState({ foldActivity: fold });
+    act(() => { folds.foldsChanged(); });
+    r.unmount(); col.remove();
   });
 });
 

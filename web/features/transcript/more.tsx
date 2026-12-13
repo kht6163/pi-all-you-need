@@ -9,8 +9,8 @@ import { Slot } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
-import { MsgTime, useScope } from "./items.tsx";
+import { cardChoice, setCardChoice } from "./folds.ts";
+import { MsgTime, useFolds, useScope } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
 import { liveLine } from "../../lib/core-tools.ts";
 import { prWatchUrl } from "../../lib/pr-watch.ts";
@@ -75,7 +75,7 @@ const RunFailureView: RowView = (p) => <Suspense fallback={null}><RunFailureBody
 // a link to the PR
 const PrEventView: RowView = ({ item, rowKey, rowRef }) => {
   useLocale();
-  useStore(foldStore, (s) => s.rev);
+  useFolds(rowKey);
   const choice = cardChoice(rowKey);
   const open = choice ?? false;
   const shown = useRef(open);
