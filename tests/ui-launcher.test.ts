@@ -28,14 +28,16 @@ function runTheme(stored: Record<string, string>, throws = false) {
 describe("Stage 2.5u: appearance", () => {
   test("appearanceChoice: a stored choice of the kind, else its default (the first); unknown kinds undefined", () => {
     // (Stage 9.8d, D460) the glass's two: transparency (auto = the OS's prefers-reduced-transparency) and contrast
-    expect(UI.APPEARANCE).toEqual({ font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] });
+    // (Stage 12.0c, D609) the content width's default is wide (1040 px): the first
+    expect(UI.APPEARANCE).toEqual({ font: ["m", "s", "l"], width: ["wide", "normal", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] });
     expect(UI.appearanceChoice("transparency", "reduce")).toBe("reduce");
     expect(UI.appearanceChoice("contrast", "high")).toBe("auto");
     expect(UI.appearanceChoice("font", "l")).toBe("l");
     expect(UI.appearanceChoice("font", null)).toBe("m");
     expect(UI.appearanceChoice("font", "xl")).toBe("m");
     expect(UI.appearanceChoice("width", "full")).toBe("full");
-    expect(UI.appearanceChoice("width", "wide ")).toBe("normal");
+    expect(UI.appearanceChoice("width", "wide ")).toBe("wide");
+    expect(UI.appearanceChoice("width", "normal")).toBe("normal");
     expect(UI.appearanceChoice("density", "compact")).toBe("compact");
     expect(UI.appearanceChoice("density", "comfortable")).toBe("comfortable");
     expect(UI.appearanceChoice("nope", "x")).toBeUndefined();
@@ -43,8 +45,12 @@ describe("Stage 2.5u: appearance", () => {
   test("theme.js: its own lists are lib.js APPEARANCE; only a valid non-default choice sets data-<kind>; storage errors leave the defaults", () => {
     // (Stage 11.7e, D585) its lists agree with APPEARANCE by running it: each kind's non-default choices set, its default does not
     for (const [k, vs] of Object.entries(UI.APPEARANCE as Record<string, string[]>)) {
-      expect([k, vs.map((v) => runTheme({ [`piayn.${k}`]: v })[k] ?? null)]).toEqual([k, vs.map((v, i) => (i ? v : null))]);
+      expect([k, vs.map((v) => runTheme({ [`piayn.${k}`]: v, "piayn.width.picked": "1" })[k] ?? null)]).toEqual([k, vs.map((v, i) => (i ? v : null))]);
     }
+    // (Stage 12.0c, D609) a "normal" stored before wide became the default (no piayn.width.picked: it was the default
+    // then, choosing it changed nothing) follows the new default; one chosen since (the mark) stays
+    expect([runTheme({ "piayn.width": "normal" }), runTheme({ "piayn.width": "normal", "piayn.width.picked": "1" }), runTheme({ "piayn.width": "wide" }), runTheme({ "piayn.width": "full" })])
+      .toEqual([{ theme: "dark" }, { theme: "dark", width: "normal" }, { theme: "dark" }, { theme: "dark", width: "full" }]);
     expect(runTheme({ "piayn.font": "l", "piayn.width": "full", "piayn.density": "compact" })).toEqual({ theme: "dark", font: "l", width: "full", density: "compact" });
     expect(runTheme({ "piayn.transparency": "reduce", "piayn.contrast": "more" })).toEqual({ theme: "dark", transparency: "reduce", contrast: "more" });
     expect(runTheme({ "piayn.transparency": "auto", "piayn.contrast": "x" })).toEqual({ theme: "dark" });
@@ -68,7 +74,8 @@ describe("Stage 2.5u: appearance", () => {
     expect(decls(".ln-foot .ln-key", { wrap: "@media (max-width: 599px)" })?.display).toBe("none");
     expect(rulesFor(".ln-foot", { wrap: null }).filter((r) => r.decls.display === "none")).toEqual([]);
     expect(decls(":root[data-font=l] .composer textarea")?.["font-size"]).toBe("18px");
-    expect(decls(":root[data-width=wide]")?.["--col"]).toBe("1040px");
+    // (Stage 12.0c, D609) wide (1040) is the default: --col itself; normal the narrower 720
+    expect([decls(":root[data-width=normal]")?.["--col"], hasRule(":root[data-width=wide]")]).toEqual(["720px", false]);
     expect(decls(":root[data-width=full]")?.["--col"]).toBe("100%");
     expect([hasRule(":root[data-density=compact] .col"), hasRule(":root[data-density=compact] .session")]).toEqual([true, true]);
   });

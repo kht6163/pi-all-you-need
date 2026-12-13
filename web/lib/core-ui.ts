@@ -259,9 +259,11 @@ export function commandRegistry() {
  * Settings > General > Appearance: each kind's choices, the first being the default. Stored per browser
  * (localStorage piayn.<kind>) and applied as data-<kind> on <html> by theme.js before the first paint (only a
  * non-default choice: no attribute = the default). theme.js keeps its own copy of these lists (it runs before this
- * file); tests/ui-launcher.test.ts checks the two agree.
+ * file); tests/ui-launcher.test.ts checks the two agree. (Stage 12.0c, D609) The width's default is wide (1040 px);
+ * a "normal" stored before that (it was the default: choosing it changed nothing) counts only with the mark
+ * piayn.width.picked that a choice made since leaves (web/core/prefs.ts, public/theme.js).
  */
-export const APPEARANCE: Record<string, any> = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] };
+export const APPEARANCE: Record<string, any> = { font: ["m", "s", "l"], width: ["wide", "normal", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] };
 /** The stored choice of appearance `kind` when it is one of its choices, else its default. */
 export function appearanceChoice(kind: any, stored: any) {
   const opts = APPEARANCE[kind];

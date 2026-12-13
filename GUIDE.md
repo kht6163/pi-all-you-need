@@ -1852,7 +1852,8 @@ nor on a Mac while typing (Option types characters there).
 ### Appearance
 
 **Appearance** (설정 > 일반, saved in this browser: `piayn.font`, `piayn.width`, `piayn.density`, applied before the
-first paint by `theme.js`): text size S/M/L (the transcript and the message box), content width normal/wide/full,
+first paint by `theme.js`): text size S/M/L (the transcript and the message box), content width normal (720 px)/wide
+(1040 px, the default since Stage 12.0c; a `normal` saved before then follows it unless chosen again)/full,
 density comfortable/compact, and the glass of the sidebar, the top bar, the message box and the menus: 투명 효과
 자동/줄이기 (`piayn.transparency`: reduce makes them opaque) and 대비 자동/높게 (`piayn.contrast`: more makes them opaque
 with strong edges and darker faint text); 자동 follows the OS (`prefers-reduced-transparency`, `prefers-contrast`). The relative times refresh every minute by changing only their text (focus, selection and the

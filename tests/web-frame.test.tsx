@@ -64,9 +64,12 @@ describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () =>
     P.setAppearance("font", "l");
     P.setAppearance("font", "nope"); // (not a choice: the default)
     expect([stores().ui.getState().appearance.font, html.dataset.font, localStorage.getItem("piayn.font")]).toEqual(["m", undefined, "m"]);
+    // (Stage 12.0c, D609) wide is the default (no attribute); a width chosen by hand is marked (piayn.width.picked)
+    P.setAppearance("width", "normal");
+    expect([html.dataset.width, localStorage.getItem("piayn.width"), localStorage.getItem("piayn.width.picked")]).toEqual(["normal", "normal", "1"]);
     P.setAppearance("width", "wide");
     P.setAppearance("bogus", "x"); // (not a kind: nothing)
-    expect([html.dataset.width, localStorage.getItem("piayn.bogus")]).toEqual(["wide", null]);
+    expect([html.dataset.width, localStorage.getItem("piayn.width"), localStorage.getItem("piayn.bogus")]).toEqual([undefined, "wide", null]);
     // keep activity folded: the React rows told, a vanilla fold card refolded (not one the reader folded by hand)
     let told = 0;
     foldsPort.foldsChanged = () => told++; // (the transcript's port: tests/helpers/ports.ts, Stage 8.9i)
@@ -77,6 +80,8 @@ describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () =>
     expect([told, auto!.open, own!.open, localStorage.getItem("piayn.foldActivity"), stores().ui.getState().foldActivity]).toEqual([1, false, true, "1", true]);
     // a load: the saved choices into the store (once)
     localStorage.setItem("piayn-theme", "light"); localStorage.setItem("piayn.showThinking", "1"); localStorage.setItem("piayn.foldActivity", "0"); localStorage.setItem("piayn.density", "compact");
+    // (D609) a "normal" saved while it was the default (no mark): the new default
+    localStorage.setItem("piayn.width", "normal"); localStorage.removeItem("piayn.width.picked");
     P.prefsInit();
     expect([stores().ui.getState().themePref, stores().ui.getState().showThinking, stores().ui.getState().foldActivity, stores().ui.getState().appearance]).toEqual(["light", true, false, { font: "m", width: "wide", density: "compact", transparency: "auto", contrast: "auto" }]);
     expect([html.classList.contains("hide-thinking"), meta()]).toEqual([false, "#ffffff"]);

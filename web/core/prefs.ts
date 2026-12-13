@@ -11,7 +11,8 @@
 //   on their one line until opened by hand; a switch refolds or reopens what the log shows, except what the reader
 //   opened or closed by hand
 // - appearance (Stage 2.5u): text size, content width, density as data-font / data-width / data-density on <html> (no
-//   attribute = the default), piayn.<kind>
+//   attribute = the default), piayn.<kind>; (Stage 12.0c, D609) the width's default is wide, and a "normal" saved while it
+//   was the default counts only with piayn.width.picked (a width chosen since: setAppearance)
 import { pageStores } from "./stores.ts";
 import { callPort } from "./ports.ts";
 import { foldActivityChoice, themeChoice, thinkingChoice, thinkingShown } from "../lib/core-models.ts";
@@ -32,7 +33,8 @@ function syncThemeColor(): void {
 /** The saved choices into the ui store and onto <html> (once, while app.js loads; again: nothing). */
 export function prefsInit(): void {
   if (os) return;
-  const appearance = Object.fromEntries(Object.keys(APPEARANCE).map((k) => [k, appearanceChoice(k, read(`piayn.${k}`)) ?? APPEARANCE[k][0]]));
+  const stored = (k: string): string | null => (k === "width" && read("piayn.width.picked") !== "1" && read("piayn.width") === "normal" ? null : read(`piayn.${k}`));
+  const appearance = Object.fromEntries(Object.keys(APPEARANCE).map((k) => [k, appearanceChoice(k, stored(k)) ?? APPEARANCE[k][0]]));
   ui().setState({ themePref: themeChoice(read("piayn-theme")), showThinking: thinkingChoice(read("piayn.showThinking")), foldActivity: foldActivityChoice(read("piayn.foldActivity")), appearance });
   html().classList.toggle("hide-thinking", !ui().getState().showThinking);
   os = matchMedia("(prefers-color-scheme: dark)");
@@ -76,4 +78,5 @@ export function setAppearance(kind: string, v: string): void {
   ui().setState((u) => ({ appearance: { ...u.appearance, [kind]: c } }));
   if (c === APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;
   write(`piayn.${kind}`, c);
+  if (kind === "width") write("piayn.width.picked", "1");
 }
