@@ -1,16 +1,26 @@
-// The agent map sheet's frame state (Stage 11.9y, D607): open or not, where it was opened from, and the run it was opened
-// for (a workflow card's Graph: that run's band shows, unfolded). What it draws comes from the open session's state
-// (web/lib/agent-graph.ts, in the sheet's lazy chunk): nothing is loaded here.
+// The agent map pane's state (Stage 11.9y, D607: a sheet; Stage 12.0c, D610: a pane beside the conversation): open or
+// not, the run it was opened for (a workflow card's Graph: that run's band shows, unfolded), whether opening moves the
+// focus into it (a person's opening does, the automatic one not), who changed it last (`by`: "person" — remembered
+// for the session by ./auto.ts — or "auto") and the width it has now (Pane.tsx measures it: the graph or the list).
+// Only this is in the first chunk: what it draws comes from the open session's state (web/lib/agent-graph.ts) and the
+// per-session records, the automatic opening and the widths are ./auto.ts, both in the pane's lazy chunk.
 import { createStore } from "zustand/vanilla";
-import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
-export type AgmState = SheetState & { run: string; seq: number };
-export const agm = createStore<AgmState>(() => ({ ...sheetClosed(), run: "", seq: 0 }));
+export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; pw: number; by: string };
+export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, pw: 0, by: "" }));
 
-/** Opens the open session's agent map (`run`: a workflow run's id, its band shown); open already: goes to that run. */
+let back: HTMLElement | null = null;
+/** Opens the open session's agent map, the focus into it (`run`: a workflow run's id, its band shown); open already: goes to that run. */
 export function openAgentMap(o: { run?: string } = {}): void {
-  const more = { run: o.run ?? "", seq: agm.getState().seq + 1 };
-  if (!openSheet(agm, more)) agm.setState(more);
+  const was = agm.getState(), a = document.activeElement;
+  if (!was.open) back = a instanceof HTMLElement && a !== document.body ? a : null;
+  agm.setState({ open: true, run: o.run ?? "", seq: was.seq + 1, focus: true, by: "person" });
 }
-/** Closes it; `refocus`: the focus goes back to where it was opened from. */
-export function closeAgentMap(refocus = false): void { closeSheet(agm, refocus); }
+/** Closes it as the person did (no automatic opening there again); `refocus`: the focus back to where it was opened from, else the top bar's button. */
+export function closeAgentMap(refocus = false): void {
+  if (!agm.getState().open) return;
+  agm.setState({ open: false, run: "", focus: false, by: "person" });
+  const b = back;
+  back = null;
+  if (refocus) (b?.isConnected && b.getClientRects().length ? b : document.getElementById("amap-btn"))?.focus({ preventScroll: true });
+}

@@ -1,14 +1,27 @@
-/* ---- the agent map (Stage 11.9y, D607; design-dag-view.md 4.4, MKA): a modal over the app (#confirm's scaffolding:
-   .confirm, .cf-backdrop, .cf-panel), the whole screen on a phone. Achromatic: a state shows by its symbol, its word,
-   its border's weight and shape (doing: thick, handed off: dashed, to check: double, waiting: light dashed, blocked: a
-   gray ground, done: light words); a state class is amap-n--<word> (D589: a class, no attribute selector). Cards 180 px
-   wide, 28 apart (MKA); the graph view places them (a transform each) over an SVG of the edges, the list view flows. */
-.amap-map{ place-items:center; }
-.amap-panel{ width:min(1100px, calc(100vw - 64px)); height:min(85vh, 1000px); max-height:100%; padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
-.amap-panel:focus{ outline:none; }
+/* ---- the agent map (Stage 11.9y, D607; design-dag-view.md 4.4, MKA). Achromatic: a state shows by its symbol, its
+   word, its border's weight and shape (doing: thick, handed off: dashed, to check: double, waiting: light dashed,
+   blocked: a gray ground, done: light words); a state class is amap-n--<word> (D589: a class, no attribute selector).
+   Cards 180 px wide, 28 apart (MKA); the graph view places them (a transform each) over an SVG of the edges, the list
+   view flows. (Stage 12.0c, D610) A pane, not a sheet: on a desktop #app's last column (#app.amap-on, its widths
+   --amap-col / --amap-r from Pane.tsx; ids win over subagents.css's #lp column and aside.css's margin), opaque as the
+   right panel (a content layer); under 900 px the whole screen. */
+.amap-pane{ display:none; }
+.amap-pane:not([hidden]){ display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; background:var(--surface); overflow:hidden; }
+.amap-pane:focus{ outline:none; }
+@media (min-width: 900px){
+  #app.amap-on{ grid-template-columns:var(--sb-w) minmax(0,1fr) var(--amap-col, 488px); }
+  #app.amap-on.side-collapsed{ grid-template-columns:minmax(0,1fr) var(--amap-col, 488px); }
+  #app.amap-on.amap-beside .main{ margin-right:0; }
+  .amap-pane:not([hidden]){ grid-column:-2; grid-row:1; margin:8px var(--amap-r, 8px) 8px 0; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-sm, none); }
+}
+/* the top bar's button (#amap-btn): a 44 px target, pressed while the pane is open */
+.topbar .amap-btn{ width:44px; height:44px; flex:none; border-radius:var(--r-full); }
+.topbar .amap-btn[aria-pressed=true]{ background:var(--active); color:var(--fg); }
+/* its edge: a separator dragged (or ← →), the pointer's 8 px over the pane's border */
+.amap-sep{ position:absolute; left:0; top:0; bottom:0; z-index:2; width:8px; cursor:col-resize; touch-action:none; }
+.amap-sep:hover, .amap-sep:focus-visible{ background:var(--hover); box-shadow:inset 2px 0 0 var(--border-strong); outline:none; }
 .amap-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
 .amap-h{ flex:1; min-width:0; margin:0; font-size:16px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.amap-sess{ font-weight:400; color:var(--fg-muted); font-size:var(--fs-lg); }
 .amap-seg{ display:inline-flex; flex:none; gap:2px; padding:2px; border:1px solid var(--border); border-radius:var(--r-md); }
 .amap-seg-b{ height:28px; padding:0 10px; border-radius:var(--r-sm); font-size:var(--fs-sm); color:var(--fg-muted); }
 .amap-seg-b:hover{ background:var(--hover); color:var(--fg); }
@@ -94,10 +107,8 @@ a.amap-n:hover, .amap-n:focus-visible{ background:var(--hover); }
 
 /* a phone: the whole screen, 44 px targets */
 @media (max-width: 899px){
-  .amap-map{ padding:0; }
-  .amap-panel{ width:100%; height:100%; max-height:none; border-radius:0; border:0; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .amap-pane:not([hidden]){ position:fixed; inset:0; z-index:20; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .amap-head{ padding-left:var(--s-3); }
-  .amap-sess{ display:none; }
   .amap-x, .amap-follow{ min-width:44px; min-height:44px; }
   .amap-tog{ min-height:44px; }
   .amap-body{ padding:var(--s-2) var(--s-3) var(--s-4); }

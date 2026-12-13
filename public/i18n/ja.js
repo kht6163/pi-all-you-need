@@ -103,7 +103,7 @@
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "エージェントマップ",
-    "ag.session": "セッション「{title}」",
+    "ag.resize": "マップの幅を変える",
     "ag.open": "グラフ",
     "ag.openTitle": "このセッションのやることとエージェントをグラフで見ます",
     "ag.viewList": "リスト",

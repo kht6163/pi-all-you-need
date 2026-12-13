@@ -103,7 +103,7 @@
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "Agent map",
-    "ag.session": "Session \"{title}\"",
+    "ag.resize": "Resize the map",
     "ag.open": "Graph",
     "ag.openTitle": "See this session's to-do and agents as a graph",
     "ag.viewList": "List",

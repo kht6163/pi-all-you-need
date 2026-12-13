@@ -1,17 +1,29 @@
-// The agent map (Stage 11.9y, D607; design-dag-todo §4.7, design-dag-view §4.4–4.7): one sheet over the app with the
-// open session's to-do plan as a graph, the workflow runs a node handed work to (under it), the other runs, the agents no
-// node names and the ended runs; a card of a linked session previews it (data-peek: the peek opens over the sheet).
-// Registered here: the sheet's frame (#amap-map, a part of place "layers" at 153: its chunk fetched at the first idle, its
-// inside a chunk of its own) and its layer's occasions (orders ending in 3: login, hashchange, open:overlay,
-// open:launcher, open:settings 13). Its ways in: a workflow card's Graph (web/features/workflows), the Agents group's
-// Graph (web/features/subagents Area), the overview's to-do line (DG.T3) — each calls ./store.ts openAgentMap.
-import { overlay } from "../../core/layers.ts";
-import { part } from "../../core/places.tsx";
+// The agent map (Stage 11.9y, D607; design-dag-todo §4.7, design-dag-view §4.4–4.7): the open session's to-do plan as a
+// graph, the workflow runs a node handed work to (under it), the other runs, the agents no node names and the ended
+// runs; a card of a linked session previews it (data-peek).
+// (Stage 12.0c, D610) A pane beside the conversation, not a sheet over it: #amap-map is a column of #app (place
+// "app.end" at 10: its frame here, its inside a lazy chunk fetched at the first idle — Pane.tsx) between the
+// conversation and the right panel (#aside), its width dragged at its edge; on a phone (under 900 px) the whole screen
+// until UL2's switch. The top bar's button (#amap-btn, place "topbar.beforeStatus" at 10, drawn by the same chunk) opens and closes it. It opens
+// by itself on a desktop when a session's to-do plan first shows (auto.ts agmState, state 120 — the hooks import it), a session opened shows
+// it as the person left it there (agmSession, sessionOpen 20), no session hides it (sessionClose 40). Its ways in: a
+// workflow card's Graph (web/features/workflows), the Agents group's link (web/features/subagents Area), the work
+// popover's and the overview's Map (web/features/progress, overview) — each calls ./store.ts openAgentMap.
+import { hostPart } from "../../core/places.tsx";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { withCss } from "../../core/css.ts";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
-import { closeAgentMap } from "./store.ts";
+import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 
-part("layers", lazyPart(() => withCss("agent-graph", import("./Sheet.tsx")).then((m) => m.AgSheet), { early: true }), { order: 153 });
+hostPart("app.end", { tag: "section", id: "amap-map", className: "amap-pane", hidden: true, "aria-labelledby": "amap-title" },
+  lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.AgPane), { early: true }), { order: 10, props: (el) => ({ host: el as HTMLElement }) });
+hostPart("topbar.beforeStatus", { tag: "button", id: "amap-btn", className: "icon-btn amap-btn", type: "button", hidden: true, "aria-controls": "amap-map", "aria-pressed": "false" },
+  lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.MapToggle), { early: true }), { order: 10, props: (el) => ({ el: el as HTMLButtonElement }) });
 
-if (page.has("on")) overlay("agent-map", () => closeAgentMap(), { login: 13, hashchange: 13, "open:overlay": 13, "open:launcher": 13, "open:settings": 13 });
+if (page.has("on")) {
+  const auto = () => chunk(import("./auto.ts"));
+  onState(120, (s: unknown) => void auto().then((m) => m.agmState(s)));
+  onOpen(20, (id: string) => void auto().then((m) => m.agmSession(id)));
+  onClose(40, () => void auto().then((m) => m.hideAgentMap()));
+}

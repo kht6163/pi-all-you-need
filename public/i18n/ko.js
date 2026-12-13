@@ -125,7 +125,7 @@
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "에이전트 지도",
-    "ag.session": "세션 \"{title}\"",
+    "ag.resize": "지도 폭 조절",
     "ag.open": "그래프",
     "ag.openTitle": "이 세션의 할 일과 에이전트를 그래프로 봐요",
     "ag.viewList": "목록",

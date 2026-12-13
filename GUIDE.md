@@ -1536,6 +1536,16 @@ and its note) with Hide and Map, and the row's map icon opens the agent map on t
 characters to every session's prompt; off, progress comes from the checklists in the agent's messages only. (It
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
+**Agent map** (Stage 11.9y; a pane since Stage 12.0c): the open session's to-do plan as a graph (columns by what
+waits for what), a workflow run a step handed work to under that step, the other runs, the agents no step names and
+the ended runs; a linked session's card previews it. On a desktop it is a pane right of the conversation (the right
+panel, Overview / Changes, stays right of it): the top bar's map button opens and closes it, as do a workflow card's
+Graph, the overview's map icon and the Agents group's link. Drag its left edge (or focus it and press ← →) to size it;
+the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel
+open too and no room for the three, the one opened earlier closes. It opens by itself when a session's to-do plan with
+open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). Narrow, it shows a
+list ("← t1, t2"), wide enough a graph (List | Graph). On a phone it covers the screen while open.
+
 **Plan first and going on** (Stage 11.9x): in a session you started (not a subagent, team member, workflow node or
 PiP; not in plan mode), a turn's third work call without a plan is refused, and its card says "Plan first" — the agent
 then sets a plan and makes the call again. Reads (`read`, read-only commands such as `grep … 2>/dev/null | head`,

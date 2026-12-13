@@ -1,5 +1,5 @@
 // related: whole-tree web/features/agent-graph/ web/lib/agent-graph.ts
-// The agent map sheet (Stage 11.9y, D607): web/features/agent-graph in happy-dom (the page's one root, W.shell) with the
+// The agent map (Stage 11.9y, D607; a pane beside the conversation since Stage 12.0c, D610): web/features/agent-graph in happy-dom (the page's one root, W.shell) with the
 // open session's state in the session store and a fake api. The plan's band first (a linked session's card a peek link,
 // mine a focusable box that opens to its note), the run a node handed work to under it (its Fold), the agents no node
 // names, an ended run folded; the graph view's edges (one path per `after`), the list view's "← t1" and no SVG (kept in
@@ -19,6 +19,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 await act(async () => { await import("../web/features/agent-graph/index.ts"); });
 const { openAgentMap, closeAgentMap, agm } = await import("../web/features/agent-graph/store.ts");
+const { agmSession, agmState, MAP_MIN } = await import("../web/features/agent-graph/auto.ts");
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
 function mapState(): any {
@@ -50,12 +51,57 @@ async function open(s: unknown = mapState()) {
   await waitFor(() => expect($("#amap-map .amap-body")).not.toBeNull());
 }
 
-describe("the agent map sheet", () => {
+describe("the agent map pane", () => {
+  // (Stage 12.0c, D610) old code: no #amap-btn, no pane column, no automatic opening (the sheet only)
+  test("a pane in #app: the top bar's button, opened by itself once a plan with open steps shows, the person's closing kept per session, Esc", async () => {
+    try { localStorage.clear(); } catch {}
+    await W.shell();
+    await act(async () => { stores().session.setState({ sid: "5", state: {} }); });
+    const btn = $("#amap-btn") as HTMLButtonElement;
+    expect([btn.hidden, $("#amap-map")!.parentElement!.id, $("#amap-map")!.hidden]).toEqual([true, "app", true]);
+    // a plan, all done: no automatic opening; the button shows
+    const done = { progress: { done: 1, total: 1, source: "todo", steps: [], nodes: [node("t1", "done")] } };
+    await setState(done);
+    await act(async () => { agmState(done); });
+    await waitFor(() => expect([btn.hidden, agm.getState().open]).toEqual([false, false])); // (the button: the pane's chunk, fetched at the first idle)
+    // open steps: it opens by itself, the focus stays where it was; the column on #app, the edge a separator
+    const s = mapState();
+    await setState(s);
+    btn.blur();
+    await act(async () => { agmState(s); });
+    await waitFor(() => expect($("#amap-map .amap-body")).not.toBeNull());
+    const sep = $("#amap-map .amap-sep")!;
+    expect([$("#amap-map")!.hidden, $("#app")!.classList.contains("amap-on"), btn.getAttribute("aria-pressed"), document.activeElement === $("#amap-map"), JSON.parse(localStorage.getItem("piayn.agmap.pane")!)])
+      .toEqual([false, true, "true", false, { 5: 1 }]);
+    expect([sep.getAttribute("role"), sep.getAttribute("aria-orientation"), sep.getAttribute("aria-valuemin"), Number(sep.getAttribute("aria-valuenow")) >= MAP_MIN, sep.getAttribute("aria-label")]).toEqual(["separator", "vertical", String(MAP_MIN), true, tt("ag.resize")]);
+    // Esc in it: closed, remembered (no automatic opening again), the focus to the button (it was opened by itself)
+    await act(async () => { $("#amap-map")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await waitFor(() => expect($("#amap-map")!.hidden).toBe(true));
+    expect([$("#app")!.classList.contains("amap-on"), document.activeElement, JSON.parse(localStorage.getItem("piayn.agmap.pane")!)]).toEqual([false, btn, { 5: 0 }]);
+    await act(async () => { agmState(s); });
+    expect(agm.getState().open).toBe(false);
+    // another session with no record opens by itself; back to 5: closed as left; to 6 again: open as left
+    await act(async () => { stores().session.setState({ sid: "6", state: s }); agmSession("6"); agmState(s); });
+    expect(agm.getState().open).toBe(true);
+    await act(async () => { stores().session.setState({ sid: "5", state: s }); agmSession("5"); });
+    expect(agm.getState().open).toBe(false);
+    await act(async () => { stores().session.setState({ sid: "6", state: s }); agmSession("6"); });
+    expect(agm.getState().open).toBe(true);
+    // the button: a person's opening moves the focus in, its click closes
+    await act(async () => { btn.click(); });
+    expect([agm.getState().open, JSON.parse(localStorage.getItem("piayn.agmap.pane")!)]).toEqual([false, { 5: 0, 6: 0 }]);
+    await act(async () => { btn.click(); });
+    await waitFor(() => expect(document.activeElement).toBe($("#amap-map")));
+    await act(async () => { $("#amap-map .amap-x")!.click(); });
+    expect([agm.getState().open, document.activeElement]).toEqual([false, btn]);
+    await act(async () => { stores().session.setState({ sid: "5", state: s }); });
+  });
+
   test("the bands: the plan first, the run under t7, the agents no node names, the ended run folded; cards: a peek link or a box", async () => {
     try { localStorage.clear(); } catch {}
     await open();
     expect($("#amap-map")!.hidden).toBe(false);
-    expect($("#amap-title")!.textContent).toBe(`${tt("ag.title")} · ${tt("ag.session", { title: "pay refactor" })}`);
+    expect($("#amap-title")!.textContent).toBe(tt("ag.title")); // (Stage 12.0c: beside its session, no session's title)
     expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "run:wf1", "agents", "run:wf2"]);
     expect(band("todo")!.querySelector(".amap-bs")!.textContent).toBe([tt("todo.done", { done: 1, total: 4 }), tt("todo.handed", { count: 2 })].join(" · "));
     // t4 (a subagent's): a peek link with its plan row and what it does; t2 (mine): a focusable box

@@ -104,7 +104,7 @@
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
     "ag.title": "智能体图",
-    "ag.session": "会话\"{title}\"",
+    "ag.resize": "调整地图宽度",
     "ag.open": "图",
     "ag.openTitle": "以图查看此会话的待办和智能体",
     "ag.viewList": "列表",

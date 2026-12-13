@@ -23,7 +23,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
-import { openAgentMap } from "../agent-graph/store.ts";
+import { agm, openAgentMap } from "../agent-graph/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
 import { LP_KEY, lpCmdCount, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
@@ -197,13 +197,14 @@ export function Panel({ host }: { host: HTMLElement }) {
   const sheet = useStore(sheetStore, (s) => s.open);
   const over = useSyncExternalStore(subscribeAside, () => asideOpen() === "overview");
   const working = useWorking();
+  const map = useStore(agm, (s) => s.open); // (Stage 12.0c, D610) the agent map's pane takes this column while open
   const agents = !!(cur() && subagentCounts(children));
   const has = agents || lpCmdCount() > 0;
   useLayoutEffect(() => {
     host.classList.add("lp-pn");
-    host.hidden = !has;
+    host.hidden = !has || map;
     host.setAttribute("aria-label", t("lp.title"));
-  }, [host, has, t]);
+  }, [host, has, map, t]);
   const folded = saFolded();
   const fold = t(folded ? "sa.panelShow" : "sa.panelHide");
   return (

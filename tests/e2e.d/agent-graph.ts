@@ -1,5 +1,6 @@
 // Stage 11.9y (D607): the agent map. A session's to-do plan (t1 done, t2 after t1, t3 handed to the workflow "e2e map")
-// and that run (a at work, b after a): the workflow card's Graph opens the sheet — the plan's band first, t2 right of t1,
+// and that run (a at work, b after a): the workflow card's Graph opens the map (Stage 12.0c, D610: a pane beside the
+// conversation, opened by itself already — the plan shows; its edge widens it with ← and keeps the width) — the plan's band first, t2 right of t1,
 // the run's band under it with b right of a and an edge per dependsOn; a's card previews a's session over the sheet (Esc
 // back to the sheet); at 390 px the same cards flow in a list with no edges; a language switch redraws the words; Esc
 // closes it. The run is cancelled at the end.
@@ -32,7 +33,13 @@ export default [
       const run = await page.eval<string>(`${wfCard}.dataset.run`);
       try {
         await page.eval(`${wfCard}.querySelector(".wf-graph").click()`);
-        await page.until(`${SHOWN} && ${layers(1)} && ${CARD("todo/t2")} && ${CARD(`${run}/b`)}`, "the map with the plan and the run");
+        await page.until(`${SHOWN} && ${layers(0)} && ${CARD("todo/t2")} && ${CARD(`${run}/b`)}`, "the map with the plan and the run");
+        // (D610) a column of #app right of the conversation; its edge: ← widens it by 16 (kept in this browser)
+        expect(await page.eval<boolean>(`${MAP}.parentElement.id === "app" && ${MAP}.getBoundingClientRect().left >= document.querySelector(".main").getBoundingClientRect().right - 1`)).toBe(true);
+        const w0 = await page.eval<number>(`Math.round(${MAP}.getBoundingClientRect().width)`);
+        await page.eval(`${MAP}.querySelector(".amap-sep").focus()`);
+        await page.key("ArrowLeft", "ArrowLeft", 37);
+        await page.until(`Math.round(${MAP}.getBoundingClientRect().width) === ${w0 + 16} && localStorage.getItem("piayn.agmap.w") === String(Number(${MAP}.querySelector(".amap-sep").getAttribute("aria-valuenow")))`, "the pane 16 px wider, kept");
         expect(await page.eval<string[]>(`[...document.querySelectorAll("#amap-map [data-band]")].map((b) => b.dataset.band)`)).toEqual(["todo", `run:${run}`]);
         expect(await page.eval<boolean>(`${X("todo/t2")} > ${X("todo/t1")} && ${X(`${run}/b`)} > ${X(`${run}/a`)}`)).toBe(true);
         expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path").length`)).toBe(1);
@@ -40,12 +47,12 @@ export default [
         // a's card previews a's session over the sheet; Esc closes the preview, the sheet stays
         expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.dataset.peekKind]`)).toEqual(["A", "workflow"]);
         await page.eval(`${CARD(`${run}/a`)}.click()`);
-        await page.until(`!document.getElementById("peek").hidden && ${layers(2)}`, "the preview over the map");
+        await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the preview over the map");
         await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(1)}`, "the map again");
+        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)}`, "the map again");
         // a phone: the same cards in a list, no edges
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && !document.querySelector("#amap-map svg.amap-edges")`, what: "the list with no edges" });
-        expect(await page.eval<boolean>(`!!${CARD("todo/t2")} && ${MAP}.querySelector(".amap-panel").getBoundingClientRect().width <= 390`)).toBe(true);
+        expect(await page.eval<boolean>(`!!${CARD("todo/t2")} && ${MAP}.getBoundingClientRect().width <= 390`)).toBe(true);
         await viewport(page, null);
         // the language: the band's title follows
         const was = await page.eval<string>(`PiaynI18n.locale()`);
@@ -56,8 +63,10 @@ export default [
           await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
         }
         expect(await page.eval<string>(`document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent`)).toBe(await tr(page, "todo.title"));
+        await page.eval(`${MAP}.focus()`);
         await page.key("Escape", "Escape", 27);
-        await page.until(`${MAP}.hidden && ${layers(0)}`, "the map closed");
+        await page.until(`${MAP}.hidden && ${layers(0)} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "false"`, "the map closed");
+        await page.eval(`localStorage.removeItem("piayn.agmap.w")`);
       } finally {
         await viewport(page, null);
         await postFromPage(page, `/api/sessions/${sid}/workflows/${run}/cancel`, {});
