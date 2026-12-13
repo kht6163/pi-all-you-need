@@ -41,7 +41,9 @@ import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken b
 import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
 import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
-import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { createWorkGate } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
+import { todoOpen } from "./shared/todo.ts";
+import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, mcpOrigin, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
 import { createScheduleTask, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, scheduleKind, ScheduleLate, type ScheduleItem, type SendOutcome } from "./schedules.ts";
 import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
@@ -582,6 +584,36 @@ export async function openAgent(opts: AgentOptions) {
   // A workflow node (Stage 5.2i, D276, src/workflows.ts): its write and edit calls stay inside its writes (a bash command is not checked)
   // (Stage 5.6j, D293: a workflow node's writes and, since, a subagent's its spawn named: one guard)
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
+  // (Stage 11.9x, D606, src/work-gate.ts) plan first: the table's last guard (what an earlier one blocked never counts);
+  // beforeTool prepares the call's turn before the guards (async reads), afterTool counts it once it ran
+  const workGate = createWorkGate({
+    enabled: (cid) => ext.isEnabled(TODO_EXTENSION, cid),
+    deps: (meta) => ({ mcpHint: (tool) => mcpTools?.readHint(memoryProject(meta) ?? "", tool) }),
+  });
+  toolGuards.register("first_steps", { order: 92, reason: "plan first", check: (call, meta, cid) => workGate.check(call, meta, cid) });
+  /** What prepare reads for a call: its turn, and (only when it would refuse) whether the plan has an open node. */
+  const workGateIo = (api: any) => ({
+    turn: () => turnOf(api),
+    open: async () => todoOpen((await api.snapshot(ProgressDoc, api.conversationId, context))?.todo?.nodes),
+  });
+  /** The submission ids whose sender a turn's key named (mcpOrigin "person"), a few at a time. */
+  const turnPeople = new Map<string, boolean>();
+  /** A run's turn: its first placed input (a steer goes into it, a follow-up starts its own run), else its task. */
+  const turnKeyOf = (run: any): string | undefined => run ? (run.inputs?.length ? `in:${String(run.inputs[0])}` : `run:${String(run.taskId)}`) : undefined;
+  const turnOf = async (api: any): Promise<{ key: string; person: boolean } | undefined> => {
+    const run = (await api.snapshot(LiveDoc, api.conversationId, context))?.run;
+    const key = turnKeyOf(run);
+    if (!key) return undefined;
+    let person = turnPeople.get(key);
+    if (person === undefined) {
+      const first = run.inputs?.[0];
+      const rec: any = first === undefined ? undefined : await (await harnessRef?.submission(first, context))?.status(context).catch(() => undefined);
+      person = mcpOrigin(rec?.requestId) === "person";
+      if (turnPeople.size >= 500) turnPeople.delete(turnPeople.keys().next().value!);
+      turnPeople.set(key, person);
+    }
+    return { key, person };
+  };
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. Stage 11.1b (D558): the server account's
@@ -1279,8 +1311,10 @@ export async function openAgent(opts: AgentOptions) {
         const guards = toolGuards.list();
         if (!guards.length) return undefined;
         const meta: any = await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined);
+        // (Stage 11.9x, D606) plan first's turn and verdict for this call (a top-level one of a top session; reads only then)
+        if (!call?.parent) await workGate.prepare(String(api?.conversationId), call, meta, workGateIo(api)).catch(() => {});
         for (const g of guards) {
-          const why = g.check(call, meta);
+          const why = g.check(call, meta, String(api?.conversationId));
           if (why) {
             opts.log(`tool call blocked: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: ${g.reason}`);
             return { block: why };
@@ -1293,7 +1327,8 @@ export async function openAgent(opts: AgentOptions) {
       // value for the script is built from this masked result, so a script never sees a known secret either.
       // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see readCutTail)
       // (Stage 6.2x, D346) bash's in the output array pi-durable gave: it keeps its notice of a cut output (keepOutput)
-      afterTool: (call: any, result: any) => {
+      afterTool: (call: any, result: any, api: any) => {
+        workGate.ran(String(api?.conversationId), call, result); // (Stage 11.9x, D606: a call that ran counts for plan first)
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         const masked = readCutTail(call, maskExecDeep(result)); // output, details and diagnostics
         // (Stage 11.2b, D566) a call a server restart cut off: a note that it may be checked and run again (src/restart-note.ts)

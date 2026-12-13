@@ -396,6 +396,9 @@ describe("over HTTP (stub server)", () => {
   test("no cap on live children (Stage 10.9t, D552): twelve spawns in one turn all start; a deleted one frees its name", async () => {
     const parent = await newSession(c);
     const names = Array.from({ length: 12 }, (_, i) => `c${i}`);
+    // (Stage 11.9x, D606: twelve hand-offs in one turn without a plan meet plan first; this is about the cap, so it is off here)
+    expect((await c.post("/api/extensions", { id: "todo", on: false })).status).toBe(200);
+    try {
     await send(c, parent, `STUB_CALLS:${JSON.stringify([...names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]), ["subagent", spawnArgs("c3", "again")]])}`);
     const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 12 && s);
     const tools = st.items.filter((x: any) => x.type === "tool");
@@ -409,6 +412,7 @@ describe("over HTTP (stub server)", () => {
     const again = await spawn(parent, "c0", "back again");
     expect(again).not.toBe(c0);
     await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.text.includes("stub reply: back again")));
+    } finally { await c.post("/api/extensions", { id: "todo", on: null }); }
   }, 60_000);
 
   test("a child has no subagent tool; the switch takes the tool out of the parent and puts it back", async () => {

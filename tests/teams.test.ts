@@ -388,6 +388,9 @@ describe("over HTTP (stub server)", () => {
     // (each works until the twelve starts are done: their answers, which count too since Stage 5.0h, come after them)
     const work = gate(WS, "many");
     const starts = Array.from({ length: 12 }, (_, i) => ["team", { action: "start", name: `many-${i}`, message: `STUB_BASH:${work.cmd}` }]);
+    // (Stage 11.9x, D606: twelve starts in one turn without a plan meet plan first; this is about the cap, so it is off here)
+    expect((await c.post("/api/extensions", { id: "todo", on: false })).status).toBe(200);
+    try {
     const before = tools(await state(lead)).length;
     await send(c, lead, `STUB_CALLS:${JSON.stringify(starts)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 12 && t.every(done) && t; }, 30_000);
@@ -425,6 +428,7 @@ describe("over HTTP (stub server)", () => {
     // (the sends and their answers count: the start, after 20 sends, is paused whichever of them went)
     expect([t.slice(0, 20).filter((x: any) => !failed(x)).length > 0, t[20].output, failed(t[20])]).toEqual([true, "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.", true]);
     expect((await state(lead)).team.members.filter((m: any) => m.status !== "deleted").length).toBe(12);
+    } finally { await c.post("/api/extensions", { id: "todo", on: null }); }
   }, 60_000);
 
   test("tools: a member has team and no subagent; a subagent has neither; a subagent's own call is refused", async () => {

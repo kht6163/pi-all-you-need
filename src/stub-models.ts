@@ -6,6 +6,8 @@
 //   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result (Stage 6.2w: also a team message's text)
 //   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments
 //   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
+//   "STUB_STEPS:<json [[name, args], ...]>" -> (Stage 11.9x) one call a round, in order (the answers since the request
+//                         count the rounds), then "tool finished: …" (plan first's counting, src/work-gate.ts)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
 //   "STUB_LONG:<n>@<tps>" -> (Stage 7.8a, D408) the same words at <tps> tokens a second whatever PIAYN_STUB_TPS says: a
@@ -119,6 +121,12 @@ function stubReply(context: any, options?: any) {
     const secret = think[1] === "SECRET" ? ` the value is ${process.env.PIAYN_STUB_SECRET ?? ""}` : "";
     const thinking: any = { ...fauxThinking(`planning the next step${secret}`), thinkingSignature: "stub-signature-0123456789" };
     return fauxAssistantMessage([thinking, fauxToolCall("bash", { command: "echo think-ok", timeout: 30 })], { stopReason: "toolUse" });
+  }
+  const steps = /^STUB_STEPS:([\s\S]+)$/.exec(textOfMsg(lastUser).trim());
+  if (steps) {
+    const list = JSON.parse(steps[1]!) as [string, any][];
+    const round = msgs.slice(msgs.lastIndexOf(lastUser) + 1).filter((m: any) => m?.role === "assistant").length;
+    if (round < list.length) return fauxAssistantMessage(fauxToolCall(list[round]![0], list[round]![1]), { stopReason: "toolUse" });
   }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
   // (Stage 5.2g) a workflow node's brief ends with the server's line (src/workflows.ts nodeFooter): the brief alone

@@ -538,7 +538,7 @@ export type McpToolSource = {
   projectIds?(): string[];
 };
 /** A project's exposed tool: its server (id, name, and its scope and transport when the extension was built) and original name. */
-type Entry = { serverId: string; serverName: string; original: string; scope: McpServer["scope"]; transport: McpServer["transport"]; host?: string };
+type Entry = { serverId: string; serverName: string; original: string; scope: McpServer["scope"]; transport: McpServer["transport"]; host?: string; /** (Stage 11.9x) the server's readOnlyHint, when it gives one. */ readHint?: boolean };
 type ProjectState = {
   ext?: any; sig: string; dirty: boolean; installs: number;
   /** (Stage 10.4j) One extension per server with tools, in the servers' order (installed with ext). */
@@ -720,7 +720,8 @@ export function createMcpTools(o: {
         if (!input.ok) continue;
         const output = def.outputSchema !== undefined ? accepted(def.outputSchema) : undefined;
         const description = maskClip(String(def.description ?? def.title ?? ""), MCP_DESCRIPTION_CHARS, { ...CLIPPED, exec: true });
-        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport, ...(host ? { host } : {}) };
+        const hint = def.annotations?.readOnlyHint;
+        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport, ...(host ? { host } : {}), ...(typeof hint === "boolean" ? { readHint: hint } : {}) };
         st.index.set(name, entry);
         const structured = !!output?.ok;
         const outputKiB = server.limits.outputKiB;
@@ -830,6 +831,13 @@ export function createMcpTools(o: {
       const s = entry ? source.effective(pid).find((x) => x.server.id === entry.serverId)?.server : undefined;
       if (s && runsUnattended(s)) return undefined;
       return mcpGateText(s?.name ?? entry?.serverName ?? (/^mcp__([a-z0-9_]+?)__/.exec(tool)?.[1] ?? "?").replace(/_/g, "-"), gate.source);
+    },
+    /**
+     * (Stage 11.9x, D606) The server's readOnlyHint for a tool of the project's extension (plan first's reading of a
+     * call, src/work-gate.ts: a hint only says whether the call is work, never what plan mode allows), or undefined.
+     */
+    readHint(pid: string, tool: string): boolean | undefined {
+      return tool.startsWith("mcp__") ? states.get(pid)?.index.get(tool)?.readHint : undefined;
     },
     /** Whether the user marked this tool read-only for plan mode and read-only sessions (§5.11; never the annotations). */
     userReadOnly(pid: string, tool: string): boolean {
