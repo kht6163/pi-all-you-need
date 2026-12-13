@@ -134,7 +134,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
         return {
           name: names[i] ?? t.name, original: t.name, title: textOf(t.title ?? t.annotations?.title), description: textOf(t.description),
           readOnlyHint: t.annotations?.readOnlyHint === true, destructiveHint: t.annotations?.destructiveHint === true, openWorldHint: t.annotations?.openWorldHint === true,
-          disabled: matchesTool(server.tools.disabled, t.name), readOnly: matchesTool(server.tools.readOnly, t.name), state,
+          disabled: matchesTool(server.tools.disabled, t.name), state,
           ...(!schema.ok ? { reason: schema.reason } : {}),
           ...(schema.ok && names[i] !== null ? scriptOnlyOf(schema.schema) : {}),
           ...(state === "changed" ? { previous: { description: a!.description, schemaChanged: a!.schemaHash !== schemaHash(t) } } : {}),

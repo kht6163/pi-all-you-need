@@ -49,7 +49,7 @@ function server(launch: LaunchSpec, over: Partial<NonNullable<McpServer["stdio"]
     id: "mwindows001", name: "win", scope: project ? "project" : "host", ...(project ? { projectId: "pproj000001" } : {}), remote: { hostId: "hwin0000001", dest: "winbox" },
     transport: "stdio", enabled: true,
     stdio: { launch, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {}, ...over },
-    install: { seq: 0 }, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, tools: { exposure: "auto", disabled: [], readOnly: [] },
+    install: { seq: 0 }, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, tools: { exposure: "auto", disabled: [] },
     unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
   };
 }

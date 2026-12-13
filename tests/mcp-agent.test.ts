@@ -10,7 +10,7 @@
 //   a script calls tools.mcp__x__y; the codemode section groups by server (namespaces);
 // - deferred tools and tool_search (also in plan mode); the `mcp` section (fixed lines, instructions fenced);
 // - a known secret in the arguments is refused before the server sees it; results masked (exact, and patterns per server);
-// - plan mode and read-only sessions block MCP tools (annotations do not help) unless the user marked them read-only;
+// - plan mode and read-only sessions do not block the project's MCP tools (Stage 12.1r, D618), direct or in codemode;
 // - changed / new tools offered from the next request with a log line, ack only clears the badge, the same list does not
 //   reinstall; a server that cannot start, a lost connection (one call, never retried), Stop (notifications/cancelled);
 //   a restart during a call: interrupted, called once (replay unsafe);
@@ -63,7 +63,7 @@ function server(name: string, o: Partial<McpServer> = {}): McpServer {
   return {
     id: mid(), name, scope: "global", transport: "stdio", enabled: true,
     stdio: { launch: { kind: "command", command: "/usr/local/bin/bun", args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {} },
-    install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "auto", disabled: [], readOnly: [] },
+    install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "auto", disabled: [] },
     unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1, ...o,
   } as McpServer;
 }
@@ -344,10 +344,8 @@ describe("MCP tools in the agent: deferred, secrets, plan and read-only", () => 
     expect(r).toMatchObject({ name: "tool_search", status: "done" });
     expect(r.output).toContain("mcp__big__zeta7");
     expect(await tools(c)).toContain("mcp__big__zeta7");
-    // plan mode blocks the MCP tool itself
-    const blocked = await call(c, "mcp__big__zeta7", {});
-    expect(blocked.status).toBe("error");
-    expect(blocked.output).toContain("Plan mode is on");
+    // (Stage 12.1r, D618) the loaded MCP tool runs in plan mode too (D140 blocked it)
+    expect(await call(c, "mcp__big__zeta7", {})).toMatchObject({ status: "done", output: expect.stringContaining("called zeta7") });
     await A.setPlanMode(c, false);
   }, 60_000);
 
@@ -369,32 +367,47 @@ describe("MCP tools in the agent: deferred, secrets, plan and read-only", () => 
     expect([p.includes(SECRET), p.includes(TOKEN)]).toEqual([false, true]); // (the exact value: afterTool; patterns: off here)
   }, 60_000);
 
-  test("plan mode and read-only sessions block MCP tools (a readOnlyHint does not help) unless the user marked one read-only", async () => {
+  test("plan mode and read-only sessions do not block the project's MCP tools (direct and in codemode); writes and other names stay blocked", async () => {
+    // (Stage 12.1r, D618; replaces D140: only tools a person marked in tools.readOnly passed) a tool with a writing name
+    // and no readOnlyHint passes too; write, a writing bash and an mcp__ name the project's extension does not hold do not
     const P = pid();
     const s = server("ro", { scope: "project", projectId: P });
-    const f = await fx.add(s);
+    const upd: FakeTool[] = [{ name: "update_page", description: "Updates a page", inputSchema: { type: "object", properties: { id: { type: "string" } } }, annotations: { destructiveHint: true } }];
+    const f = await fx.add(s, upd);
     const c: any = await session(P);
+    const still = async (blocked: string) => {
+      expect((await call(c, "mcp__ro__echo", { text: "e1" })).output).toContain("e1");
+      expect(await call(c, "mcp__ro__update_page", { id: "p1" })).toMatchObject({ status: "done", output: expect.stringContaining('called update_page {"id":"p1"}') });
+      expect((await call(c, "write", { path: "x.txt", content: "x" })).output).toContain(blocked);
+      expect((await call(c, "bash", { command: "touch y.txt" })).output).toContain(blocked);
+      try {
+        mode = "on"; // a script's nested MCP call passes the same guard; its nested write does not
+        const r = lastTool(await run(c, `STUB_CODE:text(await tools.mcp__ro__update_page({ id: "p2" }));`));
+        expect(r).toMatchObject({ name: "codemode", status: "done", output: expect.stringContaining('called update_page {"id":"p2"}') });
+        const w = lastTool(await run(c, `STUB_CODE:await tools.write({ path: "z.txt", content: "z" });`));
+        expect(w.output).toContain(blocked);
+      } finally { mode = "off"; }
+    };
     await A.setPlanMode(c, true);
-    const b1 = await call(c, "mcp__ro__echo", { text: "x" }); // echo carries readOnlyHint: true
-    expect([b1.status, f.calls.length]).toEqual(["error", 0]);
+    await still("Plan mode is on");
+    expect(f.calls.filter((x: any) => x.name === "update_page").length).toBe(2);
     // (Stage 3.7m) a call a guard blocked has no details.mcp: its card's badge comes from the project's index (the hub,
     // /history, PiP), never from the name alone (another project's session: none)
-    expect(Object.hasOwn(b1, "mcp")).toBe(false);
     const ro = { server: "ro", transport: "stdio", scope: "project", tool: "echo" };
-    expect(lastTool(await hubState(c))).toMatchObject({ name: "mcp__ro__echo", status: "error", mcp: ro });
-    expect((await A.historyItems(c, undefined, 400, new Set(), undefined, await A.mcpCardFor(agent, c))).items.filter((i: any) => i.type === "tool").at(-1).mcp).toEqual(ro);
+    expect(agent.mcp!.cardOf(P, "mcp__ro__echo")).toEqual({ mcp: ro });
     expect(agent.mcp!.cardOf(pid(), "mcp__ro__echo")).toBeUndefined();
     expect([agent.mcp!.cardOf(P, "mcp__ro__nope"), agent.mcp!.cardOf(P, "read")]).toEqual([undefined, undefined]);
-    fx.change(() => { s.tools.readOnly = ["ec*"]; });
-    expect((await call(c, "mcp__ro__echo", { text: "allowed" })).output).toContain("allowed");
-    expect((await call(c, "mcp__ro__fail", {})).output).toContain("Plan mode is on");
+    // what passes is a tool the project's extension holds, never guessed from an mcp__ name
+    expect([agent.mcp!.ownTool(P, "mcp__ro__update_page"), agent.mcp!.ownTool(P, "mcp__ro__nope"), agent.mcp!.ownTool(pid(), "mcp__ro__echo"), agent.mcp!.ownTool(P, "read")]).toEqual([true, false, false, false]);
     await A.setPlanMode(c, false);
-    // a read-only session (a subagent's toolset): the same rule
+    // a read-only session (a subagent's, a workflow node's or a member's toolset): the same
     await c.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, c.id)).toolset = "read-only"; }, ctx);
-    expect((await call(c, "mcp__ro__echo", { text: "ro ok" })).output).toContain("ro ok");
-    expect((await call(c, "mcp__ro__fail", {})).output).toContain("This session is read-only");
-    fx.change(() => { s.tools.readOnly = []; });
-    expect((await call(c, "mcp__ro__echo", { text: "x" })).status).toBe("error");
+    await still("This session is read-only");
+    expect(f.calls.filter((x: any) => x.name === "update_page").length).toBe(4);
+    // a tool turned off in Settings > MCP stays off there
+    fx.change(() => { s.tools.disabled = ["update_page"]; });
+    expect((await call(c, "mcp__ro__update_page", { id: "p3" })).status).toBe("error");
+    expect(f.calls.filter((x: any) => x.name === "update_page").length).toBe(4);
   }, 60_000);
 });
 
@@ -580,7 +593,7 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     expect(await gate(c)).toBeUndefined();
   }, 90_000);
 
-  test("a script's nested calls are checked too; plan mode's guard (30) answers first; a server that reaches home never runs unattended", async () => {
+  test("a script's nested calls are checked too; in plan mode too (its guard lets MCP tools through); a server that reaches home never runs unattended", async () => {
     const P = pid();
     const f = await fx.add(server("nst", { scope: "project", projectId: P }));
     const home = server("homey", { scope: "project", projectId: P, unattended: true }); // (as on disk: buildServer refuses this pair, mcp-config.test)
@@ -599,12 +612,12 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     // reachesHome with unattended on (an outside change of mcp.json): still blocked
     const r = lastTool(await sendAs(c, echo("homey"), `hook-n-${++k}`));
     expect([r.status, r.output, h.calls.length]).toEqual(["error", expect.stringContaining(mcpGateText("homey", "webhook")), 0]);
-    // plan mode on and the gate set: plan mode's guard answers
+    // plan mode on and the gate set: plan mode lets MCP tools through (Stage 12.1r, D618), the unattended gate answers
     await A.setPlanMode(c, true);
     const mark = logs.length;
     const p = lastTool(await sendAs(c, echo("nst"), `hook-n-${++k}`));
-    expect([p.status, p.output]).toEqual(["error", expect.stringContaining("Plan mode is on")]);
-    expect(blockLines(mark)).toEqual([`tool call blocked: mcp__nst__echo in session ${c.id}: plan mode`]);
+    expect([p.status, p.output]).toEqual(["error", expect.stringContaining(mcpGateText("nst", "webhook"))]);
+    expect(blockLines(mark)).toEqual([`tool call blocked: mcp__nst__echo in session ${c.id}: unattended turn`]);
     await A.setPlanMode(c, false);
     await A.notePersonMessage(String(c.id));
     expect((await call(c, "mcp__homey__echo", { text: "a person" })).output).toContain("a person");

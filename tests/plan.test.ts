@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
-import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO, planField, readOnlyCommand } from "../src/plan.ts";
+import { blockedInPlanMode, blockedReadOnly, commandWords, PLAN_APPROVED, PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO, planField, READ_ONLY, readOnlyCall, readOnlyCommand, registerOpenTool } from "../src/plan.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { pollState, sseState, stateOf } from "./helpers/http.ts";
@@ -54,6 +54,18 @@ describe("plan.ts: what may run in plan mode", () => {
     expect(blockedInPlanMode("team", { action: "list" })).toMatch(/^Plan mode is on: The team tool can change things/);
     expect(PLANNING).toContain("Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones.");
     expect(PLANNING).toContain("and agent teams are blocked until the user approves the plan.");
+    // (Stage 12.1r, D618) an open tool (agent.ts registers the project's MCP tools) passes plan mode and a read-only
+    // session, with the session's meta; it is not a read (readOnlyCall: the work gate still counts it as work)
+    const meta = { project: "p1" };
+    const off = registerOpenTool((tool, m: any) => m?.project === "p1" && tool === "mcp__notion__update_page");
+    try {
+      expect([blockedInPlanMode("mcp__notion__update_page", {}, meta), blockedReadOnly("mcp__notion__update_page", {}, meta), readOnlyCall("mcp__notion__update_page", {}, meta)]).toEqual([undefined, undefined, false]);
+      expect(blockedInPlanMode("mcp__notion__update_page", {}, { project: "p2" })).toMatch(/^Plan mode is on: The mcp__notion__update_page tool can change things/);
+      expect(blockedReadOnly("mcp__notion__other", {}, meta)).toMatch(/^This session is read-only: The mcp__notion__other tool can change things/);
+    } finally { off(); }
+    expect(blockedInPlanMode("mcp__notion__update_page", {}, meta)).toMatch(/blocked/);
+    expect(PLANNING).toContain("MCP tools (mcp__...) are not blocked:");
+    expect(READ_ONLY).toContain("MCP tools (mcp__...) are not blocked:");
   });
 
   test("planField: only an on flag is shown", () => {

@@ -519,7 +519,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       projectsOff: Object.entries(doc.projects).filter(([, p]) => p.disabledGlobals.includes(s.id)).map(([p]) => p),
       instances: manager.instancesOf(s.id),
       // the stored filters as they are (a prefix `x*`, a tool not listed now): the UI's toggles edit these (Stage 3.7k)
-      tools: { ...manager.toolsView(s.id), disabled: [...s.tools.disabled], readOnly: [...s.tools.readOnly] },
+      tools: { ...manager.toolsView(s.id), disabled: [...s.tools.disabled] },
       unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, protocol: s.protocol === MCP_MODERN ? MCP_MODERN : "auto", limits: { ...s.limits }, rev: s.rev,
     };
     if (pid) {

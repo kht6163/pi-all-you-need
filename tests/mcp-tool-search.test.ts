@@ -86,7 +86,7 @@ const P = `pwire${TAG.replace(/[^a-z0-9]/g, "").slice(0, 6).padEnd(6, "x")}`;
 const big: McpServer = {
   id: "mwireabcdef", name: "big", scope: "project", projectId: P, transport: "stdio", enabled: true,
   stdio: { launch: { kind: "command", command: "/usr/local/bin/bun", args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {} },
-  install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "deferred", disabled: [], readOnly: [] },
+  install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "deferred", disabled: [] },
   unattended: false, instructions: false, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
 } as McpServer;
 const ZETA: FakeTool[] = Array.from({ length: 6 }, (_, i) => ({ name: `zeta${i}`, description: `Zeta tool number ${i}`, inputSchema: { type: "object", properties: { n: { type: "number" } } } }));

@@ -144,10 +144,10 @@ describe("auth off", () => {
     expect([v.name, v.approval.state, v.status.config]).toEqual(["gamma-two", "approved", "ok"]);
     // (Stage 3.7k) the stored filters as they are, a prefix pattern and a tool not listed now included (the UI's toggles
     // edit these; no tools are listed yet: the server never ran)
-    expect([v.tools.list, v.tools.disabled, v.tools.readOnly]).toEqual([[], ["echo"], []]);
+    expect([v.tools.list, v.tools.disabled, Object.hasOwn(v.tools, "readOnly")]).toEqual([[], ["echo"], false]); // (Stage 12.1r, D618: no readOnly)
     await c.post(`/api/mcp/${s.id}`, { tools: { disabled: ["ec*", "gone"], readOnly: ["read*"] } });
     v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
-    expect([v.tools.disabled, v.tools.readOnly, diskServer(s.id).tools.disabled]).toEqual([["ec*", "gone"], ["read*"], ["ec*", "gone"]]);
+    expect([v.tools.disabled, v.tools.readOnly, diskServer(s.id).tools]).toEqual([["ec*", "gone"], undefined, { exposure: "auto", disabled: ["ec*", "gone"] }]); // (an older client's readOnly: taken, not stored)
     // revoke: no confirmation, stops it
     const r = await c.post(`/api/mcp/${s.id}/approve`, { hash: null });
     expect([r.status, r.j.server.approval.state, diskServer(s.id).approval]).toEqual([200, "needed", undefined]);

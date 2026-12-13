@@ -19,7 +19,7 @@ export const MCP_ID = /^m[a-z0-9]{10}$/;
  */
 export const MCP_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 export const MCP_NAME_MAX = 20;
-/** Tool filter entries (`tools.disabled`, `tools.readOnly`): an original tool name, or a prefix ending in "*". */
+/** Tool filter entries (`tools.disabled`): an original tool name, or a prefix ending in "*". */
 export const MCP_TOOL_PATTERN = /^[A-Za-z0-9_.-]{1,128}\*?$/;
 /** The one project placeholder in args and plain env values (project servers only; §2.8). */
 export const MCP_PROJECT_PLACEHOLDER = "${project}";
@@ -120,7 +120,7 @@ export type McpServer = {
   /** +1 on reinstall, update and "trust the current file" (§3.7): in the hash, so each needs a new approval. */
   install: { seq: number };
   limits: McpLimitValues;
-  tools: { exposure: ToolExposure; disabled: string[]; readOnly: string[] };
+  tools: { exposure: ToolExposure; disabled: string[] };
   /** Offered in turns a person did not start (default false, §5.9). */
   unattended: boolean;
   /** The server's initialize instructions go into the prompt (default true for stdio, false for http). */
@@ -200,7 +200,7 @@ export const MCP_LIMITS = {
   originChars: 2048,
   secretsPerServer: 32,
   secretsTotal: 512,
-  /** tools.disabled and tools.readOnly, each (entries match MCP_TOOL_PATTERN). */
+  /** tools.disabled (entries match MCP_TOOL_PATTERN). */
   toolFilters: 256,
   requestBodyBytes: 256 * KiB,
   importTextBytes: 64 * KiB,
@@ -302,7 +302,6 @@ export type McpToolView = {
   destructiveHint: boolean;
   openWorldHint: boolean;
   disabled: boolean;
-  readOnly: boolean;
   /** changed and new tools are offered too: the state is only a badge (§5.10). */
   state: McpToolState;
   reason?: string;
@@ -376,8 +375,8 @@ export type McpView = {
   shadowedBy?: string;
   projectsOff: string[];
   instances: McpInstanceView[];
-  /** `disabled` / `readOnly`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). */
-  tools: McpToolsView & { disabled: string[]; readOnly: string[] };
+  /** `disabled`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). */
+  tools: McpToolsView & { disabled: string[] };
   unattended: boolean;
   instructions: boolean;
   maskPatterns: boolean;

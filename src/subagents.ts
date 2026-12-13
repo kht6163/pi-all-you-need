@@ -701,7 +701,7 @@ export function createSubagents(deps: SubagentDeps) {
       // Stage 5.3i, D281: the rule is the guide's sentence, not said twice)
       model: Type.Optional(Type.String({ description: "spawn only: provider/modelId, one the user allows." })),
       // (Stage 3.4v: a read-only child, plan mode's policy for good; a message after the child's current work)
-      toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "spawn only: read-only: it reads and runs read-only commands (ls, grep, git log, ...) only. Default all." })),
+      toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "spawn only: read-only: it reads and runs read-only commands (ls, grep, git log, ...) only; MCP tools are not blocked. Default all." })),
       // (Stage 5.6j, D293: a workflow node's soft guard for one subagent; the refusals and the guard's own words tell the rest)
       writes: Type.Optional(Type.Array(Type.String(), { description: "spawn only: files it may write or edit (globs from your folder)." })),
       followUp: Type.Optional(Type.Boolean({ description: "message only: deliver after its current work instead of at its next pause." })),

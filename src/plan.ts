@@ -3,7 +3,7 @@
  * that changes something runs until the user approves it (POST /api/sessions/:id/plan {approve: true}). The agent may
  * use read, bash for simple read-only commands (readOnlyCommand), and codemode, whose nested calls get the same check
  * one by one (they go through the same beforeTool hook, agent.ts); write, edit and every other bash command are blocked
- * with a tool error saying why. This keeps the agent to planning; it is not a security boundary (there is none, D348):
+ * with a tool error saying why. The project's MCP tools pass (Stage 12.1r, D618: registerOpenTool), direct or in codemode. This keeps the agent to planning; it is not a security boundary (there is none, D348):
  * programs a repository configured to run on their own (a git fsmonitor, a diff driver) run as they would anyway.
  *
  * The state lives in the session's meta (agent.ts SessionMeta.plan); the prompt section and the hook read it per request
@@ -23,7 +23,7 @@
  */
 
 /** The plan_mode prompt section while plan mode is on (agent.ts prompt.register("plan_mode", …), order 20; see src/features/sections.ts). */
-export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones. Writing, editing, other commands, and agent teams are blocked until the user approves the plan. End your answer with the plan as a short checklist, one \"- [ ] step\" line each.";
+export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). MCP tools (mcp__...) are not blocked: use them to look things up, and leave changes through them for after the approval (such a change happens on the MCP server). Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones. Writing, editing, other commands, and agent teams are blocked until the user approves the plan. End your answer with the plan as a short checklist, one \"- [ ] step\" line each.";
 /** (Stage 11.9r, D599) PLANNING while the todo tool is on (src/todo.ts): the plan is written with the tool, the user sees it as a graph. */
 export const PLANNING_TODO = PLANNING.replace(/ End your answer with the plan as a short checklist.*$/, " Write the plan with the todo tool, then summarize it in your answer.");
 /**
@@ -43,9 +43,9 @@ export const PLAN_APPROVED_TOOL = "The plan is approved. Go ahead and carry it o
 const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember", "tool_search", "lsp"]);
 
 /**
- * More tools a person marked as changing nothing (Stage 3.7f, D140: an MCP tool in its server's tools.readOnly, src/mcp/
- * tools.ts userReadOnly; never a server's own annotations): `check(tool, meta, args)` with the session's meta and the
- * call's arguments (Stage 4.0e: the design tool's action check, src/design/tool.ts), true to allow. Returns the unregister.
+ * More tools that change nothing of the project: `check(tool, meta, args)` with the session's meta and the call's
+ * arguments (Stage 4.0e: the design tool's action check, src/design/tool.ts; todo, ask), true to allow. Returns the
+ * unregister. (MCP tools are not reads: registerOpenTool below.)
  */
 export type ReadOnlyCheck = (tool: string, meta: unknown, args: Record<string, unknown>) => boolean;
 const readOnlyChecks = new Set<ReadOnlyCheck>();
@@ -54,6 +54,21 @@ export function registerReadOnlyCheck(check: ReadOnlyCheck): () => void {
   return () => readOnlyChecks.delete(check);
 }
 const markedReadOnly = (tool: string, meta: unknown, args: Record<string, unknown>) => [...readOnlyChecks].some((c) => { try { return c(tool, meta, args ?? {}) === true; } catch { return false; } });
+
+/**
+ * (Stage 12.1r, D618; replaces D140's tools.readOnly marks) Tools plan mode and read-only sessions never block though
+ * they may change things: the tools of the session's project's MCP servers (src/agent.ts registers mcpTools.ownTool —
+ * a name the project's MCP extension holds, not any name starting with `mcp__`). What one changes, it changes on its
+ * server, not in the project's files. They are not reads: readOnlyCall (and so the work gate, src/work-gate.ts) does not
+ * count them. Returns the unregister.
+ */
+export type OpenToolCheck = (tool: string, meta: unknown) => boolean;
+const openChecks = new Set<OpenToolCheck>();
+export function registerOpenTool(check: OpenToolCheck): () => void {
+  openChecks.add(check);
+  return () => openChecks.delete(check);
+}
+const openTool = (tool: string, meta: unknown) => [...openChecks].some((c) => { try { return c(tool, meta) === true; } catch { return false; } });
 
 type ArgsCheck = (args: readonly string[]) => boolean;
 const anyArgs: ArgsCheck = () => true;
@@ -192,17 +207,17 @@ const blockedWhat = (tool: string) => tool === "bash" ? "This command is not a s
 
 /** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
 export function blockedInPlanMode(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
-  if (readOnlyCall(tool, args, meta)) return undefined;
+  if (readOnlyCall(tool, args, meta) || openTool(tool, meta)) return undefined;
   // (Stage 3.9x) src/subagents.ts holds the subagent tool to the plan itself: spawns read-only, messages to read-only children only
   if (tool === PLAN_SUBAGENT_TOOL) return undefined;
   return `Plan mode is on: ${blockedWhat(tool)}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
 }
 
 /** The read_only prompt section of a read-only session (Stage 3.4v; agent.ts prompt.register("read_only", …), order 23). */
-export const READ_ONLY = "This session is read-only: it was started to look, not to change anything. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked, and stay blocked. If something should change, say what and where in your answer.";
+export const READ_ONLY = "This session is read-only: it was started to look, not to change anything. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked, and stay blocked. MCP tools (mcp__...) are not blocked: a change made through one happens on its MCP server, so make one only when your task asks for it. If something should change, say what and where in your answer.";
 /** Why a call may not run in a read-only session (Stage 3.4v; the tool error's text), or undefined when it may. */
 export function blockedReadOnly(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
-  if (readOnlyCall(tool, args, meta)) return undefined;
+  if (readOnlyCall(tool, args, meta) || openTool(tool, meta)) return undefined;
   return `This session is read-only: ${blockedWhat(tool)}, so it is blocked. Read and use read-only commands, and say in your answer what should change.`;
 }
 

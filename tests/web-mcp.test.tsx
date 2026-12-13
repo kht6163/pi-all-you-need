@@ -41,7 +41,7 @@ const view = (o: Record<string, any> = {}) => ({
 });
 const list = (servers: any[], o: Record<string, any> = {}) => ({ enabled: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
 const ready = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } };
-const tool = (name: string, original: string, o: Record<string, any> = {}) => ({ name, original, title: "", description: "d", readOnlyHint: false, destructiveHint: false, openWorldHint: false, disabled: false, readOnly: false, state: "ok", ...o });
+const tool = (name: string, original: string, o: Record<string, any> = {}) => ({ name, original, title: "", description: "d", readOnlyHint: false, destructiveHint: false, openWorldHint: false, disabled: false, state: "ok", ...o });
 const fail = (code: string, params?: Record<string, unknown>) => { throw Object.assign(new Error(code), { code, ...(params ? { params } : {}) }); };
 const hosts = [{ id: HID, name: "devbox", dest: "u@devbox", os: "linux", state: "ready" }, { id: "hbrokenaaaa", name: "broken", dest: "broken", os: null, state: "latched", reason: "config_changed" }];
 const hostView = (o: Record<string, any> = {}) => view({ id: "mhostaaaaaa", name: "fs", scope: "host", host: { id: HID, name: "devbox", dest: "u@devbox" }, warnings: ["shared_host"], ...o });
@@ -136,61 +136,59 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(!!$("smc-list").querySelector("form")).toBe(false);
   });
 
-  test("a tool's switches send only the list they change — the stored list with the exact name added or removed, its patterns kept; a badge's ack names the tool by its exposed name", async () => {
-    const s = view({ ...ready, tools: { list: [tool("mcp__e2e__a", "a", { disabled: true }), tool("mcp__e2e__b", "b", { readOnly: true }), tool("mcp__e2e__c_x", "c.x", { state: "new" })], at: 1, disabled: ["a"], readOnly: ["b"] } });
+  test("a tool's use switch sends only tools.disabled — the stored list with the exact name added or removed, its patterns kept (no \"allowed in plan\" switch, D618); a badge's ack names the tool by its exposed name", async () => {
+    const s = view({ ...ready, tools: { list: [tool("mcp__e2e__a", "a", { disabled: true }), tool("mcp__e2e__b", "b"), tool("mcp__e2e__c_x", "c.x", { state: "new" })], at: 1, disabled: ["a"] } });
     const h = setup((path) => (path === "/api/mcp" ? list([s]) : { ok: true }));
     pane();
     S.get().open.add(ID); S.get().details.add(`${ID}:tools`);
     await run(() => S.load());
-    await click(`ro:${ID}:mcp__e2e__c_x`);
     await click(`use:${ID}:mcp__e2e__a`);
-    expect(h.posts().map((c) => c.body)).toEqual([{ rev: 3, tools: { readOnly: ["b", "c.x"] } }, { rev: 3, tools: { disabled: [] } }]);
+    await click(`use:${ID}:mcp__e2e__c_x`);
+    expect(h.posts().map((c) => c.body)).toEqual([{ rev: 3, tools: { disabled: [] } }, { rev: 3, tools: { disabled: ["a", "c.x"] } }]);
     // the "new" badge's acknowledge button posts the exposed name
     await click(`ack:${ID}:mcp__e2e__c_x`);
     expect(h.posts().at(-1)).toEqual({ path: `/api/mcp/${ID}/tools/ack`, method: "POST", body: { names: ["mcp__e2e__c_x"] } });
     // (Stage 3.7k) stored entries the list does not show stay: a prefix pattern and a tool not listed now; a tool the
     // pattern covers: its box is off-limits and says which pattern decides it
     act(() => S.mcpStore.setState(S.mcpInitial()));
-    const s2 = view({ ...ready, tools: { list: [tool("mcp__e2e__x1", "x1", { disabled: true, readOnly: true }), tool("mcp__e2e__b", "b")], at: 1, disabled: ["gone", "x*"], readOnly: ["x*"] } });
+    const s2 = view({ ...ready, tools: { list: [tool("mcp__e2e__x1", "x1", { disabled: true }), tool("mcp__e2e__b", "b")], at: 1, disabled: ["gone", "x*"] } });
     const h2 = setup((path) => (path === "/api/mcp" ? list([s2]) : { ok: true }));
     S.get().open.add(ID); S.get().details.add(`${ID}:tools`);
     await run(() => S.load());
     await click(`use:${ID}:mcp__e2e__b`);
-    await click(`ro:${ID}:mcp__e2e__b`);
-    expect(h2.posts().map((c) => c.body)).toEqual([{ rev: 3, tools: { disabled: ["gone", "x*", "b"] } }, { rev: 3, tools: { readOnly: ["x*", "b"] } }]);
+    expect(h2.posts().map((c) => c.body)).toEqual([{ rev: 3, tools: { disabled: ["gone", "x*", "b"] } }]);
     const rows = () => [...card(ID).querySelectorAll<HTMLElement>(".smc-tool")];
     const boxes = (row: HTMLElement) => [...row.querySelectorAll<HTMLInputElement>("input.ui-check-input")].map((x) => [x.dataset.uiKey!.split(":")[0], x.checked, x.disabled]);
-    expect(boxes(rows()[0]!)).toEqual([["ro", true, true], ["use", false, true]]);
-    expect(boxes(rows()[1]!)).toEqual([["ro", false, false], ["use", true, false]]);
-    expect([rows()[0]!.textContent!.includes(T("mcp.tool.offByPattern", { pattern: "x*" })), rows()[0]!.textContent!.includes(T("mcp.tool.planByPattern", { pattern: "x*" }))]).toEqual([true, true]);
+    expect(boxes(rows()[0]!)).toEqual([["use", false, true]]);
+    expect(boxes(rows()[1]!)).toEqual([["use", true, false]]);
+    expect(rows()[0]!.querySelector(".smc-tool-note")!.textContent).toBe(T("mcp.tool.offByPattern", { pattern: "x*" }));
     // one full-width note under the row (not inside a label), each box described by the tool's name and it
     const found = [...rows()[0]!.querySelectorAll<HTMLElement>("input, .smc-tool-note")].map((x) => (x.tagName === "INPUT" ? x.getAttribute("aria-describedby") : x.id));
-    expect(found).toEqual([`smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0-note`]);
+    expect(found).toEqual([`smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0-note`]);
     expect(!!rows()[0]!.querySelector("label .smc-tool-note")).toBe(false);
     expect([!!rows()[1]!.querySelector(".smc-tool-note"), rows()[1]!.querySelector("input")!.getAttribute("aria-describedby")]).toEqual([false, `smc-tool-${ID}-1`]);
     // a tool whose own name is not a plain name: its boxes are off-limits with a note, a switch stores nothing
     act(() => S.mcpStore.setState(S.mcpInitial()));
-    const s3 = view({ ...ready, tools: { list: [tool("mcp__e2e__re_", "re*"), tool("mcp__e2e__remove_all", "remove_all")], at: 1, disabled: [], readOnly: [] } });
+    const s3 = view({ ...ready, tools: { list: [tool("mcp__e2e__re_", "re*"), tool("mcp__e2e__remove_all", "remove_all")], at: 1, disabled: [] } });
     const h3 = setup((path) => (path === "/api/mcp" ? list([s3]) : { ok: true }));
     S.get().open.add(ID); S.get().details.add(`${ID}:tools`);
     await run(() => S.load());
-    expect([boxes(rows()[0]!), boxes(rows()[1]!)]).toEqual([[["ro", false, true], ["use", true, true]], [["ro", false, false], ["use", true, false]]]);
+    expect([boxes(rows()[0]!), boxes(rows()[1]!)]).toEqual([[["use", true, true]], [["use", true, false]]]);
     expect(rows()[0]!.textContent).toContain(T("mcp.tool.notPlain"));
     const srv = S.get().data.servers[0];
-    await run(() => A.toolFilter(srv, srv.tools.list[0], "readOnly", true));
-    await run(() => A.toolFilter(srv, srv.tools.list[0], "disabled", true));
+    await run(() => A.toolFilter(srv, srv.tools.list[0], true));
     expect(h3.posts()).toEqual([]);
   });
 
   test("Stage 11.0f (D556): a tool with a property name providers refuse: a scripts-only badge and the reason with the name; its switches stay; other rows: none", async () => {
-    const s = view({ ...ready, tools: { list: [tool("mcp__e2e__vs", "vs", { scriptOnly: { property: "$vectorSearch" } }), tool("mcp__e2e__b", "b", { scriptOnly: "junk" })], at: 1, disabled: [], readOnly: [] } });
+    const s = view({ ...ready, tools: { list: [tool("mcp__e2e__vs", "vs", { scriptOnly: { property: "$vectorSearch" } }), tool("mcp__e2e__b", "b", { scriptOnly: "junk" })], at: 1, disabled: [] } });
     setup((path) => (path === "/api/mcp" ? list([s]) : { ok: true }));
     pane();
     S.get().open.add(ID); S.get().details.add(`${ID}:tools`);
     await run(() => S.load());
     const rows = [...card(ID).querySelectorAll<HTMLElement>(".smc-tool")];
     expect(rows.map((r) => [r.textContent!.includes(T("mcp.tool.scriptOnly")), r.querySelector(".smc-tool-scripts")?.textContent ?? null, r.querySelectorAll("input.ui-check-input").length])).toEqual([
-      [true, T("mcp.tool.scriptOnlyWhy", { property: "$vectorSearch" }), 2], [false, null, 2],
+      [true, T("mcp.tool.scriptOnlyWhy", { property: "$vectorSearch" }), 1], [false, null, 1],
     ]);
   });
 

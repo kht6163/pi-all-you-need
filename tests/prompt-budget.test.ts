@@ -56,7 +56,7 @@ const LIMIT_OFF = 12_700;
  */
 const OFF_SIZES = {
   sections: { preamble: 476, todo: 788 },
-  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3772, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1330 },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3799 /* Stage 12.1r, D618: +27, read-only does not block MCP tools */, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1330 },
 };
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554

@@ -38,7 +38,7 @@ import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitl
 import { SessionActivity } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
-import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
+import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerOpenTool } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
 import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
@@ -1334,8 +1334,9 @@ export async function openAgent(opts: AgentOptions) {
     const selected = (input?.agent?.extensions ?? []).map((e: any) => String(e?.name));
     return mcpTools.promptSection(memoryProject(await sectionMeta(input)), { only, selected });
   } });
-  // plan mode and read-only sessions: an MCP tool passes only when the user marked it read-only (never its annotations)
-  if (mcpTools) registerReadOnlyCheck((tool, meta: any) => !!mcpTools && tool.startsWith("mcp__") && mcpTools.userReadOnly(memoryProject(meta) ?? "", tool));
+  // (Stage 12.1r, D618) plan mode and read-only sessions: the project's MCP tools pass (what one changes, it changes on its
+  // server); the unattended gate below and a server's "use" switches still hold
+  if (mcpTools) registerOpenTool((tool, meta: any) => !!mcpTools && mcpTools.ownTool(memoryProject(meta) ?? "", tool));
   // The unattended gate (Stage 3.7g, D141; docs/mcp-design.md §5.9): in a turn a person did not start (meta.mcpGate, set
   // by sendMessage) only servers with `unattended` on run. The guard reads the session's own meta; execute also follows
   // a subagent's or team member's parent (gates below). A person's message opens the gate (one layer, no taint, Q4): the

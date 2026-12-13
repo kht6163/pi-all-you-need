@@ -104,7 +104,7 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
       [code(() => build({ ...stdioBody(), limits: { callSec: 0 } })), '400 mcp_bad_limits {"field":"callSec","min":1,"max":1800}'],
       [code(() => build({ ...stdioBody(), limits: { idleMin: 1441 } })), '400 mcp_bad_limits {"field":"idleMin","min":0,"max":1440}'],
       [code(() => build({ ...stdioBody(), tools: { disabled: ["bad name"] } })), '400 mcp_bad_tools {"max":256}'],
-      [code(() => build({ ...stdioBody(), tools: { readOnly: Array(257).fill("x") } })), '400 mcp_bad_tools {"max":256}'],
+      [code(() => build({ ...stdioBody(), tools: { disabled: Array(257).fill("x") } })), '400 mcp_bad_tools {"max":256}'],
       [code(() => build({ ...stdioBody({}, { reachesHome: true }), unattended: true })), '400 bad_mcp {"field":"unattended"}'],
       [code(() => build({ name: "h", scope: "global", transport: "http", http: { url: "ftp://x/" } })), "400 mcp_url_scheme"],
       [code(() => build({ name: "h", scope: "global", transport: "http", http: { url: "https://u:p@x.example/" } })), "400 mcp_url_userinfo"],
@@ -163,6 +163,8 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
     expect(server.stdio!.resolved.command).toBe(Bun.which(MCP_TEST_BUN) ? require("node:fs").realpathSync(MCP_TEST_BUN) : undefined);
     const d = build(stdioBody({}, { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: ["-i", "--rm"], args: [] } })).server;
     expect(d.limits.startSec).toBe(120);
+    // (Stage 12.1r, D618) an older client's tools.readOnly (any value) is taken and ignored: not stored
+    expect(build({ ...stdioBody(), tools: { readOnly: Array(257).fill("bad name"), disabled: ["a"] } }).server.tools).toEqual({ exposure: "auto", disabled: ["a"] });
     const h = build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/mcp" } }).server;
     expect([h.instructions, h.http]).toEqual([false, { origin: "https://x.example", net: "public", auth: "none", headers: [], legacySse: false }]);
     // without a PIAYN_MCP_NODE the PATH is searched; set but missing: none (never the PATH then). (Stage 10.6b) The PATH
@@ -553,6 +555,7 @@ describe("the store (§2.3)", () => {
     const good = saveNew(st0, stdioBody({ name: "good" }, { env: [{ name: "API_KEY", secret: true, value: SECRET }] }));
     const doc = JSON.parse(readFileSync(join(data, "mcp.json"), "utf8"));
     doc.servers.push({ id: "mbadentry01", name: "Bad Name" });
+    doc.servers[0].tools.readOnly = ["ec*"]; // (Stage 12.1r, D618) an older piayn's "allowed in plan" marks: read, dropped
     const text = JSON.stringify(doc);
     writeFileSync(join(data, "mcp.json"), text);
     const state = JSON.parse(readFileSync(join(data, "mcp-state.json"), "utf8"));
@@ -561,8 +564,10 @@ describe("the store (§2.3)", () => {
     const st = storeAt(data);
     expect([st.list().map((s) => s.id), st.problem, st.configChanged]).toEqual([[good.id], null, null]);
     expect(logs.some((l) => l.includes("dropped 1 entry"))).toBe(true);
+    expect(st.list()[0]!.tools).toEqual({ exposure: "auto", disabled: [] });
     saveNew(st, stdioBody({ name: "second" }));
     saveNew(st, stdioBody({ name: "third" }));
+    expect(readFileSync(join(data, "mcp.json"), "utf8")).not.toContain("readOnly");
     const baks = readdirSync(data).filter((f) => f.startsWith("mcp.json.bak-"));
     expect(baks.length).toBe(1);
     expect(readFileSync(join(data, baks[0]!), "utf8")).toBe(text);

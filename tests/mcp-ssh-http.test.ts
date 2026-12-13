@@ -208,7 +208,7 @@ async function rig(fail = ""): Promise<Rig> {
 const serverOf = (hostId: string, origin: string, net = "loopback") => ({
   id: `m${(++n).toString().padStart(10, "0")}`, name: "lan", scope: "host", remote: { hostId, dest: "devbox" }, transport: "http", enabled: true,
   http: { origin, net, headers: [], auth: "none" }, install: { seq: 0 }, limits: { startSec: 30, callSec: 60, callMaxMin: 10, idleMin: 10, outputKiB: 256 },
-  tools: { exposure: "auto", disabled: [], readOnly: [] }, unattended: false, instructions: false, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
+  tools: { exposure: "auto", disabled: [] }, unattended: false, instructions: false, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
 }) as any;
 const ctxOf = (server: any, url: string, logs: string[] = []) => ({
   server, project: null, secrets: { url, origin: server.http.origin }, paths: { root: tmp, data: join(tmp, "data"), run: join(tmp, "run"), logs: join(tmp, "logs") }, log: (l: string) => logs.push(l),

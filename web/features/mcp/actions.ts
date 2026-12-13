@@ -195,13 +195,14 @@ export function runtimeEnv(name: string): string {
   return r && r.source === "env" ? `PIAYN_MCP_${name.toUpperCase()}` : "";
 }
 /**
- * A tool's "use" / "allowed in plan" switch: only the list it changes goes, the stored list with the tool's original
- * name added or removed (its prefix patterns and the names of tools not listed now stay).
+ * A tool's "use" switch (`off`: turned off): only tools.disabled goes, the stored list with the tool's original name
+ * added or removed (its prefix patterns and the names of tools not listed now stay). (Stage 12.1r, D618: the "allowed
+ * in plan" switch and its tools.readOnly list are gone; plan mode and read-only sessions do not block MCP tools.)
  */
-export function toolFilter(s: any, x: any, field: "readOnly" | "disabled", on: boolean): Promise<unknown> {
-  if (!mcpToolPlain(x.original)) return Promise.resolve(); // (its boxes are off-limits: nothing to store)
-  const now = mcpToolList(s.tools[field], x.original, on);
-  return change(`/api/mcp/${enc(s.id)}`, "POST", { rev: s.rev, tools: { [field]: now } }, () => t("mcp.saved", { name: s.name }));
+export function toolFilter(s: any, x: any, off: boolean): Promise<unknown> {
+  if (!mcpToolPlain(x.original)) return Promise.resolve(); // (its box is off-limits: nothing to store)
+  const now = mcpToolList(s.tools.disabled, x.original, off);
+  return change(`/api/mcp/${enc(s.id)}`, "POST", { rev: s.rev, tools: { disabled: now } }, () => t("mcp.saved", { name: s.name }));
 }
 
 // ---- the edit form

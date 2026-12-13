@@ -132,7 +132,7 @@ export function exposedNames(serverName: string, originals: readonly string[]): 
   });
 }
 
-/** Whether a tools.disabled / tools.readOnly entry (MCP_TOOL_PATTERN: a name, or a prefix ending in `*`) matches. */
+/** Whether a tools.disabled entry (MCP_TOOL_PATTERN: a name, or a prefix ending in `*`) matches. */
 export function matchesTool(patterns: readonly string[], original: string): boolean {
   return patterns.some((p) => (p.endsWith("*") ? original.startsWith(p.slice(0, -1)) : p === original));
 }
@@ -839,14 +839,12 @@ export function createMcpTools(o: {
     readHint(pid: string, tool: string): boolean | undefined {
       return tool.startsWith("mcp__") ? states.get(pid)?.index.get(tool)?.readHint : undefined;
     },
-    /** Whether the user marked this tool read-only for plan mode and read-only sessions (§5.11; never the annotations). */
-    userReadOnly(pid: string, tool: string): boolean {
-      if (!tool.startsWith("mcp__")) return false;
-      const entry = states.get(pid)?.index.get(tool);
-      if (!entry) return false;
-      const s = source.effective(pid).find((x) => x.server.id === entry.serverId)?.server;
-      return !!s && matchesTool(s.tools.readOnly, entry.original);
-    },
+    /**
+     * (Stage 12.1r, D618) Whether the tool is one of the project's MCP extension as last built (the index): plan mode and
+     * read-only sessions let it through (src/plan.ts registerOpenTool). A name it does not hold is not one, whatever it
+     * starts with.
+     */
+    ownTool: (pid: string, tool: string): boolean => tool.startsWith("mcp__") && !!states.get(pid)?.index.has(tool),
     /**
      * (Stage 3.7m, design §12.10) A call's card while it has no result yet (running, blocked by a guard, interrupted):
      * `{mcp: {server, transport, scope, tool}}` for a tool of the project's MCP extension as last built (the index), as

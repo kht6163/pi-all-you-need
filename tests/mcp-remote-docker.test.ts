@@ -30,7 +30,7 @@ function server(launch: LaunchSpec = DK, over: Partial<NonNullable<McpServer["st
     id: o.id ?? "mdocker0001", name: "dk", scope: o.project ? "project" : "host", ...(o.project ? { projectId: "pproj000001" } : {}), remote: { hostId: HOST, dest: "devbox" },
     transport: "stdio", enabled: true,
     stdio: { launch, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { docker: "/usr/bin/docker" }, ...over },
-    install: { seq: 1 }, limits: { startSec: 120, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, tools: { exposure: "auto", disabled: [], readOnly: [] },
+    install: { seq: 1 }, limits: { startSec: 120, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, tools: { exposure: "auto", disabled: [] },
     unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
   };
 }

@@ -65,7 +65,7 @@ function toolOf(x: any) {
   return {
     name: x.name, original: str(x.original, x.name), title: str(x.title), description: str(x.description),
     readOnlyHint: bool(x.readOnlyHint), destructiveHint: bool(x.destructiveHint), openWorldHint: bool(x.openWorldHint),
-    disabled: bool(x.disabled), readOnly: bool(x.readOnly), state: oneOf(x.state, ["ok", "changed", "new", "schema_rejected", "duplicate"], "ok"),
+    disabled: bool(x.disabled), state: oneOf(x.state, ["ok", "changed", "new", "schema_rejected", "duplicate"], "ok"),
     reason: str(x.reason), ...(prev ? { previous: prev } : {}),
     // (Stage 11.0f, D556) a property name providers refuse: codemode scripts only
     ...(isObj(x.scriptOnly) ? { scriptOnly: { property: str(x.scriptOnly.property) } } : {}),
@@ -109,7 +109,7 @@ function serverOf(s: any) {
     effective: oneOf(s.effective, ["on", "off", "off-here", "shadowed", "switch-off"], null), shadowedBy: strOrNull(s.shadowedBy),
     projectsOff: strs(s.projectsOff),
     instances: Array.isArray(s.instances) ? s.instances.map(instanceOf).filter(Boolean) : [],
-    tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at), disabled: strs(tools.disabled), readOnly: strs(tools.readOnly) },
+    tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at), disabled: strs(tools.disabled) },
     unattended: bool(s.unattended), instructions: bool(s.instructions), maskPatterns: s.maskPatterns !== false,
     protocol: s.protocol === "2026-07-28" ? "2026-07-28" : "auto",
     limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, num(lim[k])])), rev: num(s.rev),
@@ -400,7 +400,7 @@ export function mcpApprovalLine(s: any) {
 /** Whether the server waits for an approval (never approved, or changed since). */
 export const mcpApprovalPending = (s: any) => s.approval.state === "needed" || s.approval.state === "changed";
 /**
- * The prefix pattern (`x*`) of a stored tools.disabled / tools.readOnly list that covers a tool's original name (as
+ * The prefix pattern (`x*`) of a stored tools.disabled list that covers a tool's original name (as
  * src/mcp/tools.ts matchesTool matches), or null: a name entry is not a pattern. The toggle cannot undo a pattern.
  */
 export function mcpToolPattern(entries: any, original: any) {

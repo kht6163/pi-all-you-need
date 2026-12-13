@@ -73,7 +73,7 @@ describe("exposed names (§5.2)", () => {
     for (const x of n) expect(isMcpToolName(x!)).toBe(true);
   });
 
-  test("tools.disabled / tools.readOnly patterns: a name or a prefix with *", () => {
+  test("tools.disabled patterns: a name or a prefix with *", () => {
     expect([matchesTool(["echo"], "echo"), matchesTool(["ech"], "echo"), matchesTool(["ec*"], "echo"), matchesTool(["*"], "x"), matchesTool([], "x")]).toEqual([true, false, true, true, false]);
   });
 });
@@ -375,7 +375,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
   test("execute's gates: a parent's gate or a failed read refuses a server without unattended (no acquire); one with it runs", async () => {
     const srv = (id: string, name: string, unattended: boolean) => ({
       id, name, scope: "global", transport: "http", enabled: true, unattended, instructions: false, maskPatterns: false,
-      limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "inline", disabled: [], readOnly: [] },
+      limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "inline", disabled: [] },
     } as any);
     const servers = [srv("m1", "att", false), srv("m2", "unat", true)];
     const acquired: string[] = [];
@@ -409,7 +409,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
   test("Stage 10.4j (D498): one extension per server, its code mode namespace, ahead of the project's (every tool and tool_search, as before); the selection names them; a server gone: its extension uninstalled", () => {
     const srv = (id: string, name: string, exposure = "inline") => ({
       id, name, scope: "global", transport: "http", enabled: true, unattended: true, instructions: false, maskPatterns: false,
-      limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [], readOnly: [] },
+      limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [] },
     } as any);
     let servers = [srv("m1", "github"), srv("m2", "notion-x", "deferred")];
     const installed = new Map<string, any>();
@@ -448,7 +448,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
 
   test("Stage 3.7r: a structured tool's result with no structuredContent, or one over 1 MiB: a model's call keeps its (cut) text, a program's is an error naming the case with the text after", async () => {
     const server = { id: "mstruct0001", name: "wiki", scope: "global", transport: "http", enabled: true, unattended: true, instructions: false, maskPatterns: false,
-      limits: { ...MCP_LIMIT_DEFAULTS, outputKiB: 8 }, tools: { exposure: "inline", disabled: [], readOnly: [] } } as any;
+      limits: { ...MCP_LIMIT_DEFAULTS, outputKiB: 8 }, tools: { exposure: "inline", disabled: [] } } as any;
     let result: any;
     let ext: any;
     const t = createMcpTools({
@@ -492,7 +492,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
 });
 
 describe("the tools cache (src/mcp/tool-cache.ts, §5.10)", () => {
-  const server = (id: string, name: string, tools: Partial<{ disabled: string[]; readOnly: string[] }> = {}) => ({ id, name, tools: { exposure: "auto", disabled: [], readOnly: [], ...tools } }) as any;
+  const server = (id: string, name: string, tools: Partial<{ disabled: string[] }> = {}) => ({ id, name, tools: { exposure: "auto", disabled: [], ...tools } }) as any;
   test("first list acked; new / changed / removed with one log line; ack clears the badge; the file is 600 and masked", () => {
     const logs: string[] = [];
     const root = join(tmp, "cache");
@@ -506,8 +506,8 @@ describe("the tools cache (src/mcp/tool-cache.ts, §5.10)", () => {
     const file = join(root, "mcp", "pkgs", id, "tools.json");
     expect([statSync(file).mode & 0o777, readFileSync(file, "utf8").includes(SECRET)]).toEqual([0o600, false]);
     expect(c.get(id)!.instructions).toBe("Hello instructions");
-    expect(c.view(server(id, "docs", { disabled: ["gone"], readOnly: ["ec*"] })).list.map((t) => [t.name, t.state, t.disabled, t.readOnly])).toEqual([
-      ["mcp__docs__echo", "ok", false, true], ["mcp__docs__gone", "ok", true, false], ["mcp__docs__bad", "schema_rejected", false, false],
+    expect(c.view(server(id, "docs", { disabled: ["gone"] })).list.map((t) => [t.name, t.state, t.disabled, Object.hasOwn(t, "readOnly")])).toEqual([
+      ["mcp__docs__echo", "ok", false, false], ["mcp__docs__gone", "ok", true, false], ["mcp__docs__bad", "schema_rejected", false, false],
     ]);
     const v2 = [{ name: "echo", description: "Echo, changed", inputSchema: { type: "object", properties: { a: { type: "string" } } } }, { name: "bad", inputSchema: { type: "string" } }, { name: "added", inputSchema: { type: "object" } }];
     expect(c.record(id, "docs", v2)).toEqual({ first: false, added: ["added"], changed: ["echo"], removed: ["gone"] });
@@ -612,7 +612,7 @@ describe("Stage 11.0f (D556): property names providers refuse (src/mcp/declarabl
   test("createMcpTools: such a tool is for scripts only (callers tools, never deferred, not counted for deferPlan); the other tools' registrations are as before", () => {
     const BAD = { name: "vs", description: "Vector search", inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } } };
     const okTool = (name: string) => ({ name, description: `Tool ${name}`, inputSchema: { type: "object", properties: { q: { type: "string" } } } });
-    const srv = (id: string, name: string, exposure: string) => ({ id, name, scope: "global", transport: "stdio", limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [], readOnly: [] }, maskPatterns: false, instructions: false }) as any;
+    const srv = (id: string, name: string, exposure: string) => ({ id, name, scope: "global", transport: "stdio", limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [] }, maskPatterns: false, instructions: false }) as any;
     let servers = [srv("m1", "vec", "inline")];
     let list: any[] = [okTool("a"), BAD];
     const installed = new Map<string, any>();
@@ -664,7 +664,7 @@ describe("Stage 11.0f (D556): property names providers refuse (src/mcp/declarabl
       { name: "plain", inputSchema: { type: "object", properties: { q: { type: "string" } } } },
       { name: "bad", inputSchema: { type: "object", properties: { $x: {} }, $ref: "https://example.invalid/s" } },
     ]);
-    const view = c.view({ id, name: "vec", tools: { exposure: "auto", disabled: [], readOnly: [] } } as any).list;
+    const view = c.view({ id, name: "vec", tools: { exposure: "auto", disabled: [] } } as any).list;
     expect(view.map((x) => [x.original, x.state, x.scriptOnly ?? null])).toEqual([
       ["vs", "ok", { property: "$vector Search" }], ["plain", "ok", null], ["bad", "schema_rejected", null],
     ]);

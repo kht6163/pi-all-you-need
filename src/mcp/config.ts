@@ -732,7 +732,7 @@ function limitsOf(x: unknown, base: McpLimitValues): McpLimitValues {
   return out;
 }
 function toolsOf(x: unknown, base: McpServer["tools"]): McpServer["tools"] {
-  if (x === undefined) return { exposure: base.exposure, disabled: [...base.disabled], readOnly: [...base.readOnly] };
+  if (x === undefined) return { exposure: base.exposure, disabled: [...base.disabled] };
   if (!isObj(x)) throw bad("tools");
   const list = (v: unknown, prev: string[]) => {
     if (v === undefined) return [...prev];
@@ -743,7 +743,9 @@ function toolsOf(x: unknown, base: McpServer["tools"]): McpServer["tools"] {
   };
   const exposure = x.exposure === undefined ? base.exposure : x.exposure;
   if (!["auto", "inline", "deferred"].includes(exposure)) throw bad("tools.exposure");
-  return { exposure, disabled: list(x.disabled, base.disabled), readOnly: list(x.readOnly, base.readOnly) };
+  // (Stage 12.1r, D618) `readOnly` (D140's "allowed in plan" marks) is no longer used: taken from an older client and
+  // ignored, and a stored one is left out from the next save on
+  return { exposure, disabled: list(x.disabled, base.disabled) };
 }
 
 /** checkMcpUrl (§4.2) as far as a save needs it: http(s), length, no userinfo or fragment, a port, a host. */
@@ -830,7 +832,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     enabled: existing?.enabled ?? false,
     install: { seq: existing?.install.seq ?? 0 },
     limits: { ...MCP_LIMIT_DEFAULTS },
-    tools: { exposure: "auto", disabled: [], readOnly: [] },
+    tools: { exposure: "auto", disabled: [] },
     unattended: false, instructions: transport === "stdio", maskPatterns: true,
     ...(existing?.approval ? { approval: { ...existing.approval } } : {}),
     createdAt: existing?.createdAt ?? ctx.now, updatedAt: ctx.now, rev: (existing?.rev ?? 0) + 1,

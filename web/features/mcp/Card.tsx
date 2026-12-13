@@ -247,8 +247,8 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
   // a name that is not a plain name (`re*`: stored, it would be a pattern for other tools) cannot be stored: the box is
   // off-limits and one full-width note under the row says why
   const plain = mcpToolPlain(x.original);
-  const roBy = plain ? mcpToolPattern(s.tools.readOnly, x.original) : null, offBy = plain ? mcpToolPattern(s.tools.disabled, x.original) : null;
-  const notes = plain ? [offBy ? t("mcp.tool.offByPattern", { pattern: mcpVisible(offBy) }) : "", roBy ? t("mcp.tool.planByPattern", { pattern: mcpVisible(roBy) }) : ""].filter(Boolean) : [t("mcp.tool.notPlain")];
+  const offBy = plain ? mcpToolPattern(s.tools.disabled, x.original) : null;
+  const notes = plain ? (offBy ? [t("mcp.tool.offByPattern", { pattern: mcpVisible(offBy) })] : []) : [t("mcp.tool.notPlain")];
   const noteId = `${nameId}-note`;
   const describedBy = notes.length ? `${nameId} ${noteId}` : nameId;
   const diffOn = st.diffs.has(key);
@@ -270,8 +270,7 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
       {fresh ? <Btn k={`ack:${key}`} text={t("mcp.tool.ack")} cls="btn-ghost" busy={busy} run={() => A.change(`/api/mcp/${enc(s.id)}/tools/ack`, "POST", { names: [x.name] }, () => t("mcp.tool.acked"))} /> : null}
       {x.state !== "schema_rejected" && x.state !== "duplicate" ? (
         <>
-          <UiCheck uiKey={`ro:${key}`} label={t("mcp.tool.planOk")} checked={!!x.readOnly} onChange={(v) => A.toolFilter(s, x, "readOnly", v)} disabled={!plain || !!roBy || busy} describedBy={describedBy} />
-          <UiCheck uiKey={`use:${key}`} label={t("mcp.tool.use")} checked={!x.disabled} onChange={(v) => A.toolFilter(s, x, "disabled", !v)} disabled={!plain || !!offBy || busy} describedBy={describedBy} />
+          <UiCheck uiKey={`use:${key}`} label={t("mcp.tool.use")} checked={!x.disabled} onChange={(v) => A.toolFilter(s, x, !v)} disabled={!plain || !!offBy || busy} describedBy={describedBy} />
           {notes.length ? <p className="field-hint smc-tool-note" id={noteId}>{notes.join(" · ")}</p> : null}
         </>
       ) : null}

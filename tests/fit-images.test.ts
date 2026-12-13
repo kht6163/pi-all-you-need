@@ -59,7 +59,7 @@ const P = `pfit${TAG.replace(/[^a-z0-9]/g, "").slice(0, 7).padEnd(7, "x")}`; // 
 const srv: McpServer = {
   id: "mfit0001abc", name: "fit", scope: "project", projectId: P, transport: "stdio", enabled: true,
   stdio: { launch: { kind: "command", command: "/usr/local/bin/bun", args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {} },
-  install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "auto", disabled: [], readOnly: [] },
+  install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "auto", disabled: [] },
   unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
 } as McpServer;
 const TOOLS = [imageTool("shot_big", BIG), imageTool("shot_broken", BROKEN), imageTool("shot_small", SMALL)];

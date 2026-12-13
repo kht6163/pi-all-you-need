@@ -142,7 +142,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
     }), view({ id: "mzzzzzzzzzz", approval: { state: "bogus", hash12: "x" } })]);
     const [a, b] = v.servers;
     expect([a.approval.state, b.approval.state]).toEqual(["changed", "needed"]);
-    expect([a.tools.disabled, a.tools.readOnly, b.tools.disabled, b.tools.readOnly]).toEqual([["a", "x*"], [], [], []]);
+    expect([a.tools.disabled, b.tools.disabled, Object.hasOwn(a.tools, "readOnly")]).toEqual([["a", "x*"], [], false]); // (Stage 12.1r, D618: readOnly dropped)
     expect(a.instances[0].error.params).toEqual({ code: 2, long: "s".repeat(100) });
     expect(JSON.stringify(v)).not.toContain(SECRET);
     // the pattern that covers a tool (as src/mcp/tools.ts matchesTool), and the raw list a toggle sends
