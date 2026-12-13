@@ -11,7 +11,7 @@ import { brotliCompressSync, constants as zc, gunzipSync } from "node:zlib";
 import ts from "typescript";
 import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, cssFiles, cssLoaders, extraEntry, specificity, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, cssFiles, cssLoaders, extraEntry, specificity, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webHashKnob, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { callsIn } from "./helpers/fn-ast.ts";
 import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
@@ -183,6 +183,15 @@ describe("webBundle: the cache", () => {
     const r2 = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
     expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.files[0]!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
+    // (Stage 12.1k) a test run's servers (PIAYN_WEB_HASH): the hash given for this root names the folder, the sources are
+    // not hashed again; given for another root, or with `extra`, it is not taken
+    const named: string[] = [];
+    const fake = "f".repeat(24), known = join(base, "cache-known");
+    const build = async (_root: string, hash: string) => { named.push(hash); return { ...r1.bundle!, hash }; };
+    await webBundle({ root: fx, brQuality: 5, cacheRoot: known, knownHash: webHashKnob(fx, fake), build });
+    await webBundle({ root: fx, brQuality: 5, cacheRoot: known, knownHash: webHashKnob(join(base, "another"), fake), build: () => { throw new Error("no build"); } }).catch(() => {});
+    await webBundle({ root: fx, brQuality: 5, cacheRoot: join(base, "cache-known2"), knownHash: webHashKnob(fx, fake), extra: join(base, "nothing"), build });
+    expect(named).toEqual([fake]);
   });
   test("two at once: one builds under the lock, the other waits and reads its folder; a lock whose process is gone is taken over", async () => {
     write(fx, "web/features/c/index.ts", `console.log("feat-c");\n`);

@@ -40,7 +40,7 @@
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { webBundle } from "../src/web-build.ts";
+import { webBundle, webHashKnob } from "../src/web-build.ts";
 import { REPORTS } from "./test-report.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -220,7 +220,10 @@ if (import.meta.main) {
     console.error(`web build: ${web!.from}${web!.ok ? "" : ` (failed: ${web!.error})`}, ${web!.ms} ms`);
     // (a failed e2e build fails nothing here: the fragment server tries it again and says so)
     for (const w of more) console.error(`web build with the e2e feature: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`);
-    const ran = await runSteps(steps(process.execPath, process.env, tmp), ROOT, keepGoing, (c) => { child = c; });
+    // (Stage 12.1k) the servers take its source hash (PIAYN_WEB_HASH, src/web-build.ts webHashKnob) instead of reading
+    // every web source again each start
+    const env = web!.ok && web!.bundle ? { ...process.env, PIAYN_WEB_HASH: webHashKnob(ROOT, web!.bundle.hash) } : process.env;
+    const ran = await runSteps(steps(process.execPath, env, tmp), ROOT, keepGoing, (c) => { child = c; });
     code = ran.code;
     const failed = ran.failed;
     if (failed.length && keepGoing) console.error(`\nPIAYN_TEST_KEEP_GOING: every step ran; failed: ${failed.join(", ")}`);

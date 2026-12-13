@@ -322,6 +322,11 @@ export const TEST_TRANSPILER_CACHE = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(R
  * run alone has its first server build it under the folder's lock, src/web-build.ts) and outside the run's TMPDIR.
  */
 export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || join(ROOT, "node_modules", ".cache", "piayn-web") } as const;
+/**
+ * (Stage 12.1k) Every test server skips its start's ps check (src/server.ts psProblem: a synchronous ps of every process
+ * for a warning no test reads); a test of that warning gives `PIAYN_NO_PS_CHECK: undefined`.
+ */
+export const NO_PS_CHECK = { PIAYN_NO_PS_CHECK: "1" } as const;
 
 /**
  * (Stage 11.6o) Every test server's and CLI run's PATH unless the test gives its own: the bun's folder, git's, then the
@@ -335,12 +340,12 @@ export const TEST_PATH = [...new Set([dirname(process.execPath), ...(gitBin ? [d
 
 /**
  * The environment of a test server (startServer, spawnServe): process.env, PATH TEST_PATH, PIAYN_STUB=1, the stub's speed (STUB_FAST:
- * at once, Stage 7.8a), the NO_* defaults, the shared transpiler cache and web build cache, then the test's `env` (undefined unsets a
+ * at once, Stage 7.8a), the NO_* defaults (NO_PS_CHECK too), the shared transpiler cache and web build cache, then the test's `env` (undefined unsets a
  * variable).
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_PS_CHECK, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 

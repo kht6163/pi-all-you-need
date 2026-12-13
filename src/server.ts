@@ -277,7 +277,7 @@ export async function serve(opts: ServeOptions) {
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
   // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned.
   // (Stage 8.8b, D431) PIAYN_WEB_EXTRA (tests only: the e2e's fixture feature folder) is read here, once
-  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), extra: stubEnv("PIAYN_WEB_EXTRA") || undefined, log }).catch((e): WebBuild => {
+  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), extra: stubEnv("PIAYN_WEB_EXTRA") || undefined, knownHash: stubEnv("PIAYN_WEB_HASH"), log }).catch((e): WebBuild => {
     log(`web: ${errLine(e)}`);
     return { ok: false, error: errLine(e), from: "none", ms: 0, compressed: Promise.resolve() };
   });
@@ -336,7 +336,9 @@ export async function serve(opts: ServeOptions) {
   if (reaped.kept) log(`warning: ${reaped.kept}`);
   // (Stage 12.1k, D616) its value goes to what starts a process with it through give() only (src/run-mark.ts)
   const runMark = new RunMark((n) => writeNonces(lifeDir, reaped.kept ? [...oldNonces, n] : [n]));
-  { const why = psProblem(); if (why) log(`warning: ${psWarning(why)}`); }
+  // (Stage 12.1k) PIAYN_NO_PS_CHECK=1: a tests' knob (tests/helpers/server.ts serverEnv sets it) — no synchronous ps of
+  // every process at each test server's start for a warning no test reads
+  if (stubEnv("PIAYN_NO_PS_CHECK") !== "1") { const why = psProblem(); if (why) log(`warning: ${psWarning(why)}`); }
   // (Stage 7.0c, D376) the kill of the sandboxes a dead server of this home left with PPID 1 (Stage 5.8h, D314) is gone,
   // and (Stage 7.0d, D377) the removal of the files an older version's sandbox kept in data/run (Stage 6.4f, D351);
   // (Stage 10.5b c2, D512) the warnings of the util-linux programs the commands and the file helpers needed are gone

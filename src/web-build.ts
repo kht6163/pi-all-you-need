@@ -36,6 +36,9 @@
 // and Bun's version: a restart with the same sources reads the folder (ms) and its compressed forms are already made
 // (no first-request wait after a restart). A folder is made once, under a lock file (a server that finds another
 // process making it waits for it), in a temporary folder renamed into place; the newest KEEP folders are kept.
+// (Stage 12.1k) A test run's servers take the hash scripts/test-run.ts computed for its build (`knownHash`, the stub
+// server's PIAYN_WEB_HASH, webHashKnob): every test server read all those sources again to name the folder it built.
+// Only for the root it was computed for and without `extra`; a server of another checkout (a copied root) hashes its own.
 // A failed build is logged; the last good bundle of the cache (its `last` file) is served then, or none (the page
 // without its modules: the plain scripts still run). /api/me says which (`webBuild`).
 import { createHash, randomBytes } from "node:crypto";
@@ -720,7 +723,18 @@ export type WebBundleOptions = {
   brQuality?: number;
   /** (tests) The build in place of buildWeb. */
   build?: (root: string, hash: string, extra?: string) => Promise<WebBundle>;
+  /** (Stage 12.1k; a test run's servers: PIAYN_WEB_HASH) webHashKnob's value: `root`'s source hash, not computed again. */
+  knownHash?: string;
 };
+/** (Stage 12.1k) PIAYN_WEB_HASH's value for a test run's servers: `root`'s source hash `hash` (webBundle's knownHash). */
+export const webHashKnob = (root: string, hash: string): string => `${hash}:${resolve(root)}`;
+/** knownHash's hash when it names `root` (and is a source hash), else undefined. */
+function knownHashOf(v: string | undefined, root: string): string | undefined {
+  const i = v?.indexOf(":") ?? -1;
+  if (!v || i < 0) return undefined;
+  const hash = v.slice(0, i);
+  return /^[0-9a-f]{24}$/.test(hash) && v.slice(i + 1) === resolve(root) ? hash : undefined;
+}
 
 /**
  * The server's bundle for `root` (see the file's head): the cache folder of its source hash, else a build written
@@ -737,7 +751,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   };
   if (!existsSync(join(o.root, "web", "main.tsx"))) return done({ ok: true, from: "none" });
   let hash: string;
-  try { hash = webSourceHash(o.root, o.extra); } catch (e) { log(`web: cannot read the sources: ${errText(e)}`); return done({ ok: false, error: errText(e), from: "none" }); }
+  try { hash = (o.extra ? undefined : knownHashOf(o.knownHash, o.root)) ?? webSourceHash(o.root, o.extra); } catch (e) { log(`web: cannot read the sources: ${errText(e)}`); return done({ ok: false, error: errText(e), from: "none" }); }
   const dir = join(o.cacheRoot, hash);
   mkdirSync(o.cacheRoot, { recursive: true, mode: 0o700 });
   let cached = readCached(dir);
