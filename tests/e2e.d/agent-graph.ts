@@ -1,8 +1,9 @@
 // Stage 11.9y (D607): the agent map. A session's to-do plan (t1 done, t2 after t1, t3 handed to the workflow "e2e map")
 // and that run (a at work, b after a): the workflow card's Graph opens the map (Stage 12.0c, D610: a pane beside the
-// conversation, opened by itself already — the plan shows; its edge widens it with ← and keeps the width) — the plan's band first, t2 right of t1,
-// the run's band under it with b right of a and an edge per dependsOn; a's card previews a's session over the sheet (Esc
-// back to the sheet); at 390 px the same cards flow in a list with no edges (Stage 12.0d, D611: the map screen under the
+// conversation, opened by itself already — the plan shows; its edge widens it with ← and keeps the width) — the plan's band first, t2 under t1,
+// the run's band under it with b under a and an edge per dependsOn (Stage 12.1o, D617: top to bottom, no band wider than
+// the pane); a's card previews a's session over the sheet (Esc back to the sheet); at 390 px the same graph top to
+// bottom, its edges, every card inside the screen (Stage 12.0d, D611: the map screen under the
 // top bar, in the log's place, its switch [Conversation | Map] on Map, one history step — Back, then Conversation,
 // return); a language switch redraws the words; Esc closes it. The run is cancelled at the end.
 import { expect } from "bun:test";
@@ -11,7 +12,9 @@ import { freshSession, layers, postFromPage, submit, tr, viewport, type E2EStep 
 const MAP = `document.getElementById("amap-map")`;
 const SHOWN = `${MAP} && !${MAP}.hidden`;
 const CARD = (k: string) => `[...document.querySelectorAll("#amap-map [data-f]")].find((n) => n.dataset.f === ${JSON.stringify(k)})`;
-const X = (k: string) => `${CARD(k)}.getBoundingClientRect().left`;
+const Y = (k: string) => `${CARD(k)}.getBoundingClientRect().top`;
+/** (D617) every band's graph within its band: nothing to scroll sideways, every card inside the map */
+const FITS = `[...document.querySelectorAll("#amap-map .amap-graph--on")].every((g) => g.scrollWidth <= g.clientWidth + 1) && [...document.querySelectorAll("#amap-map .amap-graph--on [data-f]")].every((n) => n.getBoundingClientRect().right <= ${MAP}.getBoundingClientRect().right + 1)`;
 const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringify(args)}`;
 
 export default [
@@ -42,7 +45,7 @@ export default [
         await page.key("ArrowLeft", "ArrowLeft", 37);
         await page.until(`Math.round(${MAP}.getBoundingClientRect().width) === ${w0 + 16} && localStorage.getItem("piayn.agmap.w") === String(Number(${MAP}.querySelector(".amap-sep").getAttribute("aria-valuenow")))`, "the pane 16 px wider, kept");
         expect(await page.eval<string[]>(`[...document.querySelectorAll("#amap-map [data-band]")].map((b) => b.dataset.band)`)).toEqual(["todo", `run:${run}`]);
-        expect(await page.eval<boolean>(`${X("todo/t2")} > ${X("todo/t1")} && ${X(`${run}/b`)} > ${X(`${run}/a`)}`)).toBe(true);
+        await page.until(`${Y("todo/t2")} > ${Y("todo/t1")} && ${Y(`${run}/b`)} > ${Y(`${run}/a`)} && ${FITS}`, "t2 under t1, b under a, every band inside the pane");
         expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path").length`)).toBe(1);
         expect(await page.eval<string[]>(`[${CARD("todo/t3")}.className, ${CARD("todo/t1")}.className]`)).toEqual(["amap-n amap-t amap-n--delegated", "amap-n amap-t amap-n--done"]);
         // a's card previews a's session over the sheet; Esc closes the preview, the sheet stays
@@ -51,9 +54,9 @@ export default [
         await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the preview over the map");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)}`, "the map again");
-        // a phone: the same cards in a list, no edges
-        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && !document.querySelector("#amap-map svg.amap-edges")`, what: "the list with no edges" });
-        expect(await page.eval<boolean>(`!!${CARD("todo/t2")} && ${MAP}.getBoundingClientRect().width <= 390`)).toBe(true);
+        // a phone: the same graph top to bottom, its edges, every card inside the screen (D617; before, a list)
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges')?.querySelectorAll("path").length === 1 && ${Y("todo/t2")} > ${Y("todo/t1")} && ${FITS}`, what: "the graph on the phone, inside the screen" });
+        expect(await page.eval<number>(`document.querySelectorAll("#amap-map .amap-seg-b").length`)).toBe(2);
         // (D611) the map screen: the switch on Map, the log hidden, the top bar over the map's head, one history step
         const SW = (b: string) => `document.querySelector("#amap-sw .amap-sw-${b}")`;
         const LOG = (v: string) => `getComputedStyle(document.getElementById("log")).visibility === "${v}"`;

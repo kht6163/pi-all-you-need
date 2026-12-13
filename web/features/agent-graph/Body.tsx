@@ -1,13 +1,15 @@
 // The agent map's inside (Stage 11.9y, D607; design-dag-todo §4.7, design-dag-view §4.5–4.7, MKA): the head (the title
-// (Stage 12.0c: the pane is beside its session, no session's title), List | Graph in a wide pane — this browser's, localStorage piayn.agmap.view —, Go to running once
+// (Stage 12.0c: the pane is beside its session, no session's title), List | Graph — this browser's, localStorage piayn.agmap.view —, Go to running once
 // the person scrolled, Close) and the bands (web/lib/agent-graph.ts agentMap): the to-do plan, under it a run a node
 // handed work to, the other runs at work, the agents no node names, the ended runs; a band folds by its head (this
 // browser's, piayn.agmap.fold; the agents' and the ended runs' start folded while something else shows). A band in the
-// graph view: its cards placed by layoutGraph (a transform each, set through the CSSOM: no style attribute) with an
-// aria-hidden SVG of its edges; in the list view (and on a phone) the same DOM flows by column with no SVG, each card
-// saying what it waits for ("← t1, t2"). A card of a linked session is a link that previews it (data-peek), a card of
-// mine a focusable box that opens to its whole note; Retry and Fold are buttons beside a card, never in a link. Text only.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+// graph view: its cards placed top to bottom by layoutGraph for the band's own width (measured; Stage 12.1o, D617: at
+// every width, a phone too — before, columns left to right and a list under 420 px) with a transform and a width each,
+// set through the CSSOM (no style attribute), over an aria-hidden SVG of its edges; in the list view the same DOM flows
+// by level with no SVG, each card saying what it waits for ("← t1, t2"). A card of a linked session is a link that
+// previews it (data-peek), a card of mine a focusable box that opens to its whole note; Retry and Fold are buttons
+// beside a card, never in a link. Text only.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
@@ -16,11 +18,10 @@ import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentNowText, subagentGroupCounts, subagentGroupText, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
 import { WF_SYMBOL, wfHead, wfNodeLine } from "../../lib/workflows.ts";
-import { AGENT_SYMBOL, TODO_SYMBOL, agState, agentMap, layoutGraph, mapFollow, mapProgress, todoWaits, BOX, type MapChild, type MapProgress, type MapRun, type TodoCard } from "../../lib/agent-graph.ts";
+import { AGENT_SYMBOL, TODO_SYMBOL, agState, agentMap, layoutGraph, mapFollow, mapProgress, todoWaits, GRAPH_WIDTH, type MapChild, type MapProgress, type MapRun, type TodoCard } from "../../lib/agent-graph.ts";
 import { wf } from "../workflows/store.ts";
 import { wfAsk } from "../workflows/ask.ts";
 import { agm, closeAgentMap } from "./store.ts";
-import { GRAPH_MIN } from "./auto.ts";
 
 /** A state's class: amap-n--<an allowed word> (lib agState). */
 const amapCls = (w: string): string => `amap-n--${agState(w)}`;
@@ -29,21 +30,24 @@ const read = (k: string): string => { try { return localStorage.getItem(k) || ""
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch {} };
 const readFolds = (): Record<string, boolean> => { try { const o = JSON.parse(read(FOLD_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } };
 
-// (Stage 12.0c, D610) the graph needs the pane's width (store pw, measured by Pane.tsx), not the screen's: two columns
-// of cards; not measured yet (no layout): the screen's
-const wideQ = typeof matchMedia === "function" ? matchMedia("(min-width: 900px)") : null;
-const subWide = (f: () => void) => { wideQ?.addEventListener("change", f); return () => wideQ?.removeEventListener("change", f); };
-const useRoomy = (): boolean => {
-  const wide = useSyncExternalStore(subWide, () => !!wideQ?.matches, () => true), pw = useStore(agm, (s) => s.pw);
-  return pw ? pw >= GRAPH_MIN : wide;
-};
-
 type Graph = { key: string; nodes: { id: string; deps: string[] }[]; card: (id: string) => ReactNode; colHead: (n: number) => string; hot?: Set<string> };
 
-/** One band's cards: placed (graph) or flowing by column (list). */
+/** One band's cards: placed top to bottom for the band's width (graph) or flowing by level (list). */
 function Cards({ g, graph }: { g: Graph; graph: boolean }) {
-  const lay = useMemo(() => layoutGraph(g.nodes), [JSON.stringify(g.nodes)]);
-  const box = useRef<HTMLDivElement | null>(null);
+  const outer = useRef<HTMLDivElement | null>(null), box = useRef<HTMLDivElement | null>(null);
+  // the band's own width (a band under a node is narrower than the pane); not measured (no layout yet): GRAPH_WIDTH
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = outer.current;
+    if (!el || !graph) return;
+    const take = () => { const w = Math.floor(el.clientWidth); if (w > 0) setWidth((x) => (x === w ? x : w)); };
+    take();
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(take);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [graph]);
+  const lay = useMemo(() => layoutGraph(g.nodes, width || GRAPH_WIDTH), [JSON.stringify(g.nodes), width]);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -52,14 +56,16 @@ function Cards({ g, graph }: { g: Graph; graph: boolean }) {
     for (const n of el.querySelectorAll<HTMLElement>("[data-k]")) {
       const p = graph ? lay.pos[n.dataset.k!] : undefined;
       n.style.transform = p ? `translate(${p.x}px, ${p.y}px)` : "";
+      n.style.width = p ? `${lay.card}px` : "";
     }
     for (const n of el.querySelectorAll<HTMLElement>(".amap-col-h")) {
-      const i = Number(n.dataset.col);
-      n.style.transform = graph ? `translate(${(i - 1) * (BOX.w + BOX.gapX)}px, 0)` : "";
+      const y = graph ? lay.heads[Number(n.dataset.col) - 1] : undefined;
+      n.style.transform = y !== undefined ? `translate(0, ${y}px)` : "";
+      n.style.width = y !== undefined ? `${lay.width}px` : "";
     }
   });
   return (
-    <div className={`amap-graph ${graph ? "amap-graph--on" : "amap-graph--list"}`}>
+    <div className={`amap-graph ${graph ? "amap-graph--on" : "amap-graph--list"}`} ref={outer}>
       <div className="amap-cards" ref={box}>
         {graph ? (
           <svg className="amap-edges" aria-hidden="true" width={lay.width} height={lay.height}>
@@ -67,7 +73,7 @@ function Cards({ g, graph }: { g: Graph; graph: boolean }) {
           </svg>
         ) : null}
         <ol className="amap-cols">
-          {lay.cols.map((c, i) => (
+          {lay.levels.map((c, i) => (
             <li className="amap-col" key={i}>
               <p className="amap-col-h" data-col={i + 1}>{g.colHead(i + 1)}</p>
               <ul className="amap-col-cards">{c.map((id) => <li className="amap-slot" data-k={id} key={id}>{g.card(id)}</li>)}</ul>
@@ -193,12 +199,11 @@ export function AgBody() {
   const want = useStore(agm, (s) => s.run), seq = useStore(agm, (s) => s.seq);
   const asking = useStore(wf, (s) => s.asking);
   const now = Math.max(useNow(), Date.now());
-  const wide = useRoomy();
   const [view, setView] = useState(() => (read(VIEW_KEY) === "list" ? "list" : "graph"));
   const [folds, setFolds] = useState(readFolds);
   const [away, setAway] = useState(false);
   const body = useRef<HTMLDivElement | null>(null), ours = useRef(0);
-  const graph = wide && view === "graph";
+  const graph = view === "graph";
   const m = useMemo(() => agentMap(state), [state]);
   const prog = useMemo(() => mapProgress(state), [state]);
   const many = m.todo.length + Object.keys(m.under).length + m.live.length > 0;
@@ -241,12 +246,10 @@ export function AgBody() {
     <>
       <div className="amap-head">
         <h2 className="amap-h" id="amap-title">{t("ag.title")}</h2>
-        {wide ? (
-          <div className="amap-seg" role="group" aria-label={t("ag.title")}>
-            <button type="button" className={graph ? "amap-seg-b" : "amap-seg-b amap-seg-b--on"} aria-pressed={!graph} onClick={() => pick("list")}>{t("ag.viewList")}</button>
-            <button type="button" className={graph ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={graph} onClick={() => pick("graph")}>{t("ag.viewGraph")}</button>
-          </div>
-        ) : null}
+        <div className="amap-seg" role="group" aria-label={t("ag.title")}>
+          <button type="button" className={graph ? "amap-seg-b" : "amap-seg-b amap-seg-b--on"} aria-pressed={!graph} onClick={() => pick("list")}>{t("ag.viewList")}</button>
+          <button type="button" className={graph ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={graph} onClick={() => pick("graph")}>{t("ag.viewGraph")}</button>
+        </div>
         {away && follow ? <button type="button" className="chip-btn amap-follow" onClick={() => { setAway(false); go(follow); }}>{t("ag.follow")}</button> : null}
         <button className="icon-btn amap-x" type="button" aria-label={t("ag.close")} title={t("ag.close")} onClick={() => closeAgentMap(true)}><Icon name="x" /></button>
       </div>

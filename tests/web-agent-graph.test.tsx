@@ -26,6 +26,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 await act(async () => { await import("../web/features/agent-graph/index.ts"); });
 const { openAgentMap, closeAgentMap, agm } = await import("../web/features/agent-graph/store.ts");
 const { agmSession, agmState, MAP_MIN } = await import("../web/features/agent-graph/auto.ts");
+const { BOX, GRAPH_WIDTH } = await import("../web/lib/agent-graph.ts");
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
 function mapState(): any {
@@ -137,13 +138,19 @@ describe("the agent map pane", () => {
     expect($("#amap-map")!.hidden).toBe(true);
   });
 
-  test("the graph view: one edge per after, the columns left to right; the list view: no SVG, \"← t1\", kept in this browser", async () => {
+  test("the graph view: one edge per after, the levels top to bottom (Stage 12.1o, D617); the list view: no SVG, \"← t1\", kept in this browser", async () => {
     try { localStorage.clear(); } catch {}
     await open();
     const todo = band("todo")!;
     expect(todo.querySelector(".amap-graph")!.querySelectorAll("svg.amap-edges path").length).toBe(2);
-    const x = (k: string) => (todo.querySelector<HTMLElement>(`[data-k="${k}"]`)!.style.transform.match(/translate\((\d+)px/) ?? [])[1];
-    expect([x("t1"), x("t2"), x("t4")]).toEqual(["0", "208", "208"]);
+    // not measured here (no layout): the band is GRAPH_WIDTH wide — two cards a line; t1 and t7 the first level, t2 and t4 under them
+    const at = (k: string) => { const s = todo.querySelector<HTMLElement>(`[data-k="${k}"]`)!.style; return [...(s.transform.match(/translate\((\d+)px, (\d+)px\)/) ?? []).slice(1).map(Number), s.width]; };
+    const [x1, y1, w] = at("t1"), [x7, y7] = at("t7"), [x2, y2] = at("t2"), [x4, y4] = at("t4");
+    expect([y1 === y7, x1! < x7!, y2! > y1!, y2 === y4, x2 === x1, x4 === x7, w]).toEqual([true, true, true, true, true, true, `${Math.floor((GRAPH_WIDTH - BOX.gapX) / 2)}px`]);
+    expect([...todo.querySelector(".amap-graph")!.querySelectorAll<HTMLElement>(".amap-col-h")].map((h) => Number(h.style.transform.match(/translate\(0, (\d+)px\)/)?.[1]) < y2!)).toEqual([true, true]);
+    expect(todo.querySelector<HTMLElement>(".amap-cards")!.style.width).toBe(`${GRAPH_WIDTH}px`);
+    // the head's List | Graph shows at every width (the graph is no wider than its band)
+    expect(document.querySelectorAll("#amap-map .amap-seg-b").length).toBe(2);
     expect([...todo.querySelector(".amap-graph")!.querySelectorAll(".amap-col-h")].map((h) => h.textContent)).toEqual(["1", "2"]);
     expect([...band("run:wf1")!.querySelectorAll(".amap-col-h")].map((h) => h.textContent)).toEqual([tt("ag.wave", { n: 1 }), tt("ag.wave", { n: 2 })]);
     await act(async () => { [...document.querySelectorAll<HTMLElement>(".amap-seg-b")].find((b) => b.textContent === tt("ag.viewList"))!.click(); });

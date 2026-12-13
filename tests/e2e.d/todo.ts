@@ -1,7 +1,7 @@
 // Stage 12.0a (D608): the todo plan in the chat (design-dag-todo §4.8, mock MKA). A todo call (t1 done, t2 after t1, t3
 // after t2) leaves its card's line "To-do 1/3 · Next: fix"; the overview's row is named To-do with what is next; its
 // Details opens the popover with the nodes in the plan's order ("← t2" on the one that waits) and where they come from;
-// the row's Map icon opens the agent map on the plan's band (t2 right of t1); a language switch redraws the row's name.
+// the row's Map icon opens the agent map on the plan's band (t2 under t1); a language switch redraws the row's name.
 // (Stage 12.0c, D610) The map is a pane beside the conversation: it opens by itself once the plan shows (the focus
 // stays), the overview (the right panel, opened later) takes its room at 1280 px, the row's Map takes it back.
 // The open steps wake the agent (Stage 11.9x, D606): a grey note, not a bubble, twice, then the stalled note. Plan first
@@ -45,11 +45,11 @@ export default [
       expect(await page.eval<string>(`${POP}.querySelector(".pp-src").textContent`)).toBe(await tr(page, "todo.src"));
       await page.key("Escape", "Escape", 27);
       await page.until(`${POP}.hidden && document.activeElement === document.getElementById("ov-progress-more")`, "closed, Details focused");
-      // the row's Map: the pane again (opened later: the right panel closes), the plan's band, t2 right of t1, the focus in
+      // the row's Map: the pane again (opened later: the right panel closes), the plan's band, t2 under t1 (D617), the focus in
       // it; Esc closes it, the focus on the top bar's map button (Map went with the overview)
       await page.eval(`(() => { const b = document.getElementById("ov-progress-map"); b.focus(); b.click(); })()`);
       await page.until(`${MAP} && !${MAP}.hidden && ${layers(0)} && !!${CARD("todo/t2")} && ${MAP}.contains(document.activeElement) && document.getElementById("aside").hidden`, "the agent map, focused, the overview closed");
-      expect(await page.eval<boolean>(`${CARD("todo/t2")}.getBoundingClientRect().left > ${CARD("todo/t1")}.getBoundingClientRect().left`)).toBe(true);
+      expect(await page.eval<boolean>(`${CARD("todo/t2")}.getBoundingClientRect().top > ${CARD("todo/t1")}.getBoundingClientRect().top`)).toBe(true);
       await page.key("Escape", "Escape", 27);
       await page.until(`${MAP}.hidden && document.activeElement === document.getElementById("amap-btn") && !document.getElementById("app").classList.contains("amap-on")`, "the map closed, its button focused");
       await page.eval(`document.getElementById("ov") || document.getElementById("meter").click()`);

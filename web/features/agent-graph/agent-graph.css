@@ -1,8 +1,8 @@
 /* ---- the agent map (Stage 11.9y, D607; design-dag-view.md 4.4, MKA). Achromatic: a state shows by its symbol, its
    word, its border's weight and shape (doing: thick, handed off: dashed, to check: double, waiting: light dashed,
    blocked: a gray ground, done: light words); a state class is amap-n--<word> (D589: a class, no attribute selector).
-   Cards 180 px wide, 28 apart (MKA); the graph view places them (a transform each) over an SVG of the edges, the list
-   view flows. (Stage 12.0c, D610) A pane, not a sheet: on a desktop #app's last column (#app.amap-on, its widths
+   The graph view places the cards top to bottom (Stage 12.1o, D617: a level a row, wrapping, at every width; a
+   transform and a width each, at least 180 px) over an SVG of the edges; the list view flows. (Stage 12.0c, D610) A pane, not a sheet: on a desktop #app's last column (#app.amap-on, its widths
    --amap-col / --amap-r from Pane.tsx; ids win over subagents.css's #lp column and aside.css's margin), opaque as the
    right panel (a content layer); under 900 px the whole screen. */
 .amap-pane{ display:none; }
@@ -41,7 +41,7 @@
 .amap-bt{ font-weight:600; white-space:nowrap; }
 .amap-bs{ font-weight:400; color:var(--fg-muted); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
-/* the cards: placed (graph) or flowing by column (list) */
+/* the cards: placed top to bottom (graph) or flowing by level (list) */
 .amap-graph{ overflow-x:auto; padding-bottom:var(--s-1); }
 .amap-cards{ position:relative; }
 .amap-edges{ position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
@@ -53,8 +53,8 @@
 .amap-col-cards{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
 .amap-slot{ position:relative; list-style:none; }
 .amap-graph--on .amap-cols{ display:block; }
-.amap-graph--on .amap-col-h{ position:absolute; left:0; top:0; width:180px; }
-.amap-graph--on .amap-slot{ position:absolute; left:0; top:0; width:180px; height:76px; }
+.amap-graph--on .amap-col-h{ position:absolute; left:0; top:0; }
+.amap-graph--on .amap-slot{ position:absolute; left:0; top:0; width:180px; height:76px; } /* its width: the layout's (Body.tsx) */
 .amap-flow{ list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:12px; }
 .amap-flow > .amap-slot{ width:180px; }
 

@@ -1,11 +1,12 @@
 // related: web/lib/agent-graph.ts src/shared/todo.ts src/workflow-graph.ts
 // The agent map's pure side (Stage 11.9y, D607; web/lib/agent-graph.ts): the state read safely, the bands (the plan
-// first, a run a node handed work to under it, the agents no node names, the ended runs), the columns (the server's wave
-// for a run), the barycenter order (fewer crossings), the same layout for the same input, a cycle or an unknown id not
-// throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
+// first, a run a node handed work to under it, the agents no node names, the ended runs), the levels (the server's wave
+// for a run), the barycenter order (fewer crossings), the same layout for the same input, top to bottom at every width
+// (Stage 12.1o, D617: a level wraps onto centred lines, every card inside the band, the edges going down), a cycle or an
+// unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, TODO_SYMBOL, agState, agentMap, crossings, layoutGraph, mapFollow, mapHas, mapProgress, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, crossings, layoutGraph, mapFollow, mapHas, mapProgress, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -116,7 +117,7 @@ describe("the bands", () => {
 });
 
 describe("the layout", () => {
-  test("a run's columns are the server's waves", () => {
+  test("a run's levels are the server's waves", () => {
     const def = { nodes: [
       { id: "a", brief: "x" }, { id: "b", brief: "x" }, { id: "c", brief: "x", dependsOn: ["a"] },
       { id: "d", brief: "x", dependsOn: ["a", "c"] }, { id: "e", brief: "x", dependsOn: ["b"] }, { id: "f", brief: "x", dependsOn: ["d", "e"] },
@@ -124,10 +125,10 @@ describe("the layout", () => {
     const g = compileWorkflow({ nodes: def.nodes.map((n) => ({ ...n, toolset: "read-only" })) }, { levels: [] });
     if (!g.ok) throw new Error("bad definition");
     const lay = layoutGraph(def.nodes.map((n) => ({ id: n.id, deps: n.dependsOn ?? [] })));
-    expect(lay.col).toEqual(g.graph.waves);
+    expect(lay.level).toEqual(g.graph.waves);
   });
   test("the barycenter order crosses less than the given one; the same input, the same layout", () => {
-    // two columns of four, each edge to the mirrored place: the given order crosses six times
+    // two levels of four, each edge to the mirrored place: the given order crosses six times
     const nodes = [
       ...["a", "b", "c", "d"].map((id) => ({ id, deps: [] as string[] })),
       { id: "w", deps: ["d"] }, { id: "x", deps: ["c"] }, { id: "y", deps: ["b"] }, { id: "z", deps: ["a"] },
@@ -136,13 +137,35 @@ describe("the layout", () => {
     const edges = nodes.flatMap((n) => n.deps.map((d) => ({ from: d, to: n.id })));
     expect(crossings(given, edges)).toBe(6);
     const lay = layoutGraph(nodes);
-    expect(crossings(lay.cols, edges)).toBeLessThan(6);
-    expect(lay.cols[1]).toEqual(["z", "y", "x", "w"]);
+    expect(crossings(lay.levels, edges)).toBeLessThan(6);
+    expect(lay.levels[1]).toEqual(["z", "y", "x", "w"]);
     expect(layoutGraph(nodes)).toEqual(lay);
     expect(lay.edges).toHaveLength(4);
-    expect(lay.width).toBe(2 * BOX.w + BOX.gapX);
-    expect(lay.pos.z).toEqual({ x: BOX.w + BOX.gapX, y: BOX.head });
     for (const e of lay.edges) expect(e.d).toMatch(/^M[\d. ]+C[\d. ]+$/);
+  });
+  test("(Stage 12.1o, D617) top to bottom at every width: a level wraps onto centred lines, every card inside the band, each edge going down from a card's bottom to the waiting card's top", () => {
+    // r; a–e after r; f after a
+    const nodes = [{ id: "r", deps: [] as string[] }, ...["a", "b", "c", "d", "e"].map((id) => ({ id, deps: ["r"] })), { id: "f", deps: ["a"] }];
+    const lines = (l: ReturnType<typeof layoutGraph>, ids: string[]) => [...new Set(ids.map((id) => l.pos[id]!.y))].length;
+    // the pane's inside (446 px, the default when not measured): two cards a line sharing it, the odd one centred
+    const pane = layoutGraph(nodes);
+    expect([pane.width, pane.card]).toEqual([GRAPH_WIDTH, Math.floor((GRAPH_WIDTH - BOX.gapX) / 2)]);
+    expect([pane.pos.a!.x, pane.pos.b!.x, pane.pos.e!.x]).toEqual([0, pane.card + BOX.gapX, Math.floor((GRAPH_WIDTH - pane.card) / 2)]);
+    expect([pane.pos.a!.y === pane.pos.b!.y, pane.pos.c!.y > pane.pos.a!.y, pane.pos.e!.y > pane.pos.c!.y]).toEqual([true, true, true]);
+    // a phone (366 px): one card a line, the whole width; a wide band (1000 px): the level on one line
+    const phone = layoutGraph(nodes, 366), wide = layoutGraph(nodes, 1000);
+    expect([phone.card, lines(phone, ["a", "b", "c", "d", "e"]), new Set(Object.values(phone.pos).map((p) => p.x)).size]).toEqual([366, 5, 1]);
+    expect([wide.card >= BOX.w, lines(wide, ["a", "b", "c", "d", "e"])]).toEqual([true, 1]);
+    for (const [w, l] of [[GRAPH_WIDTH, pane], [366, phone], [1000, wide]] as const) {
+      // every card inside the band; each level's head above its cards; the levels in order down the band
+      for (const p of Object.values(l.pos)) expect([w, p.x >= 0 && p.x + l.card <= w, p.y + BOX.h <= l.height]).toEqual([w, true, true]);
+      expect([w, l.heads.length, l.heads.every((y, i) => l.levels[i]!.every((id) => l.pos[id]!.y >= y + BOX.head))]).toEqual([w, 3, true]);
+      expect([w, l.pos.r!.y < l.pos.a!.y, Math.max(...["a", "b", "c", "d", "e"].map((id) => l.pos[id]!.y)) < l.pos.f!.y]).toEqual([w, true, true]);
+      for (const e of l.edges) {
+        const n = e.d.match(/[\d.]+/g)!.map(Number), a = l.pos[e.from]!, b = l.pos[e.to]!;
+        expect([e.from, e.to, n[0], n[1], n.at(-2), n.at(-1)]).toEqual([e.from, e.to, a.x + l.card / 2, a.y + BOX.h, b.x + l.card / 2, b.y]);
+      }
+    }
   });
   test("a cycle, itself or an unknown id does not throw; every node gets a place", () => {
     const lay = layoutGraph([{ id: "a", deps: ["b", "a", "zz"] }, { id: "b", deps: ["a"] }, { id: "c", deps: [] }]);

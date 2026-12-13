@@ -9,8 +9,8 @@
 import { stores } from "../../core/store.ts";
 import { agm } from "./store.ts";
 
-/** The pane's widths: its least, the conversation's least beside it (px), the default, the graph view's least. */
-export const MAP_MIN = 360, MAIN_MIN = 480, MAP_DEFAULT = 480, GRAPH_MIN = 420;
+/** The pane's widths: its least, the conversation's least beside it (px), the default. (Stage 12.1o, D617: no graph view's least — the graph goes top to bottom at every width.) */
+export const MAP_MIN = 360, MAIN_MIN = 480, MAP_DEFAULT = 480;
 const PANE_KEY = "piayn.agmap.pane", W_KEY = "piayn.agmap.w", KEEP = 300;
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* storage disabled */ } };

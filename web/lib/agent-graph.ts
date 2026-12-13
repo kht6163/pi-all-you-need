@@ -4,10 +4,14 @@
 // (state.linkedProgress, with Stage 11.9s's stall mark and plan row), its workflow runs (state.workflows, a node's model).
 // The bands in order: the to-do plan, a run a node handed work to (opened under that node), the other runs at work, the
 // agents no node names (folded), the ended runs (folded). A to-do node by {workflow, node} is that run node's card, left
-// out of the run's band (Stage 12.0f, D614: a run each of whose nodes a to-do node stands for has no band). A band's columns are the longest path from its roots
-// (todoRanks: a node's `after`, a run's `dependsOn` — the server's wave by the same definition), the order within a
-// column a barycenter sweep (four times each way), the edges cubic curves from a card's right middle to the next one's
-// left middle. Only numbers go into an edge's path; a state goes into a class only through the allowed words (agState, D589).
+// out of the run's band (Stage 12.0f, D614: a run each of whose nodes a to-do node stands for has no band). A band's
+// levels are the longest path from its roots (todoRanks: a node's `after`, a run's `dependsOn` — the server's wave by the
+// same definition), the order within a level a barycenter sweep (four times each way). (Stage 12.1o, D617) The graph
+// goes top to bottom only, at every width: a level is a row of cards as wide as the band allows, wrapping onto more
+// lines (centred) when it holds more; the edges are cubic curves from a card's bottom middle to the waiting card's top
+// middle. Before, the levels were columns left to right (D607), the graph only in a pane of 420 px or more and a list
+// under it (D610): a 480 px pane cut the third column. Only numbers go into an edge's path; a state goes into a class
+// only through the allowed words (agState, D589).
 import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
 import { subagentProgress } from "./subagents";
 import { teamMembers } from "./teams";
@@ -184,24 +188,32 @@ const WORDS = new Set<string>([...Object.keys(TODO_SYMBOL), "pending", "queued",
 /** A card's state word for its class (the sheet builds the class): an allowed word as it is, else the waiting one's. */
 export const agState = (word: string): string => (WORDS.has(word) ? word : "waiting");
 
-// ---- the layout
+// ---- the layout (top to bottom, Stage 12.1o, D617)
 export type Layout = {
-  /** Each node's column (1 = a root) and the columns' ids in their drawn order. */
-  col: Record<string, number>;
-  cols: string[][];
+  /** Each node's level (1 = a root) and the levels' ids in their drawn order. */
+  level: Record<string, number>;
+  levels: string[][];
+  /** Each card's top left, the cards' width (every card the same), each level's head line's top. */
   pos: Record<string, { x: number; y: number }>;
+  card: number;
+  heads: number[];
   width: number;
   height: number;
   edges: { from: string; to: string; d: string }[];
 };
-export type Box = { w: number; h: number; gapX: number; gapY: number; head: number };
-/** (MKA) A card 180 px wide, the columns 28 apart (five fit a 1100 px sheet), its head line above the cards. */
-export const BOX: Box = { w: 180, h: 76, gapX: 28, gapY: 12, head: 22 };
+/**
+ * w: a card's least width (more fit a line once each can have it); h: its height; gapX: between the cards of a line;
+ * gapY: between the lines of one level; levelGap: between two levels (the edges' room); head: a level's head line.
+ */
+export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number };
+export const BOX: Box = { w: 180, h: 76, gapX: 12, gapY: 12, levelGap: 28, head: 20 };
+/** The band's width when it is not measured (a test without layout; the first drawing): a 480 px pane's inside. */
+export const GRAPH_WIDTH = 446;
 
-/** How many pairs of edges between two next columns cross (an edge over more columns is not counted). */
-export function crossings(cols: string[][], edges: { from: string; to: string }[]): number {
+/** How many pairs of edges between two next levels cross (an edge over more levels is not counted). */
+export function crossings(levels: string[][], edges: { from: string; to: string }[]): number {
   const at = new Map<string, [number, number]>();
-  cols.forEach((c, i) => c.forEach((id, j) => at.set(id, [i, j])));
+  levels.forEach((c, i) => c.forEach((id, j) => at.set(id, [i, j])));
   const near = edges.map((e) => [at.get(e.from), at.get(e.to)] as const).filter(([a, b]) => a && b && b[0] === a[0] + 1) as [[number, number], [number, number]][];
   let n = 0;
   for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
@@ -212,18 +224,19 @@ export function crossings(cols: string[][], edges: { from: string; to: string }[
 }
 
 /**
- * The layout of a graph's nodes ({id, deps}: what each waits for; an unknown id or itself is left out, a cycle ends):
- * the columns (todoRanks), the order in each (the given order, then four barycenter sweeps each way: a node goes by the
- * mean place of what it waits for, then of what waits for it; a node with none keeps its place), each card's place, the
- * edges' curves. The same input gives the same layout.
+ * The layout of a graph's nodes ({id, deps}: what each waits for; an unknown id or itself is left out, a cycle ends) in
+ * a band `width` px wide: the levels (todoRanks) from the top, the order in each (the given order, then four barycenter
+ * sweeps each way: a node goes by the mean place of what it waits for, then of what waits for it; a node with none
+ * keeps its place), the cards' width (as many of at least box.w as fit a line, sharing it), each card's place (a level
+ * wraps onto more lines, each line centred), the edges' curves. The same input gives the same layout.
  */
-export function layoutGraph(nodes: readonly { id: string; deps: readonly string[] }[], box: Box = BOX): Layout {
+export function layoutGraph(nodes: readonly { id: string; deps: readonly string[] }[], width: number = GRAPH_WIDTH, box: Box = BOX): Layout {
   const ids = new Set(nodes.map((n) => n.id));
   const deps = new Map(nodes.map((n) => [n.id, [...new Set(n.deps.filter((d) => d !== n.id && ids.has(d)))]]));
-  const col = todoRanks(nodes.map((n) => ({ id: n.id, after: deps.get(n.id)! })));
-  const max = Math.max(0, ...Object.values(col));
+  const level = todoRanks(nodes.map((n) => ({ id: n.id, after: deps.get(n.id)! })));
+  const max = Math.max(0, ...Object.values(level));
   const cols: string[][] = Array.from({ length: max }, () => []);
-  for (const n of nodes) if (!cols[col[n.id]! - 1]!.includes(n.id)) cols[col[n.id]! - 1]!.push(n.id);
+  for (const n of nodes) if (!cols[level[n.id]! - 1]!.includes(n.id)) cols[level[n.id]! - 1]!.push(n.id);
   const next = new Map<string, string[]>();
   for (const [id, ds] of deps) for (const d of ds) next.set(d, [...(next.get(d) ?? []), id]);
   const place = () => { const m = new Map<string, number>(); for (const c of cols) c.forEach((id, i) => m.set(id, i)); return m; };
@@ -242,16 +255,29 @@ export function layoutGraph(nodes: readonly { id: string; deps: readonly string[
     const n = crossings(cols, edgesOf());
     if (n < least) { least = n; best = cols.map((c) => [...c]); }
   }
-  const pos: Layout["pos"] = {};
-  best.forEach((c, i) => c.forEach((id, j) => { pos[id] = { x: i * (box.w + box.gapX), y: box.head + j * (box.h + box.gapY) }; }));
-  const rows = Math.max(0, ...best.map((c) => c.length));
+  // the cards' width: as many lines' places of at least box.w as the band has, sharing its width (one card: all of it)
+  const room = Math.max(1, Math.floor(width));
+  const per = Math.max(1, Math.floor((room + box.gapX) / (box.w + box.gapX)));
+  const card = Math.max(1, Math.floor((room - (per - 1) * box.gapX) / per));
+  const pos: Layout["pos"] = {}, heads: number[] = [];
+  let y = 0;
+  best.forEach((c, i) => {
+    if (i) y += box.levelGap - box.gapY;
+    heads.push(y);
+    y += box.head;
+    for (let s = 0; s < c.length; s += per) {
+      const line = c.slice(s, s + per), x0 = Math.floor((room - (line.length * card + (line.length - 1) * box.gapX)) / 2);
+      line.forEach((id, j) => { pos[id] = { x: x0 + j * (card + box.gapX), y }; });
+      y += box.h + box.gapY;
+    }
+  });
   const r = (v: number) => Math.round(v * 10) / 10;
   const edges = edgesOf().map(({ from, to }) => {
     const a = pos[from]!, b = pos[to]!;
-    const x1 = a.x + box.w, y1 = a.y + box.h / 2, x2 = b.x, y2 = b.y + box.h / 2, dx = Math.max(12, (x2 - x1) / 2);
-    return { from, to, d: `M${r(x1)} ${r(y1)}C${r(x1 + dx)} ${r(y1)} ${r(x2 - dx)} ${r(y2)} ${r(x2)} ${r(y2)}` };
+    const x1 = a.x + card / 2, y1 = a.y + box.h, x2 = b.x + card / 2, y2 = b.y, dy = Math.max(12, (y2 - y1) / 2);
+    return { from, to, d: `M${r(x1)} ${r(y1)}C${r(x1)} ${r(y1 + dy)} ${r(x2)} ${r(y2 - dy)} ${r(x2)} ${r(y2)}` };
   });
-  return { col, cols: best, pos, width: max ? max * box.w + (max - 1) * box.gapX : 0, height: rows ? box.head + rows * box.h + (rows - 1) * box.gapY : 0, edges };
+  return { level, levels: best, pos, card, heads, width: max ? room : 0, height: max ? y - box.gapY : 0, edges };
 }
 
 /** The ids a node waits for that are not done (a to-do node's: not done or dropped), for its "← a, b". */

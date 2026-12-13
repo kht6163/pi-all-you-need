@@ -5,8 +5,8 @@
 // the sidebar, the right panel or the pane's width. The rule for three: the pane is the width the person gave it
 // (this browser's) within the room the conversation leaves (at least MAIN_MIN beside it), never under MAP_MIN; with
 // the right panel open and no room for the conversation, the pane and the panel each at their least, the one opened
-// earlier closes. Esc in it, or its Close, closes it, the focus back to where it was opened from; the pane's measured
-// width picks the graph or the list (store pw).
+// earlier closes. Esc in it, or its Close, closes it, the focus back to where it was opened from. (Stage 12.1o, D617)
+// Its width no longer picks the graph or the list: each band's graph measures its own width (Body.tsx Cards).
 // (Stage 12.0d, D611) Under 900 px it is the map screen: the top bar stays (its switch, Toggle.tsx MapSwitch), the pane
 // takes the log's and the composer's place (#app.amap-phone: they are hidden, out of the focus order), an open right
 // panel (the overview's sheet) closes, and it is one step of history: Back returns to the conversation.
@@ -79,9 +79,7 @@ export function AgPane({ host }: { host: HTMLElement }) {
     });
     if (app) ro.observe(app);
     if (main) ro.observe(main);
-    const pane = new ResizeObserver(() => { const pw = Math.round(host.getBoundingClientRect().width); if (pw && pw !== agm.getState().pw) agm.setState({ pw }); });
-    pane.observe(host);
-    return () => { ro.disconnect(); pane.disconnect(); };
+    return () => { ro.disconnect(); };
   }, [open, wide, side]);
   // a phone's map screen: one step of history (Back: the conversation again, the focus where it was opened from)
   useLayer(open && !wide, "agent-map", () => closeAgentMap(true));
