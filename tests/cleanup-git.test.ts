@@ -1,0 +1,172 @@
+// The cleanup sheet's worktrees and branches (Stage 11.9v, D604; design .wt/notes/11.8/design-worktree-life.md §4.8–4.9,
+// design-fix.md §4.3–4.5, the mockup's note MKW.md (1)). GET /api/cleanup/git?project=<id> looks at one project's
+// repository: the worktrees no session uses (inside a session's worktree, piayn folders without their session, outside
+// piayn), each with what it would lose (its own and every worktree inside it), the records left without a folder (a
+// locked one with the terminal line that unlocks it), and the piayn branches no session's worktree holds, each with its
+// own commits (rev-list against every other branch, remote and tag) and why it is left. POST removes what the person
+// picked, looked at again: a worktree by its key and head, a branch by its name and tip; one with a loss only with
+// `force` and only when the sheet offered it (`confirm`); outside piayn and in a live session's worktree only when
+// nothing is lost (user decision 2026-12-13). Over a real repository: a local project and an SSH remote project (the
+// fake ssh: its run mode runs git on this computer). Before 11.9v: 404. Run:
+//   bun run t tests/cleanup-git.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-cleanup-git-");
+mkdirSync(join(tmp, "fake-home"), { recursive: true });
+const hostGit = hostGitFor(join(tmp, "fake-home"));
+const gitOut = hostGitFor(join(tmp, "fake-home"), { trim: true });
+
+function repo(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  hostGit(dir, ["init", "-q", "-b", "main"]);
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  writeFileSync(join(dir, ".gitignore"), ".worktrees/\n.env\n.pi/\n");
+  hostGit(dir, ["add", "-A"]);
+  hostGit(dir, ["commit", "-q", "-m", "first"]);
+  return realpathSync(dir);
+}
+/** A branch `b` off main with `n` commits of its own. */
+function branchWith(root: string, b: string, n: number): string {
+  let at = gitOut(root, ["rev-parse", "main"]);
+  for (let i = 0; i < n; i++) at = gitOut(root, ["commit-tree", `${at}^{tree}`, "-p", at, "-m", `${b} ${i}`]);
+  hostGit(root, ["update-ref", `refs/heads/${b}`, at]);
+  return at;
+}
+const branches = (root: string) => hostGit(root, ["branch", "--format=%(refname:short)"]).split("\n").filter(Boolean).sort();
+
+describe("GET / POST /api/cleanup/git, a local project and an SSH remote project (the fake ssh)", () => {
+  const home = join(tmp, "home");
+  let srv: Srv, c: Client, f: FakeSsh, hostId = "";
+  beforeAll(async () => {
+    f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.93\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n` });
+    srv = await startServer({ home, env: sshEnv(f) });
+    c = client(srv.base);
+    expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
+    const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
+    const add = await c.post("/api/ssh/hosts", { dest: "devbox", expect: r.j.hash });
+    expect(add.status).toBe(201);
+    hostId = add.j.id;
+    await poll("the host ready", async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state === "ready", { ms: 30_000 });
+  }, 60_000);
+  afterAll(async () => { await srv?.stop(); });
+
+  test("the request is checked: a known project, items of the right shape", async () => {
+    expect((await c.get("/api/cleanup/git?project=nope")).j.code).toBe("no_such_project");
+    expect((await c.get("/api/cleanup/git")).j.code).toBe("no_such_project");
+    const root = repo(join(tmp, "checked"));
+    const pid = String((await c.post("/api/projects", { path: root })).j.id);
+    for (const body of [{}, { project: pid }, { project: pid, worktrees: [{ key: 1, head: "x" }] }, { project: pid, branches: [{ name: "piayn/1" }] }, { project: pid, worktrees: "x" }, { project: pid, prune: "yes" }]) {
+      const r = await c.post("/api/cleanup/git", body);
+      expect([JSON.stringify(body), r.status, r.j.code]).toEqual([JSON.stringify(body), 400, "bad_cleanup"]);
+    }
+    expect((await c.post("/api/cleanup/git", { project: "nope", prune: true })).j.code).toBe("no_such_project");
+  });
+
+  for (const where of ["local", "ssh"] as const) {
+    test(`${where}: the look (groups, owners, losses, records, branches and why) and the removal of what was picked`, async () => {
+      const root = where === "local" ? repo(join(tmp, "local-proj")) : repo(join(f.remoteHome("192.0.2.93"), "proj"));
+      const p = where === "local" ? await c.post("/api/projects", { path: root }) : await c.post("/api/projects", { host: hostId, path: root });
+      expect(p.status).toBe(201);
+      const pid = String(p.j.id);
+      const make = async () => {
+        const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+        expect(r.status).toBe(201);
+        return { id: String(r.j.id), outer: join(root, ".piayn", "worktrees", String(r.j.id)) };
+      };
+      const wtAdd = (at: string, path: string, b: string) => hostGit(at, ["worktree", "add", "-q", "-b", b, path, "HEAD"]);
+      // a live session: a clean worktree and a dirty one inside its worktree
+      const live = await make();
+      wtAdd(live.outer, join(live.outer, ".worktrees", "qa"), `fix/qa-${where}`);
+      wtAdd(live.outer, join(live.outer, ".worktrees", "case"), `fix/case-${where}`);
+      writeFileSync(join(live.outer, ".worktrees", "case", "a.txt"), "changed\n");
+      // a session in the trash: a dirty worktree inside its worktree
+      const trash = await make();
+      wtAdd(trash.outer, join(trash.outer, ".worktrees", "in"), `fix/in-${where}`);
+      writeFileSync(join(trash.outer, ".worktrees", "in", "new.txt"), "new\n");
+      expect((await c.post(`/api/sessions/${trash.id}/delete`, {})).status).toBe(200);
+      // a session whose worktree was removed while its branch kept a commit
+      const kept = await make();
+      hostGit(kept.outer, ["commit", "-q", "--allow-empty", "-m", "only here"]);
+      expect((await c.del(`/api/sessions/${kept.id}/worktree`)).status).toBe(200);
+      // a piayn folder no session of this home owns; outside piayn: a clean one and a dirty one; records
+      wtAdd(root, join(root, ".piayn", "worktrees", "9090"), "piayn/9090");
+      wtAdd(root, join(root, ".pi", "wt", "beta"), `beta-${where}`);
+      const alpha = `${root}-alpha`;
+      wtAdd(root, alpha, `alpha-${where}`);
+      writeFileSync(join(alpha, ".env"), "KEY=1\n");
+      wtAdd(root, join(root, ".pi", "wt", "gone"), `gone-${where}`);
+      rmSync(join(root, ".pi", "wt", "gone"), { recursive: true, force: true });
+      wtAdd(root, join(root, ".pi", "wt", "lk"), `lk-${where}`);
+      hostGit(root, ["worktree", "lock", "--reason", "portable", join(root, ".pi", "wt", "lk")]);
+      rmSync(join(root, ".pi", "wt", "lk"), { recursive: true, force: true });
+      branchWith(root, "piayn/4555", 0);
+      const t4648 = branchWith(root, "piayn/4648", 3);
+
+      const look = await c.get(`/api/cleanup/git?project=${pid}`);
+      expect(look.status).toBe(200);
+      const g = look.j;
+      expect([g.project, typeof g.ms, g.more, g.unknown]).toEqual([pid, "number", false, []]);
+      const row = (path: string) => g.worktrees.find((w: any) => w.path === path);
+      const rel = (s: { id: string }, x: string) => `.piayn/worktrees/${s.id}/.worktrees/${x}`;
+      expect(g.worktrees.map((w: any) => [w.path, w.group, w.owner?.id ?? null, w.owner?.state ?? null, w.remove])).toEqual([
+        [rel(live, "case"), "nested", live.id, "live", "manual"],
+        [rel(live, "qa"), "nested", live.id, "live", "clean"],
+        [rel(trash, "in"), "nested", trash.id, "trash", "confirm"],
+        [".piayn/worktrees/9090", "piayn", null, null, "clean"],
+        [".pi/wt/beta", "outside", null, null, "clean"],
+        [alpha, "outside", null, null, "manual"],
+      ]);
+      expect([row(rel(live, "case")).loss, row(rel(live, "case")).why, row(rel(live, "case")).branch, row(rel(trash, "in")).loss, row(alpha).loss, row(alpha).why]).toEqual([
+        { changes: 1, env: 0, unknown: false, inner: 0, locked: 0 }, "changes", `fix/case-${where}`,
+        { changes: 1, env: 0, unknown: false, inner: 0, locked: 0 },
+        // (outside the project's folder: looked at with git -C from the root — the backend runs nothing out there)
+        { changes: 0, env: 1, unknown: false, inner: 0, locked: 0 }, "changes",
+      ]);
+      expect([typeof row(".pi/wt/beta").key, /^[0-9a-f]{40}$/.test(row(".pi/wt/beta").head), row(".pi/wt/beta").locked, row(".pi/wt/beta").bytes === null || row(".pi/wt/beta").bytes > 0]).toEqual(["string", true, null, true]);
+      expect(g.records.prunable).toBe(1);
+      expect(g.records.locked.map((x: any) => [x.path, x.reason, x.unlock.includes("worktree unlock") && x.unlock.includes("worktree prune")])).toEqual([[".pi/wt/lk", "portable", true]]);
+      const br = (name: string) => g.branches.find((b: any) => b.name === name);
+      expect(g.branches.map((b: any) => b.name).sort()).toEqual(["piayn/4555", "piayn/4648", "piayn/9090", `piayn/${kept.id}`, `piayn/${trash.id}`].sort());
+      expect([br("piayn/4555").remove, br("piayn/4555").unique, br("piayn/4555").why]).toEqual(["safe", 0, "owner_gone"]);
+      expect([br("piayn/4648").remove, br("piayn/4648").unique, br("piayn/4648").tip, br("piayn/4648").last.subject]).toEqual(["confirm", 3, t4648, "piayn/4648 2"]);
+      expect([br(`piayn/${kept.id}`).remove, br(`piayn/${kept.id}`).unique, br(`piayn/${kept.id}`).why, br(`piayn/${kept.id}`).owner]).toEqual(["confirm", 1, "no_worktree", { id: kept.id, state: "live", title: expect.any(String) }]);
+      expect([br(`piayn/${trash.id}`).remove, br("piayn/9090").remove, br("piayn/9090").where]).toEqual(["checked_out", "checked_out", ".piayn/worktrees/9090"]);
+
+      // the removal: looked at again; what was not offered stays
+      const key = (path: string) => ({ key: row(path).key, head: row(path).head });
+      let r = await c.post("/api/cleanup/git", {
+        project: pid,
+        worktrees: [key(rel(live, "qa")), key(rel(live, "case")), key(rel(trash, "in")), key(".piayn/worktrees/9090"), key(".pi/wt/beta"), key(alpha), { key: row(".pi/wt/beta").key, head: "0".repeat(40) }],
+        branches: [{ name: "piayn/4555", tip: br("piayn/4555").tip }, { name: "piayn/4648", tip: t4648 }, { name: "main", tip: t4648 }],
+        prune: true,
+      });
+      expect(r.status).toBe(200);
+      const label = (x: any) => (x.key ? g.worktrees.find((w: any) => w.key === x.key).path : x.name ?? (x.prune ? "prune" : "?"));
+      expect([r.j.done.map(label).sort(), r.j.stayed.map((x: any) => `${label(x)} ${x.why}`).sort()]).toEqual([
+        [".pi/wt/beta", ".piayn/worktrees/9090", rel(live, "qa"), "piayn/4555", "prune"].sort(),
+        [`${rel(live, "case")} dirty`, `${rel(trash, "in")} dirty`, `${alpha} dirty`, ".pi/wt/beta moved", "piayn/4648 commits", "main not_offered"].sort(),
+      ]);
+      expect([existsSync(join(live.outer, ".worktrees", "qa")), existsSync(join(root, ".pi", "wt", "beta")), existsSync(join(root, ".piayn", "worktrees", "9090")), existsSync(join(live.outer, ".worktrees", "case")), existsSync(alpha)]).toEqual([false, false, false, true, true]);
+      // a removed worktree's branch with no commit of its own goes with it (the D601 rule: inside a session's worktree any
+      // name, a piayn folder's piayn/* branch); one outside piayn stays (not piayn's); piayn/4555 went; piayn/4648 stays
+      expect(branches(root).filter((b) => ["piayn/9090", `beta-${where}`, `fix/qa-${where}`, "piayn/4555", "piayn/4648"].includes(b))).toEqual([`beta-${where}`, "piayn/4648"]);
+      // force: the trash session's inner one and the branch with 3 commits go; outside piayn with a loss still stays
+      r = await c.post("/api/cleanup/git", { project: pid, worktrees: [key(rel(trash, "in")), key(alpha)], branches: [{ name: "piayn/4648", tip: t4648 }], force: true });
+      expect([r.status, r.j.done.length, r.j.stayed.map((x: any) => x.why)]).toEqual([200, 2, ["dirty"]]);
+      expect([existsSync(join(trash.outer, ".worktrees", "in")), existsSync(alpha), branches(root).includes("piayn/4648")]).toEqual([false, true, false]);
+      const again = (await c.get(`/api/cleanup/git?project=${pid}`)).j;
+      expect([again.records.prunable, again.records.locked.length, again.worktrees.map((w: any) => w.path)]).toEqual([0, 1, [rel(live, "case"), alpha]]);
+      // the live session's own worktree and branch were never offered and are there
+      expect([existsSync(live.outer), branches(root).includes(`piayn/${live.id}`)]).toEqual([true, true]);
+    }, 120_000);
+  }
+});

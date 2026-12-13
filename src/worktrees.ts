@@ -107,6 +107,11 @@ async function repoGate<T>(runner: Pick<WtBackend, "kind">, root: string, f: () 
   }
 }
 
+/** (Stage 11.9v, D604) The repository gate for a caller outside this module (the cleanup sheet's removals). */
+export const withRepoGate = <T>(runner: Pick<WtBackend, "kind">, root: string, f: () => Promise<T>): Promise<T> => repoGate(runner, root, f);
+/** (Stage 11.9v) The time one worktree removal's git may take. */
+export const WORKTREE_REMOVE_MS = WORKTREE_SLOW_MS;
+
 /**
  * (Stage 6.9a, D368) A worktree make's claim: a file <root>/.piayn/worktrees/.claim-<name> (one JSON line, ClaimText)
  * that reserves the folder <name> and the branch piayn/<name> (name: <sessionId> or <sessionId>-<n>, both picked

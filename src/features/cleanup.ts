@@ -13,11 +13,16 @@
  *   member whose lead is deleted or whose team ended (D124), a hidden subagent or workflow node whose parent is deleted —
  *   left by a delete that failed); POST /api/cleanup/orphans {ids} puts each in the trash (as Delete) with `by` = its
  *   parent, so the parent's restore (while it is in the trash) brings it back too. One at work stays.
+ * - (Stage 11.9v, D604) One project's repository: GET /api/cleanup/git?project=<id> looks at the worktrees no session
+ *   uses and the piayn branches no session's worktree holds (src/cleanup-git.ts lookGit), POST /api/cleanup/git removes
+ *   the picked ones, looked at again (actGit) in the repository's gate. This home's sessions of the project (live and
+ *   deleted: whose worktree is whose, live ones' folders) come from here (gitHome).
  * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
  * gone since Stage 7.0d, D377.)
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
-import { DeletedDoc, trashState } from "../deleted-doc.ts";
+import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
+import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
 import type { Backends } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
 import { hiddenLink, linkKind } from "../links.ts";
@@ -25,7 +30,7 @@ import { maskAll } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
-import { WorktreeError } from "../worktrees.ts";
+import { WORKTREE_REMOVE_MS, withRepoGate, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
 import { removeSessionWorktree } from "./worktree.ts";
 
@@ -65,6 +70,19 @@ export function orphanOf(m: any, pm: any): Orphan | undefined {
   if (!pm?.createdAt || pm.deletedAt) return { why: "parent_deleted", parent, kind };
   if (kind === "member" && p.ended) return { why: "team_ended", parent, kind };
   return undefined;
+}
+
+const KEY = /^[0-9a-f]{16}$/, TIP = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** (Stage 11.9v) A POST /api/cleanup/git body's picks, or undefined when it is not one. */
+export function gitPick(body: any): GitPick | undefined {
+  if (!body || typeof body !== "object" || typeof body.project !== "string") return undefined;
+  const { worktrees = [], branches = [], prune, force } = body;
+  if (!Array.isArray(worktrees) || !Array.isArray(branches) || worktrees.length > GIT_ITEMS_MAX || branches.length > GIT_ITEMS_MAX) return undefined;
+  if ((prune !== undefined && typeof prune !== "boolean") || (force !== undefined && typeof force !== "boolean")) return undefined;
+  if (!worktrees.every((w: any) => w && typeof w.key === "string" && KEY.test(w.key) && typeof w.head === "string" && TIP.test(w.head))) return undefined;
+  if (!branches.every((x: any) => x && typeof x.name === "string" && x.name.length > 0 && x.name.length <= 255 && typeof x.tip === "string" && TIP.test(x.tip))) return undefined;
+  if (!worktrees.length && !branches.length && !prune) return undefined;
+  return { worktrees: worktrees.map((w: any) => ({ key: w.key, head: w.head })), branches: branches.map((x: any) => ({ name: x.name, tip: x.tip })), prune: !!prune, force: !!force };
 }
 
 /** An archived session the cleanup may take: its row and its own worktree's path (a linked session's in its parent's is not its own). */
@@ -198,8 +216,85 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (await sessionOccupied(conv)) throw Object.assign(new Error("the session is working"), { stays: "busy" });
     await deleteWhole(conv, id, { by: o.parent });
   };
+  /**
+   * (Stage 11.9v) This home's sessions of project `pid` for the git look: every live one (its worktree, its folder) and
+   * every deleted one whose meta is still there (its trash item's worktree: held while restorable or its finish has not
+   * ended); `owner` of a session id not among them (a piayn folder's or branch's number).
+   */
+  const gitHome = async (pid: string): Promise<GitHome> => {
+    const items: Record<string, any> = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
+    const now = Date.now();
+    const sessions: GitSession[] = [];
+    const wtOf = (w: any) => (w && typeof w.path === "string" && typeof w.branch === "string" && !w.shared ? { path: w.path, branch: w.branch, ...(typeof w.made === "string" ? { made: w.made } : {}) } : undefined);
+    let cursor: any;
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
+      for (const c of page.items as any[]) {
+        if (c.owner) continue;
+        const m = await metaOf(c.id);
+        if (!m?.createdAt || agent.projectOf(m) !== pid) continue;
+        const id = String(c.id), title = maskAll(m.title || "") || "(untitled)";
+        if (m.deletedAt) {
+          const it = items[id], w = wtOf(it?.worktree ?? m.worktree);
+          const inTrash = !!it && trashState(it, now) === "trash";
+          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)) });
+          continue;
+        }
+        const w = wtOf(m.worktree);
+        const conv = await getSession(agent, id);
+        const cwd = conv ? (await conv.agent(context).catch(() => undefined))?.cwd : undefined;
+        sessions.push({ id, title, state: "live", ...(w ? { worktree: w } : {}), holds: !!w, ...(typeof cwd === "string" ? { cwd } : {}) });
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    const owner = async (id: string): Promise<GitOwner | undefined> => {
+      const m = await metaOf(id);
+      if (!m?.createdAt) return undefined;
+      const state = !m.deletedAt ? "live" : items[id] && trashState(items[id], now) === "trash" ? "trash" : "deleted";
+      return { id, title: maskAll(m.title || "") || "(untitled)", state };
+    };
+    return { sessions, owner };
+  };
+  /** (Stage 11.9v) A project of a git request (404 no_such_project) and its backend (409 project_unavailable: its host). */
+  const gitProject = (pid: unknown) => {
+    const p = typeof pid === "string" && PROJECT_ID.test(pid) ? projects.get(pid) : undefined;
+    if (!p) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
+    return { p, b: backends.get(p) };
+  };
   route("/api/cleanup", { tree: true }, async ({ req, url, smallJson }) => {
     try {
+      // (Stage 11.9v, D604) GET /api/cleanup/git?project=<id> -> {project, ms, worktrees: [{key, path (relative to the
+      // root when inside it), group: nested | piayn | outside, owner?: {id, title, state: live | trash | deleted}, branch?,
+      // head?, detached?, loss: {changes, env, unknown, inner, locked} | null (its own and every worktree's inside it),
+      // bytes | null, locked: {reason?} | null, remove: clean | confirm | manual | in_use, why?: changes | locked | unknown
+      // (manual's), unlock? (a locked one's terminal line)}], records: {prunable, locked: [{path, reason?, unlock}], gone:
+      // [{id, title}] (a live session's own folder gone: its banner)}, branches: [{name, tip, unique | null, last: {subject,
+      // at} | null, owner?, why: unused | owner_gone | no_worktree, remove: safe | confirm | checked_out | manual, where?,
+      // unlock?}], unknown: [why], more} (at most GIT_ITEMS_MAX of each). POST {project, worktrees?: [{key, head}], branches?:
+      // [{name, tip}], prune?: true, force?: true} (looked at again: src/cleanup-git.ts actGit) -> {done: [{key} | {name} |
+      // {prune}], stayed: [{key | name | prune, why: moved | in_use | dirty | locked | checked_out | commits | not_offered |
+      // look_failed | failed, message?}]}; 400 bad_cleanup, 404 no_such_project.
+      if (url.pathname === "/api/cleanup/git") {
+        const t0 = Date.now();
+        if (req.method === "GET") {
+          const pid = url.searchParams.get("project") ?? "";
+          const { p, b } = gitProject(pid);
+          const look = await lookGit(b, p.path, await gitHome(pid), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
+          return json(200, { project: pid, ms: Date.now() - t0, worktrees: look.worktrees, records: look.records, branches: look.branches, unknown: look.unknown, more: look.more });
+        }
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(64 * 1024);
+        if (error) return error;
+        const pick = gitPick(body);
+        if (!pick) return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {project, worktrees?: [{key, head}], branches?: [{name, tip}], prune?: true, force?: true} (at most ${GIT_ITEMS_MAX} of each, something to do)`, { status: 400 }), "none"));
+        const { p, b } = gitProject(body.project);
+        const home = await gitHome(body.project);
+        const out = await withRepoGate(b, p.path, () => actGit(b, p.path, home, pick, { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL, slowMs: WORKTREE_REMOVE_MS }));
+        log(`cleanup of project ${body.project}'s worktrees and branches: ${out.done.length} done, ${out.stayed.length} stayed${pick.force ? " (forced where offered)" : ""}`);
+        return json(200, out);
+      }
       // (Stage 11.2d, D568) GET /api/cleanup/orphans -> {sessions: [{id, title, projectId, updatedAt, kind: member |
       // subagent, why: parent_deleted | team_ended, name?, parent: {id, title? (its meta still there), trash? (restorable
       // from the trash)}, busy?}] (the most recently used first, at most CLEANUP_MAX), more}; POST {ids} -> {done, stayed:

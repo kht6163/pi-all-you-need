@@ -170,7 +170,7 @@ async function realsOf(r: WtBackend, paths: readonly string[]): Promise<Map<stri
  * The worktrees inside `outer` whose folder is there (a record whose folder is gone holds nothing: prune's), each looked
  * at: its loss and lock. undefined + why when git's list is not known.
  */
-export async function lookNested(r: WtBackend, root: string, outer: string): Promise<{ looks: NestedLook[]; entries: WtEntry[] } | { unknown: string }> {
+export async function lookNested(r: WtBackend, root: string, outer: string, o: { from?: string } = {}): Promise<{ looks: NestedLook[]; entries: WtEntry[] } | { unknown: string }> {
   const l = await listWorktrees(r, root);
   if ("unknown" in l) return l;
   const P = r.path ?? POSIX_PATHS;
@@ -179,7 +179,7 @@ export async function lookNested(r: WtBackend, root: string, outer: string): Pro
   if (inner.length > NESTED_MAX) return { unknown: `more than ${NESTED_MAX} worktrees inside it` };
   const there = (await Promise.all(inner.map(async (e) => ((await r.pathKind(e.path, { follow: true }).catch(() => "other")) === "missing" ? undefined : e)))).filter((e): e is WtEntry => !!e);
   const looks = await Promise.all(there.map(async (e): Promise<NestedLook> => ({
-    path: e.path, loss: await worktreeLoss(r, e.path).catch(() => null), ...(e.locked ? { locked: true as const } : {}),
+    path: e.path, loss: await worktreeLoss(r, e.path, o.from ? { from: o.from } : {}).catch(() => null), ...(e.locked ? { locked: true as const } : {}),
   })));
   return { looks, entries: there };
 }
@@ -208,14 +208,17 @@ export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): Ne
  * `discardNested` (D602, the person saw their loss): the inner ones go forced (`--force --force`: a locked one too from
  * git 2.20), still deepest first and looked at again before each. A folder already gone is only pruned. Then (D601)
  * the removed inner ones' branches and the outer one's `made` branch go by settleBranch (the outer one's branch when it
- * is another, the agent's, stays: not looked at). Inside the caller's repository gate.
+ * is another, the agent's, stays: not looked at). Inside the caller's repository gate. `plainOuter` (Stage 11.9v, D604:
+ * the cleanup sheet's worktree with nothing to lose) removes the outer one with a plain remove too (git refuses one with
+ * changes meanwhile: remove_failed); `from` (its root: one outside the project's folder) looks with git -C from there.
  */
-export async function removeChecked(r: WtBackend, root: string, outer: { path: string; made?: string }, o: { slowMs: number; discardNested?: boolean }): Promise<RemoveOutcome> {
+export async function removeChecked(r: WtBackend, root: string, outer: { path: string; made?: string }, o: { slowMs: number; discardNested?: boolean; plainOuter?: boolean; from?: string }): Promise<RemoveOutcome> {
   const P = r.path ?? POSIX_PATHS;
+  const at = o.from ? { from: o.from } : {};
   const removed: { path: string; branch?: string }[] = [];
   const force = !!o.discardNested;
   if (await r.pathKind(outer.path, { follow: true }) === "dir") {
-    const first = await lookNested(r, root, outer.path);
+    const first = await lookNested(r, root, outer.path, at);
     if ("unknown" in first) return { removed: false, why: "look_failed", nested: [], message: first.unknown };
     if (!force && first.looks.some(loses)) return { removed: false, why: "nested_changes", nested: first.looks };
     if (!force && first.looks.some((l) => l.locked)) return { removed: false, why: "nested_locked", nested: first.looks };
@@ -223,11 +226,11 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
     const order = [...first.looks].sort((a, b) => depth(P, b.path) - depth(P, a.path));
     for (const one of order) {
       // looked at again right before: what is inside it now (none: the deeper ones went first), its own loss
-      const again = await lookNested(r, root, one.path);
+      const again = await lookNested(r, root, one.path, at);
       if ("unknown" in again) return { removed: false, why: "look_failed", nested: first.looks, message: again.unknown };
       if (again.looks.length) return { removed: false, why: "nested_changes", nested: again.looks, message: `a worktree appeared inside ${maskAll(one.path)}` };
       if (!force) {
-        const loss = await worktreeLoss(r, one.path).catch(() => null);
+        const loss = await worktreeLoss(r, one.path, at).catch(() => null);
         if (loses({ path: one.path, loss })) return { removed: false, why: "nested_changes", nested: [{ path: one.path, loss }] };
       }
       const rm = await git(r, root, ["worktree", "remove", ...(force ? ["--force", "--force"] : []), one.path], { timeoutMs: o.slowMs });
@@ -238,11 +241,11 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
       removed.push({ path: one.path, ...(branchOf.get(one.path) ? { branch: branchOf.get(one.path) } : {}) });
     }
     if (removed.length) {
-      const last = await lookNested(r, root, outer.path);
+      const last = await lookNested(r, root, outer.path, at);
       if ("unknown" in last) return { removed: false, why: "look_failed", nested: [], message: last.unknown };
       if (last.looks.length) return { removed: false, why: "nested_changes", nested: last.looks, message: "a worktree appeared inside it" };
     }
-    const rm = await git(r, root, ["worktree", "remove", "--force", "--force", outer.path], { timeoutMs: o.slowMs });
+    const rm = await git(r, root, ["worktree", "remove", ...(o.plainOuter ? [] : ["--force", "--force"]), outer.path], { timeoutMs: o.slowMs });
     if (rm.code !== 0) return { removed: false, why: "remove_failed", nested: [], message: `git worktree remove failed: ${said(rm)}` };
   }
   const p = await git(r, root, ["worktree", "prune"]);

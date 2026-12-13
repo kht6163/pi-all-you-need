@@ -69,9 +69,11 @@ export function statusEntries(out: string): number {
 
 /**
  * What removing the worktree at `path` (a session's own, inside its project) would lose, looked at through `b`, the
- * project's backend: two git commands at once in the worktree, each at most `timeoutMs`.
+ * project's backend: two git commands at once in the worktree, each at most `timeoutMs`. `from` (Stage 11.9v, D604: the
+ * cleanup sheet's worktrees outside the project's folder, where the backend runs nothing): run in that folder (the
+ * project's root) with `git -C <path>`.
  */
-export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind"> & Partial<Pick<ProjectBackend, "fs">>, path: string, o: { timeoutMs?: number; copied?: readonly { path: string; size: number; mtimeMs: number }[]; source?: string } = {}): Promise<WorktreeLoss> {
+export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind"> & Partial<Pick<ProjectBackend, "fs">>, path: string, o: { timeoutMs?: number; copied?: readonly { path: string; size: number; mtimeMs: number }[]; source?: string; from?: string } = {}): Promise<WorktreeLoss> {
   const timeoutMs = o.timeoutMs ?? LOSS_TIMEOUT_MS;
   let kind;
   try { kind = await b.pathKind(path, { follow: true }); } catch { return { changes: null, env: null }; }
@@ -79,8 +81,8 @@ export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pat
   if (kind !== "dir") return { changes: null, env: null };
   const opts = { timeoutMs, maxBytes: LOSS_MAX_BYTES };
   const [st, ls] = await Promise.all([
-    git(b, path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], opts).catch(() => undefined),
-    git(b, path, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ENV_PATHSPECS], { ...opts, env: { GIT_LITERAL_PATHSPECS: "0" } }).catch(() => undefined),
+    git(b, o.from ?? path, [...(o.from ? ["-C", path] : []), "status", "--porcelain=v1", "-z", "--untracked-files=all"], opts).catch(() => undefined),
+    git(b, o.from ?? path, [...(o.from ? ["-C", path] : []), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ENV_PATHSPECS], { ...opts, env: { GIT_LITERAL_PATHSPECS: "0" } }).catch(() => undefined),
   ]);
   let changes: WorktreeLoss["changes"] = null;
   if (st && st.code === 0 && !st.timedOut) {
@@ -118,11 +120,12 @@ export const SIZE_TIMEOUT_MS = 5_000;
 /**
  * The disk space the folder `path` takes, in bytes (Stage 6.0l, D334: what the archived sessions' cleanup frees): `du
  * -sk .` in that folder through the backend (this computer; an SSH project's host), at most `timeoutMs`; links
- * not followed. null when not known: no du (a Windows host), a failure, too slow.
+ * not followed. null when not known: no du (a Windows host), a failure, too slow. `from` (Stage 11.9v): `du -sk <path>`
+ * in that folder instead (a folder outside the project's).
  */
-export async function folderBytes(b: Pick<ProjectBackend, "run" | "path">, path: string, o: { timeoutMs?: number } = {}): Promise<number | null> {
+export async function folderBytes(b: Pick<ProjectBackend, "run" | "path">, path: string, o: { timeoutMs?: number; from?: string } = {}): Promise<number | null> {
   if (b.path?.flavor === "win32") return null;
-  const r = await b.run(["du", "-sk", "."], { cwd: path, timeoutMs: o.timeoutMs ?? SIZE_TIMEOUT_MS, maxBytes: 4096 }).catch(() => undefined);
+  const r = await b.run(["du", "-sk", o.from ? path : "."], { cwd: o.from ?? path, timeoutMs: o.timeoutMs ?? SIZE_TIMEOUT_MS, maxBytes: 4096 }).catch(() => undefined);
   const m = r && r.code === 0 && !r.timedOut ? /^(\d+)\s/.exec(r.stdout) : null;
   return m ? Number(m[1]) * 1024 : null;
 }
