@@ -264,8 +264,13 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
     done.push(file);
   }
   // (Stage 10.5e) every marker in the same end: one ps environment table a look for all of them (a sweep per marker read
-  // that table, the biggest, again and again)
-  if (groups.length || all.length || o.held) {
+  // that table, the biggest, again and again). (Stage 12.1k) Not when the first look found nothing to end — no pidfile's
+  // group, leader or memory, nothing held, no marked process: endTree's second look is there for what forked between a
+  // look and the SIGSTOP of what that look found (the marker swept again once the tree stops growing, Stage 7.6c / 10.5k),
+  // and with nothing found there is nothing to fork; it would read ps once more (the environment table: 25-35 ms idle,
+  // 100+ under load) to stop nothing. What a look can miss whatever it found (a process forked and orphaned while ps
+  // read the table) the second look could miss as well.
+  if (groups.length || o.held || (all.length && markedNow().some((pid) => table!.has(pid)))) {
     const marked = marking ?? markedTree(tree, all, o);
     let first: ProcTable | undefined = table;
     const once: TreeOs = {

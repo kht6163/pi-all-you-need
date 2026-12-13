@@ -405,6 +405,13 @@ describe("the reaper (4, 5)", () => {
     expect(steps.indexOf("SIGKILL -600")).toBeGreaterThan(second);
     expect(steps.filter((s) => / (999|-555)$/.test(s))).toEqual(["SIGCONT -555", "SIGCONT 999"]);
     expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 610, 650, 651, 700], 3]);
+    // (Stage 12.1k) a first look that finds nothing to end (no pidfile, nothing marked or held) is the only look: its
+    // second would stop nothing (a runners' stop after commands that all ended, the lifeline of a server that ran none)
+    const quiet: string[] = [];
+    const unmarked = out.split("\n").filter((l) => !l.includes("PIAYN_RUN=")).join("\n");
+    mkdirSync(join(tmp, "held-none"), { recursive: true });
+    const none = reapAll(join(tmp, "held-none"), { run: (_f: string, a: string[]) => { quiet.push(a.join(" ")); return { status: 0, stdout: unmarked }; }, ps: "/bin/ps", os: "linux", self: 900, nonces: [N], signal: (pid, sig) => quiet.push(`${sig} ${pid}`) });
+    expect([quiet.length, none]).toEqual([1, { killed: [], pruned: 0 }]);
   });
 });
 
