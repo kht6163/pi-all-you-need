@@ -110,6 +110,8 @@ export default [
         await page.until(`${view} && ${view}.dataset.mode === "dark" && document.getElementById("text").value === ""`, "/design-open system");
         await page.eval(`history.back()`);
         await page.until(`!${shown} && ${layers(0)}`, "Back closed it");
+        // (Stage 12.1j) the pill is a lazy chunk (Pill.tsx, Stage 12.1e): its click only once it drew (shown, not pressed)
+        await page.until(`!document.getElementById("design-btn").hidden && document.getElementById("design-btn").getAttribute("aria-pressed") === "false"`, "the pill");
         await page.eval(`document.getElementById("design-btn").click()`);
         await page.until(`${shown} && ${view}`, "the pill opened the view again");
         // 390 px: the sections stack, nothing overflows sideways

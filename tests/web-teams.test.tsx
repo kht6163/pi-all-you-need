@@ -110,6 +110,7 @@ describe("the paused bar, Continue, the members listed", () => {
     document.body.append(text);
     try {
       await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
+      await W.waitFor(() => expect(bar.querySelector(".tm-card-h")).not.toBeNull()); // (Stage 12.1e: the bar's inside is the lazy Team.tsx's)
       const head = bar.querySelector(".tm-card-h")!, band = bar.querySelector(".card-f")!;
       expect([bar.hidden, bar.classList.contains("tm-card"), head.querySelector("h3")!.textContent, bar.querySelector("p.tm-bar-text")!.textContent, [...band.querySelectorAll("button")].map((b) => [b.className, b.textContent]), bar.querySelectorAll(".btn-primary").length])
         .toEqual([false, true, tt("team.stuck"), tt("team.paused", { max: 20 }), [["btn btn-sm tm-write", tt("team.write")], ["btn btn-primary btn-sm tm-resume tm-resume-bar", tt("team.resume")]], 1]);
@@ -123,6 +124,7 @@ describe("the paused bar, Continue, the members listed", () => {
   test("#tm-bar before #notice while the open session's team is paused: its text and Continue, which posts the resume", async () => {
     expect([bar.nextElementSibling!.id, bar.className, bar.getAttribute("role"), bar.hidden]).toEqual(["notice", "tm-bar tm-card", "status", true]);
     await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
+    await W.waitFor(() => expect(bar.querySelector(".tm-bar-text")).not.toBeNull()); // (the lazy Team.tsx drew it)
     expect([bar.hidden, bar.querySelector(".tm-bar-text")!.textContent, bar.querySelector("svg use")!.getAttribute("href")]).toEqual([false, tt("team.paused", { max: 20 }), "#i-users"]);
     const b = bar.querySelector<HTMLButtonElement>("button.btn.btn-primary.btn-sm.tm-resume.tm-resume-bar")!;
     expect([b.textContent, b.title]).toEqual([tt("team.resume"), tt("team.resumeTitle")]);

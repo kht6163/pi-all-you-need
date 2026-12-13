@@ -128,7 +128,7 @@ function storeDriven() {
 }
 
 describe("registrations and the load (index.ts)", () => {
-  test("the hooks a vanilla host calls, the SSE handlers, the overlays' occasions, the aux kind, /pip: the orders as before; no relocalize", () => {
+  test("the hooks a vanilla host calls, the SSE handlers, the overlays' occasions, the aux kind, /pip: the orders as before; no relocalize", async () => {
     expect(slotParts("quoteOffer").concat(slotParts("quoteStrips")).map((c) => `${c.id} ${c.order}`)).toEqual(["pip 4", "pip 13"]); // (Stage 8.6j: the composer's quotes' slots)
     expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["notAPage 41", "sessionOpen 34", "sessionForget 54", "sessionForget 83", "launcher 46", "sessionMenu 53", "sessionMenu 56", "userCard 54"]); // (53: the top bar's ⋯ PiP window, Stage 9.9a3)
     expect(rec.sse.map(([e, s, o]) => [e, s, o])).toEqual([["open", "both", 94], ["extensions", "both", 104], ["sessions", "both", 114]]);
@@ -136,7 +136,9 @@ describe("registrations and the load (index.ts)", () => {
     expect(ov).toEqual({ pip: { login: 64, settings: 34, "open:settings": 44 }, "pip-model": { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }, "pip-route": { hashchange: 24 } }); // (no hashchange for the panel: the window stays while sessions change)
     expect([rec.aux.map(([k]) => k), rec.commands.map(([n]) => n)]).toEqual([["pip"], ["pip"]]);
     // the header button's place before the status pill; the panel's inside #app (a modal's #app.inert covers it): their
-    // own hosts (Stage 8.9h: parts of places topbar.beforeStatus and app.end)
+    // own hosts (Stage 8.9h: parts of places topbar.beforeStatus and app.end); the button is the lazy Host.tsx's (Stage
+    // 12.1e): drawn once its chunk is here
+    await waitFor(() => expect($("pip-btn")).not.toBeNull());
     expect([partsOf("topbar.beforeStatus").length, partsOf("app.end").length, $("pip-btn").parentElement?.className, app.lastElementChild?.className]).toEqual([1, 1, "pip-btn-slot", "pip-host"]);
   });
 
@@ -148,8 +150,7 @@ describe("registrations and the load (index.ts)", () => {
 
   test("the button: hidden while off; its label and dot follow the panel and PiP's work; it toggles the panel", async () => {
     await fresh({ enabled: false });
-    await flush();
-    expect($("pip-btn").hidden).toBe(true);
+    await waitFor(() => expect($("pip-btn")?.hidden).toBe(true)); // (the lazy Host.tsx drew it, Stage 12.1e)
     await act(async () => { P.pipStore.setState({ now: { enabled: true, id: "17", busy: true } }); });
     const b = $("pip-btn");
     expect([b.hidden, b.dataset.state, b.getAttribute("aria-expanded"), b.title]).toEqual([false, "busy", "false", `${T("pip.open")} · ${T("pip.working")}`]);
