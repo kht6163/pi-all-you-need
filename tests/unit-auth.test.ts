@@ -266,6 +266,32 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     expect([auth.checkToken(tokB), auth.checkToken(tokA), auth.generation]).toEqual([true, false, g + 1]);
   });
 
+  // (Stage 12.1c) the new token's empty sessions.json could not be written: the old one must not load after a restart
+  test.skipIf(process.getuid?.() === 0)("a token change in an unwritable data folder: the old browser session is refused after a restart too; warned without secrets", async () => {
+    const { Auth, createToken } = await import("../src/auth.ts");
+    const { createHash } = await import("node:crypto");
+    const d = join(tmp, "s121c-auth");
+    mkdirSync(d, { recursive: true, mode: 0o700 });
+    const tokA = createToken(d);
+    const auth = new Auth(d, 0);
+    const warnings: string[] = [];
+    auth.onWarn = (m) => warnings.push(m);
+    const cookie = auth.newSession();
+    expect([auth.checkToken(tokA), auth.checkSession(cookie)]).toEqual([true, true]);
+    const tokB = "b".repeat(43), s = join(d, "sessions.json");
+    chmodSync(d, 0o500); // no file can be made or removed in it; its files can still be written
+    try {
+      // another token written in place (a bigger file: a new stamp)
+      writeFileSync(join(d, "auth.json"), JSON.stringify({ tokenSha256: createHash("sha256").update(tokB).digest("hex"), createdAt: Date.now(), by: "hand" }));
+      expect([auth.checkToken(tokB), auth.checkSession(cookie)]).toEqual([true, false]);
+      const restarted = new Auth(d, 0);
+      expect([restarted.checkToken(tokB), restarted.checkSession(cookie)]).toEqual([true, false]);
+      expect([statSync(s).size, mode(s)]).toEqual([0, "600"]); // emptied in place
+      expect(warnings.map((w) => w.includes(s) && /\((EACCES|EPERM)\)/.test(w))).toEqual([true, true]);
+      for (const secret of [cookie, tokA, tokB]) expect(warnings.join("\n")).not.toContain(secret);
+    } finally { chmodSync(d, 0o700); }
+  });
+
   test("--auth token: login required, cookie, Origin required even with Bearer, 429 lockout, rotation (as before)", async () => {
     const h = join(tmp, "s18-token");
     const noTok = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", String(PORT), "--auth", "token"], { PIAYN_STUB: "1" });

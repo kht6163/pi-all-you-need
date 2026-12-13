@@ -630,7 +630,7 @@ export function fsHelperSpawn(open: HelperOpen, command: string, root: string, o
     const proc: HelperProc = {
       stdin: {
         write: (s: string) => { chain = chain.then(() => ch.write(enc.encode(s))).catch(() => {}); return true; },
-        end: () => { chain.then(() => ch.end()); },
+        end: () => { chain.then(() => ch.end()).catch(() => {}); }, // (Stage 12.1c) a channel already gone: as write's
       },
       stdout,
       exited: ch.exited.then((x) => x.code),

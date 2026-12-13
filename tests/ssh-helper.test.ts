@@ -709,6 +709,20 @@ describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => 
     // (Stage 10.8l, SR9 S3) rootState answers one of its three words, never a path or an object
     expect(["ok", "project_missing", "project_replaced", "/etc", "/r", {}, null, 1].map((v) => check("rootState", { ok: true, value: v }))).toEqual([true, true, true, false, false, false, false, false]);
   });
+
+  test("fs mode: closing a helper's stdin on a channel already gone rejects nothing (Stage 12.1c)", async () => {
+    const gone = new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+    const ch: SshChannel = { stdout: gone, stderr: gone, write: async () => {}, end: () => { throw new Error("the channel is gone"); }, kill() {}, exited: Promise.resolve({ code: 0, signal: null }) };
+    const proc = await fsHelperSpawn(async () => ch, "unused", "/r")();
+    const unhandled: unknown[] = [];
+    const note = (e: unknown) => { unhandled.push(e); };
+    process.on("unhandledRejection", note);
+    try {
+      proc.stdin.end();
+      await Bun.sleep(10);
+    } finally { process.off("unhandledRejection", note); }
+    expect(unhandled).toEqual([]);
+  });
 });
 
 // ---- over the fake ssh ----------------------------------------------------------------------------------------------

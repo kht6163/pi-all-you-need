@@ -1,7 +1,7 @@
 // Login token: stored only as a SHA-256 hash (data/auth.json, 600). Browser sessions: random cookie value, stored hashed
 // (data/sessions.json, 600). Comparisons use crypto.timingSafeEqual. Nothing here is ever logged.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, truncateSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { HEX64 } from "./ids.ts";
 
@@ -89,7 +89,7 @@ export class Auth {
     this.sessions.clear();
     const s = join(this.dataDir, "sessions.json");
     if (!rotated) try { for (const [k, v] of Object.entries<number>(JSON.parse(readFileSync(s, "utf8")))) if (v > Date.now()) this.sessions.set(k, v); } catch {}
-    else try { this.persist(); } catch {} // a new token: no session survives, even one this process saved mid-rotation
+    else this.dropSaved(s); // a new token: no session survives, even one this process saved mid-rotation
     if (!first) { this.generation++; for (const l of this.listeners) l(); }
   }
   onChange(l: () => void): () => void { this.listeners.add(l); return () => this.listeners.delete(l); }
@@ -129,6 +129,17 @@ export class Auth {
   endSession(value: string | undefined) {
     if (!value) return;
     if (this.sessions.delete(sha256(value).toString("hex"))) { this.persist(); for (const l of this.listeners) l(); }
+  }
+  /**
+   * (Stage 12.1c) A new token's sessions.json: none saved. When it cannot be replaced (an unwritable data folder) it is
+   * removed, else emptied in place (an empty file loads no session): a restart must not read the old token's sessions
+   * back. Each failure is warned (the file's path and the error's code only: never a session or the token).
+   */
+  private dropSaved(s: string) {
+    const code = (e: unknown) => String((e as { code?: unknown })?.code ?? "unknown error");
+    try { this.persist(); return; } catch (e) { this.onWarn?.(`warning: ${s} could not be replaced after a login token change (${code(e)}); removing it`); }
+    try { unlinkSync(s); return; } catch (e) { if (code(e) === "ENOENT") return; this.onWarn?.(`warning: ${s} could not be removed (${code(e)}); emptying it`); }
+    try { truncateSync(s, 0); } catch (e) { this.onWarn?.(`warning: ${s} could not be emptied (${code(e)}): the previous login token's browser sessions may come back after a restart; delete the file`); }
   }
   private persist() {
     writePrivate(join(this.dataDir, "sessions.json"), JSON.stringify(Object.fromEntries(this.sessions)));
