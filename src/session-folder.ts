@@ -19,7 +19,7 @@ import type { Agent } from "./agent.ts";
 export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionWorktree | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   const w = meta?.worktree;
-  if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? ""), ...(Array.isArray(w.copied) ? { copied: w.copied } : {}) };
+  if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? ""), ...(typeof w.made === "string" ? { made: w.made } : {}), ...(Array.isArray(w.copied) ? { copied: w.copied } : {}) };
   // a linked session (a subagent, Stage 3.2h, or a team member, links.ts: one level, neither has linked sessions of its
   // own) working in its parent's worktree: that one, marked shared (its delete, Remove worktree and the like never act
   // on it: the parent owns it); only while the linked session's folder is that worktree or one inside it (a team member
@@ -87,7 +87,8 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     // (Stage 10.3b, D486) the ignored files the make copied, as it left them (src/worktree-loss.ts: not lost while so)
-    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source, ...(wt.copied?.length ? { copied: wt.copied.slice(0, 1000) } : {}) };
+    // (Stage 11.9t, D601) made: the branch piayn made (its removal may delete it; another the worktree is switched to, never)
+    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source, made: wt.made ?? wt.branch, ...(wt.copied?.length ? { copied: wt.copied.slice(0, 1000) } : {}) };
     delete m.worktreePending; // (Stage 6.8j) made
     delete m.worktreeClaim; // (Stage 6.9a) its claim only names what the session has now
   }, context);
@@ -109,20 +110,22 @@ export async function clearWorktreeClaim(conv: any, claim: string): Promise<void
  * follows, so its list row, the Remove worktree confirmation, answer, log line and note name the branch that keeps its
  * work. The caller holds the session lock. Nothing when the session has no worktree (any more).
  */
-export async function setWorktreeBranch(conv: any, branch: string): Promise<void> {
+export async function setWorktreeBranch(conv: any, branch: string, o: { made?: true } = {}): Promise<void> {
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
-    if (m.createdAt && !m.deletedAt && m.worktree && typeof m.worktree === "object") m.worktree = { ...m.worktree, branch };
+    // (Stage 11.9t, D601) `made`: piayn's own rename of the branch it made (nameBranch) — `made` follows; a switch does not
+    if (m.createdAt && !m.deletedAt && m.worktree && typeof m.worktree === "object") m.worktree = { ...m.worktree, branch, ...(o.made ? { made: branch } : {}) };
   }, context);
 }
 /**
  * After its worktree folder was removed: the session's cwd goes back to the project root `root`, meta.worktree goes and
  * the note says the branch stays. The caller holds the session lock (withSessionLock) and checked it is not working.
  */
-export async function detachWorktree(conv: any, root: string, wt: SessionWorktree): Promise<void> {
+export async function detachWorktree(conv: any, root: string, wt: SessionWorktree, o: { branchGone?: boolean; nested?: number } = {}): Promise<void> {
   await conv.configure({ cwd: root }, context);
   await conv.commit(async (tx: any) => { const m = await tx.doc(SessionMeta, conv.id); if (m.createdAt) delete m.worktree; }, context);
-  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch, at: Date.now() } } }, context);
+  // (Stage 11.9t, D601) branchGone: its branch went with it (no commit of its own); nested: the worktrees removed inside it
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch, ...(o.branchGone ? { branchGone: true } : {}), ...(o.nested ? { nested: o.nested } : {}), at: Date.now() } } }, context);
 }
 
 // ---- Changes (Stage 2.5a, src/changes.ts): the files the agent edited, and the note of a revert.

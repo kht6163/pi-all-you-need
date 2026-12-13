@@ -143,7 +143,7 @@ describe("a local project whose worktree waits at its checkout", () => {
     expect((await del).status).toBe(200);
     expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200); // (Stage 9.5g1: the folder goes once deleted for good)
     expect([(await c.get(`/api/sessions/${id}/state`)).status, existsSync(join(root, ".piayn", "worktrees", id))]).toEqual([404, false]);
-    expect(hostGit(root, ["branch", "--list", `piayn/${id}`]).trim()).toBe(`piayn/${id}`); // (the branch stays, as for any delete)
+    expect(hostGit(root, ["branch", "--list", `piayn/${id}`]).trim()).toBe(""); // (Stage 11.9t, D601: no commit of its own, it goes with the folder)
   }, 60_000);
   // (Stage 7.8e: a server killed while the worktree is being made is tests/worktree-leftover.test.ts "a server killed while git
   // checks the worktree out")

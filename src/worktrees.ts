@@ -9,7 +9,10 @@
 // prompt): the repository's config and hooks are the agent's to write. A worktree starts with the source folder as it
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
 // ignored; copied by the backend, at most COPY_MAX_BYTES together). Ignored files (node_modules) are not copied.
-// The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
+// (Stage 11.9t, D601; until then "the branch stays when the worktree is removed") When the worktree is removed (Remove
+// worktree, a deleted session's finish) the branch piayn made for it goes only when none of its commits is its own
+// (src/worktree-life.ts settleBranch: all of them in another branch, a remote-tracking ref or a tag); one with commits of
+// its own stays, with them, and so does a branch the agent switched the worktree to.
 // (Stage 6.9a, D368) A make that does not end in the session (git worktree add failing, the server or an SSH host's
 // helper killed meanwhile) leaves nothing of its own: before git makes them, the folder and the branch it picked are
 // named in a claim (claimPath), and dropClaim removes what a claim names and nothing else, when git says it is so.
@@ -27,7 +30,7 @@ import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
-import { outcomeTotals, removeChecked } from "./worktree-life.ts";
+import { branchVerdict, outcomeTotals, removeChecked, type RemoveOutcome } from "./worktree-life.ts";
 import { WORKTREES_DIR, worktreeRootOf } from "./worktree-gone.ts";
 
 export type Worktree = {
@@ -240,25 +243,18 @@ async function dropClaimNow(runner: WtBackend, root: string, sessionId: string, 
   // git's record of a folder gone (as removeWorktree; a record git half made and locked stays)
   const pr = await git(runner, root, ["worktree", "prune"]);
   if (pr.code !== 0) throw new Error(`git worktree prune failed: ${why(pr)}`);
+  // (Stage 11.9t, D601) the branch by the one rule (src/worktree-life.ts branchVerdict: a commit only refs/stash or
+  // notes hold is its own now — D368 counted every ref), deleted only at the tip it looked at
   const ref = `refs/heads/${c.branch}`;
-  const tip = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  const at = tip.stdout.trim();
-  if (tip.code === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(at)) {
-    const [wl, held, sym] = await Promise.all([
-      git(runner, root, ["worktree", "list", "--porcelain"]),
-      git(runner, root, ["for-each-ref", "--count=2", "--contains", at, "--format=%(refname)"]),
-      git(runner, root, ["symbolic-ref", "-q", ref]),
-    ]);
-    if (wl.code !== 0 || wl.truncated || held.code !== 0 || (sym.code !== 0 && sym.code !== 1)) throw new Error(`git could not tell where the branch is: ${why(wl.code !== 0 || wl.truncated ? wl : held.code !== 0 ? held : sym)}`);
-    if (sym.code === 0) kept.push(`the branch ${c.branch} (a symbolic ref)`); // (never a make's: its deletion would take its target)
-    else if (wl.stdout.split("\n").some((x) => x.trim() === `branch ${ref}`)) kept.push(`the branch ${c.branch} (checked out)`);
-    else if (!held.stdout.split("\n").some((x) => x.trim() && x.trim() !== ref)) kept.push(`the branch ${c.branch} (commits of its own)`);
-    else {
-      const d = await git(runner, root, ["update-ref", "--no-deref", "-d", ref, at]);
-      if (d.code !== 0) throw new Error(`git update-ref failed: ${why(d)}`);
-      removed.push(`the branch ${c.branch}`);
-    }
-  } else if (tip.code !== 1) throw new Error(`git rev-parse failed: ${why(tip)}`);
+  const v = await branchVerdict(runner, root, c.branch);
+  if ("ok" in v) {
+    const d = await git(runner, root, ["update-ref", "--no-deref", "-d", ref, v.tip]);
+    if (d.code !== 0) throw new Error(`git update-ref failed: ${why(d)}`);
+    removed.push(`the branch ${c.branch}`);
+  } else if (v.why === "symbolic") kept.push(`the branch ${c.branch} (a symbolic ref)`); // (never a make's: its deletion would take its target)
+  else if (v.why === "checked_out") kept.push(`the branch ${c.branch} (checked out)`);
+  else if (v.why === "commits") kept.push(`the branch ${c.branch} (commits of its own)`);
+  else if (v.why === "look_failed") throw new Error("git could not tell where the branch is");
   const gone: any = await runner.fs.call("remove", [claimPath(P, root, name), {}]);
   if (gone?.ok !== true) throw new Error(`could not remove the worktree's claim: ${failCode(gone)}`);
   return { claim: c, removed, kept };
@@ -967,20 +963,23 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
   }
 }
 
+/** A removal done: the inner worktrees removed (and whether each one's branch went), the made branch's end. */
+export type RemoveDone = Extract<RemoveOutcome, { removed: true }>;
 /**
- * Removes a worktree's folder (forced: uncommitted changes in it go too) and prunes git's record of it. The branch
- * stays, with whatever was committed on it. A folder already gone is only pruned. (Stage 11.9p, D596) The worktrees
- * of the repository inside it (an agent's `git worktree add` there) go first with a plain remove, and only when none
- * of them has anything to lose: else nothing is removed (src/worktree-life.ts removeChecked) and it throws
- * WorktreeError nested_worktrees (409, params {count, changes, env, unknown, locked}). Throws on a failure (git's
- * message, masked).
+ * Removes a worktree's folder (forced: uncommitted changes in it go too) and prunes git's record of it. A folder
+ * already gone is only pruned. (Stage 11.9p, D596) The worktrees of the repository inside it (an agent's `git worktree
+ * add` there) go first with a plain remove, and only when none of them has anything to lose: else nothing is removed
+ * (src/worktree-life.ts removeChecked) and it throws WorktreeError nested_worktrees (409, params {count, changes, env,
+ * unknown, locked}); `discardNested` (Stage 11.9t, D602: the person saw that loss) removes them forced. (D601) The
+ * removed inner ones' branches and `wt.made` (the branch piayn made; none: no branch is looked at) are deleted when
+ * none of their commits is their own (settleBranch); the others stay. Throws on a failure (git's message, masked).
  */
-export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
-  return repoGate(runner, root, () => removeNow(runner, root, wt));
+export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<Worktree, "path"> & { made?: string }, o: { discardNested?: boolean } = {}): Promise<RemoveDone> {
+  return repoGate(runner, root, () => removeNow(runner, root, wt, o));
 }
-async function removeNow(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
-  const out = await removeChecked(runner, root, wt, { slowMs: SLOW_MS });
-  if (out.removed) return;
+async function removeNow(runner: WtBackend, root: string, wt: Pick<Worktree, "path"> & { made?: string }, o: { discardNested?: boolean } = {}): Promise<RemoveDone> {
+  const out = await removeChecked(runner, root, { path: wt.path, ...(wt.made ? { made: wt.made } : {}) }, { slowMs: SLOW_MS, ...(o.discardNested ? { discardNested: true } : {}) });
+  if (out.removed) return out;
   if (out.why === "nested_changes" || out.why === "nested_locked") {
     const t = outcomeTotals(out);
     const which = out.nested.filter((l) => l.locked || !l.loss?.changes || !l.loss.env || l.loss.changes.count > 0 || l.loss.env.count > 0).map((l) => maskAll(l.path)).slice(0, 3).join(", ");
@@ -994,7 +993,7 @@ export async function discardWorktree(runner: WtBackend, root: string, wt: Workt
   return repoGate(runner, root, () => discardNow(runner, root, wt));
 }
 async function discardNow(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
-  await removeNow(runner, root, wt).catch(() => undefined);
+  await removeNow(runner, root, { path: wt.path }).catch(() => undefined);
   await git(runner, root, ["branch", "-D", "-q", wt.branch]);
 }
 

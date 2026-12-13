@@ -20,8 +20,8 @@ export type Deleted = {
   projectId?: string;
   /** meta.forkedFrom.sessionId: the chain the uploads (and, Stage 9.5g2, the rows) of an ancestor are kept for */
   forkedFrom?: string;
-  /** a copy of meta.worktree (the folder that goes when it is finished) */
-  worktree?: { path: string; branch: string; shared?: true };
+  /** a copy of meta.worktree (the folder that goes when it is finished; `made`, Stage 11.9t: the branch that may go with it) */
+  worktree?: { path: string; branch: string; made?: string; shared?: true };
   /** archived when deleted (its archivedAt): the restore archives it again */
   archived?: number;
   /** deleted by that session's delete (a parent's, a lead's): restored and finished with it */
@@ -44,6 +44,8 @@ export type Deleted = {
   /** the final hooks ended */
   hooks?: number;
   wt?: StepEnd;
+  /** (Stage 11.9t, D601) what became of the branches when its worktree went: deleted (no commit of their own), kept and why */
+  br?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
   up?: StepEnd;
   /** (Stage 9.5g2) its rows: purged, or kept (an ancestor of a live session, busy work) */
   rows?: "purged" | "kept";

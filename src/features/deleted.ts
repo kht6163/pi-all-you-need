@@ -36,6 +36,7 @@ import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
 import type { Uploads } from "../upload.ts";
 import { removeWorktree } from "../worktrees.ts";
+import { branchText, madeBranch } from "../worktree-life.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
 
 const ID = /^[1-9]\d{0,15}$/;
@@ -108,8 +109,17 @@ export function registerDeleted(d: DeletedDeps) {
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
     try {
-      await removeWorktree(b, p.path, wt);
-      log(`session ${id}: removed its worktree (branch ${maskAll(wt.branch)} kept)`);
+      // (Stage 11.9t, D601) the branch piayn made for it goes too when none of its commits is its own (`br` says)
+      const made = madeBranch(wt, id);
+      const done = await removeWorktree(b, p.path, { path: wt.path, ...(made ? { made } : {}) });
+      const ends = [...done.nested.filter((x) => x.branch).map((x) => ({ name: x.branch!, gone: x.branchGone })), ...(done.branch ? [done.branch] : [])];
+      if (ends.length) await write(id, (x) => {
+        x.br = {
+          ...(ends.some((e) => e.gone) ? { gone: ends.filter((e) => e.gone).map((e) => e.name) } : {}),
+          ...(done.branch && !done.branch.gone ? { kept: [{ name: done.branch.name, why: done.branch.why, ...(done.branch.unique !== undefined ? { unique: done.branch.unique } : {}) }] } : {}),
+        };
+      });
+      log(`session ${id}: removed its worktree (${branchText(wt.branch, done)})`);
       return "done";
     } catch (e: any) {
       const tries = (typeof it.wt === "object" ? it.wt.tries ?? 0 : 0) + 1;

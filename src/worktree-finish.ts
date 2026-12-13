@@ -71,7 +71,7 @@ export async function nameBranch(b: ProjectBackend, root: string, conv: any, mad
     log(`session ${conv.id}: its branch stays ${maskAll(made.worktree.branch)} (renaming it to ${maskAll(to)} failed: ${failed})`);
     return "rename_failed";
   }
-  await setWorktreeBranch(conv, to);
+  await setWorktreeBranch(conv, to, { made: true }); // (Stage 11.9t, D601: the branch piayn made, renamed)
   made.worktree.branch = to;
   return undefined;
 }

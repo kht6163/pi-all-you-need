@@ -1,6 +1,6 @@
 // The trash (Stage 9.5g1, D449; design .wt/notes/9.5/design-purge.md §9): a deleted session stays restorable for
 // TRASH_DAYS with its worktree folder and uploads; "delete for good" (or its time up) finishes it — worktree folder
-// gone (branch kept), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
+// gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -153,17 +153,17 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect((await c.get(`/api/trash/${b}/restore`)).status).toBe(405);
   }, 30000);
 
-  test("deleted again, then for good: the worktree folder (branch kept) and uploads go; no restore after", async () => {
+  test("deleted again, then for good: the worktree folder (and its empty branch) and uploads go; no restore after", async () => {
     expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
     expect(existsSync(wtPath(b))).toBe(true);
     const r = await c.post(`/api/trash/${b}/purge`, {});
     expect([r.status, r.j.purged]).toEqual([200, [b]]);
     expect([existsSync(wtPath(b)), existsSync(upPath(b))]).toEqual([false, false]);
-    expect(branches()).toContain(`piayn/${b}`);
+    expect(branches()).not.toContain(`piayn/${b}`); // (Stage 11.9t, D601: no commit of its own, it went with the folder)
     expect(await item(b)).toMatchObject({ state: "purging", restorable: false });
     const late = await c.post(`/api/trash/${b}/restore`, {});
     expect([late.status, late.j.code]).toEqual([409, "restore_too_late"]);
-    await waitLog(s, `session ${b}: removed its worktree (branch piayn/${b} kept)`);
+    await waitLog(s, `session ${b}: removed its worktree (branch piayn/${b} deleted: its commits are all in other branches)`);
     await waitLog(s, `session ${b}: removed its uploads`);
   }, 60000);
 
@@ -231,7 +231,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await start();
     await poll("the worktree folder and uploads gone", () => !existsSync(wtPath(e)) && !existsSync(upPath(e)), { ms: 15_000 });
     expect(await item(e)).toMatchObject({ state: "purging", restorable: false });
-    expect(branches()).toContain(`piayn/${e}`);
+    expect(branches()).not.toContain(`piayn/${e}`); // (Stage 11.9t, D601)
   }, 90000);
 
   test("a project deleted with its sessions skips the trash: their worktree folders and uploads go at once", async () => {

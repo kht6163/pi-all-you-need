@@ -451,7 +451,7 @@ export function deletedItem(m: any, at: number, now: boolean, by: string | undef
     at,
     ...(typeof m.projectId === "string" ? { projectId: m.projectId } : {}),
     ...(typeof f === "string" && /^\d+$/.test(f) ? { forkedFrom: f } : {}),
-    ...(wt && typeof wt.path === "string" ? { worktree: { path: wt.path, branch: String(wt.branch ?? ""), ...(wt.shared ? { shared: true as const } : {}) } } : {}),
+    ...(wt && typeof wt.path === "string" ? { worktree: { path: wt.path, branch: String(wt.branch ?? ""), ...(typeof wt.made === "string" ? { made: wt.made } : {}), ...(wt.shared ? { shared: true as const } : {}) } } : {}),
     ...(typeof m.archivedAt === "number" ? { archived: m.archivedAt } : {}),
     ...(by ? { by } : {}),
     ...(typeof link === "string" && /^\d+$/.test(link) ? { link: String(Number(link)) } : {}),

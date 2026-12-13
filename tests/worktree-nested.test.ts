@@ -7,7 +7,7 @@
 // files, a part not known), locked or not looked at refuses the whole removal (WorktreeError nested_worktrees: nothing
 // is removed); else the inner ones go deepest first with a plain `git worktree remove` (no force; each looked at again
 // right before: a plain remove takes the ignored worktrees inside it too, X4 (2) edge c), then the outer one as before.
-// Their branches stay (the branch rule is wave 11.8's). Over:
+// Their branches go when none of their commits is their own (Stage 11.9t, D601: tests/worktree-life.test.ts). Over:
 // - src/worktrees.ts removeWorktree on this computer (a real repository, testHostRunner): clean at depth 1 and 2, an
 //   ignored node_modules only; a tracked change, an ignored .env, a locked one, a dirty one at depth 2 under a clean one;
 // - the routes: GET /api/sessions/:id/worktree's loss.nested, DELETE's 409 nested_worktrees (nothing changed), the
@@ -62,7 +62,7 @@ describe("removeWorktree with worktrees inside (this computer)", () => {
   let n = 0;
   const fresh = () => repo(join(host.ws, `r${++n}`));
 
-  test("clean ones at depth 1 and 2 and one with an ignored node_modules only: all removed, deepest first; their branches stay", async () => {
+  test("clean ones at depth 1 and 2 and one with an ignored node_modules only: all removed, deepest first; their branches without commits of their own go (11.9t, D601)", async () => {
     const root = fresh();
     const { outer, at } = outerWith(root, "100", [".worktrees/a", ".worktrees/b"]);
     hostGit(at(".worktrees/a"), ["worktree", "add", "-q", "-b", "feat/deep", join(at(".worktrees/a"), ".worktrees/deep"), "HEAD"]);
@@ -70,7 +70,7 @@ describe("removeWorktree with worktrees inside (this computer)", () => {
     writeFileSync(join(at(".worktrees/b"), "node_modules", "x", "i.js"), "1\n");
     expect(await removed(root, outer)).toBe("removed");
     expect([existsSync(outer), listed(root)]).toEqual([false, [root]]);
-    expect(branches(root)).toEqual(["feat/100--worktrees-a", "feat/100--worktrees-b", "feat/deep", "main", "piayn/100"]);
+    expect(branches(root)).toEqual(["main", "piayn/100"]); // (piayn/100: no `made` given, not looked at)
   });
 
   test("one with a tracked change: refused, nothing removed (the outer folder, the inner file, every record)", async () => {

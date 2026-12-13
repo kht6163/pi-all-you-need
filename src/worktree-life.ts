@@ -1,20 +1,30 @@
-// A worktree's removal and the worktrees inside it (Stage 11.9p, D596; the smallest part of the design
-// .wt/notes/11.8/design-worktree-life.md §4.2–4.3, its names and definitions: wave 11.8 W1 adds the branch rule, `made`,
-// the forced discard of inner ones and the other paths to it). An agent may make worktrees of the project's repository
-// inside its session's worktree (`git worktree add .worktrees/x`, ignored or not). `git worktree remove --force --force`
-// of the outer one takes its folder whole, theirs with it: their uncommitted changes, new files and ignored env files
-// went without a word (X4 (1)), and prune then dropped their records. Every removal of a session's worktree
-// (src/worktrees.ts removeWorktree: Remove worktree, a deleted session's finish, the archived sessions' cleanup) now
-// looks first: git's own list (worktree list --porcelain) gives every worktree inside the outer folder, any depth (by
-// git's path and by real path); one with something to lose (src/worktree-loss.ts worktreeLoss: uncommitted changes,
-// ignored env files, a part not known), locked, or a list git did not give whole refuses the whole removal — nothing
-// is removed. Else the inner ones go deepest first with a plain `git worktree remove` (no force: git looks again, and
-// a locked one is refused by git before 2.31 shows `locked`), each looked at again right before (a plain remove of one
-// takes the ignored worktrees inside it too, X4 (2) edge c); then the outer one as before (forced: its own loss the
-// person saw in the delete confirmation, D333). Their branches stay. All of it runs in the caller's repository gate
-// (src/worktrees.ts repoGate, D545). Every git through the project's backend (this computer, or an SSH host's run mode).
+// A worktree's removal, the worktrees inside it and their branches (Stage 11.9p, D596; Stage 11.9t, D601·D602; design
+// .wt/notes/11.8/design-worktree-life.md §2·§4.2–4.4, design-fix.md §4.3–4.5). An agent may make worktrees of the
+// project's repository inside its session's worktree (`git worktree add .worktrees/x`, ignored or not). `git worktree
+// remove --force --force` of the outer one takes its folder whole, theirs with it: their uncommitted changes, new files
+// and ignored env files went without a word (X4 (1)), and prune then dropped their records. Every removal of a
+// session's worktree (src/worktrees.ts removeWorktree: Remove worktree, a deleted session's finish, the archived
+// sessions' cleanup) now looks first: git's own list (worktree list --porcelain) gives every worktree inside the outer
+// folder, any depth (by git's path and by real path); one with something to lose (src/worktree-loss.ts worktreeLoss:
+// uncommitted changes, ignored env files, a part not known), locked, or a list git did not give whole refuses the whole
+// removal — nothing is removed. Else the inner ones go deepest first with a plain `git worktree remove` (no force: git
+// looks again, and a locked one is refused by git before 2.31 shows `locked`), each looked at again right before (a
+// plain remove of one takes the ignored worktrees inside it too, X4 (2) edge c); then the outer one as before (forced:
+// its own loss the person saw in the delete confirmation, D333). `discardNested` (D602: the person saw the inner ones'
+// loss and chose to lose it) removes the inner ones forced instead, deepest first, looked at again before each step
+// (a locked one too from git 2.20; an older git refuses: remove_failed).
+// (Stage 11.9t, D601) The branches: one removed inner worktree's (any name) and the outer one's `made` (the branch
+// piayn made for the session, src/session-base.ts SessionWorktree.made: one the agent switched the worktree to is not
+// it) go by settleBranch: only when none of their commits is their own — `git rev-list --count <tip> --not
+// --exclude=<short name> --branches --remotes --tags` is 0 (the SHORT name: `--exclude` applies to --branches' names
+// without refs/heads/; with the full name nothing is excluded, the branch holds its own tip and every branch would
+// count 0, X4 (2) edge d), it is checked out in no worktree, it is not a symbolic ref; then `update-ref --no-deref -d
+// <ref> <tip>` (a tip that moved meanwhile: git refuses, it stays). refs/stash, refs/piayn/* and notes hold nothing
+// (they are not --branches --remotes --tags). One rev-list a branch (18–26 ms on 5,258 refs; for-each-ref --contains
+// took 0.5–1.6 s, X4 (2)). All of it runs in the caller's repository gate (src/worktrees.ts repoGate, D545). Every git
+// through the project's backend (this computer, or an SSH host's run mode, one step a channel).
 // git 2.17 at least: `--porcelain` (2.7), `-z` only from 2.36 (exit 129 before: asked again without it), the `locked`
-// and `prunable` lines from 2.31 (without them a lock is git's refusal of the plain remove).
+// and `prunable` lines from 2.31 (without them a lock is git's refusal of the plain remove), rev-list --exclude (1.9).
 import type { ProjectBackend } from "./backend.ts";
 import { maskAll, maskClip } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
@@ -88,8 +98,61 @@ export type NestedLook = { path: string; loss: WorktreeLoss | null; locked?: tru
 export const REMOVE_ERRORS = { nested_changes: null, nested_locked: null, look_failed: null, remove_failed: null } as const;
 export type RemoveErrorCode = keyof typeof REMOVE_ERRORS;
 export type RemoveOutcome =
-  | { removed: true; nested: { path: string; branch?: string }[] }
+  | { removed: true; nested: { path: string; branch?: string; branchGone: boolean }[]; branch?: BranchEnd }
   | { removed: false; why: RemoveErrorCode; nested: NestedLook[]; message?: string };
+
+/** Why a branch stays (settleBranch). */
+export type BranchKeptWhy = "commits" | "checked_out" | "symbolic" | "missing" | "moved" | "look_failed";
+/** What became of a branch: deleted, or kept and why (`unique`: its own commits, with "commits"). */
+export type BranchEnd = { name: string; gone: true } | { name: string; gone: false; why: BranchKeptWhy; unique?: number };
+/** Whether a branch may go: its tip, or why not. */
+export type BranchVerdict = { tip: string; ok: true } | { tip?: string; why: BranchKeptWhy; unique?: number };
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** `--exclude`'s pattern of a branch's short name (wildmatch: its special characters taken as themselves). */
+export const excludeOf = (short: string): string => short.replace(/[*?[\\]/g, (c) => `\\${c}`);
+
+/**
+ * Whether branch `branch` (its short name) may be deleted: it exists, is not a symbolic ref, is checked out in no
+ * worktree (`entries`: git's list as looked at, else asked here) and has no commit of its own (above). Throws never.
+ */
+export async function branchVerdict(r: WtBackend, root: string, branch: string, o: { entries?: readonly WtEntry[] } = {}): Promise<BranchVerdict> {
+  const ref = `refs/heads/${branch}`;
+  const tipRes = await git(r, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const tip = tipRes.stdout.trim();
+  if (tipRes.code === 1 || (tipRes.code === 0 && !tip)) return { why: "missing" };
+  if (tipRes.code !== 0 || !SHA.test(tip)) return { why: "look_failed" };
+  const [sym, list, count] = await Promise.all([
+    git(r, root, ["symbolic-ref", "-q", ref]),
+    o.entries ? Promise.resolve({ entries: [...o.entries] }) : listWorktrees(r, root),
+    git(r, root, ["rev-list", "--count", tip, "--not", `--exclude=${excludeOf(branch)}`, "--branches", "--remotes", "--tags"]),
+  ]);
+  if (sym.code === 0) return { tip, why: "symbolic" }; // (never deleted: its deletion would take its target)
+  if (sym.code !== 1 || "unknown" in list) return { tip, why: "look_failed" };
+  if (list.entries.some((e) => e.branch === ref)) return { tip, why: "checked_out" };
+  const n = Number(count.stdout.trim());
+  if (count.code !== 0 || !Number.isSafeInteger(n)) return { tip, why: "look_failed" };
+  return n === 0 ? { tip, ok: true } : { tip, why: "commits", unique: n };
+}
+
+/** Deletes branch `branch` when branchVerdict says it may go, at the tip it looked at (CAS). Inside the repository gate. */
+export async function settleBranch(r: WtBackend, root: string, branch: string, o: { entries?: readonly WtEntry[] } = {}): Promise<BranchEnd> {
+  const v = await branchVerdict(r, root, branch, o);
+  if (!("ok" in v)) return { name: branch, gone: false, why: v.why, ...(v.unique !== undefined ? { unique: v.unique } : {}) };
+  const d = await git(r, root, ["update-ref", "--no-deref", "-d", `refs/heads/${branch}`, v.tip]);
+  return d.code === 0 ? { name: branch, gone: true } : { name: branch, gone: false, why: "moved" };
+}
+
+/**
+ * The branch of a session's worktree that piayn made (D601): its meta's `made`; a worktree attached before 11.9t has
+ * none — its branch then only when it is the session's own name (piayn/<id> or piayn/<id>-<n>), else none (the
+ * branch picker or an agent's checkout may have put another one there).
+ */
+export function madeBranch(wt: { branch: string; made?: string }, sessionId: string): string | undefined {
+  if (typeof wt.made === "string" && wt.made) return wt.made;
+  if (!/^\d+$/.test(sessionId)) return undefined;
+  return new RegExp(`^piayn/${sessionId}(?:-\\d+)?$`).test(wt.branch) ? wt.branch : undefined;
+}
 
 const depth = (P: PathFlavor, p: string) => P.resolve(p).split(/[\\/]+/).filter(Boolean).length;
 /** Whether an inner one loses something (or is not known). */
@@ -141,17 +204,21 @@ export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): Ne
 /**
  * Removes the worktree `outer.path` (forced, then prune) once every worktree inside it is gone: the inner ones are
  * removed first, deepest first, each with a plain `git worktree remove` — only when none of them loses anything, is
- * locked or could not be looked at; else nothing is removed (`removed: false` with why and what was looked at). A folder
- * already gone is only pruned. Inside the caller's repository gate.
+ * locked or could not be looked at; else nothing is removed (`removed: false` with why and what was looked at).
+ * `discardNested` (D602, the person saw their loss): the inner ones go forced (`--force --force`: a locked one too from
+ * git 2.20), still deepest first and looked at again before each. A folder already gone is only pruned. Then (D601)
+ * the removed inner ones' branches and the outer one's `made` branch go by settleBranch (the outer one's branch when it
+ * is another, the agent's, stays: not looked at). Inside the caller's repository gate.
  */
-export async function removeChecked(r: WtBackend, root: string, outer: { path: string }, o: { slowMs: number }): Promise<RemoveOutcome> {
+export async function removeChecked(r: WtBackend, root: string, outer: { path: string; made?: string }, o: { slowMs: number; discardNested?: boolean }): Promise<RemoveOutcome> {
   const P = r.path ?? POSIX_PATHS;
   const removed: { path: string; branch?: string }[] = [];
+  const force = !!o.discardNested;
   if (await r.pathKind(outer.path, { follow: true }) === "dir") {
     const first = await lookNested(r, root, outer.path);
     if ("unknown" in first) return { removed: false, why: "look_failed", nested: [], message: first.unknown };
-    if (first.looks.some(loses)) return { removed: false, why: "nested_changes", nested: first.looks };
-    if (first.looks.some((l) => l.locked)) return { removed: false, why: "nested_locked", nested: first.looks };
+    if (!force && first.looks.some(loses)) return { removed: false, why: "nested_changes", nested: first.looks };
+    if (!force && first.looks.some((l) => l.locked)) return { removed: false, why: "nested_locked", nested: first.looks };
     const branchOf = new Map(first.entries.map((e) => [e.path, e.branch?.replace(/^refs\/heads\//, "")]));
     const order = [...first.looks].sort((a, b) => depth(P, b.path) - depth(P, a.path));
     for (const one of order) {
@@ -159,10 +226,15 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
       const again = await lookNested(r, root, one.path);
       if ("unknown" in again) return { removed: false, why: "look_failed", nested: first.looks, message: again.unknown };
       if (again.looks.length) return { removed: false, why: "nested_changes", nested: again.looks, message: `a worktree appeared inside ${maskAll(one.path)}` };
-      const loss = await worktreeLoss(r, one.path).catch(() => null);
-      if (loses({ path: one.path, loss })) return { removed: false, why: "nested_changes", nested: [{ path: one.path, loss }] };
-      const rm = await git(r, root, ["worktree", "remove", one.path], { timeoutMs: o.slowMs });
-      if (rm.code !== 0) return { removed: false, why: "remove_failed", nested: first.looks, message: `git worktree remove ${maskAll(one.path)} failed: ${said(rm)}` };
+      if (!force) {
+        const loss = await worktreeLoss(r, one.path).catch(() => null);
+        if (loses({ path: one.path, loss })) return { removed: false, why: "nested_changes", nested: [{ path: one.path, loss }] };
+      }
+      const rm = await git(r, root, ["worktree", "remove", ...(force ? ["--force", "--force"] : []), one.path], { timeoutMs: o.slowMs });
+      if (rm.code !== 0) {
+        const old = force && one.locked ? " (a git before 2.20 does not remove a locked worktree: unlock it in a terminal, then try again)" : "";
+        return { removed: false, why: "remove_failed", nested: first.looks, message: `git worktree remove ${maskAll(one.path)} failed: ${said(rm)}${old}` };
+      }
       removed.push({ path: one.path, ...(branchOf.get(one.path) ? { branch: branchOf.get(one.path) } : {}) });
     }
     if (removed.length) {
@@ -175,5 +247,20 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
   }
   const p = await git(r, root, ["worktree", "prune"]);
   if (p.code !== 0) return { removed: false, why: "remove_failed", nested: [], message: `git worktree prune failed: ${said(p)}` };
-  return { removed: true, nested: removed };
+  // (D601) the branches: git's list once, after the removals (a branch still checked out elsewhere stays)
+  const wanted = [...removed.map((x) => x.branch).filter((b): b is string => !!b), ...(outer.made ? [outer.made] : [])];
+  const after = wanted.length ? await listWorktrees(r, root) : { entries: [] as WtEntry[] };
+  const settle = async (b: string): Promise<BranchEnd> => ("unknown" in after ? { name: b, gone: false, why: "look_failed" } : settleBranch(r, root, b, { entries: after.entries }));
+  const nested: { path: string; branch?: string; branchGone: boolean }[] = [];
+  for (const x of removed) nested.push({ ...x, branchGone: x.branch ? (await settle(x.branch)).gone : false });
+  return { removed: true, nested, ...(outer.made ? { branch: await settle(outer.made) } : {}) };
+}
+
+/** (Stage 11.9t, D601) A removal's branch in a log line (masked: repository-controlled names). */
+export function branchText(branch: string, done: { branch?: BranchEnd }): string {
+  const b = done.branch;
+  if (!b) return `branch ${maskAll(branch)} kept`;
+  if (b.gone) return `branch ${maskAll(b.name)} deleted: its commits are all in other branches${b.name === branch ? "" : `; branch ${maskAll(branch)} kept`}`;
+  const why = b.why === "commits" ? `${b.unique ?? "some"} commit(s) only there` : b.why.replace(/_/g, " ");
+  return `branch ${maskAll(b.name)} kept: ${why}${b.name === branch ? "" : `; branch ${maskAll(branch)} kept`}`;
 }

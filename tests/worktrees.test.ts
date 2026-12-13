@@ -1,7 +1,7 @@
 // Per-session git worktrees (Stage 2.3b, src/worktrees.ts): POST /api/sessions {projectId, worktree: true} makes
 // <root>/.piayn/worktrees/<id> on branch piayn/<id> (the source's uncommitted changes and new files carried over,
 // ignored files not), the session's tools (bash, write, the cwd and project_context sections) work there while
-// confinement stays the project root; DELETE /api/sessions/:id/worktree removes the folder (branch kept, cwd back to the
+// confinement stays the project root; DELETE /api/sessions/:id/worktree removes the folder (its branch kept only with commits of its own, Stage 11.9t; cwd back to the
 // root, a note); a session delete removes it too; a project that is not a git top level is refused with a reason.
 // Also createConfinedEnv's cwd (no runner needed) and the lib/i18n wiring. Servers run with PIAYN_STUB=1 on
 // 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
@@ -353,9 +353,10 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     expect(shell).toBe(false);
   }, 60000);
 
-  test("Remove worktree: folder gone, branch kept, cwd back to the root, note, row and state without it; again 404", async () => {
+  test("Remove worktree: folder gone, branch kept (a commit of its own), cwd back to the root, note, row and state without it; again 404", async () => {
+    hostGit(wtPath(sid), ["commit", "-q", "--allow-empty", "-m", "the session's own"]); // (Stage 11.9t, D601: else its branch goes too)
     const d = await c.del(`/api/sessions/${sid}/worktree`);
-    expect([d.status, d.j.ok, d.j.branch, d.j.session?.id, d.j.session?.worktree]).toEqual([200, true, `piayn/${sid}`, sid, undefined]);
+    expect([d.status, d.j.ok, d.j.branch, d.j.branchGone, d.j.session?.id, d.j.session?.worktree]).toEqual([200, true, `piayn/${sid}`, false, sid, undefined]);
     expect(existsSync(wtPath(sid))).toBe(false);
     expect(branches()).toContain(`piayn/${sid}`);
     expect(hostGit(P, ["worktree", "list"]).split("\n").map((l) => l.split(" ")[0])).not.toContain(wtPath(sid));
@@ -385,7 +386,7 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     expect((await c.post(`/api/trash/${sid2}/purge`, {})).status).toBe(200);
     expect((await c.get(`/api/sessions/${sid2}/worktree`)).status).toBe(404);
     expect(existsSync(wtPath(sid2))).toBe(false);
-    expect(branches()).toContain(`piayn/${sid2}`);
+    expect(branches()).not.toContain(`piayn/${sid2}`); // (Stage 11.9t, D601: no commit of its own, it went with the folder)
     await waitLog(s, `session ${sid2}: removed its worktree`);
   }, 60000);
 
@@ -397,7 +398,7 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" });
     expect([del.status, del.j]).toEqual([200, del.j]);
     expect(existsSync(wtPath(id))).toBe(false);
-    expect(branches()).toContain(`piayn/${id}`);
+    expect(branches()).not.toContain(`piayn/${id}`); // (Stage 11.9t, D601: no commit of its own)
     await s.stop();
   }, 60000);
 });
