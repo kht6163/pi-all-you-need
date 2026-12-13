@@ -61,20 +61,21 @@ beforeEach(async () => {
 /** A team message's row as the log draws it (KeyedRows: the row view's root is the node); again(item): its next state. */
 const drawn: (() => void)[] = [];
 afterEach(() => { act(() => { for (const done of drawn.splice(0)) done(); }); });
-function card(item: Record<string, unknown>) {
+async function card(item: Record<string, unknown>) {
   const col = document.createElement("div");
   document.body.append(col); // (in the page: the toggle keeps the focus)
   const draw = (it: Record<string, unknown>) => <KeyedRows container={col} rows={[{ key: "m", item: it, sig: JSON.stringify(it) }]} views={(x: any) => transcriptView(x.type)} />;
   let r!: ReturnType<typeof render>;
   act(() => { r = render(draw(item), { container: document.createElement("div") }); });
   drawn.push(() => { r.unmount(); col.remove(); });
+  await W.waitFor(() => expect(col.firstElementChild).not.toBeNull()); // (Stage 12.1e: the row view is a lazy chunk, Team.tsx)
   return { n: col.firstElementChild as HTMLElement, again: (it: Record<string, unknown>) => act(() => { r.rerender(draw(it)); }) };
 }
 
 describe("the team message", () => {
   test("from (a link to the sender) -> to the lead, its time, Original, the message as Markdown in this session, the cut note", async () => {
     const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1, entryId: 4 };
-    const { n, again } = card(item);
+    const { n, again } = await card(item);
     expect([n.tagName, n.className, n.dataset.from, n.dataset.key, n.dataset.eid, n.dataset.itype, n.querySelector("summary.tm-head > .verb")!.textContent, n.querySelector(".tm-q")!.textContent]).toEqual(["DETAILS", "tool tm-msg msg", "team", "m", "4", "team-message", tt("team.got"), "**done**"]);
     const a = n.querySelector<HTMLAnchorElement>(".tm-head .tm-who > a.tm-from")!;
     expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, n.querySelector(".tm-to")!.getAttribute("aria-label"), !!n.querySelector(".tm-head time.msg-time")]).toEqual(["rev", "#16", tt("team.openTitle"), tt("team.lead"), tt("team.to", { name: tt("team.lead") }), true]);
@@ -91,12 +92,12 @@ describe("the team message", () => {
     expect([raw.getAttribute("aria-pressed"), n.querySelector(".tm-body")!.textContent]).toEqual(["false", "done"]);
   });
 
-  test("from the lead (no link), to a member; the end of a member's run as a note badge (D266), another note none", () => {
-    const l = card({ type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" }).n;
+  test("from the lead (no link), to a member; the end of a member's run as a note badge (D266), another note none", async () => {
+    const l = (await card({ type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" })).n;
     expect([l.querySelector("span.tm-from")!.textContent, l.querySelector(".tm-to")!.textContent, l.querySelector("a")]).toEqual([tt("team.lead"), "rev", null]);
-    const a = card({ type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" }).n.querySelector<HTMLElement>(".tm-note")!;
+    const a = (await card({ type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" })).n.querySelector<HTMLElement>(".tm-note")!;
     expect([a.textContent, a.dataset.note, a.title, a.className]).toEqual([tt("team.note.failed"), "failed", tt("team.noteTitle"), "badge tm-note st-fail"]);
-    expect(card({ type: "team-message", from: "rev", to: "lead", note: "<b>", text: "y" }).n.querySelector(".tm-note")).toBe(null);
+    expect((await card({ type: "team-message", from: "rev", to: "lead", note: "<b>", text: "y" })).n.querySelector(".tm-note")).toBe(null);
   });
 });
 

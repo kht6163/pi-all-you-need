@@ -1,6 +1,6 @@
-// The PiP parts of the first chunk (Stage 8.3a, D419): the header button (#pip-btn, before the status pill: hidden
-// while the "pip" switch is off; data-state busy / unread its dot) and the panel's host in #app, which fetches the
-// panel's chunk (Panel.tsx) the first time it opens and keeps it drawn (hidden) after it closed.
+// The PiP parts (Stage 8.3a, D419; a lazy chunk since Stage 12.1e, index.ts registers them): the header button
+// (#pip-btn, before the status pill: hidden while the "pip" switch is off; data-state busy / unread its dot) and the
+// panel's host in #app, which fetches the panel's chunk (Panel.tsx) the first time it opens and keeps it drawn (hidden) after it closed.
 import { lazy, Suspense, useState } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";

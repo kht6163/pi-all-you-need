@@ -14,11 +14,19 @@ import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
+import { withCss } from "../../core/css.ts";
+import { chunk } from "../../core/chunk.ts";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel, withReq } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { icon as libIcon } from "../../lib/core-markdown.ts";
 
+// (Stage 12.1e, W9) the panel's frame, the log row and a session row's mark are a lazy chunk (BgParts.tsx: its rules
+// with it); the panel's at the first idle after boot, the others at their first mount
+const parts = () => chunk(withCss("background", import("./BgParts.tsx")));
+const BgSheet = lazyPart(() => parts().then((m) => m.BgSheet), { early: true });
+const BgRow = lazyPart(() => parts().then((m) => m.BgRow));
+const BgRowMark = lazyPart(() => parts().then((m) => m.BgRowMark));
 part("layers", BgSheet, { order: 20 }); // (Stage 8.9g, D438)
 registerTranscriptView("background", BgRow);
 expose("openBg", openBg); // (window.__piayn.openBg)

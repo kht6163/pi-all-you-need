@@ -686,6 +686,7 @@ describe("the vanilla hosts' parts (hooks)", () => {
     api({});
     const C = slotParts<{ args: unknown[] }>("quoteOffer")[0]!.Component;
     const r = render(<div className="qr-offers"><C args={["a passage"]} /></div>);
+    await waitFor(() => expect(r.container.querySelector(".pip-ask")).not.toBeNull()); // (Stage 12.1e: QuoteParts.tsx is a lazy chunk)
     const pill = r.container.querySelector(".qr-offer.pip-ask") as HTMLButtonElement;
     expect([pill.hidden, pill.textContent]).toEqual([false, T("pip.askQuote")]);
     r.rerender(<div className="qr-offers"><C args={[""]} /></div>);
@@ -705,6 +706,7 @@ describe("the vanilla hosts' parts (hooks)", () => {
     api({});
     const C = slotParts<{ args: unknown[] }>("quoteStrips")[0]!.Component;
     const r = render(<div className="qr-acts"><C args={["12", 2, false]} /></div>);
+    await waitFor(() => expect(r.container.querySelector(".pip-to-pip")).not.toBeNull()); // (Stage 12.1e: a lazy chunk)
     const b = r.container.querySelector(".qr-act.pip-to-pip") as HTMLButtonElement;
     expect([b.hidden, b.disabled, b.textContent, b.title]).toEqual([false, false, T("quote.toPip"), T("quote.toPipTitle")]);
     r.rerender(<div className="qr-acts"><C args={["12", 2, true]} /></div>);

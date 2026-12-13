@@ -49,16 +49,17 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * about 300 / 235 at the end (peek, the sheets' frames); 280 needs a late stage for whole feature folders (D432 turned,
  * a D443 candidate), 200 needs another runtime than react-dom (64.7 KB of the first JS).
  */
-export const FIRST_SCREEN_KB = 323; // (Stage 9.9a, D464: back to 323 once the top chips went into the lazy overview; was 325 for a while, user 2026-12-06 Q11)
+export const FIRST_SCREEN_KB = 319; // (Stage 12.1e, W9: 316.5 -> 311.8 measured, lowered by as much; Stage 9.9a, D464: 323 once the top chips went into the lazy overview; was 325 for a while, user 2026-12-06 Q11)
 /**
  * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
  * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
  * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 262.2, ceil + 5 again;
- * Stage 8.9i (D438): 261.9, ceil + 5 = 267; wave 9.1 (D442): 249.6, ceil + 5 = 255; the goal 200 is WEB_FIRST_GOAL_KB
- * (not reached: the road in FIRST_SCREEN_KB's note).
+ * Stage 8.9i (D438): 261.9, ceil + 5 = 267; wave 9.1 (D442): 249.6, ceil + 5 = 255; Stage 12.1e (W9: the background,
+ * teams, PiP, SSH and design parts not on the first screen lazy): 252.5 -> 248.8, lowered by as much (252); the goal 200
+ * is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
  */
-export const WEB_FIRST_KB = 255;
+export const WEB_FIRST_KB = 252;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 /** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
@@ -648,6 +649,10 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     // fetches them at the first idle after boot (web/core/after-boot.ts) or when first used
     for (const f of ["web/features/find/logic.ts", "web/features/ctx/dialog.ts", "web/features/ctx/flows.ts", "web/features/ctx/panel.ts", "web/features/cleanup/lines.ts", "web/features/cleanup/plan.ts", "web/lib/pip-rows.ts", "web/lib/peek.ts"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
     for (const f of ["web/features/find/late.ts", "web/features/ctx/late.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, true]);
+    // (Stage 12.1e, W9) the parts of the conditional features (their index.ts registers them as lazy parts): background's
+    // panel frame, log row and row mark; a team message's row, the paused card and Continue; PiP's button, panel place and
+    // quotes' buttons; SSH's picker group and projects line; the design pill
+    for (const f of ["web/features/background/BgParts.tsx", "web/features/teams/Team.tsx", "web/features/pip/Host.tsx", "web/features/pip/QuoteParts.tsx", "web/features/ssh/Outside.tsx", "web/features/design/Pill.tsx"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
     // (Stage 11.4i) the e2e's window.__piayn (its getters, window.PiaynLib) is its own chunk, put on by boot once it is
     // here; the registry the features call (expose) stays first
     expect([existsSync(join(ROOT, "web/core/test-window-late.ts")), inFirst(join(ROOT, "web/core/test-window-late.ts")), inFirst(join(ROOT, "web/core/test-window.ts"))]).toEqual([true, false, true]);

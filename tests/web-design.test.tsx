@@ -150,6 +150,7 @@ describe("design mode (web/features/design)", () => {
     expect(reqs.filter((r) => r.method === "POST").map((r) => [r.path, r.body])).toEqual([[`${base}/open`, { path: "/p/landing.html" }]]);
     expect([store.cv?.sid, memOf(SID).did, memOf(SID).n, page.layers, main.classList.contains("dsn-open"), $("#design").hidden, $("#design-grip").hidden, main.dataset.dsnSplit]).toEqual([SID, "h-landing", 2, ["design"], true, false, false, "38"]);
     expect(page.log.filter((l) => l[0] === "pnlNote")).toEqual([["pnlNote", SID, "d", 1]]);
+    await W.waitFor(() => expect($("#design-btn .dsn-pill-text")).not.toBeNull()); // (Stage 12.1e: the pill is a lazy chunk)
     expect([$("#design-btn").hidden, $("#design-btn").getAttribute("aria-pressed"), $("#design-btn .dsn-pill-text").textContent]).toEqual([false, "true", tt("design.pillCount", { count: 2 })]);
     // Esc on the canvas: a person's close (recorded, the focus to the pill)
     await act(async () => { $("#design").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });

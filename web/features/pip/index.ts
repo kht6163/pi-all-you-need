@@ -5,13 +5,14 @@
 // PiP's box) and "/pip <text>" (opens it and sends the text). The "pip" switch off: the button and the panel go. PiP is
 // never shown as a page: #<PiP's id> opens the panel instead. Messages PiP sent to a session show "via PiP" above their
 // bubble in the main log (the userCard hook).
-// The first chunk has only this, store.ts and Host.tsx: the header button's island before the status pill, the
-// panel's island in #app, PiP's aux stream kind and SSE handlers, the hooks a vanilla host calls, the overlays'
-// occasions, "/pip", Alt+A, the load's route check and old keys (their orders as before). The panel (Panel.tsx,
+// The first chunk has only this and store.ts (Host.tsx and QuoteParts.tsx a lazy chunk since Stage 12.1e): the header
+// button's place before the status pill, the panel's place in #app, PiP's aux stream kind and SSE handlers, the hooks
+// a vanilla host calls, the overlays' occasions, "/pip", Alt+A, the load's route check and old keys (their orders as before). The panel (Panel.tsx,
 // ModelMenu.tsx) and its actions (actions.ts, geo.ts) are lazy chunks, fetched on the first open.
 // (Stage 8.9h, D438) The button and the panel are parts of the app's one root: their own hosts (.pip-btn-slot in place
 // topbar.beforeStatus, .pip-host in app.end at 30). The panel is a box in #app, not a window of its own
 // (no documentPictureInPicture): no second root.
+import { createElement } from "react";
 import { hook } from "../../core/hub.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
@@ -22,10 +23,20 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onForget, onOpen } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
-import { PipButton, PipHost } from "./Host.tsx";
-import { AskPip, ToPip } from "./QuoteParts.tsx";
 import { pipPut } from "./storage.ts";
 import * as P from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 12.1e, W9) the button, the panel's place and the quotes' buttons are lazy chunks (Host.tsx, QuoteParts.tsx):
+// the header's at the first idle after boot; until the panel's place is here, its closed box (#pip, hidden)
+const Closed = () => createElement("aside", { className: "pip", id: "pip", hidden: true });
+const host = () => chunk(import("./Host.tsx"));
+const quotes = () => chunk(import("./QuoteParts.tsx"));
+const PipButton = lazyPart(() => host().then((m) => m.PipButton), { early: true });
+const PipHost = lazyPart(() => host().then((m) => m.PipHost), { frame: Closed, early: true });
+const AskPip = lazyPart(() => quotes().then((m) => m.AskPip));
+const ToPip = lazyPart(() => quotes().then((m) => m.ToPip));
 
 // the header button, before the status pill; the panel inside #app (a modal's #app.inert covers it)
 hostPart("topbar.beforeStatus", { tag: "span", className: "pip-btn-slot" }, PipButton);

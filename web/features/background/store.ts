@@ -8,7 +8,7 @@ import { latest } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
-import { bgCountsApply } from "../../lib/background.ts";
+import { bgCountsApply } from "../../lib/background-first.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type Task = { id: string; sessionId?: string; command?: string; status?: string; pid?: number; startedAt?: number; [k: string]: unknown };

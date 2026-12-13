@@ -2,6 +2,8 @@
 // group's title line (Stage 4.6f), the live output buffer a viewer keeps (merging `event: bg-output` pieces by their
 // byte offsets, bounded) and the running counts by session. The pill, the panel, the row marks and the card:
 // public/app.d/background.js.
+import { bgCountsApply } from "./background-first";
+export { bgCountsApply };
 /** Characters of output a viewer keeps (the oldest lines go first). */
 export const BG_VIEW_MAX = 256 * 1024;
 /** The badge of a task: the i18n key and params, and its tone (running, done, error, interrupted). */
@@ -60,13 +62,6 @@ export function bgMerge(buf: any, piece: any, max = BG_VIEW_MAX) {
   if (piece.to <= buf.to) return { ...buf, add: "", cut: false };
   if (piece.from !== buf.to) return null;
   return { ...bgBound({ ...buf, to: piece.to, text: buf.text + piece.text, cut: false }, max), add: piece.text };
-}
-/** The running counts by session after `event: background` {id, running}. */
-export function bgCountsApply(counts: any, ev: any) {
-  if (!ev || typeof ev.id !== "string" || !Number.isSafeInteger(ev.running) || ev.running < 0) return counts;
-  const next = { ...counts };
-  if (ev.running) next[ev.id] = ev.running; else delete next[ev.id];
-  return next;
 }
 /** The counts from GET /api/background's running list. */
 export function bgCountsOf(running: any) {

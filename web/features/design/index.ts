@@ -23,7 +23,6 @@ import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { canvas, dssForget } from "../design-system/store.ts";
 import { closeViewer, viewerNow } from "../viewer/store.ts";
 import type { ArcItem, DsgItem } from "./Cards.tsx";
-import { Pill } from "./Pill.tsx";
 import { CanvasPart } from "./CanvasPart.tsx";
 import { close, compareOff, cv, dz, forget, load, look, lookRead, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
@@ -34,6 +33,8 @@ import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design-first.ts";
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
 const ArchifyCard = lazyPart(() => import("./Cards.tsx").then((m) => m.ArchifyCard));
 const DesignToolCard = lazyPart(() => import("./Cards.tsx").then((m) => m.DesignToolCard));
+// (Stage 12.1e, W9) the header pill too (its button stays hidden until it draws)
+const Pill = lazyPart(() => import("./Pill.tsx").then((m) => m.Pill));
 
 // the System view draws the canvas again and closes it (Ask Pi to scan on a phone)
 canvas.render = render;

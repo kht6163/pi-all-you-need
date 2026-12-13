@@ -13,14 +13,19 @@ import { contribute } from "../../core/slots.ts";
 import { pageStores } from "../../core/stores.ts";
 import { deleteConfirm, TeamMark } from "./marks.tsx";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { TeamBar, TeamMessageRow, teamResume } from "./Team.tsx";
 import { teamOf } from "../../lib/teams.ts";
+import { chunk } from "../../core/chunk.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
 
 type Team = { members: { id: string; status: string }[]; lead?: { id: string; gone?: boolean } | null };
 
+// (Stage 12.1e, W9) the message row, the paused card and Continue are a lazy chunk (Team.tsx), asked for at their first use
+const team = () => chunk(import("./Team.tsx"));
+const TeamMessageRow = lazyPart(() => team().then((m) => m.TeamMessageRow));
+const TeamBar = lazyPart(() => team().then((m) => m.TeamBar));
 registerTranscriptView("team-message", TeamMessageRow);
 contribute("sessionRow", { order: 12, Component: TeamMark, id: "team" });
-fill({ teamResume: (b?: HTMLButtonElement | null) => teamResume(b) });
+fill({ teamResume: (b?: HTMLButtonElement | null) => team().then((m) => m.teamResume(b)) });
 
 /**
  * Members are listed like any session, but a member that started and finished at once was never seen working (the

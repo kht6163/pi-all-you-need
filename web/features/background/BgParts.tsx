@@ -1,5 +1,5 @@
-// Background tasks' parts in the first chunk (Stage 3.9v, D180; React since Stage 8.2l): the panel's frame (#bg-panel,
-// D418; its inside the lazy BgBody), and the
+// Background tasks' parts (Stage 3.9v, D180; React since Stage 8.2l; a lazy chunk since Stage 12.1e, index.ts registers
+// them): the panel's frame (#bg-panel, D418; its inside the lazy BgBody), a session row's mark, and the
 // transcript card (item "background": a log row view since Stage 8.6l, was a vanilla fold card with this inside as an
 // island) with the group's title line (Stage 4.3a, 4.6f, D217).
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";

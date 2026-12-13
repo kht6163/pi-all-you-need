@@ -79,14 +79,15 @@ const close = () => act(() => S.closeBg(false));
 const task = (id: string, more: Record<string, unknown> = {}) => ({ id, sessionId: "5", command: `cmd ${id}`, status: "running", startedAt: Date.now() - 5000, pid: 42, ...more });
 
 describe("background tasks (React)", () => {
-  test("registered: the row view, hooks (state 193, sessionOpen 183, sessionClose 173, extCard 13, launcher 73), the row mark in the sessionRow slot (23), the streams' events, the overlay; openBg by name", () => {
+  test("registered: the row view, hooks (state 193, sessionOpen 183, sessionClose 173, extCard 13, launcher 73), the row mark in the sessionRow slot (23), the streams' events, the overlay; openBg by name", async () => {
     expect(!!transcriptView("background")).toBe(true);
     expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["extCard", 13], ["launcher", 73]]);
     expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
     expect(typeof TW.exposed().openBg).toBe("function"); // (window.__piayn.openBg)
     // (Stage 10.4m, D502: no pill under the composer — the third column lists the running tasks, web/features/subagents)
-    expect([partsOf("composer.afterForm").length, document.getElementById("bg-pill"), $("bg-panel").hidden]).toEqual([0, null, true]);
+    // (Stage 12.1e) the panel's frame is a lazy chunk (BgParts.tsx): drawn once it is here
+    await W.waitFor(() => expect([partsOf("composer.afterForm").length, document.getElementById("bg-pill"), $("bg-panel").hidden]).toEqual([0, null, true]));
   });
 
   test("the counts: GET /api/background answered after a `background` event keeps the event's count; answers in the order asked; the open session's state wins", async () => {
@@ -121,6 +122,7 @@ describe("background tasks (React)", () => {
     // (Stage 8.5d) the row's mark: the sessionRow slot's part at 23 (the list's row draws it with the row's session)
     const Mark = (await import("../web/core/slots.ts")).list<{ args: unknown[] }>("sessionRow").find((c) => c.order === 23)!.Component;
     const line = W.render(<Mark args={[{ id: "5" }]} />).container;
+    await W.waitFor(() => expect(line.querySelector(".s-bg-n")).not.toBeNull()); // (Stage 12.1e: a lazy chunk)
     expect([line.querySelector(".s-bg-n")!.textContent, line.querySelector(".s-bg")!.getAttribute("aria-label")]).toEqual(["2", tt("bg.rowMark", { count: 2 })]);
     const none = W.render(<Mark args={[{ id: "99" }]} />).container;
     expect(none.childNodes.length).toBe(0);
@@ -201,6 +203,7 @@ describe("background tasks (React)", () => {
     const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rows(list), views: (it: any) => transcriptView(it.type) });
     const first: [string, any][] = [["b1", { command: "make <b>", status: "exited", exitCode: 2, ms: 1500, output: "<i>end</i>", task: "t1", at: Date.now(), entryId: 7 }]];
     const r = W.render(draw(first), { container: document.createElement("div") });
+    await W.waitFor(() => expect(col.firstElementChild).not.toBeNull()); // (Stage 12.1e: the row view is a lazy chunk)
     const one = col.firstElementChild as HTMLDetailsElement & { __item?: any };
     expect([one.tagName, one.className, one.dataset.status, one.open, one.dataset.key, one.dataset.eid, one.dataset.itype, one.__item.task]).toEqual(["DETAILS", "tool bg-card", "error", true, "b1", "7", "background", "t1"]);
     expect([one.querySelector("summary .target")!.textContent, one.querySelector(".badge")!.className, one.querySelector(".term")!.textContent, one.querySelector("b, i")]).toEqual(["make <b>", "badge st-fail", "<i>end</i>", null]);

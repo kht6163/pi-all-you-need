@@ -18,8 +18,8 @@ import { contribute } from "../../core/slots.ts";
 import { useStore } from "../../core/store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { bump, closeAsk, onAuth, onEvent, onStreamOpen, onSwitch, S, sshUi } from "./model.ts";
-import { PickerHosts, ProjNote } from "./Outside.tsx";
 import { withCss } from "../../core/css.ts";
+import { chunk } from "../../core/chunk.ts";
 
 settingsPane("ssh", () => withCss("ssh", import("./SshPane.tsx")));
 const AskDialog = lazyPart(() => withCss("ssh", import("./AskDialog.tsx")).then((m) => m.AskDialog));
@@ -48,6 +48,10 @@ sse("open", onStreamOpen, 179); // a stream (re)opened
 if (page.has("on")) overlay("ssh-auth", () => closeAsk(false), { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 });
 onOpen(199, bump);
 
+// (Stage 12.1e, W9) the picker's group and Settings > Projects' line: a lazy chunk (Outside.tsx), at their first mount
+const outside = () => chunk(import("./Outside.tsx"));
+const PickerHosts = lazyPart(() => outside().then((m) => m.PickerHosts));
+const ProjNote = lazyPart(() => outside().then((m) => m.ProjNote));
 /** The folder picker's remote group (Outside.tsx PickerHosts): each host, its dot; a click browses its home on that host. */
 contribute("pickerPlaces", { order: 19, Component: PickerHosts });
 

@@ -382,7 +382,7 @@ describe("Stage 8.2f: SSH (React)", () => {
     expect(ui.did.at(-1)).toBe("settings:ssh");
     expect(M.S.want).toBe(HID);
     const pl = drawPlaces();
-    expect(pickerGroups()).toEqual([[W.I18N.t("ssh.picker.group"), [[EVIL, "~", "remote", HID, "ok"]]]]);
+    await waitFor(() => expect(pickerGroups()).toEqual([[W.I18N.t("ssh.picker.group"), [[EVIL, "~", "remote", HID, "ok"]]]])); // (Stage 12.1e: Outside.tsx is a lazy chunk)
     pl.unmount();
     // a local session: no chip
     ui.projects = [{ id: "p2", path: "/w" }]; ui.pid = "p2";
@@ -390,6 +390,7 @@ describe("Stage 8.2f: SSH (React)", () => {
     await waitFor(() => expect(chip.hidden).toBe(true));
     // Settings > Projects: the line before the list, with its link
     const nv = drawNote();
+    await waitFor(() => expect(q("#ssh-proj-note")).not.toBeNull());
     const note = q("#ssh-proj-note")!;
     await waitFor(() => expect([note.hidden, note.className, note.textContent!.includes(W.I18N.t("ssh.projNoteGo"))]).toEqual([false, "field-hint ssh-proj-note", true]));
     nv.unmount();
