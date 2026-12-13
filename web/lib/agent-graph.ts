@@ -1,0 +1,253 @@
+// The agent map (Stage 11.9y, D607; design-dag-todo §4.7, design-dag-view §4.4): a session's agents as pure functions —
+// what the map draws, read from the open session's state (no request of its own): its to-do plan (state.progress.nodes,
+// the todo tool's, Stage 11.9r), its children and team members (state.subagents, state.team), their runs so far
+// (state.linkedProgress, with Stage 11.9s's stall mark and plan row), its workflow runs (state.workflows, a node's model).
+// The bands in order: the to-do plan, a run a node handed work to (opened under that node), the other runs at work, the
+// agents no node names (folded), the ended runs (folded). A band's columns are the longest path from its roots
+// (todoRanks: a node's `after`, a run's `dependsOn` — the server's wave by the same definition), the order within a
+// column a barycenter sweep (four times each way), the edges cubic curves from a card's right middle to the next one's
+// left middle. Only numbers go into an edge's path; a state goes into a class only through the allowed words (D589).
+import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
+import { subagentProgress } from "./subagents";
+import { teamMembers } from "./teams";
+import { workflowRuns } from "./workflows-first";
+
+// ---- the state read safely
+const ID = /^\d{1,15}$/;
+const whole = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0);
+const str = (v: unknown, n: number): string => (typeof v === "string" ? v.slice(0, n) : "");
+
+function byOf(b: any): TodoBy | undefined {
+  if (!b || typeof b !== "object") return undefined;
+  if (b.me === true) return { me: true };
+  if (typeof b.subagent === "string" && b.subagent) return { subagent: b.subagent.slice(0, 64) };
+  if (typeof b.team === "string" && b.team) return { team: b.team.slice(0, 64) };
+  if (typeof b.workflow === "string" && b.workflow) return { workflow: b.workflow.slice(0, 80), ...(typeof b.node === "string" && TODO_ID.test(b.node) ? { node: b.node } : {}) };
+  return undefined;
+}
+/** The open session's to-do plan (state.progress.nodes, source "todo"), each node checked; [] when none. */
+export function mapTodo(state: any): TodoNode[] {
+  const p = state && state.progress;
+  if (!p || p.source !== "todo" || !Array.isArray(p.nodes)) return [];
+  const seen = new Set<string>(), out: TodoNode[] = [];
+  for (const n of p.nodes) {
+    if (out.length >= TODO_NODES) break;
+    if (!n || typeof n.id !== "string" || !TODO_ID.test(n.id) || seen.has(n.id) || typeof n.title !== "string") continue;
+    seen.add(n.id);
+    const after = Array.isArray(n.after) ? n.after.filter((a: unknown) => typeof a === "string" && TODO_ID.test(a)).slice(0, TODO_AFTER) : [];
+    const by = byOf(n.by);
+    out.push({
+      id: n.id, title: n.title.slice(0, 120), state: TODO_STATES.includes(n.state) ? (n.state as TodoState) : "open",
+      ...(after.length ? { after } : {}), ...(by ? { by } : {}), ...(typeof n.note === "string" && n.note ? { note: n.note.slice(0, 300) } : {}),
+      ...(Number.isSafeInteger(n.since) && n.since > 0 ? { since: n.since } : {}),
+    });
+  }
+  return out;
+}
+
+/** A linked session as the map shows it: a subagent's or a team member's. */
+export type MapChild = { kind: "subagent" | "team"; name: string; id: string; status: string; answeredAt?: number; asked?: string; error?: string };
+const SA_STATUSES = ["working", "queued", "idle", "failed", "stopped", "deleted"];
+/** The open session's children (state.subagents, with their answer's time) and team members (state.team). */
+export function mapChildren(state: any): MapChild[] {
+  const list = state && Array.isArray(state.subagents) ? state.subagents : [];
+  const subs: MapChild[] = list.filter((s: any) => s && typeof s.name === "string" && typeof s.id === "string" && ID.test(s.id)).map((s: any) => ({
+    kind: "subagent", name: s.name.slice(0, 64), id: s.id, status: SA_STATUSES.includes(s.status) ? s.status : "idle",
+    ...(Number.isSafeInteger(s.answeredAt) && s.answeredAt > 0 ? { answeredAt: s.answeredAt } : {}),
+    ...(typeof s.asked === "string" && s.asked ? { asked: s.asked.slice(0, 300) } : {}),
+    ...(typeof s.error === "string" && s.error ? { error: s.error.slice(0, 300) } : {}),
+  }));
+  const team: MapChild[] = teamMembers(state).map((m: any) => ({ kind: "team", name: String(m.name).slice(0, 64), id: m.id, status: m.status, ...(m.asked ? { asked: m.asked } : {}) }));
+  return [...subs, ...team];
+}
+
+/** A linked session's run so far (src/features/subagents.ts LinkedProgress, Stage 11.9s): the progress line's, and its tokens, last record, stall mark, plan row. */
+export type MapProgress = NonNullable<ReturnType<typeof subagentProgress>> & { tokens?: number; ctxTokens?: number; lastAt?: number; stalled?: number; todo?: { done: number; total: number } };
+/** state.linkedProgress read safely: {[session id]: MapProgress}. */
+export function mapProgress(state: any): Record<string, MapProgress> {
+  const lp = state && state.linkedProgress, out: Record<string, MapProgress> = {};
+  if (!lp || typeof lp !== "object") return out;
+  for (const [id, p] of Object.entries(lp as Record<string, any>)) {
+    const v = ID.test(id) ? subagentProgress(p) : null;
+    if (!v) continue;
+    const t = p.todo;
+    out[id] = {
+      ...v, ...(whole(p.tokens) ? { tokens: whole(p.tokens) } : {}), ...(whole(p.ctxTokens) ? { ctxTokens: whole(p.ctxTokens) } : {}),
+      ...(whole(p.lastAt) ? { lastAt: whole(p.lastAt) } : {}), ...(whole(p.stalled) ? { stalled: whole(p.stalled) } : {}),
+      ...(t && whole(t.total) > 0 && Number.isSafeInteger(t.done) && t.done >= 0 ? { todo: { done: Math.min(t.done, t.total), total: t.total } } : {}),
+    };
+  }
+  return out;
+}
+
+export type MapNode = { id: string; state: string; wave: number; dependsOn: string[]; attempt: number; sessionId?: string; startedAt: number; endedAt: number; queuedAt: number; retryable?: boolean; error?: string; waitsFor?: string; scopeWith?: string; skippedFor?: string; toolset?: string; model?: string };
+export type MapRun = { id: string; name?: string; status: string; createdAt: number; endedAt: number; waves: { total: number; current: number }; nodes: MapNode[] };
+/** The open session's workflow runs (lib workflowRuns) with each node's model ("<provider>/<modelId>", Stage 11.9s). */
+export function mapRuns(state: any): MapRun[] {
+  const raw = state && Array.isArray(state.workflows) ? state.workflows : [];
+  return (workflowRuns(state) as MapRun[]).map((r) => {
+    const rr = raw.find((x: any) => x && x.id === r.id);
+    const models = new Map<string, string>((Array.isArray(rr?.nodes) ? rr.nodes : []).filter((n: any) => n && typeof n.model === "string" && n.model).map((n: any) => [n.id, str(n.model, 120)]));
+    return { ...r, nodes: r.nodes.map((n) => (models.has(n.id) ? { ...n, model: models.get(n.id)! } : n)) };
+  });
+}
+
+/** What the owners do now (T1's TodoWho) from the map's children and runs: a deleted one is none. */
+export function mapWho(children: MapChild[], runs: MapRun[]): TodoWho {
+  const agents: Record<string, TodoChild> = {}, members: Record<string, TodoChild> = {}, rs: Record<string, TodoRun> = {};
+  for (const c of children) {
+    if (c.status === "deleted") continue;
+    const status = (["working", "queued", "idle", "failed", "stopped"].includes(c.status) ? c.status : "idle") as TodoChild["status"];
+    (c.kind === "team" ? members : agents)[c.name] = { status, sessionId: c.id, ...(c.answeredAt ? { answeredAt: c.answeredAt } : {}) };
+  }
+  for (const r of runs) rs[r.id] = { id: r.id, status: r.status as TodoRun["status"], ...(r.name ? { name: r.name } : {}) };
+  return { agents, members, runs: rs };
+}
+
+// ---- the bands
+export type TodoOwnerView = { kind: "me" } | { kind: "subagent" | "team"; name: string; child?: MapChild } | { kind: "workflow"; name: string; run?: MapRun };
+export type TodoCard = { node: TodoNode; live: TodoLive; owner: TodoOwnerView };
+export type AgentMap = {
+  todo: TodoCard[];
+  /** The plan's numbers: done of those not dropped, handed off (delegated), back with a report (reported). */
+  count: { done: number; total: number; handed: number; check: number };
+  /** The runs a node handed work to: by node id. */
+  under: Record<string, MapRun>;
+  /** The other runs at work (running, paused), then the ended ones. */
+  live: MapRun[];
+  ended: MapRun[];
+  /** The children no node names and no run holds (not deleted). */
+  agents: MapChild[];
+};
+const ENDED = ["completed", "failed", "cancelled"];
+
+/** The map of `state`: its bands' contents (see the header). */
+export function agentMap(state: any): AgentMap {
+  const nodes = mapTodo(state), children = mapChildren(state), runs = mapRuns(state);
+  const who = mapWho(children, runs);
+  const named = new Set<string>(), under: Record<string, MapRun> = {}, taken = new Set<string>();
+  const todo: TodoCard[] = nodes.map((n) => {
+    const live = todoLive(n, nodes, who);
+    let owner: TodoOwnerView = { kind: "me" };
+    if (!todoMine(n) && n.by) {
+      const o = todoOwner(n.by, who);
+      if ("workflow" in n.by) {
+        const run = o && "run" in o ? runs.find((r) => r.id === o.run.id) : undefined;
+        owner = { kind: "workflow", name: n.by.workflow, ...(run ? { run } : {}) };
+        if (run && !taken.has(run.id)) { under[n.id] = run; taken.add(run.id); }
+      } else {
+        const kind = "team" in n.by ? "team" : "subagent", name = "team" in n.by ? n.by.team : (n.by as { subagent: string }).subagent;
+        const child = children.find((c) => c.kind === kind && c.name === name && c.status !== "deleted");
+        if (child) named.add(`${kind}:${child.id}`);
+        owner = { kind, name, ...(child ? { child } : {}) };
+      }
+    }
+    return { node: n, live, owner };
+  });
+  const c = todoCount(nodes);
+  const inRun = new Set(runs.flatMap((r) => r.nodes.map((n) => n.sessionId).filter(Boolean) as string[]));
+  const rest = runs.filter((r) => !taken.has(r.id));
+  return {
+    todo,
+    count: { done: c.done, total: c.total, handed: todo.filter((x) => x.live === "delegated").length, check: todo.filter((x) => x.live === "reported").length },
+    under,
+    live: rest.filter((r) => !ENDED.includes(r.status)),
+    ended: rest.filter((r) => ENDED.includes(r.status)).sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0)),
+    agents: children.filter((x) => x.status !== "deleted" && !inRun.has(x.id) && !named.has(`${x.kind}:${x.id}`)),
+  };
+}
+/** Whether the map has anything to show (a plan, a run or a live child): the buttons that open it show only then. */
+export const mapHas = (m: AgentMap): boolean => !!(m.todo.length || Object.keys(m.under).length || m.live.length || m.ended.length || m.agents.length);
+
+// ---- the looks: a state's symbol and its class (the allowed words only)
+export const TODO_SYMBOL: Record<TodoLive, string> = { waiting: "◌", ready: "○", doing: "●", delegated: "◐", reported: "◑", failed: "✕", done: "✓", blocked: "⏸", dropped: "⊘" };
+export const AGENT_SYMBOL: Record<string, string> = { working: "●", queued: "◔", idle: "✓", failed: "✕", stopped: "■" };
+const WORDS = new Set<string>([...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]);
+/** A card's state class: `ag-n--<word>` for an allowed word, else the waiting one's. */
+export const agClass = (word: string): string => `ag-n--${WORDS.has(word) ? word : "waiting"}`;
+
+// ---- the layout
+export type Layout = {
+  /** Each node's column (1 = a root) and the columns' ids in their drawn order. */
+  col: Record<string, number>;
+  cols: string[][];
+  pos: Record<string, { x: number; y: number }>;
+  width: number;
+  height: number;
+  edges: { from: string; to: string; d: string }[];
+};
+export type Box = { w: number; h: number; gapX: number; gapY: number; head: number };
+/** (MKA) A card 180 px wide, the columns 28 apart (five fit a 1100 px sheet), its head line above the cards. */
+export const BOX: Box = { w: 180, h: 76, gapX: 28, gapY: 12, head: 22 };
+
+/** How many pairs of edges between two next columns cross (an edge over more columns is not counted). */
+export function crossings(cols: string[][], edges: { from: string; to: string }[]): number {
+  const at = new Map<string, [number, number]>();
+  cols.forEach((c, i) => c.forEach((id, j) => at.set(id, [i, j])));
+  const near = edges.map((e) => [at.get(e.from), at.get(e.to)] as const).filter(([a, b]) => a && b && b[0] === a[0] + 1) as [[number, number], [number, number]][];
+  let n = 0;
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+    const [a, b] = near[i]!, [c, d] = near[j]!;
+    if (a[0] === c[0] && (a[1] - c[1]) * (b[1] - d[1]) < 0) n++;
+  }
+  return n;
+}
+
+/**
+ * The layout of a graph's nodes ({id, deps}: what each waits for; an unknown id or itself is left out, a cycle ends):
+ * the columns (todoRanks), the order in each (the given order, then four barycenter sweeps each way: a node goes by the
+ * mean place of what it waits for, then of what waits for it; a node with none keeps its place), each card's place, the
+ * edges' curves. The same input gives the same layout.
+ */
+export function layoutGraph(nodes: readonly { id: string; deps: readonly string[] }[], box: Box = BOX): Layout {
+  const ids = new Set(nodes.map((n) => n.id));
+  const deps = new Map(nodes.map((n) => [n.id, [...new Set(n.deps.filter((d) => d !== n.id && ids.has(d)))]]));
+  const col = todoRanks(nodes.map((n) => ({ id: n.id, after: deps.get(n.id)! })));
+  const max = Math.max(0, ...Object.values(col));
+  const cols: string[][] = Array.from({ length: max }, () => []);
+  for (const n of nodes) if (!cols[col[n.id]! - 1]!.includes(n.id)) cols[col[n.id]! - 1]!.push(n.id);
+  const next = new Map<string, string[]>();
+  for (const [id, ds] of deps) for (const d of ds) next.set(d, [...(next.get(d) ?? []), id]);
+  const place = () => { const m = new Map<string, number>(); for (const c of cols) c.forEach((id, i) => m.set(id, i)); return m; };
+  const sweep = (c: string[], by: Map<string, string[]>) => {
+    const p = place();
+    const key = (id: string, i: number) => { const ns = (by.get(id) ?? []).filter((x) => p.has(x)); return ns.length ? ns.reduce((s, x) => s + p.get(x)!, 0) / ns.length : i; };
+    const keyed = c.map((id, i) => ({ id, i, k: key(id, i) }));
+    keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+    c.splice(0, c.length, ...keyed.map((x) => x.id));
+  };
+  const edgesOf = () => nodes.flatMap((n) => deps.get(n.id)!.map((d) => ({ from: d, to: n.id })));
+  let best = cols.map((c) => [...c]), least = crossings(cols, edgesOf());
+  for (let r = 0; r < 4 && least > 0; r++) {
+    for (let i = 1; i < cols.length; i++) sweep(cols[i]!, deps);
+    for (let i = cols.length - 2; i >= 0; i--) sweep(cols[i]!, next);
+    const n = crossings(cols, edgesOf());
+    if (n < least) { least = n; best = cols.map((c) => [...c]); }
+  }
+  const pos: Layout["pos"] = {};
+  best.forEach((c, i) => c.forEach((id, j) => { pos[id] = { x: i * (box.w + box.gapX), y: box.head + j * (box.h + box.gapY) }; }));
+  const rows = Math.max(0, ...best.map((c) => c.length));
+  const r = (v: number) => Math.round(v * 10) / 10;
+  const edges = edgesOf().map(({ from, to }) => {
+    const a = pos[from]!, b = pos[to]!;
+    const x1 = a.x + box.w, y1 = a.y + box.h / 2, x2 = b.x, y2 = b.y + box.h / 2, dx = Math.max(12, (x2 - x1) / 2);
+    return { from, to, d: `M${r(x1)} ${r(y1)}C${r(x1 + dx)} ${r(y1)} ${r(x2 - dx)} ${r(y2)} ${r(x2)} ${r(y2)}` };
+  });
+  return { col, cols: best, pos, width: max ? max * box.w + (max - 1) * box.gapX : 0, height: rows ? box.head + rows * box.h + (rows - 1) * box.gapY : 0, edges };
+}
+
+/** The ids a node waits for that are not done (a to-do node's: not done or dropped), for its "← a, b". */
+export function todoWaits(n: TodoNode, plan: readonly TodoNode[]): string[] {
+  const s = new Map(plan.map((x) => [x.id, x.state]));
+  return (n.after ?? []).filter((id) => s.has(id) && s.get(id) !== "done" && s.get(id) !== "dropped");
+}
+/** What the map follows while it shows: the first to-do card at work (mine doing, handed off), else a run's oldest running node ("<run>/<node>"). */
+export function mapFollow(m: AgentMap): string {
+  const t = m.todo.find((c) => c.live === "doing" || c.live === "delegated");
+  if (t) return `todo/${t.node.id}`;
+  for (const r of [...Object.values(m.under), ...m.live]) {
+    const n = r.nodes.filter((x) => x.state === "running").sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))[0];
+    if (n) return `${r.id}/${n.id}`;
+  }
+  return "";
+}
