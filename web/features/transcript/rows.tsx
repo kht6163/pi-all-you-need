@@ -12,6 +12,17 @@ export type Row = { key: string; item: any; sig: string };
 /** A React view of a row: renders its root element with `rowRef` and `data-key` (the row node). */
 export type RowView = ComponentType<{ item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void }>;
 
+/**
+ * (RV6 #1) An item's JSON, made once per object: a state's items are new objects only where they changed (a delta keeps
+ * the rest, web/lib/device-cache.ts; nothing changes an item in place). The rows' signatures and a group's members.
+ */
+const jsonOf = new WeakMap<object, string>();
+export const json = (it: any): string => {
+  let s = jsonOf.get(it);
+  if (s === undefined) jsonOf.set(it, (s = JSON.stringify(it)));
+  return s;
+};
+
 const noRef = (): void => {};
 const ViewRow = memo(function ViewRow({ rowKey, item, view }: { rowKey: string; item: any; sig: string; view: RowView }): ReactNode {
   return createElement(view, { item, rowKey, rowRef: noRef });

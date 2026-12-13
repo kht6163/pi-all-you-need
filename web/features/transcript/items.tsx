@@ -6,7 +6,7 @@
 // attachments, a tool's images) is a DOM island in its element. A queued write is this view too (Stage 8.6l: its
 // "Waiting" is the queue's part, web/features/queue Queued.tsx; a queued message is a composer chip, Stage 9.9q). The parts features add (toolCard, userCard) run after each draw of the card
 // (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
-import { createContext, memo, useContext, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -18,7 +18,7 @@ import { cardChoice, foldActivity, foldStore, foldVersion, groupChoice, isWhole,
 import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
 import { moreView } from "./more.tsx";
-import type { RowView } from "./rows.tsx";
+import { json, type RowView } from "./rows.tsx";
 import { commandOfItem, longMessage } from "../../lib/core-composer.ts";
 import { attachmentList, requestErrorText, toolImages } from "../../lib/core-errors.ts";
 import { diffDom } from "../../lib/core-highlight.ts";
@@ -355,7 +355,9 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const choice = cardChoice(rowKey);
   const open = choice ?? toolOpen(item.status, foldActivity());
   const toggle = useFold(rowKey, open);
-  const sm = toolSummary(item);
+  // (Stage 12.1d, W10) the summary and the hunks once per item, arguments and locale (a fold or Show full draws again)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sm = useMemo(() => toolSummary(item), [item, loc]);
   const a = item.args || {};
   const path = PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n") ? a.path : undefined;
   // a clipped output (the server keeps its last 8000 characters) loads in full from the result's entry (masked, ≤ 1 MiB)
@@ -378,6 +380,14 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   };
   const fullRef = (b: (HTMLButtonElement & { __load?: () => Promise<void> }) | null) => { if (b) b.__load = loadFull; };
   const fullBtn = canFull ? <button ref={fullRef} type="button" className="tool-full" data-entry={String(item.resultEntryId)} onClick={(e) => { e.stopPropagation(); void loadFull(); }}>{t("tool.showFull")}</button> : null;
+  const callKey = `${item.entryId}:${item.id}`, whole = fullArgs && fullArgs.key === callKey ? fullArgs.args : null;
+  const args = whole ?? item.args, cutArgs = !!item.argsClipped && !whole;
+  // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result;
+  // cut arguments make none (a part of a file would read as the whole) until they come whole
+  const shape = useMemo(() => (item.name === "codemode" ? null : {
+    hunks: toolHunks(item.name, cutArgs ? {} : args, item.diff, item.diffMore) as unknown[],
+    argsSig: loc + JSON.stringify(args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : ""),
+  }), [item, args, cutArgs, loc]);
   const term = (label?: string) => <pre className="term" hidden={out === ""} aria-label={label}>{out}</pre>;
   let inner: ReactNode;
   if (item.name === "codemode") {
@@ -394,12 +404,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {term(t("tool.output"))}
     </>;
   } else {
-    // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result;
-    // cut arguments make none (a part of a file would read as the whole) until they come whole
-    const callKey = `${item.entryId}:${item.id}`, whole = fullArgs && fullArgs.key === callKey ? fullArgs.args : null;
-    const args = whole ?? item.args, cutArgs = !!item.argsClipped && !whole;
-    const hunks = toolHunks(item.name, cutArgs ? {} : args, item.diff, item.diffMore) as unknown[];
-    const argsSig = loc + JSON.stringify(args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
+    const { hunks, argsSig } = shape!;
     const loadArgs = async (): Promise<void> => {
       const at = sid;
       if (loading.current || !at) return;
@@ -451,7 +456,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
 // row under one line with a failed and an interrupted count; open while it runs and in the newest turn (groupOpen), else
 // folded; a click keeps the reader's choice. A long group draws its newest 24 steps (Stage 3.8d, groupCut) with "Show N
 // earlier steps"; while it runs the drawn part follows the newest steps, a reader who scrolled up keeps the place.
-const Member = ({ item, rowKey }: { item: any; rowKey: string; sig: string }): ReactNode => {
+const Member = ({ item, rowKey }: { item: any; rowKey: string; loc: string }): ReactNode => {
   const V = item.type === "tool" ? ToolView : ThinkingView;
   return <V item={item} rowKey={rowKey} rowRef={noRef} />;
 };
@@ -496,11 +501,13 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
     </button>
     <button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>{cut.hidden ? t("toolGroup.earlier", { count: cut.hidden }) : ""}</button>
     <div className="tool-group-body" ref={body} hidden={!open}>
-      {(cut.members as any[]).map((m, i) => <MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />)}
+      {(cut.members as any[]).map((m, i) => <MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} loc={loc} />)}
     </div>
   </div>;
 };
-const MemoMember = memo(Member, (a, b) => a.sig === b.sig && a.rowKey === b.rowKey);
+// (Stage 12.1d, W2) drawn again when its locale or its item changed: the same object, or else its JSON once per object
+// (rows.tsx json; the group's row signature made it already) — not each member stringified again on every state
+const MemoMember = memo(Member, (a, b) => a.rowKey === b.rowKey && a.loc === b.loc && (a.item === b.item || json(a.item) === json(b.item)));
 
 /** The row views of the basic types. */
 export function itemView(item: any): RowView | undefined {

@@ -11,7 +11,7 @@ import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type Reac
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { earlierNext, fillEarlierGap } from "./earlier.ts";
-import { KeyedRows, type Row } from "./rows.tsx";
+import { json, KeyedRows, type Row } from "./rows.tsx";
 import { liveShown, withOpen } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
@@ -23,14 +23,7 @@ import { groupItems } from "../../lib/core-tools.ts";
  * registered — one quiet line with its text, as a note. */
 export const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView; // (and a session preview's, Stage 11.3j)
 
-// (RV6 #1) A state's items are new objects only where they changed (a delta keeps the rest, web/lib/device-cache.ts;
-// nothing changes an item in place): an item's JSON is made once per object. A group is new each state: its members'.
-const jsonOf = new WeakMap<object, string>();
-const json = (it: any): string => {
-  let s = jsonOf.get(it);
-  if (s === undefined) jsonOf.set(it, (s = JSON.stringify(it)));
-  return s;
-};
+// (RV6 #1) An item's JSON once per object (rows.tsx json). A group is new each state: its members' JSON, from theirs.
 const itemSig = (it: any): string => (it.type === "group" ? `${it.live}|${it.recent}|${it.memberKeys.join(" ")}|${it.members.map(json).join(",")}` : json(it));
 const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + itemSig(items[i]) }));
 
