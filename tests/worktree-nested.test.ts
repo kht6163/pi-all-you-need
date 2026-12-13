@@ -157,7 +157,8 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       const t = await session(pid, root);
       expect((await c.post(`/api/sessions/${t.id}/delete`, {})).status).toBe(200);
       expect((await c.post(`/api/trash/${t.id}/purge`, {})).status).toBe(200);
-      await waitLog(srv, new RegExp(`session ${t.id}: its worktree \\S+ was not removed: nothing removed: the worktree inside it has uncommitted changes`), 20_000);
+      // (Stage 11.9z, D604) not tried again: left for the cleanup sheet, where the person sees the loss (its tries are done)
+      await waitLog(srv, new RegExp(`session ${t.id}: its worktree \\S+ was not removed: nothing removed: the worktree inside it has uncommitted changes.*; left for the cleanup sheet`), 20_000);
       expect([readFileSync(join(t.inner, "a.txt"), "utf8"), existsSync(t.outer)]).toEqual(["inner change\n", true]);
     }, 60_000);
   }

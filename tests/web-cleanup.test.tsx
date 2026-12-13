@@ -27,6 +27,7 @@ const page = {
   layers: [] as [string, () => void][],
   log: [] as unknown[][],
   current: "",
+  project: undefined as string | undefined,
   deleting: null as string | null,
 };
 const app = document.createElement("div");
@@ -51,6 +52,8 @@ await standInPage({
   renderSessions: () => page.log.push(["renderSessions"]),
   refreshSessions: async () => { page.log.push(["refreshSessions"]); },
   projectById: (id: string) => (id === "p" ? { id: "p", path: "/x/proj", name: "proj" } : undefined),
+  projects: () => [{ id: "p", path: "/x/proj", name: "proj" }, { id: "q", path: "/x/other", name: "other" }],
+  currentProjectId: () => page.project,
   currentSession: () => page.current,
   setDeleting: (id: string | null) => { page.log.push(["setDeleting", id]); page.deleting = id; },
   deletingNow: () => page.deleting,
@@ -326,7 +329,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
     expect([cleanup.getState().open, cleanup.getState().kind]).toEqual([true, "orphans"]);
     await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-row").length).toBe(3));
     expect([$("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.orphansTitle"), tt("cleanup.orphansLead"), false]);
-    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "true"]]);
+    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "true"], ["cu-kind:git", "false"]]); // (Stage 11.9z: the third kind)
     const row = (id: string) => document.querySelector(`#cu-body .cu-row[data-id="${id}"]`)!;
     expect(row("8").querySelector(".cu-meta")!.textContent!.startsWith(`${tt("cleanup.orphanMember", { name: "rev", parent: "Lead" })} · proj · `)).toBe(true);
     expect(row("9").querySelector(".cu-meta")!.textContent!.startsWith(tt("cleanup.orphanSubagent", { parent: "#6" }))).toBe(true);
@@ -376,6 +379,160 @@ describe("the archived sessions' cleanup sheet (React)", () => {
   });
 });
 
+describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/POST /api/cleanup/git)", () => {
+  const H = (c: string) => c.repeat(40);
+  const L0 = { changes: 0, env: 0, unknown: false, inner: 0, locked: 0 };
+  const WT = (key: string, more: Record<string, unknown>) => ({ key, head: H(key.slice(-1)), loss: L0, bytes: 20480, locked: null, remove: "clean", ...more });
+  const LOOK = {
+    project: "p", ms: 800,
+    worktrees: [
+      WT("k1", { path: ".piayn/worktrees/42/.worktrees/qa", group: "nested", owner: { id: "42", title: "Lead", state: "live" }, branch: "fix/qa" }),
+      WT("k2", { path: ".piayn/worktrees/42/.worktrees/case", group: "nested", owner: { id: "42", title: "Lead", state: "live" }, branch: "fix/case", loss: { ...L0, changes: 2 }, remove: "manual", why: "changes" }),
+      WT("k3", { path: ".piayn/worktrees/9/.worktrees/x", group: "nested", owner: { id: "9", title: "Old", state: "deleted" }, branch: "fix/x", loss: { ...L0, changes: 2, env: 1 }, remove: "confirm" }),
+      WT("k4", { path: ".piayn/worktrees/42/.worktrees/portable", group: "nested", owner: { id: "42", title: "Lead", state: "live" }, branch: "fix/portable", locked: { reason: "portable" }, remove: "manual", why: "locked", unlock: "git -C /r worktree unlock /r/p" }),
+      WT("k5", { path: ".piayn/worktrees/90", group: "piayn", branch: "piayn/90" }),
+      WT("k6", { path: "/home/u/wt/app/alpha", group: "outside", branch: "feat/alpha", loss: { ...L0, changes: 3 }, remove: "manual", why: "changes" }),
+      WT("k7", { path: ".pi/wt/beta", group: "outside", branch: "beta", bytes: null }),
+    ],
+    records: { prunable: 2, locked: [{ path: "/tmp/gone", reason: "usb", unlock: "git -C /r worktree unlock /tmp/gone && git -C /r worktree prune" }], gone: [{ id: "28", title: "Login fix" }] },
+    branches: [
+      { name: "piayn/4555", tip: H("c"), unique: 0, last: { subject: "api", at: 1765500000 }, why: "no_worktree", remove: "safe" },
+      { name: "piayn/4648", tip: H("d"), unique: 3, last: { subject: "login", at: 1765500000 }, why: "owner_gone", owner: { id: "4648", state: "deleted" }, remove: "confirm" },
+      { name: "piayn/90", tip: H("e"), unique: 0, last: null, why: "no_worktree", remove: "checked_out", where: ".piayn/worktrees/90" },
+    ],
+    unknown: [], more: false,
+  };
+  const EMPTY = { project: "q", ms: 5, worktrees: [], records: { prunable: 0, locked: [], gone: [] }, branches: [], unknown: [], more: false };
+  const close = () => act(() => closeCleanup(false));
+  const row = (k: string) => document.querySelector(`#cu-body .cu-grow[data-key="${k}"]`) as HTMLElement;
+  const box = (k: string) => row(k).querySelector("input[type=checkbox]") as HTMLInputElement | null;
+  const text = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.textContent);
+
+  test("the card's third button opens the sheet on the git kind and the session's project; the rows by group, the first picks clean and safe, the rest without a box and why", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const got: string[] = [];
+    setApi(async (path) => {
+      got.push(path);
+      if (path === "/api/cleanup/orphans") return { sessions: [], more: false };
+      if (path === "/api/cleanup/git?project=p") return LOOK;
+      throw new Error("HTTP 404");
+    });
+    page.project = "p";
+    const part = slots.list<{ args: unknown[] }>("settingsProjects")[0]!;
+    const view = render(createElement(part.Component, { args: [] }));
+    try {
+      await waitFor(() => expect($("cu-open-git").textContent).toBe(tt("cleanup.gitOpen")));
+      expect(got).toEqual(["/api/cleanup/orphans"]); // (the card runs no git)
+      await act(async () => { $("cu-open-git").click(); });
+    } finally { view.unmount(); }
+    expect([cleanup.getState().open, cleanup.getState().kind, cleanup.getState().project]).toEqual([true, "git", "p"]);
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(10));
+    expect(got).toEqual(["/api/cleanup/orphans", "/api/cleanup/git?project=p"]);
+    expect([$("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.gitTitle"), tt("cleanup.gitLead"), false]);
+    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "false"], ["cu-kind:git", "true"]]);
+    expect(($("cu-git-project") as HTMLSelectElement).value).toBe("p");
+    expect(text("#cu-body .cu-ghead-text")).toEqual([tt("cleanup.gitNested"), tt("cleanup.gitPiayn"), tt("cleanup.gitOutside"), tt("cleanup.gitBranches")]);
+    expect([...document.querySelectorAll("#cu-body .cu-grow")].map((r) => [(r as HTMLElement).dataset.key, (r as HTMLElement).dataset.remove])).toEqual([
+      ["k1", "clean"], ["k2", "manual"], ["k3", "confirm"], ["k4", "manual"], ["k5", "clean"], ["k6", "manual"], ["k7", "clean"],
+      ["piayn/4555", "safe"], ["piayn/4648", "confirm"], ["piayn/90", "checked_out"],
+    ]);
+    // the first picks: clean and safe; confirm unpicked; manual and checked_out: no box
+    expect(["k1", "k2", "k3", "k4", "k5", "k6", "k7", "piayn/4555", "piayn/4648", "piayn/90"].map((k) => box(k)?.checked ?? null)).toEqual([true, null, false, null, true, null, true, true, false, null]);
+    expect(row("k1").querySelector(".cu-gpath")!.getAttribute("title")).toBe(".piayn/worktrees/42/.worktrees/qa");
+    expect(text('#cu-body .cu-grow[data-key="k1"] .cu-gshort')).toEqual(["…/42/.worktrees/qa"]);
+    expect(row("k1").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitInSession", { title: "Lead" }));
+    expect(row("k3").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitInDeleted", { title: "Old" }));
+    expect(row("k2").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitManualChanges"));
+    expect([row("k4").querySelector(".cu-gsub")!.textContent, row("k4").querySelector(".cu-gcode")!.textContent]).toEqual([tt("cleanup.gitManualLocked"), "git -C /r worktree unlock /r/p"]);
+    expect(row("k5").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitPiaynUnknown"));
+    expect(row("k7").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitOutsideNote"));
+    expect(text('#cu-body .cu-grow[data-key="k7"] .cu-gmeta')).toEqual([`${tt("cleanup.gitClean")} · ${tt("cleanup.sizeNA")}`]);
+    expect(text('#cu-body .cu-grow[data-key="k4"] .cu-gmeta')).toEqual([tt("cleanup.gitLocked", { reason: "portable" })]);
+    expect(text('#cu-body .cu-grow[data-key="piayn/4555"] .cu-gmeta')).toEqual([tt("cleanup.gitBranchSafe")]);
+    expect(text('#cu-body .cu-grow[data-key="piayn/4648"] .cu-gmeta')).toEqual([tt("cleanup.gitBranchUnique", { count: 3 })]);
+    expect(row("piayn/90").querySelector(".cu-gsub")!.textContent).toBe(tt("cleanup.gitBranchHeld", { path: ".piayn/worktrees/90" }));
+    // the records: prune, the locked one's line, the gone folders' sessions (the banner's)
+    expect([$("cu-git-records").textContent!.includes(tt("cleanup.gitRecords", { count: 2 })), text("#cu-body .cu-glocked .cu-gcode"), $("cu-git-gone").textContent])
+      .toEqual([true, ["git -C /r worktree unlock /tmp/gone && git -C /r worktree prune"], tt("cleanup.gitGone", { count: 1, titles: "\"Login fix\"" })]);
+    expect((document.querySelector('#cu-body [data-cu="git"]') as HTMLElement).querySelector(".cu-glong")!.textContent).toBe(tt("cleanup.gitRemove", { wt: 3, br: 1 }));
+    close();
+  });
+
+  test("a confirm row picked: its loss in red under it, the count and the question's totals; yes: the plain ones, then the forced ones; the result, then the look again", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const posts: unknown[] = [];
+    let after = false;
+    setApi(async (path, init) => {
+      if (path === "/api/cleanup/git" && init?.method === "POST") {
+        const b = JSON.parse(String(init.body));
+        posts.push(b);
+        after = true;
+        return b.force ? { done: [{ key: "k3" }], stayed: [{ name: "piayn/4648", why: "moved" }] } : { done: [{ key: "k1" }, { key: "k5" }, { key: "k7" }, { name: "piayn/4555" }], stayed: [] };
+      }
+      if (path === "/api/cleanup/git?project=p") return after ? EMPTY : LOOK;
+      if (path === "/api/cleanup/git?project=q") return EMPTY;
+      throw new Error("HTTP 404");
+    });
+    page.project = "p";
+    await act(async () => openCleanup("git"));
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(10));
+    expect(document.querySelectorAll("#cu-body .cu-gloss").length).toBe(0);
+    await act(async () => { box("k3")!.click(); box("piayn/4648")!.click(); });
+    expect([text('#cu-body .cu-grow[data-key="k3"] .cu-gloss'), text('#cu-body .cu-grow[data-key="piayn/4648"] .cu-gloss')])
+      .toEqual([[tt("cleanup.gitLossChanges", { count: 2 }), tt("cleanup.gitLossEnv", { count: 1 })], [tt("cleanup.gitLossCommits", { count: 3 })]]);
+    expect((document.querySelector('#cu-body [data-cu="git"] .cu-glong') as HTMLElement).textContent).toBe(tt("cleanup.gitRemove", { wt: 4, br: 2 }));
+    await act(async () => { (document.querySelector('#cu-body [data-cu="git"]') as HTMLElement).click(); });
+    const ask = document.querySelector("#cu-body .cu-ask")!.textContent!;
+    expect([document.activeElement?.id, ask.includes(tt("cleanup.gitAsk", { wt: 4, br: 2 })), ask.includes(tt("cleanup.gitAskLoss", { changes: 2, commits: 3 })), ask.includes(tt("cleanup.gitLossEnv", { count: 1 }))]).toEqual(["cu-no", true, true, true]);
+    expect([...document.querySelectorAll("#cu-body .cu-grow input")].every((b) => (b as HTMLInputElement).disabled)).toBe(true);
+    await act(async () => { (document.querySelector('#cu-body [data-cu="yes"]') as HTMLElement).click(); });
+    await waitFor(() => expect(notes()).toContain(tt("cleanup.gitDone", { count: 5 })));
+    expect(posts).toEqual([
+      { project: "p", worktrees: [{ key: "k1", head: H("1") }, { key: "k5", head: H("5") }, { key: "k7", head: H("7") }], branches: [{ name: "piayn/4555", tip: H("c") }] },
+      { project: "p", worktrees: [{ key: "k3", head: H("3") }], branches: [{ name: "piayn/4648", tip: H("d") }], force: true },
+    ]);
+    expect(notes()).toContain(tt("cleanup.gitStayed", { count: 1, why: tt("cleanup.gitWhy.moved") }));
+    expect(notes()).toContain(tt("cleanup.gitNone"));
+    expect(page.log.some((l) => l[0] === "refreshSessions")).toBe(true);
+    // another project: its own look
+    const sel = $("cu-git-project") as HTMLSelectElement;
+    await act(async () => { sel.value = "q"; sel.dispatchEvent(new Event("change", { bubbles: true })); });
+    await waitFor(() => expect(cleanup.getState().project).toBe("q"));
+    expect(notes()).toContain(tt("cleanup.gitNone"));
+    close();
+  });
+
+  test("Clean up records: prune only, at once; the again button looks again; a failed look says so", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const posts: unknown[] = [];
+    let n = 0, fail = false;
+    setApi(async (path, init) => {
+      if (path === "/api/cleanup/git" && init?.method === "POST") { posts.push(JSON.parse(String(init.body))); return { done: [{ prune: true }], stayed: [] }; }
+      if (path === "/api/cleanup/git?project=p") { n++; if (fail) throw Object.assign(new Error("boom"), { code: "project_unavailable" }); return LOOK; }
+      throw new Error("HTTP 404");
+    });
+    page.project = "p";
+    await act(async () => openCleanup("git"));
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(10));
+    await act(async () => { (document.querySelector('#cu-body [data-cu="prune"]') as HTMLElement).click(); });
+    await waitFor(() => expect(posts).toEqual([{ project: "p", prune: true }]));
+    await waitFor(() => expect(n).toBe(2));
+    expect(notes()).toContain(tt("cleanup.gitPruned"));
+    fail = true;
+    await act(async () => { $("cu-git-again").click(); });
+    await waitFor(() => expect(document.querySelector("#cu-body .cu-error")?.textContent).toBe(tt("cleanup.gitFailed", { error: W.lib.requestErrorText("project_unavailable", "boom") })));
+    close();
+  });
+
+  test("the view's pieces: short paths, the default picks, the tally", async () => {
+    const g = await import("../web/features/cleanup/git.ts");
+    expect([g.shortPath(".piayn/worktrees/90"), g.shortPath("/home/u/wt/app/alpha"), g.shortPath("a/b/c/d")]).toEqual([".piayn/worktrees/90", "…/wt/app/alpha", "…/b/c/d"]);
+    const picks = g.gitDefaults(LOOK as any);
+    expect(Object.keys(picks).sort()).toEqual(["b:piayn/4555", "w:k1", "w:k5", "w:k7"]);
+    expect(g.gitTally(LOOK as any, { ...picks, "w:k3": true, "b:piayn/4648": true, "w:k6": true })).toEqual({ wt: 4, br: 2, changes: 2, env: 1, commits: 3 });
+  });
+});
+
 describe("what is left of it in the page, and its texts", () => {
   // (Stage 11.7d, D585) the feature's code parsed: names, strings and calls (comments never count); its css as the browser reads it
   const files = tsFiles("web/features/cleanup"), n = names(files);
@@ -395,6 +552,10 @@ describe("what is left of it in the page, and its texts", () => {
       expect(tt("cleanup.wtChanges", { count: 1 })).toBe("1 uncommitted change in it will be lost.");
       expect(tt("cleanup.total", { count: 1 })).toBe("1 worktree folder is deleted with them. Their branches stay where they have commits found nowhere else; the others are deleted too."); // (Stage 11.9t, D601)
       expect(tt("cleanup.askWorktrees", { count: 2, size: "1.0 MB" })).toBe("Remove the worktrees of 2 archived sessions? About 1.0 MB is freed. The sessions stay and work in the project folder.");
+      expect([tt("cleanup.gitAsk", { wt: 1, br: 2 }), tt("cleanup.gitBranchUnique", { count: 1 })]).toEqual(["Remove 1 worktree and 2 branches?", "1 commit only on this branch"]); // (Stage 11.9z, D604)
+    });
+    withLocale("ko", () => {
+      expect([tt("cleanup.gitAsk", { wt: 4, br: 2 }), tt("cleanup.gitAskLoss", { changes: 2, commits: 3 })]).toEqual(["워크트리 4개와 브랜치 2개를 지울까요?", "커밋 안 된 변경 2개와 커밋 3개가 사라져요."]);
     });
     withLocale("ko", () => expect(tt("cleanup.wtNote", { branch: "piayn/7" })).toBe("워크트리 폴더는 휴지통에 있는 동안 남고, 7일 뒤 함께 지워져요. 브랜치 piayn/7는 그 브랜치에만 있는 커밋이 있으면 남고, 없으면 함께 지워요.")); // (Stage 9.5g3: the trash, D449; 11.9t: the branch rule, D601)
   });

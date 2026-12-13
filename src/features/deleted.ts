@@ -122,6 +122,12 @@ export function registerDeleted(d: DeletedDeps) {
       log(`session ${id}: removed its worktree (${branchText(wt.branch, done)})`);
       return "done";
     } catch (e: any) {
+      // (Stage 11.9z, D604) worktrees inside it that would lose work: not tried again — the cleanup sheet shows them
+      // (Settings > Projects > Worktrees & branches), where the person sees the loss and decides (design-fix §4.2)
+      if (e?.code === "nested_worktrees") {
+        log(`session ${id}: its worktree ${maskAll(wt.path)} was not removed: ${errLine(e)}; left for the cleanup sheet`);
+        return { left: errLine(e, 300), tries: 3 };
+      }
       const tries = (typeof it.wt === "object" ? it.wt.tries ?? 0 : 0) + 1;
       log(`session ${id}: its worktree ${maskAll(wt.path)} was not removed: ${errLine(e)}${tries < 3 ? "; tried again later" : ""}`);
       return { left: errLine(e, 300), tries };

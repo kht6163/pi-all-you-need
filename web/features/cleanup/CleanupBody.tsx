@@ -14,6 +14,7 @@ import { cleanup, closeCleanup, cuStep, focus, type CleanupState, type Kind, typ
 import { page } from "../../core/page-ref.ts";
 import { formatBytes, requestErrorText } from "../../lib/core-errors.ts";
 import { projectLabel, relTime, sessionTitle } from "../../lib/core-sessions.ts";
+import { GitBody, gitLoad, useNarrow } from "./GitBody.tsx";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
 const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
@@ -24,6 +25,7 @@ const panelSel = "#cu-sheet .cu-pnl";
 /** The plan for the opening `run`'s age or (Stage 11.2d) kind (an answer for another, or a closed or newer opening's, is dropped). */
 export async function cuLoad(run: number): Promise<void> {
   const { days, kind } = cleanup.getState();
+  if (kind === "git") return gitLoad(run); // (Stage 11.9z, D604)
   set({ plan: undefined, err: null });
   const mine = () => { const s = cleanup.getState(); return s.open && s.run === run && s.days === days && s.kind === kind; };
   try {
@@ -166,11 +168,17 @@ function orphanParts(plan: unknown, s: CleanupState, t: ReturnType<typeof useT>)
   out.push(<OrphanActs key="acts" ids={v.ids} s={s} />);
   return out;
 }
-const KINDS: Kind[] = ["archived", "orphans"];
+const KINDS: Kind[] = ["archived", "orphans", "git"];
+/** (Stage 11.9z) the kinds' words: a phone's are short */
+const KIND_KEY: Record<Kind, [string, string]> = {
+  archived: ["cleanup.kindArchived", "cleanup.kindArchivedShort"], orphans: ["cleanup.kindOrphans", "cleanup.kindOrphansShort"], git: ["cleanup.kindGit", "cleanup.kindGitShort"],
+};
+const TITLE_KEY: Record<Kind, [string, string]> = { archived: ["cleanup.title", "cleanup.lead"], orphans: ["cleanup.orphansTitle", "cleanup.orphansLead"], git: ["cleanup.gitTitle", "cleanup.gitLead"] };
 
 function Body() {
   const t = useT();
   const s = useStore(cleanup, (x) => x);
+  const narrow = useNarrow();
   const busy = s.step === "run";
   // the focus a step asked for, once the step is drawn (none there: the panel)
   useLayoutEffect(() => {
@@ -180,14 +188,15 @@ function Body() {
     ((document.querySelector(sel) ?? document.querySelector(panelSel)) as HTMLElement | null)?.focus();
   });
   const out = [];
-  if (s.result) {
+  if (s.result && s.kind !== "git") {
     const r = s.result;
     out.push(<Note key="done" cls="cu-done" text={t(r.mode === "worktrees" ? "cleanup.doneWorktrees" : r.mode === "orphans" ? "cleanup.doneOrphans" : "cleanup.doneSessions", { count: r.done.length })} />);
     if (r.stayed.length) out.push(<Note key="stayed" cls="cf-warn" text={t("cleanup.stayed", { count: r.stayed.length })} />);
     if (r.err) out.push(<Note key="runerr" cls="cu-error" text={t("cleanup.runFailed", { error: errText(r.err) })} />);
   }
   const orphans = s.kind === "orphans";
-  if (s.plan === undefined && !busy) out.push(<Note key="loading" text={t(orphans ? "cleanup.orphansLoading" : "cleanup.loading")} />);
+  if (s.kind === "git") out.push(<GitBody key="git" s={s} />);
+  else if (s.plan === undefined && !busy) out.push(<Note key="loading" text={t(orphans ? "cleanup.orphansLoading" : "cleanup.loading")} />);
   else if (s.plan === null) out.push(<Note key="failed" cls="cu-error" text={t(orphans ? "cleanup.orphansFailed" : "cleanup.loadFailed", { error: errText(s.err) })} />);
   else if (s.plan && orphans) out.push(...orphanParts(s.plan, s, t));
   else if (s.plan) {
@@ -203,14 +212,14 @@ function Body() {
       out.push(<Acts key="acts" v={v} s={s} />);
     }
   }
-  if (busy && s.progress) out.push(<Note key="prog" cls="cu-progress" text={t("cleanup.running", { done: s.progress.done, total: s.progress.total })} />);
+  if (busy && s.progress && s.kind !== "git") out.push(<Note key="prog" cls="cu-progress" text={t("cleanup.running", { done: s.progress.done, total: s.progress.total })} />);
   return (
     <div id="cu-body" className="cu-body">
       {/* (Stage 11.2d, D568) what it cleans up: the archived sessions, or those left without their parent */}
-      <UiSeg uiKey="cu-kind" label={t("cleanup.kind")} choices={KINDS.map((k) => [k, t(k === "orphans" ? "cleanup.kindOrphans" : "cleanup.kindArchived")] as [Kind, string])}
+      <UiSeg uiKey="cu-kind" label={t("cleanup.kind")} choices={KINDS.map((k) => [k, t(KIND_KEY[k][narrow ? 1 : 0])] as [Kind, string])}
         value={s.kind} disabled={busy || s.step === "ask"}
         onPick={(k) => { set({ kind: k, step: "list", result: null, mode: null }); void cuLoad(s.run); }} />
-      {orphans ? null : <div className="cu-age">
+      {orphans || s.kind === "git" ? null : <div className="cu-age">
         <span className="cu-age-label">{t("cleanup.age")}</span>
         <UiSeg uiKey="cu-days" label={t("cleanup.age")} choices={CLEANUP_AGES.map((d) => [String(d), d ? t("cleanup.days", { count: d }) : t("cleanup.any")] as [string, string])}
           value={String(s.days)} disabled={busy || s.step === "ask"}
@@ -225,7 +234,7 @@ function Body() {
 export default function CleanupBody() {
   const t = useT();
   const run = useStore(cleanup, (x) => x.run);
-  const orphans = useStore(cleanup, (x) => x.kind === "orphans");
+  const kind = useStore(cleanup, (x) => x.kind);
   useEffect(() => {
     (document.querySelector(panelSel) as HTMLElement | null)?.focus();
     void cuLoad(run);
@@ -233,10 +242,10 @@ export default function CleanupBody() {
   return (
     <>
       <div className="cu-head">
-        <h2 id="cu-title" className="cf-title cu-title"><Icon name="archive" /><span className="cu-title-text">{t(orphans ? "cleanup.orphansTitle" : "cleanup.title")}</span></h2>
+        <h2 id="cu-title" className="cf-title cu-title"><Icon name="archive" /><span className="cu-title-text">{t(TITLE_KEY[kind][0])}</span></h2>
         <button id="cu-close" className="icon-btn cu-close" type="button" aria-label={t("cleanup.close")} title={t("cleanup.close")} onClick={() => closeCleanup(true)}><Icon name="x" /></button>
       </div>
-      <p id="cu-lead" className="cu-lead">{t(orphans ? "cleanup.orphansLead" : "cleanup.lead")}</p>
+      <p id="cu-lead" className="cu-lead">{t(TITLE_KEY[kind][1])}</p>
       <Body />
     </>
   );
