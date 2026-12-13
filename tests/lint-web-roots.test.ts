@@ -3,6 +3,8 @@
 // feature's part is part(place, C) in that root (web/core/places.tsx), the page calls the features through
 // web/core/ports.ts, the e2e reads what they expose (web/core/test-window.ts). Read with the TypeScript parser
 // (tests/helpers/code-ast.ts: comments and strings are not code). The runtime side: tests/web-app-root.test.tsx "one root".
+// (Stage 12.1a) "bridge.ts is gone and nothing imports it" went: an import of it from web/ fails tests/web-types.test.ts's
+// strict tsc (TS2307), from tests/ the importing file fails to load.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +13,6 @@ import { code, tsFiles } from "./helpers/code-ast.ts";
 import { ROOT } from "./helpers/env.ts";
 
 const web = tsFiles("web");
-const testFiles = tsFiles("tests");
 const per = (files: string[]) => files.map((f) => ({ f, c: code([f]) }));
 const webPer = per(web);
 /** The files of `list` whose code calls `name` (the callee's last name). */
@@ -19,12 +20,6 @@ const calling = (list: { f: string; c: ReturnType<typeof code> }[], name: string
   list.filter(({ c }) => c.calls.some((x) => (typeof name === "string" ? x.name === name : name.test(x.callee)))).map(({ f }) => f);
 
 describe("Stage 8.9i: one React root", () => {
-  test("web/core/bridge.ts is gone and nothing imports it (web, tests)", () => {
-    expect(existsSync(join(ROOT, "web", "core", "bridge.ts"))).toBe(false);
-    const importsIt = [...web, ...testFiles].filter((f) => /from\s+["'][./]*(?:web\/)?core\/bridge(?:\.ts)?["']|import\(\s*["'][./]*(?:web\/)?core\/bridge(?:\.ts)?["']\s*\)|from\s+["']\.\/bridge\.ts["']/.test(readFileSync(join(ROOT, f), "utf8")));
-    expect(importsIt).toEqual([]);
-  });
-
   test("no island, no mount by name, no provide: registerIsland, sheetIsland, mount*, unmount(el), provide, providedFn, bridgeCall are 0 in web/", () => {
     const gone = ["registerIsland", "sheetIsland", "mount", "mountNow", "mountById", "mountComponent", "mountComponentNow", "unmountAll", "resetBridge", "provide", "providedFn", "bridgeCall", "bridged"];
     const all = code(web);

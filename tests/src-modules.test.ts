@@ -4,8 +4,8 @@
 // so a name a moved block still uses that its new file neither declares nor imports fails only when that line runs (a
 // route, a kind's view), and `export { x } from "./m.ts"` makes no name x in the file that writes it (the trial copy:
 // the server did not start, "runFailureWhy is not defined").
-// - Every name src/ uses resolves: the TypeScript compiler's "Cannot find name" diagnostics over src/ (Bun's runtime
-//   globals aside, no @types/bun here) are none.
+// - Every name src/ uses resolves: tests/src-types.test.ts's strict tsc over src/ and bin/ (Stage 12.1a: this file's own
+//   "Cannot find name" pass went — the strict run counts those errors too, capped per file).
 // - No value-import cycle in src/: a module split from agent.ts imports agent.ts for types only (`import type`), as no
 //   module agent.ts loads imports it back (in a cycle one module's top level runs before the other's exports exist).
 // - What moved (from 5.7s2 on, a row per Stage): the new module exports each name, agent.ts (server.ts, from 5.7s8)
@@ -21,7 +21,6 @@ import ts from "typescript";
 import * as agent from "../src/agent.ts";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
 import { missingFrom } from "./helpers/source.ts";
-import { missingNames, nodeTypeFiles } from "./helpers/src-names.ts";
 
 cleanEnv();
 
@@ -48,21 +47,6 @@ function valueImports(file: string): string[] {
 }
 
 describe("src/ modules (Stage 5.7s1)", () => {
-  test("every name src/ uses is declared or imported in its file (the compiler's Cannot find name: none)", () => {
-    // (node's types are given as files: with noResolve their own references are not followed; the ones that declare
-    // global names only, Stage 10.6ay)
-    // (Stage 10.9e) through tests/helpers/src-names.ts: each file's result kept by its text and the global context, so a
-    // run checks only the files that changed (tests/ast-cache.test.ts pins that a cached pass hides nothing)
-    const nodeTypes = nodeTypeFiles(ROOT);
-    expect([nodeTypes.globals.length > 10, nodeTypes.globals.length < nodeTypes.all.length, nodeTypes.globals.some((f) => f.endsWith("/globals.d.ts")),
-      nodeTypes.globals.some((f) => f.endsWith("/process.d.ts"))]).toEqual([true, true, true, true]);
-    const run = missingNames({ root: ROOT, files, nodeTypes });
-    expect(run.checked).toBe(files.length);
-    expect(run.missing).toEqual([]);
-    // the check is not vacuous, from the cache too: Bun's globals are the names it finds and leaves out
-    expect(run.all.some((l) => l.endsWith(" Bun"))).toBe(true);
-  }, 120_000);
-
   test("no value-import cycle in src/ (a module split from agent.ts imports it with import type)", () => {
     const graph = new Map(files.map((f) => [f, valueImports(f)]));
     const unresolved = [...graph].flatMap(([f, ds]) => ds.filter((d) => !graph.has(d)).map((d) => `${rel(f)} -> ${rel(d)}`));
@@ -178,7 +162,7 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
     const { HelperPool, hostHelperPool } = await import("../src/fs-pool.ts");
     // (Stage 6.4e) src/sandbox.ts and src/netproxy.ts are gone altogether; (6.6o) src/host-mode.ts too (Stage 7.9c: what
     // they held lives in addresses.ts, reap.ts, host-shell.ts, fs-pool.ts, host-exec-env.ts and confined-env.ts, whose
-    // importers and the "Cannot find name" check above keep the names there; the table of the moved names went)
+    // importers and tests/src-types.test.ts's strict tsc keep the names there; the table of the moved names went)
     expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), ...["sandbox.ts", "netproxy.ts", "host-mode.ts"].map((f) => existsSync(join(SRC, f)))]).toEqual([false, false, false, false]);
     // a helper that cannot start (no such bundle): the call's answer
     const bare = hostHelperPool("/nowhere/fs-helper.js", { timeoutMs: 2000 });

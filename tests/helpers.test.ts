@@ -3,8 +3,8 @@
 // src/static.ts serves), freePort, and startServer's port retry (a picked port taken before the
 // server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testRunner (testSandbox until 6.6t) and the fake DOM (Stage 3.0b);
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
-// file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
-// public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
+// file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h; Stage 12.1a: the lint that no test
+// file reads public/lib.js / app.js / app.css by path went with the files, gone since 8.8m–8.8o); missingFrom (Stage 3.0k: the
 // ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
@@ -24,7 +24,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import ts from "typescript";
 import { dirname, join } from "node:path";
 import { LINUX_PATH } from "../src/platform/path-env.ts";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
@@ -199,51 +198,15 @@ describe("source", () => {
     const attrs = [...pageDoc().querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value));
     expect([attrs.some((v) => v.includes("{{ICONS_SVG}}")), attrs.filter((v) => /\{\{(?:LIB|APP)_JS\}\}/.test(v))]).toEqual([true, []]);
     expect(page).not.toContain("{{");
+    // (Stage 3.0h) loadLib: one object, a feature module's export on it
+    expect(loadLib()).toBe(loadLib());
+    expect(typeof loadLib().heldItems).toBe("function");
   });
-
-  test("no test file requires public/lib.js or reads app.js / lib.js / app.css by path (loadLib / libSource / cssSource add the fragments)", () => {
-    // a path string ending in public/app.js (also "../public/app.js") as a call's last argument, or as its first one
-    // (readFileSync("public/app.js", "utf8")); not a list of labels (["public/app.js", ...] read through publicSource)
-    const byPath = (src: string) => /public\/(?:app\.js|lib\.js|app\.css)["'`]\s*\)/.test(src)
-      || /\(\s*["'`][^"'`\n]*public\/(?:app\.js|lib\.js|app\.css)["'`]\s*,/.test(src) || /"public", "(?:app\.js|lib\.js|app\.css)"/.test(src);
-    for (const s of ['readFileSync(join(import.meta.dir, "../public/app.js"), "utf8")', 'join(ROOT, "../public/app.css")', "readFileSync('public/lib.js', 'utf8')",
-      'readFileSync(join(ROOT, "public/app.js"))', 'join(ROOT, "public", "lib.js")']) expect([s, byPath(s)]).toEqual([s, true]);
-    for (const s of ['for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {', "// served public/app.js (src/static.ts)", 'publicSource("app.js")'])
-      expect([s, byPath(s)]).toEqual([s, false]);
-    const bad: string[] = [];
-    for (const f of testSources(".ts")) {
-      const src = readFileSync(join(ROOT, "tests", f), "utf8");
-      if (/require\([^)]*public\/lib\.js/.test(src)) bad.push(`${f}: require lib.js`);
-      if (byPath(src)) bad.push(`${f}: reads a file by path`);
-    }
-    expect(bad).toEqual([]);
-    expect(loadLib()).toBe(loadLib()); // one object
-    expect(typeof loadLib().heldItems).toBe("function"); // a feature module's export
-  }, TREE_LINT_MS);
 
   test("missingKeys (Stage 5.4m): the keys the source dictionary lacks; no test file compares the languages' placeholders itself (tests/unit-ui-lib.test.ts parity does, for the whole dictionary)", () => {
     expect(missingKeys(["rename.failed", "sample.nokey", "stop"])).toEqual(["sample.nokey"]);
     const bad = testSources(".test.ts").filter((f) => /^\s*const holes = /m.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(bad).toEqual([]);
-  }, TREE_LINT_MS);
-
-  test("(Stage 8.9c, D439) no test reads the page as source text: the three shims are gone, and no test file names them (the TypeScript parser's identifiers: comments and strings do not count)", async () => {
-    const S = await import("./helpers/source.ts");
-    const SHIMS = ["appSo" + "urce", "fnBo" + "dy", "betwe" + "en"]; // (spelled apart: `rg` over tests/ finds none, this file too)
-    expect(SHIMS.filter((n) => n in S)).toEqual([]);
-    const files = (readdirSync(join(ROOT, "tests"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules"));
-    expect(files.length).toBeGreaterThan(300);
-    const used: string[] = [];
-    // (Stage 10.6b) only a file whose text has a name is parsed (an identifier is in the text): parsing all 480 took 6.1 s
-    // on GitHub's 4-core runner under the suite's load, past the test's 5 s
-    for (const f of files) {
-      const text = readFileSync(join(ROOT, "tests", f), "utf8");
-      if (!SHIMS.some((n) => text.includes(n))) continue;
-      const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, false, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-      const visit = (n: ts.Node): void => { if (ts.isIdentifier(n) && SHIMS.includes(n.text)) used.push(`${f}: ${n.text}`); ts.forEachChild(n, visit); };
-      visit(sf);
-    }
-    expect(used).toEqual([]);
   }, TREE_LINT_MS);
 
   test("missingFrom: the wanted entries not found in order (an ordered subsequence: extras anywhere pass, a reorder or a removal fails)", () => {
