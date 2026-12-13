@@ -11,7 +11,7 @@
 // node through every draw (the viewer gives the focus back to it).
 // The filter (#ft-q) is not a controlled input: a value set by a script followed by an "input" event (the e2e) is read
 // from a native listener, which React 19's controlled inputs would miss.
-import { useEffect, useLayoutEffect, useReducer, useRef, type KeyboardEvent as RKey, type MouseEvent as RMouse } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent as RKey, type MouseEvent as RMouse } from "react";
 import { api } from "../../core/api.ts";
 import { useDomIsland } from "../../core/dom-island.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -41,9 +41,26 @@ const FT_DEPTH_MAX = 12;
 type Folder = { entries?: any[]; truncated?: boolean; hidden?: number; git?: boolean; loading?: boolean; stale?: boolean; error?: () => string };
 type Marks = { files: Map<string, string>; dirs: Set<string>; deleted: number; more: number } | null;
 type Hit = { path: string; name: string; parent: string; dir?: boolean; nameHits?: unknown; parentHits?: unknown };
+/**
+ * (12.1g, W6) A Map / Set that counts its changes (`n`): the tree's rows are made again only when the folders or the
+ * open ones changed, not at every draw (a key moving the focus draws again). (`n | 0`: the constructor's own adds run
+ * before the field is set.)
+ */
+class CountedMap<K, V> extends Map<K, V> {
+  n = 0;
+  override set(k: K, v: V): this { this.n = (this.n | 0) + 1; return super.set(k, v); }
+  override delete(k: K): boolean { this.n++; return super.delete(k); }
+  override clear(): void { this.n++; super.clear(); }
+}
+class CountedSet<T> extends Set<T> {
+  n = 0;
+  override add(v: T): this { this.n = (this.n | 0) + 1; return super.add(v); }
+  override delete(v: T): boolean { this.n++; return super.delete(v); }
+  override clear(): void { this.n++; super.clear(); }
+}
 /** One session's tile: replaced when another session opens (a late answer for the old one is dropped). */
 type Ft = {
-  sid: string; folders: Map<string, Folder>; open: Set<string>; query: string;
+  sid: string; folders: CountedMap<string, Folder>; open: CountedSet<string>; query: string;
   list: unknown; listVersion: string | null; listAt: number; listLoading: boolean; listFailed: boolean;
   found: Hit[]; focus: string | null; reveal: string | null; treeBusy: number;
   marks: Marks; marksAt: number; marksBusy: boolean; marksAgain: boolean;
@@ -57,8 +74,33 @@ let focusSeen = 0;
 const coarse = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 function ftState(sid: string): Ft {
-  return { sid, folders: new Map(), open: readOpenFolders(storage(), sid), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, treeBusy: 0, marks: null, marksAt: 0, marksBusy: false, marksAgain: false };
+  return { sid, folders: new CountedMap(), open: new CountedSet(readOpenFolders(storage(), sid) as Set<string>), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, treeBusy: 0, marks: null, marksAt: 0, marksBusy: false, marksAgain: false };
 }
+
+/** How many times a tree row was drawn (tests: a key moving the focus draws only the two rows whose Tab stop moved). */
+export const ftRowDraws = { n: 0 };
+/**
+ * A tree row (an entry): drawn again only when its row (the same object while the tree is unchanged), its change mark
+ * or whether it is the tree's Tab stop changed (12.1g, W6).
+ */
+const TreeRow = memo(function TreeRow({ r, st, dot, focus }: { r: any; st: string; dot: boolean; focus: boolean }) {
+  ftRowDraws.n++;
+  const t = useT();
+  const depth = String(Math.min(r.depth, FT_DEPTH_MAX));
+  const stTitle = st ? t(CHANGE_STATUS[st]!) : "";
+  return (
+    <button type="button" className={`ft-row ${r.dir ? "dir" : "file"}${r.ignored ? " ignored" : ""}${st ? " changed" : ""}`} role="treeitem" aria-level={r.depth + 1}
+      data-path={r.path} data-depth={depth} aria-expanded={r.dir && !r.masked ? r.open : undefined} aria-disabled={r.masked ? true : undefined}
+      // a name that holds a known secret comes masked (src/tree.ts): no path to ask for
+      title={r.masked ? t("viewer.maskedName") : r.path} tabIndex={focus ? 0 : -1}>
+      {r.dir ? <Icon name="chevron-down" cls={`ft-chev${r.open ? " open" : ""}`} /> : <span className="ft-chev" />}
+      <Icon name={r.link ? "link" : r.dir ? "folder" : "file"} cls="ft-kind" />
+      <span className="ft-name">{r.name}</span>
+      {st ? <span className={`ft-st ${st === "??" ? "new" : st}`} title={stTitle} aria-label={stTitle}>{st === "??" ? "U" : st}</span> : null}
+      {dot ? <span className="ft-dot" title={t("files.dirChanged")} aria-label={t("files.dirChanged")} /> : null}
+    </button>
+  );
+});
 
 /** A match's name and parent, their hits marked (lib markedText: text as text). */
 function Marked({ cls, text, hits }: { cls: string; text: string; hits: unknown }) {
@@ -217,14 +259,17 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     focusSeen = focusN;
     if (filesPhone() || coarse()) closeRef.current?.focus(); else qRef.current?.focus();
   }, [focusN]);
+  // (12.1g, W6) the listeners below are added once; they call this draw's query (its tile's state)
+  const latest = useRef(query);
+  latest.current = query;
   // the filter: a native listener (see the head)
   useEffect(() => {
     const q = qRef.current;
     if (!q) return;
-    const onInput = () => query(q.value);
+    const onInput = () => latest.current(q.value);
     q.addEventListener("input", onInput);
     return () => q.removeEventListener("input", onInput);
-  });
+  }, []);
   // Esc (the filter's first Esc empties it) closes; on a phone (a full-screen sheet) Tab stays inside
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -232,7 +277,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
         e.preventDefault();
         e.stopPropagation();
         const q = qRef.current;
-        if (e.target === q && q && q.value) { q.value = ""; query(""); return; }
+        if (e.target === q && q && q.value) { q.value = ""; latest.current(""); return; }
         closeFiles(true);
       } else if (e.key === "Tab" && filesPhone()) {
         const stops = tabStops(host);
@@ -244,15 +289,18 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     };
     host.addEventListener("keydown", key);
     return () => host.removeEventListener("keydown", key);
-  });
+  }, [host]);
 
-  // ---- what shows
-  const rows = treeRows(ft.folders, ft.open) as any[];
-  const entries = rows.filter((r) => r.kind === "entry");
+  // ---- what shows (12.1g, W6: the rows and the matches made again only when what they come from changed)
+  const fv = ft.folders.n, ov = ft.open.n;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => treeRows(ft.folders, ft.open) as any[], [ft, fv, ov]);
+  const entries = useMemo(() => rows.filter((r) => r.kind === "entry"), [rows]);
   if (ft.reveal && entries.some((r) => r.path === ft.reveal)) ft.focus = ft.reveal;
   if (!entries.some((r) => r.path === ft.focus)) ft.focus = entries.length ? entries[0].path : null;
   const on = !!ft.query;
-  ft.found = on && ft.list ? (suggestFiles(ft.list, ft.query, FT_FOUND_MAX) as Hit[]) : [];
+  const found = useMemo(() => (on && ft.list ? (suggestFiles(ft.list, ft.query, FT_FOUND_MAX) as Hit[]) : []), [on, ft.list, ft.query]);
+  ft.found = found;
   let meta = "";
   if (on) meta = !ft.list ? t(ft.listFailed ? "files.listFailed" : "files.listing") : ft.found.length ? t("files.found", { count: ft.found.length }) : t("files.noMatch");
   else {
@@ -346,27 +394,14 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
       </button>
       <div ref={treeRef} className="ft-tree" id="ft-tree" role="tree" aria-labelledby="ft-title" hidden={on} onClick={treeClick} onKeyDown={treeKey} onFocus={treeFocus}>
         {rows.map((r) => {
-          const depth = String(Math.min(r.depth, FT_DEPTH_MAX));
           if (r.kind !== "entry") {
             const text = r.kind === "loading" ? t("files.loading") : r.kind === "empty" ? t("files.empty") : r.kind === "more" ? t("files.more", { count: r.count }) : t("files.failed", { error: r.error() });
-            return <div key={`${r.kind}:${r.path}:${r.depth}`} className={`ft-note${r.kind === "error" ? " err" : ""}`} data-depth={depth}>{text}</div>;
+            return <div key={`${r.kind}:${r.path}:${r.depth}`} className={`ft-note${r.kind === "error" ? " err" : ""}`} data-depth={String(Math.min(r.depth, FT_DEPTH_MAX))}>{text}</div>;
           }
           // its change, as the Changes view marks it (a nested repository is a folder with one); a folder holding one: a dot
-          const st = ft.marks && ft.marks.files.get(r.path);
-          const dot = !st && r.dir && ft.marks && ft.marks.dirs.has(r.path);
-          const stTitle = st ? t(CHANGE_STATUS[st]) : "";
-          return (
-            <button key={r.path} type="button" className={`ft-row ${r.dir ? "dir" : "file"}${r.ignored ? " ignored" : ""}${st ? " changed" : ""}`} role="treeitem" aria-level={r.depth + 1}
-              data-path={r.path} data-depth={depth} aria-expanded={r.dir && !r.masked ? r.open : undefined} aria-disabled={r.masked ? true : undefined}
-              // a name that holds a known secret comes masked (src/tree.ts): no path to ask for
-              title={r.masked ? t("viewer.maskedName") : r.path} tabIndex={r.path === ft.focus ? 0 : -1}>
-              {r.dir ? <Icon name="chevron-down" cls={`ft-chev${r.open ? " open" : ""}`} /> : <span className="ft-chev" />}
-              <Icon name={r.link ? "link" : r.dir ? "folder" : "file"} cls="ft-kind" />
-              <span className="ft-name">{r.name}</span>
-              {st ? <span className={`ft-st ${st === "??" ? "new" : st}`} title={stTitle} aria-label={stTitle}>{st === "??" ? "U" : st}</span> : null}
-              {dot ? <span className="ft-dot" title={t("files.dirChanged")} aria-label={t("files.dirChanged")} /> : null}
-            </button>
-          );
+          const st = (ft.marks && ft.marks.files.get(r.path)) || "";
+          const dot = !!(!st && r.dir && ft.marks && ft.marks.dirs.has(r.path));
+          return <TreeRow key={r.path} r={r} st={st} dot={dot} focus={r.path === ft.focus} />;
         })}
       </div>
       <div ref={foundRef} className="ft-found" id="ft-found" role="listbox" hidden={!on} aria-label={t("files.matches")} onClick={foundClick} onKeyDown={foundKey}>

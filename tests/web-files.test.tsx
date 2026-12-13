@@ -61,7 +61,8 @@ afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/files/index.ts"); });
 await W.partsKept("app.end", app); // (Stage 8.9g: the tile is a part of place app.end)
 const { files, openFiles, closeFiles } = await import("../web/features/files/store.ts");
-const { FT_TREE_PARALLEL } = await import("../web/features/files/FilesPanel.tsx");
+const FT = await import("../web/features/files/FilesPanel.tsx");
+const { FT_TREE_PARALLEL } = FT;
 const { viewer } = await import("../web/features/viewer/store.ts");
 const { changes } = await import("../web/features/changes/store.ts");
 
@@ -165,8 +166,14 @@ describe("the tile", () => {
     await key("ArrowDown");
     expect(isFocused(row("src/main.ts"))).toBe(true);
     expect([row("src/main.ts").tabIndex, row("src").tabIndex]).toEqual([0, -1]);
-    await key("ArrowLeft");
-    expect(isFocused(row("src"))).toBe(true);
+    // (12.1g, W6) a key moving the Tab stop draws the two rows it moved between, not the tree; no listener added again
+    const drawn = FT.ftRowDraws.n, added: string[] = [], add = host.addEventListener, qAdd = $("ft-q").addEventListener;
+    host.addEventListener = function (this: HTMLElement, ...a: Parameters<HTMLElement["addEventListener"]>) { added.push(String(a[0])); return add.apply(this, a); } as any;
+    $("ft-q").addEventListener = function (this: HTMLElement, ...a: Parameters<HTMLElement["addEventListener"]>) { added.push(`q:${a[0]}`); return qAdd.apply(this, a); } as any;
+    try {
+      await key("ArrowLeft");
+      expect([FT.ftRowDraws.n - drawn, added, isFocused(row("src")), row("src").tabIndex, row("src/main.ts").tabIndex]).toEqual([2, [], true, 0, -1]);
+    } finally { delete (host as any).addEventListener; delete ($("ft-q") as any).addEventListener; }
     await key("ArrowLeft");
     expect([row("src").getAttribute("aria-expanded"), paths()]).toEqual(["false", ["src", "[REDACTED]", "a.md", "n.ts"]]);
     await key("ArrowRight");
