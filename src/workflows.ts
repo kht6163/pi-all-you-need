@@ -260,9 +260,18 @@ export const reportKey = (run: Pick<WorkflowRun, "round" | "status" | "pauseWhy"
 export const reportDue = (run: WorkflowRun) => (run.status !== "running") && run.told !== reportKey(run);
 
 /**
+ * (Stage 11.9s, D600; after oh-my-openagent's "treat as false until you prove it") The last line of a completed run's
+ * report: its nodes' answers are claims the parent checks before it calls the work done (the guide's last sentence says
+ * so too, but it is read once per session; this comes with each run's end). A fixed text: nothing a model or a person
+ * wrote is in it.
+ */
+export const WORKFLOW_CHECK = "Each result is a claim: read the files and check the deliverable yourself before you tell the user it is done; send or retry a node that falls short.";
+
+/**
  * A run's report to its parent (one message, at most MAX_WORKFLOW_REPORT characters): the head line, the failed and
  * stopped nodes first, then what was skipped and why, then the completed ones with the start of their answers; lines
- * over the cap fold into "… N more". `modelFailed`: the text the subagents' reports add (MODEL_FAILED).
+ * over the cap fold into "… N more". `modelFailed`: the text the subagents' reports add (MODEL_FAILED). A completed run's
+ * ends with WORKFLOW_CHECK (Stage 11.9s: its head no longer says "no reply needed", which read as "done").
  */
 export function workflowReportText(rid: string, run: WorkflowRun, order: readonly string[], modelFailed: string): string {
   const c = nodeCounts(run);
@@ -276,7 +285,7 @@ export function workflowReportText(rid: string, run: WorkflowRun, order: readonl
         : n.state === "held" ? `- ${id} held: the user stopped it; your brief waits there until the user sends or withdraws it`
           : `- ${id} ${n.state}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [MODEL_FAILED]" : ""}`, MAX_REPORT_LINE);
   let head: string, tail = "";
-  if (run.status === "completed") head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} completed: ${c.completed}/${c.total} nodes, no reply needed] ${files}`;
+  if (run.status === "completed") { head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} completed: ${c.completed}/${c.total} nodes] ${files}`; tail = WORKFLOW_CHECK; }
   else if (run.status === "cancelled") head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} cancelled: ${tally}] ${files}`;
   else if (run.status === "paused" && run.pauseWhy === "held") {
     head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} paused: the user stopped ${nodes.filter(([, n]) => n.state === "held").map(([id]) => `node ${id}`).join(", ")}; the rest waits for it; the final report comes by itself] ${files}`;
@@ -1084,17 +1093,22 @@ export type NodeView = {
   id: string; state: NodeState; wave: number; dependsOn: string[]; writes: string[]; toolset?: "read-only"; attempt: number;
   sessionId?: string; waitsFor?: WorkflowNode["waitsFor"]; scopeWith?: string; queuedAt?: number; startedAt?: number; endedAt?: number;
   error?: string; output?: string; skippedFor?: string; modelFailed?: true; retryable?: true;
+  /** (Stage 11.9s, D600) the model chosen for it at the start, "<provider>/<modelId>" (display-masked); none before. */
+  model?: string;
 };
 export type RunView = {
   id: string; name?: string; status: RunStatus; pauseWhy?: WorkflowRun["pauseWhy"]; gen: number; createdAt: number; endedAt?: number;
   counts: ReturnType<typeof nodeCounts>; waves: { total: number; current: number }; nodes: NodeView[];
 };
+const modelOf = (m: NodeModel | undefined): { model?: string } =>
+  m && typeof m.provider === "string" && typeof m.modelId === "string" ? { model: maskClip(`${m.provider}/${m.modelId}`, 120) } : {};
 /** A parent's runs for the browser, oldest first: display-masked, cut (an error 300 characters, an answer 200). */
 export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDefs | undefined): RunView[] {
   const out: RunView[] = [];
   for (const rid of runOrder(Object.keys(doc?.runs ?? {}))) {
     const run = doc!.runs[rid]!;
     const order = own(defs?.runs, rid)?.def.nodes ?? Object.keys(run.nodes).map((id) => ({ id, brief: "" }) as WorkflowNodeInput);
+    const models = own(defs?.runs, rid)?.models;
     const nodes: NodeView[] = [];
     for (const nd of order) {
       const n = own(run.nodes, nd.id);
@@ -1107,6 +1121,7 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
         ...(n.error ? { error: maskClip(n.error, MAX_ERROR) } : {}), ...(n.output ? { output: maskClip(n.output, 200) } : {}),
         ...(n.skippedFor ? { skippedFor: n.skippedFor } : {}), ...(n.modelFailed ? { modelFailed: true as const } : {}),
         ...(["failed", "stopped", "cancelled", "skipped"].includes(n.state) ? { retryable: true as const } : {}),
+        ...modelOf(models ? own(models, nd.id) : undefined),
       });
     }
     out.push({

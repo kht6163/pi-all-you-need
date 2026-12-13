@@ -172,6 +172,9 @@ describe("over HTTP (stub server)", () => {
     // (Stage 5.6a, D291) the board and the list say what the watch says, with since when
     const { s: bs } = await boardOf(parent);
     expect(bs.agents.map((a: any) => [a.name, typeof a.stalled])).toEqual([["sleeper", "number"], ["talker", "number"]]);
+    // (Stage 11.9s, D600) the parent's linkedProgress carries the same mark (the map's cards)
+    const lps = (await state(parent)).linkedProgress ?? {};
+    expect(bs.agents.map((a: any) => lps[a.id]?.stalled)).toEqual(bs.agents.map((a: any) => a.stalled));
     const listed = await listAll(parent);
     expect(listed).toMatch(new RegExp(`^sleeper \\(session \\d+\\): working; .*; last activity \\d+ s ago; stalled: no progress since \\d\\d:\\d\\d UTC$`, "m"));
     expect(listed).toMatch(/^talker \(session \d+\): working; .*; stalled: no progress since \d\d:\d\d UTC$/m);

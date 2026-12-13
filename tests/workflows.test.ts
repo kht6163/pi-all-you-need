@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { nodeCounts, nodeFooter, nodeLine, scheduleRuns, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
+import { nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -109,6 +109,12 @@ describe("the pure parts", () => {
     const [view] = workflowsView(doc, { runs: { wf1: { gen: 1, def: { nodes: [{ id: "a", brief: "x" }] }, fp: {}, models: {} } } } as any);
     expect(view!.nodes[0]).toMatchObject({ id: "a", state: "queued", queuedAt: 15_000 });
     expect("waitsFor" in view!.nodes[0]!).toBe(false);
+    // (Stage 11.9s, D600) a node's model, chosen at the start, "<provider>/<modelId>" (display-masked); none when not chosen
+    expect("model" in view!.nodes[0]!).toBe(false);
+    const TOKEN = `ghp_${"c".repeat(36)}`;
+    const two: any = { next: 1, tick: 0, runs: { wf1: { gen: 1, round: 1, status: "running", createdAt: 1, waves: 1, nodes: { a: old, b: at({ state: "running" }) } } } };
+    const [mv] = workflowsView(two, { runs: { wf1: { gen: 1, def: { nodes: [{ id: "a", brief: "x" }, { id: "b", brief: "y" }] }, fp: {}, models: { a: { provider: "anthropic", modelId: "claude-x", thinking: "high" }, b: { provider: "p", modelId: `m-${TOKEN}`, thinking: "off", other: true } } } } } as any);
+    expect(mv!.nodes.map((n) => n.model)).toEqual(["anthropic/claude-x", "p/m-[REDACTED]"]);
     // every other line, byte for byte (the model reads them; Stage 11.0b changes the slot line only)
     const nd = { id: "a", brief: "x", dependsOn: ["p", "q"] };
     const lines = [
@@ -150,8 +156,16 @@ describe("the pure parts", () => {
     for (let i = 0; i < 32; i++) many.nodes[`n${i}`] = { state: "completed", wave: 1, attempt: 1, output: "y".repeat(600) };
     const text = workflowReportText("wf1", many, Object.keys(many.nodes), "");
     expect(text.length).toBeLessThanOrEqual(6000);
-    expect(text).toStartWith("[workflow wf1 completed: 32/32 nodes, no reply needed]");
-    expect(text).toMatch(/- … \d+ more \(see their files and op status\)$/);
+    expect(text).toStartWith("[workflow wf1 completed: 32/32 nodes] Results: .piayn/workflows/wf1/<node>.md\n");
+    // (Stage 11.9s, D600) a completed run's report is a claim to check: no "no reply needed", the check sentence last
+    const lines = text.split("\n");
+    expect(lines.at(-2)).toMatch(/^- … \d+ more \(see their files and op status\)$/);
+    expect(lines.at(-1)).toBe(WORKFLOW_CHECK);
+    expect(text).not.toContain("no reply needed");
+    const small: WorkflowRun = { name: "docs", gen: 1, round: 1, status: "completed", createdAt: 1, waves: 1, nodes: { a: { state: "completed", wave: 1, attempt: 1, output: "wrote it" } } };
+    expect(workflowReportText("wf2", small, ["a"], "MODEL TEXT")).toBe(['[workflow wf2 "docs" completed: 1/1 nodes] Results: .piayn/workflows/wf2/<node>.md', "- a: wrote it", WORKFLOW_CHECK].join("\n"));
+    // the other ends keep their own last line (what to do), not the check sentence
+    expect(workflowReportText("wf3", run, ["a", "b", "c"], "MODEL TEXT")).not.toContain(WORKFLOW_CHECK);
     expect(nodeFooter("wf3", "build", ["scan", "plan"])).toBe("[workflow wf3, node build: what you depend on is in .piayn/workflows/wf3/scan.md, .piayn/workflows/wf3/plan.md (read them first). Your final answer is saved as .piayn/workflows/wf3/build.md for the nodes after you.]");
   });
 });
@@ -167,7 +181,8 @@ describe("over HTTP (stub server)", () => {
     expect(t.output).toStartWith('Started workflow wf1 "first": 3 nodes in 2 waves (a, c first).');
     const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     const [rep] = wfReports(st);
-    expect(rep).toStartWith('[workflow wf1 "first" completed: 3/3 nodes, no reply needed] Results: .piayn/workflows/wf1/<node>.md');
+    expect(rep).toStartWith('[workflow wf1 "first" completed: 3/3 nodes] Results: .piayn/workflows/wf1/<node>.md');
+    expect(rep).toEndWith(`\n${WORKFLOW_CHECK}`); // (Stage 11.9s, D600: what the parent got, as sent)
     expect(rep).toContain(`- a: stub reply: alpha ${TAG}`);
     // b started after a answered; c with a
     const a = kid(st, "wf1-a"), b = kid(st, "wf1-b"), cc = kid(st, "wf1-c");

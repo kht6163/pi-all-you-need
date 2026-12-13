@@ -68,14 +68,25 @@ const withArg = (tool: string, arg: string): BoardNow => (arg ? { tool, arg } : 
  * answers so far (`turns`: the assistant entries since the run's first entry), the calls they made (`tools`: the
  * model's own; a codemode script counts as one), `more` once the first read stopped at PROGRESS_SCAN entries (then
  * "500+"), `since` the time of the run's first entry (its start, the same after a steer), and `now` (boardNow).
+ * (Stage 11.9s, D600) Asked for (`usage`, the agent map's cards: src/features/subagents.ts linkedProgress): `tokens` the
+ * run's answers' usage summed (input + output + cacheRead + cacheWrite; absent when none says), `ctxTokens` the last
+ * answer's (how full its context is), `lastAt` the time of the newest entry counted ("quiet for"); counted in the same
+ * read, never twice.
  */
-export type RunProgress = { turns: number; tools: number; more?: true; since?: number; now?: BoardNow };
+export type RunProgress = { turns: number; tools: number; more?: true; since?: number; now?: BoardNow; tokens?: number; ctxTokens?: number; lastAt?: number };
 /** How many entries a run's first read looks through (later reads take only the new ones). */
 export const PROGRESS_SCAN = 500;
 /** How many sessions' counts are kept per harness (the least recently read go first). */
 const PROGRESS_KEEP = 500;
 const PROGRESS_PAGE = 100;
-type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown> };
+type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown>; tokens: number; ctx?: number; lastAt?: number };
+/** An answer's tokens (its usage's four counts; 0 when it has none). */
+const usageTokens = (u: any): number => {
+  if (!u || typeof u !== "object") return 0;
+  let n = 0;
+  for (const k of ["input", "output", "cacheRead", "cacheWrite"]) { const v = u[k]; if (typeof v === "number" && Number.isFinite(v) && v > 0) n += v; }
+  return n;
+};
 const counted = new WeakMap<object, Map<string, Counted>>();
 /** The read in flight per harness and session: two readers (a board, a state push) never count the same entries twice. */
 const reading = new WeakMap<object, Map<string, Promise<unknown>>>();
@@ -85,9 +96,9 @@ const reading = new WeakMap<object, Map<string, Promise<unknown>>>();
  * entries (not events), so a restart counts the same: a run's first read takes up to PROGRESS_SCAN entries from
  * `run.first`, later reads only those after the newest one counted (kept in memory per harness, PROGRESS_KEEP
  * sessions); a new `run.first` counts again from it. A run without `first` (one started before pi-durable recorded it)
- * has its `run.turns` and no tools. Reads only; numbers and the masked `now`.
+ * has its `run.turns` and no tools. Reads only; numbers and the masked `now`. `o.usage`: with tokens, ctxTokens, lastAt.
  */
-export async function runProgress(harness: any, id: string, live: any, ctx: any = BACKGROUND_CONTEXT): Promise<RunProgress | undefined> {
+export async function runProgress(harness: any, id: string, live: any, ctx: any = BACKGROUND_CONTEXT, o: { usage?: boolean } = {}): Promise<RunProgress | undefined> {
   const run = live && typeof live === "object" ? live.run : undefined;
   if (!run || typeof run !== "object") return undefined;
   const first = Number(run.first);
@@ -104,7 +115,8 @@ export async function runProgress(harness: any, id: string, live: any, ctx: any 
   try {
     const c = await mine;
     const n = await nowOf(c.calls);
-    return { turns: c.turns, tools: c.tools, ...(c.more ? { more: true as const } : {}), ...(c.since !== undefined ? { since: c.since } : {}), ...(n ? { now: n } : {}) };
+    const usage = o.usage ? { ...(c.tokens > 0 ? { tokens: c.tokens } : {}), ...(c.ctx ? { ctxTokens: c.ctx } : {}), ...(c.lastAt !== undefined ? { lastAt: c.lastAt } : {}) } : {};
+    return { turns: c.turns, tools: c.tools, ...(c.more ? { more: true as const } : {}), ...(c.since !== undefined ? { since: c.since } : {}), ...(n ? { now: n } : {}), ...usage };
   } finally {
     if (locks.get(id) === mine) locks.delete(id);
   }
@@ -115,7 +127,7 @@ async function count(harness: any, id: string, first: number, ctx: any): Promise
   let keep = counted.get(harness);
   if (!keep) counted.set(harness, (keep = new Map()));
   const was = keep.get(id);
-  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {} };
+  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {}, tokens: 0 };
   const fresh = c !== was;
   const conv: any = await harness.conversation(Number(id) as any, ctx).catch(() => undefined);
   if (conv) {
@@ -128,9 +140,13 @@ async function count(harness: any, id: string, first: number, ctx: any): Promise
         if (!Number.isSafeInteger(eid) || eid <= c.newest) continue;
         c.newest = eid;
         for (const m of Array.isArray(e.model) ? e.model : []) {
-          if (eid === first && c.since === undefined && typeof m?.timestamp === "number" && Number.isFinite(m.timestamp) && m.timestamp > 0) c.since = m.timestamp;
+          const ts = typeof m?.timestamp === "number" && Number.isFinite(m.timestamp) && m.timestamp > 0 ? m.timestamp : undefined;
+          if (eid === first && c.since === undefined && ts !== undefined) c.since = ts;
+          if (ts !== undefined) c.lastAt = ts;
           if (m?.role !== "assistant") continue;
           c.turns++;
+          const used = usageTokens(m.usage);
+          if (used > 0) { c.tokens += used; c.ctx = used; }
           const calls: Record<string, unknown> = {};
           for (const p of Array.isArray(m.content) ? m.content : []) if (p?.type === "toolCall") { c.tools++; if (typeof p.id === "string") { const arg = argLine(p.arguments); calls[p.id] = arg ? { command: arg } : {}; } }
           c.calls = calls; // the newest answer's calls (the round that runs): their argument line only, masked and cut

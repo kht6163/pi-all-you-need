@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
-import { subagentsField } from "../src/features/subagents.ts";
+import { linkedProgressField, subagentsField } from "../src/features/subagents.ts";
 import { PROGRESS_SCAN, runProgress } from "../src/live-now.ts";
 import { needsYouNames } from "../src/features/priority.ts";
 import { subagentParents } from "../src/features/subagent-parents.ts";
@@ -261,7 +261,9 @@ describe("the board over several parents (in-process agent)", () => {
   // (Stage 5.2b, D273) how far a run has come: counted from the entries since run.first, later reads only the new ones
   test("(5.2b) runProgress: turns and tools since the run's first entry, its start; counted on, again from a new first; 500+; the board's working child carries it", async () => {
     const w = await agent.harness.conversation(Number(ids.worker), A.context);
-    const answer = (calls: number, at: number, tag: string) => ({ kind: "pi.assistant", model: [{ role: "assistant", timestamp: at, content: [{ type: "text", text: "x" }, ...Array.from({ length: calls }, (_, i) => ({ type: "toolCall", id: `${tag}-${i}`, name: "bash", arguments: { command: `echo ${SECRET} ${tag}-${i}` } }))] }] });
+    // (Stage 11.9s) its usage: 100 in, 10 out per call, `at` read from the cache, 1 written
+    const usage = (calls: number, at: number) => ({ input: 100, output: 10 * calls, cacheRead: at, cacheWrite: 1, totalTokens: 0 });
+    const answer = (calls: number, at: number, tag: string) => ({ kind: "pi.assistant", model: [{ role: "assistant", timestamp: at, usage: usage(calls, at), content: [{ type: "text", text: "x" }, ...Array.from({ length: calls }, (_, i) => ({ type: "toolCall", id: `${tag}-${i}`, name: "bash", arguments: { command: `echo ${SECRET} ${tag}-${i}` } }))] }] });
     let first = 0;
     await w.commit(async (tx: any) => {
       // (an entry before the run: not counted)
@@ -276,10 +278,27 @@ describe("the board over several parents (in-process agent)", () => {
     const live = async () => agent.harness.snapshot(LiveDoc, w.id, A.context);
     try {
       expect(await runProgress(agent.harness, ids.worker, await live())).toEqual({ turns: 3, tools: 5, since: 7000, now: { tool: "bash", arg: "echo [REDACTED] c-0" } });
+      // (Stage 11.9s, D600) asked for its usage: the run's tokens (answers a, b, c), the last answer's (its context),
+      // the time of the last entry counted; the entry before the run is not in it
+      const tok = (calls: number, at: number) => 100 + 10 * calls + at + 1;
+      expect(await runProgress(agent.harness, ids.worker, await live(), A.context, { usage: true })).toEqual({ turns: 3, tools: 5, since: 7000, now: { tool: "bash", arg: "echo [REDACTED] c-0" }, tokens: tok(2, 7100) + tok(2, 7200) + tok(1, 7300), ctxTokens: tok(1, 7300), lastAt: 7300 });
+      // (and the linked sessions' state: the stall watch's mark and the child's plan row, Stage 11.9s)
+      const wconv = await agent.harness.conversation(Number(ids.worker), A.context);
+      await wconv.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, wconv.id)).progress = { done: 1, total: 3, now: "step two" }; }, A.context);
+      const marked = { ...agent, activity: { ...agent.activity, field: (id: string) => (id === ids.worker ? { busy: true, stalled: 4242 } : { busy: false }) } };
+      const lp: any = await linkedProgressField(marked, { id: Number(ids.p1) });
+      expect(Object.keys(lp.linkedProgress)).toEqual([ids.worker]);
+      expect(lp.linkedProgress[ids.worker]).toEqual({ turns: 3, tools: 5, since: 7000, now: { tool: "bash", arg: "echo [REDACTED] c-0" }, tokens: tok(2, 7100) + tok(2, 7200) + tok(1, 7300), ctxTokens: tok(1, 7300), lastAt: 7300, stalled: 4242, todo: { done: 1, total: 3 } });
+      // no mark, no plan: neither
+      await wconv.commit(async (tx: any) => { delete (await tx.doc(A.SessionMeta, wconv.id)).progress; }, A.context);
+      const plain = { ...agent, activity: { ...agent.activity, field: (id: string) => ({ busy: id === ids.worker }) } };
+      const lp2: any = await linkedProgressField(plain, { id: Number(ids.p1) });
+      expect(["stalled" in lp2.linkedProgress[ids.worker], "todo" in lp2.linkedProgress[ids.worker]]).toEqual([false, false]);
       // one more answer: counted on (the earlier ones not again, whoever reads at the same time)
       await w.commit(async (tx: any) => { await tx.appendEntry(w.id, answer(1, 7400, "d")); }, A.context);
-      const both = await Promise.all([runProgress(agent.harness, ids.worker, await live()), runProgress(agent.harness, ids.worker, await live())]);
+      const both = await Promise.all([runProgress(agent.harness, ids.worker, await live()), runProgress(agent.harness, ids.worker, await live(), A.context, { usage: true })]);
       expect(both.map((p) => [p!.turns, p!.tools])).toEqual([[4, 6], [4, 6]]);
+      expect([both[1]!.tokens, both[1]!.ctxTokens, both[1]!.lastAt, "tokens" in both[0]!]).toEqual([tok(2, 7100) + tok(2, 7200) + tok(1, 7300) + tok(1, 7400), tok(1, 7400), 7400, false]);
       // a steer (a new askedAt) keeps the start: the board's progress.since is the run's
       const p1 = await agent.harness.conversation(Number(ids.p1), A.context);
       await p1.commit(async (tx: any) => { (await tx.doc(SubagentsDoc, p1.id)).agents.worker.askedAt = 9000; }, A.context);

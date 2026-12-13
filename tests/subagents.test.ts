@@ -115,6 +115,9 @@ describe("the pure parts", () => {
     // (Stage 5.6a, D291) at work, quiet for 34 min: stalled only when the stall watch says so, with since when
     expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000, stalledSince: Date.UTC(2026, 0, 1, 14, 5) })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago; stalled: no progress since 14:05 UTC");
     expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000 })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago");
+    // (Stage 11.9s, D600) its own plan's row: how many of its steps are done, at work or not
+    expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, todo: { done: 2, total: 4 } })).toBe("one (session 12): working; its plan 2/4 done; running bash (npm test)");
+    expect(childLine({ name: "two", rec: { ...rec, status: "answered", answeredAt: 5 }, deleted: false, todo: { done: 4, total: 4 } }, o)).toBe("two (session 12): idle; its plan 4/4 done");
     expect(line({ live: run, now: { text: "x" }, lastAt: 90 * 60_000 })).toBe("one (session 12): working; writing its answer; last activity 10 min ago");
     // a provider's limit it waits for is no stall, however long
     expect(line({ live: { ...run, generation: { attempt: 1, deferred: { pollAt: 1 } } }, now: { limited: true }, lastAt: 0 })).toBe("one (session 12): working; waiting for its provider's usage limit; last activity 2 h ago");
@@ -307,7 +310,9 @@ describe("over HTTP (stub server)", () => {
       const kid = await spawn(parent, "runner", `STUB_BASH:until [ -f go-${TAG}.flag ]; do sleep 0.05; done`);
       const lp = (st: any) => st?.linkedProgress?.[kid];
       const first = lp(await sse.until((st) => lp(st)?.turns === 1 && lp(st)?.now?.tool === "bash"));
-      expect(first).toEqual({ turns: 1, tools: 1, since: expect.any(Number), now: { tool: "bash", arg: `until [ -f go-${TAG}.flag ]; do sleep 0.05; done` } });
+      // (Stage 11.9s, D600) the time of its newest entry counted (its answer), its tokens, no stall mark, no plan row
+      expect([typeof first.since, first.lastAt >= first.since, first.ctxTokens > 0 && first.tokens === first.ctxTokens, "stalled" in first, "todo" in first]).toEqual(["number", true, true, false, false]);
+      expect(first).toMatchObject({ turns: 1, tools: 1, now: { tool: "bash", arg: `until [ -f go-${TAG}.flag ]; do sleep 0.05; done` } });
       expect(lp(await state(parent))).toMatchObject({ turns: 1, tools: 1, since: first.since });
       expect((await call(parent, { action: "list", name: "runner" })).output).toMatch(new RegExp(`^runner \\(session ${kid}\\): working; turn 1 \\(1 tool\\), for \\d+ (s|min); running bash`));
       // a steer, taken once the call ends: a second answer and call in the same run (its start the same), pushed by itself

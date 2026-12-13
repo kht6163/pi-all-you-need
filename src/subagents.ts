@@ -312,14 +312,15 @@ export function queueNote(items: readonly any[] | undefined, parentId: string): 
   return `; ${each.length === 1 ? "1 message waits" : `${each.length} messages wait`} in its queue (${each.join("; ")})`;
 }
 /** What one child looks like to the list action: its record, whether it is gone, its pi.live doc, and the rest read for it. */
-export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; stalledSince?: number; queue?: readonly any[]; held?: number; progress?: RunProgress };
+export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; stalledSince?: number; queue?: readonly any[]; held?: number; progress?: RunProgress; todo?: { done: number; total: number } };
 /**
  * One child's line for the list action (Stage 4.9i, D254; after pi-pocket (MIT) #320 e683fb7c statusLine). At work:
  * what it does (the call it runs, its answer, a compaction, a provider's limit it waits for, a model request it retries)
  * and how long ago its transcript last got something; Stage 5.6a (D291): stalled only when the stall watch says so
  * (`stalledSince`, agent.activity's mark: it knows a call's own timeout, an Ask, a provider's limit), with since when.
  * Then what waits in its queue. Stage 5.2b (D273): at work, how far its run has come first (`progress`,
- * src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min".
+ * src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min". Stage 11.9s (D600): its own plan's row when it has one
+ * (`todo`, its meta.progress): "its plan 2/4 done" (whatever its status; the parent decides when its part is done).
  */
 export function childLine(c: ChildView, o: { parentId: string; at: number }): string {
   const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""}${c.rec.workflow ? `, workflow ${c.rec.workflow.run}, node ${c.rec.workflow.node}` : ""}${c.rec.writes?.length ? `, writes ${c.rec.writes.join(", ")}` : ""})`;
@@ -327,8 +328,10 @@ export function childLine(c: ChildView, o: { parentId: string; at: number }): st
   const st = childStatus(c.rec, { deleted: c.deleted, busy });
   // (Stage 5.0d) what a person's Stop holds there: it goes only when the person sends it
   const queue = c.deleted ? "" : `${queueNote(c.queue, o.parentId)}${c.held ? `; ${c.held} held there by the user's Stop` : ""}`;
-  if (st !== "working") return `${head}: ${st}${st === "failed" && c.rec.error ? ` (${c.rec.error})` : ""}${queue}`;
+  const plan = !c.deleted && c.todo && c.todo.total > 0 ? `; its plan ${c.todo.done}/${c.todo.total} done` : "";
+  if (st !== "working") return `${head}: ${st}${st === "failed" && c.rec.error ? ` (${c.rec.error})` : ""}${plan}${queue}`;
   const parts = ["working"];
+  if (plan) parts.push(plan.slice(2));
   // (Stage 5.2b, D273) how far its run has come: "turn 4 (12 tools), for 3 min" (none of it when unknown)
   const p = c.progress;
   if (p) {
@@ -745,6 +748,9 @@ export function createSubagents(deps: SubagentDeps) {
           const bg = deleted || !deps.background ? [] : await deps.background(String(sid), detail).catch(() => [] as string[]);
           if (!want && !busy && !queue.length && !held && !bg.length) { const st = childStatus(rec, { deleted, busy: false }); rest[st] = (rest[st] ?? 0) + 1; continue; }
           const view: ChildView = { name, rec, deleted, live, queue, held };
+          // (Stage 11.9s, D600) its own plan's row (the numbers only)
+          const row = deleted ? undefined : (await metaOf(api, sid, context))?.progress;
+          if (row && Number.isSafeInteger(row.total) && row.total > 0 && Number.isSafeInteger(row.done) && row.done >= 0) view.todo = { done: Math.min(row.done, row.total), total: row.total };
           if (busy) {
             // one page of its newest entries: its last activity, and the arguments of the call it runs
             const conv: any = await deps.harness()?.conversation(sid, context).catch(() => undefined);

@@ -853,7 +853,8 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     const m = await start(lead, "progressy", "hi");
     await busyWith(m, `sleep 30.${TAG}`);
     const p = await until(lead, (st) => st.linkedProgress?.[m]?.turns >= 1 && st.linkedProgress[m]);
-    expect(p).toEqual({ turns: 1, tools: 1, since: expect.any(Number), now: { tool: "bash", arg: `sleep 30.${TAG}` } });
+    expect([typeof p.since, p.lastAt >= p.since]).toEqual(["number", true]); // (Stage 11.9s, D600: the map's "quiet for")
+    expect(p).toMatchObject({ turns: 1, tools: 1, now: { tool: "bash", arg: `sleep 30.${TAG}` } });
     expect((await state(m)).linkedProgress).toBeUndefined();
     expect((await c.post(`/api/sessions/${m}/abort`, {})).status).toBe(200);
     await until(lead, (st) => !st.linkedProgress);

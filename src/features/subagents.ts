@@ -16,8 +16,10 @@
  * (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
  * Stage 5.2b (D273): a child asked and not yet at work has status `queued` (src/subagents.ts childQueued; childStatus
  * says idle). State linkedProgress (order 81, hub): {linkedProgress: {[childId]: RunProgress}} (src/live-now.ts
- * runProgress: turns, tools, more?, since?, now?) for the session's subagents and team members at work now (a lead's:
- * its members'); absent when none works. Loaded again every PROGRESS_MS (PIAYN_SUBAGENT_PROGRESS_MS in tests) for the
+ * runProgress: turns, tools, more?, since?, now?; Stage 11.9s, D600, the agent map's cards: tokens?, ctxTokens?, lastAt?,
+ * and here stalled? (since when the stall watch calls it stalled, agent.activity's mark as the board's, D291) and todo?
+ * {done, total} (its own plan's row, its meta.progress)) for the session's subagents and team members at work now (a
+ * lead's: its members'); absent when none works. Loaded again every PROGRESS_MS (PIAYN_SUBAGENT_PROGRESS_MS in tests) for the
  * parents and leads of the linked sessions at work, once more when they stop: refreshState loads only for open hubs,
  * and pushes only what changed.
  * Deleting a parent deletes its children (onSessionDeleted `after`: once the parent's lock is released and it is aborted,
@@ -89,6 +91,36 @@ export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" 
   }
   return { subagents };
 }
+/** (Stage 11.9s, D600) A linked session at work as its parent's map shows it: its run so far, its stall mark, its plan's row. */
+export type LinkedProgress = RunProgress & { stalled?: number; todo?: { done: number; total: number } };
+
+/**
+ * The state's `linkedProgress` of `conv` (see the header): its subagents' and team members' at work now, keyed by their
+ * session ids; {} for a linked session, a deleted one, or none at work.
+ */
+export async function linkedProgressField(agent: Pick<Agent, "harness" | "activity">, conv: any): Promise<Record<string, unknown>> {
+  const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+  const meta = await metaOf(conv.id);
+  if (!meta?.createdAt || meta.deletedAt || meta.parent) return {};
+  const ids: string[] = [];
+  const sub: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
+  for (const r of Object.values((sub?.agents ?? {}) as Record<string, ChildRecord>)) if (!r.deletedAt) ids.push(String(r.sessionId));
+  const team: any = await agent.harness.snapshot(TeamDoc, conv.id, context).catch(() => undefined);
+  for (const r of Object.values((team?.members ?? {}) as Record<string, TeamMember>)) if (!r.deletedAt) ids.push(String(r.sessionId));
+  const out: Record<string, LinkedProgress> = {};
+  for (const id of ids) {
+    const act = ID.test(id) ? agent.activity.field(id) : undefined;
+    if (act?.busy !== true) continue;
+    const live = await agent.harness.snapshot(LiveDoc, Number(id) as any, context).catch(() => undefined);
+    const p = await runProgress(agent.harness, String(Number(id)), live, context, { usage: true }).catch(() => undefined);
+    if (!p) continue;
+    const row = (await metaOf(id))?.progress;
+    const todo = row && Number.isSafeInteger(row.total) && row.total > 0 && Number.isSafeInteger(row.done) && row.done >= 0 ? { done: Math.min(row.done, row.total), total: row.total } : undefined;
+    out[String(Number(id))] = { ...p, ...(typeof act.stalled === "number" ? { stalled: act.stalled } : {}), ...(todo ? { todo } : {}) };
+  }
+  return Object.keys(out).length ? { linkedProgress: out } : {};
+}
+
 /** How often the progress of linked sessions at work is loaded again for their parents' open streams (Stage 5.2b). */
 export const PROGRESS_MS = 3000;
 
@@ -114,26 +146,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   registerState("subagents", { order: 89, hub: true, load: (conv) => subagentsField(agent, conv, parents) });
 
   // (Stage 5.2b, D273) how far the linked sessions at work have come: a parent's subagents, a lead's members
-  registerState("linkedProgress", {
-    order: 81, hub: true,
-    load: async (conv) => {
-      const meta = await metaOf(conv.id);
-      if (!meta?.createdAt || meta.deletedAt || meta.parent) return {};
-      const ids: string[] = [];
-      const sub: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
-      for (const r of Object.values((sub?.agents ?? {}) as Record<string, ChildRecord>)) if (!r.deletedAt) ids.push(String(r.sessionId));
-      const team: any = await agent.harness.snapshot(TeamDoc, conv.id, context).catch(() => undefined);
-      for (const r of Object.values((team?.members ?? {}) as Record<string, TeamMember>)) if (!r.deletedAt) ids.push(String(r.sessionId));
-      const out: Record<string, RunProgress> = {};
-      for (const id of ids) {
-        if (!ID.test(id) || agent.activity.field(id).busy !== true) continue;
-        const live = await agent.harness.snapshot(LiveDoc, Number(id) as any, context).catch(() => undefined);
-        const p = await runProgress(agent.harness, String(Number(id)), live, context).catch(() => undefined);
-        if (p) out[String(Number(id))] = p;
-      }
-      return Object.keys(out).length ? { linkedProgress: out } : {};
-    },
-  });
+  registerState("linkedProgress", { order: 81, hub: true, load: (conv) => linkedProgressField(agent, conv) });
   // every PROGRESS_MS while a linked session works: its parent's (or lead's) progress again; once more when it stops
   const progressMs = Number(stubEnv("PIAYN_SUBAGENT_PROGRESS_MS")) > 0 ? Number(stubEnv("PIAYN_SUBAGENT_PROGRESS_MS")) : PROGRESS_MS;
   /** A session's parent or lead (meta.parent), or null: kept for the sessions seen at work (bounded). */
