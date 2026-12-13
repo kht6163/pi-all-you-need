@@ -805,6 +805,38 @@
      }
     },
     {
+     "id": 455,
+     "kind": "piayn.worktree",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The worktree folder was gone; the user made it again"
+        }
+       ],
+       "timestamp": 1760000033500
+      }
+     ],
+     "data": {
+      "event": "remade",
+      "branch": "piayn/9",
+      "at": 1760000033500
+     }
+    },
+    {
+     "id": 456,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "remade",
+      "branch": "piayn/9-2",
+      "fresh": true,
+      "was": "piayn/9",
+      "at": 1760000033600
+     }
+    },
+    {
      "id": 39,
      "kind": "piayn.worktree",
      "data": {
@@ -987,6 +1019,17 @@
       "max": 5,
       "code": 2,
       "tail": "last lines"
+     }
+    },
+    {
+     "id": 457,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "paused_gone",
+      "command": "make",
+      "tries": 1,
+      "max": 5,
+      "at": 1760000037500
      }
     },
     {
@@ -2968,6 +3011,27 @@
    },
    {
     "type": "note",
+    "code": "worktree_remade",
+    "params": {
+     "branch": "piayn/9"
+    },
+    "text": "Made the worktree again from branch piayn/9; what was uncommitted in the folder is lost.",
+    "entryId": 455,
+    "at": 1760000033500
+   },
+   {
+    "type": "note",
+    "code": "worktree_remade_new",
+    "params": {
+     "branch": "piayn/9-2",
+     "was": "piayn/9"
+    },
+    "text": "Made a new worktree on branch piayn/9-2 from the project's HEAD (the folder and its branch piayn/9 were gone).",
+    "entryId": 456,
+    "at": 1760000033600
+   },
+   {
+    "type": "note",
     "code": "file_reverted",
     "params": {
      "path": "src/a.ts"
@@ -3070,6 +3134,19 @@
     "text": "`make` still fails after 5 checks (exit code 2): stopped checking. The goal is dropped.",
     "output": "last lines",
     "entryId": 47
+   },
+   {
+    "type": "note",
+    "code": "goal_paused_gone",
+    "params": {
+     "command": "make",
+     "tries": 1,
+     "max": 5,
+     "code": -1
+    },
+    "text": "`make` was not checked: the worktree folder is gone. It is checked again once the folder is made again.",
+    "entryId": 457,
+    "at": 1760000037500
    },
    {
     "type": "note",

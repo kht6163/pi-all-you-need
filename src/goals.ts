@@ -85,7 +85,7 @@ export function goalSection(goal: Pick<GoalState, "command" | "max">): string {
 }
 
 /** What one check gave: passed (exit 0), the exit code (-1: killed or not run), the end of its output (exec-masked). */
-export type GoalCheck = { command: string; passed: boolean; code: number; tail: string; cutOff?: true };
+export type GoalCheck = { command: string; passed: boolean; code: number; tail: string; cutOff?: true; gone?: true };
 /** A check cut off by a restart: it may have done part of its work, so like any interrupted call it is not repeated. */
 export const CUT_OFF_TAIL = "The check was cut off by a server restart and did not run again.";
 
@@ -110,14 +110,17 @@ export function goalContinue(check: GoalCheck, tries: number, max: number): stri
 }
 
 /** The transcript note of a goal entry (GOAL_ENTRY_KIND data), and the model's message for met / gave_up. */
-export type GoalEvent = "set" | "dropped" | "met" | "gave_up";
+// (Stage 11.9w, D605; design-fix §4.6) paused_gone: the session's worktree folder is gone — the check did not run, is not
+// counted and does not ask the agent to go on; the goal stays (checked again once the folder is made again)
+export type GoalEvent = "set" | "dropped" | "met" | "gave_up" | "paused_gone";
 /** The events a goal entry records (agent.ts shows each as note goal_<event>; another one reads as "set"). */
-export const GOAL_EVENTS: readonly GoalEvent[] = ["set", "dropped", "met", "gave_up"];
+export const GOAL_EVENTS: readonly GoalEvent[] = ["set", "dropped", "met", "gave_up", "paused_gone"];
 export function goalEntryText(event: GoalEvent, command: string, tries: number, max: number, code?: number): string {
   const cmd = maskExec(command);
   if (event === "met") return `${GOAL_PREFIX}\`${cmd}\` passes (check ${tries} of ${max}): the goal is met.`;
   if (event === "gave_up") return `${GOAL_PREFIX}\`${cmd}\` still fails after ${max} checks (exit code ${code ?? -1}): stopped checking. The goal is dropped.`;
   if (event === "dropped") return `The goal \`${cmd}\` was dropped.`;
+  if (event === "paused_gone") return `${GOAL_PREFIX}\`${cmd}\` was not checked: the worktree folder is gone. It is checked again once the folder is made again.`;
   return `Goal set: keep going until \`${cmd}\` passes, checked after each answer (${max} checks at most).`;
 }
 

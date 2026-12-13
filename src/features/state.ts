@@ -12,6 +12,7 @@
  *   projectId 10 (src/server.ts).
  *   worktree 20 (src/server.ts).
  *   branch 30 (src/server.ts).
+ *   worktreeGone 35 (Stage 11.9w, D605, src/server.ts; hub; only while the session's own worktree folder is gone).
  *   plan 40 (src/features/plan.ts; hub).
  *   progress 42 (Stage 5.2d, src/features/progress.ts; hub; only while the session has a list).
  *   goal 50 (src/features/goals.ts; hub).

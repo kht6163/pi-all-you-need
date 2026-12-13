@@ -141,13 +141,16 @@ export const WORKTREE_ENTRY_KIND = "piayn.worktree";
 // its note: the session moved into its own worktree, or out of it (Remove worktree; the branch stays). No model message,
 // so its time is the data's own (at, written since Stage 2.3c; older notes have none)
 entryViews.register(WORKTREE_ENTRY_KIND, {
-  notes: ["worktree_created", "worktree_created_skipped", "worktree_removed", "worktree_removed_gone"],
+  notes: ["worktree_created", "worktree_created_skipped", "worktree_removed", "worktree_removed_gone", "worktree_remade", "worktree_remade_new"],
   view: (entry, { items }) => {
     if (!entry.data || typeof entry.data.branch !== "string") return;
     const d = entry.data, branch = d.branch, skipped = Number(d.skipped) || 0;
     const w = stamp(entry, d);
     // (Stage 11.9t, D601) branchGone: its branch went too (no commit of its own)
     if (d.event === "removed" && d.branchGone === true) items.push({ type: "note", code: "worktree_removed_gone", params: { branch }, text: `Removed the worktree; the branch ${branch} was deleted too (all its commits are in other branches), and the session works in the project folder again.`, ...w });
+    // (Stage 11.9w, D605) its folder deleted outside piayn, made again: on its branch, or (fresh) a new one from the project's HEAD
+    else if (d.event === "remade" && d.fresh === true) items.push({ type: "note", code: "worktree_remade_new", params: { branch, was: String(d.was ?? "") }, text: `Made a new worktree on branch ${branch} from the project's HEAD (the folder and its branch ${String(d.was ?? "")} were gone).`, ...w });
+    else if (d.event === "remade") items.push({ type: "note", code: "worktree_remade", params: { branch }, text: `Made the worktree again from branch ${branch}; what was uncommitted in the folder is lost.`, ...w });
     else if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.`, ...w });
     else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.`, ...w });
     else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.`, ...w });

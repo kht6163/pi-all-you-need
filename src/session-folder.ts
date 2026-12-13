@@ -96,6 +96,29 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
   await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}), at: Date.now() } } }, context);
 }
 /**
+ * (Stage 11.9w, D605) A session's worktree whose folder was deleted outside piayn, made again (src/features/worktree.ts
+ * remakeSessionWorktree, under the session lock): meta.worktree is `wt` now (`fresh`: a new worktree on a new branch
+ * piayn made, its old branch gone too — else the same folder on its branch, `made` as it was), its claim (if any) goes,
+ * the cwd is its folder, and a note with a model message says it was made again and the folder's uncommitted work is
+ * lost. SessionGone when the session was deleted meanwhile.
+ */
+export async function reattachWorktree(conv: any, wt: SessionWorktree, o: { fresh: boolean; was: string }): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const made = o.fresh ? wt.branch : m.worktree?.made;
+    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source, ...(typeof made === "string" ? { made } : {}), ...(wt.copied?.length ? { copied: wt.copied.slice(0, 1000) } : {}) };
+    delete m.worktreeClaim;
+  }, context);
+  await conv.configure({ cwd: wt.path }, context);
+  const path = maskExec(wt.path), b = maskExec(wt.branch), was = maskExec(o.was);
+  const text = o.fresh
+    ? `[note] The worktree folder was gone and its branch ${was} too; the user made a new worktree at ${path} on branch ${b} from the project's HEAD. Uncommitted work that was in the folder is lost: check the state before you go on.`
+    : `[note] The worktree folder was gone; the user made it again at ${path} from branch ${b} (its last commit). Uncommitted work that was in the folder is lost: check the state before you go on.`;
+  const at = Date.now();
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "remade", branch: wt.branch, ...(o.fresh ? { fresh: true, was: o.was } : {}), at }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: at }] } }, context);
+}
+/**
  * (Stage 6.9a, D368) What the worktree make with this claim left is gone (src/worktrees.ts dropClaim): meta.worktreeClaim
  * goes, deleted session or not (nothing is dropped again). Nothing when it holds another claim (or none).
  */
@@ -103,6 +126,14 @@ export async function clearWorktreeClaim(conv: any, claim: string): Promise<void
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (m.worktreeClaim === claim) delete m.worktreeClaim;
+  }, context);
+}
+/** (Stage 11.9w, D605) A worktree make's claim in the meta before git makes anything (a remake's new worktree; Stage 6.9a, D368). */
+export async function setWorktreeClaim(conv: any, claim: string): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    m.worktreeClaim = claim;
   }, context);
 }
 /**

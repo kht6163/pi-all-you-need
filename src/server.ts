@@ -421,6 +421,8 @@ export async function serve(opts: ServeOptions) {
   const runGoalCheck = async (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => {
     const p = projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null });
     const b = backends.get(p);
+    // (Stage 11.9w, D605; design-fix §4.6) its worktree folder deleted outside piayn: no check (not counted, the agent not asked to go on)
+    if (t.cwd && await b.pathKind(t.cwd).catch(() => undefined) === "missing") return { code: null, output: "", timedOut: false, gone: true as const };
     const r = await b.run(shellArgv(b, command), { cwd: t.cwd, net: true, userCommand: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
     return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
   };
@@ -1279,7 +1281,7 @@ export async function serve(opts: ServeOptions) {
   // in /state; worktreePending while it is being made (Stage 6.8j) — (Stage 10.6au) the whole make, its branch's name and
   // setup command too (attached already: piayn/<id> is not its last word; event: worktree says how it ended)
   sessionState.register("worktree", { order: 20, load: async (conv) => { const id = String(conv.id), step = worktreeSteps.get(id); return { ...worktreeField(prepares.has(id) ? { worktreePending: true } : { worktree: await sessionWorktree(agent, conv) }), ...(step ? { worktreeStep: step } : {}) }; } });
-  registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts)
+  registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, quiet: quietBackend, registerState: sessionState.register, refreshState }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts); a gone one's state, remake and detach (Stage 11.9w)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
   registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects, folderOf });

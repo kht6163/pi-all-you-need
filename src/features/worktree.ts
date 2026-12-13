@@ -5,17 +5,23 @@
  * 6.0k, D333): what deleting the session would lose with it (src/worktree-loss.ts), for the delete confirmation.
  * sweepWorktreeClaims (Stage 6.9a, D368): at a server's start, what worktree makes that did not end left.
  * makeSessionWorktree (Stage 11.4m): a new session's, a fork's or a resend's own worktree, under its lock.
+ * (Stage 11.9w, D605; design-worktree-life §4.10) A worktree folder deleted outside piayn: goneLook (the state's
+ * worktreeGone) and POST {action: "remake" | "detach"}, the banner's two ways on (remakeSessionWorktree, removeSessionWorktree).
  */
 import { attachWorktree, clearWorktreeClaim, deleteSession, deleteSessionLocked, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
-import { branchText, madeBranch, nestedLoss } from "../worktree-life.ts";
-import { nameBranch, setupEnv } from "../worktree-finish.ts";
-import type { FullWorktreeSettings } from "../worktree-settings.ts";
-import { createWorktree, discardWorktree, dropClaim, dropText, releaseClaim, removeWorktree, WorktreeError, type RemoveDone, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
+import { branchText, branchVerdict, listWorktrees, madeBranch, nestedLoss } from "../worktree-life.ts";
+import { copyPlan, nameBranch, setupEnv } from "../worktree-finish.ts";
+import { fullWorktreeSettings, type FullWorktreeSettings } from "../worktree-settings.ts";
+import { createWorktree, discardWorktree, dropClaim, dropText, newClaim, releaseClaim, remakeWorktree, removeWorktree, WorktreeError, type RemoveDone, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
+import { reattachWorktree, setWorktreeClaim } from "../session-folder.ts";
+import { POSIX_PATHS } from "../path-flavor.ts";
+import type { SessionWorktree } from "../session-base.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { runSetupCommand } from "./shell.ts";
 import { refuse } from "../refusal.ts";
 
@@ -67,7 +73,82 @@ export async function makeSessionWorktree(o: {
 export type WorktreeRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
   projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
+  /** (Stage 11.9w) a project's backend that asks nobody (an SSH project's while its host is ready; else undefined) */
+  quiet?: (p: Project) => ProjectBackend | undefined;
+  /** (Stage 11.9w) the state's worktreeGone (src/features/state.ts) and its refresh */
+  registerState?: RegisterStateFn; refreshState?: RefreshStateFn;
 };
+
+/**
+ * (Stage 11.9w, D605) What the session state's worktreeGone says: the folder (relative to the root, masked), its branch
+ * (masked) and what is left of it — "kept" (`unique`: commits only it has; none: all of them are in other refs),
+ * "missing" (a remake makes a new one from the project's HEAD), "in_use" (another worktree has it checked out: a
+ * remake is refused), "unknown".
+ */
+export type GoneLook = { path: string; branch: string; left: "kept" | "missing" | "in_use" | "unknown"; unique?: number };
+/**
+ * (Stage 11.9w, D605; design §4.10) Whether session `wt`'s own worktree folder is gone: one look at it (`b` undefined —
+ * an SSH host not ready: never connected for this, not known — undefined), and only then its branch's verdict (git's
+ * worktree list without the gone folder's record, src/worktree-life.ts branchVerdict). undefined: there, or not known.
+ */
+export async function goneLook(b: ProjectBackend | undefined, root: string, wt: SessionWorktree): Promise<GoneLook | undefined> {
+  if (!b || wt.shared) return undefined;
+  if (await b.pathKind(wt.path).catch(() => undefined) !== "missing") return undefined;
+  const P = b.path ?? POSIX_PATHS;
+  const at = { path: maskAll(P.rel(root, wt.path) || wt.path), branch: maskAll(wt.branch) };
+  try {
+    const list = await listWorktrees(b, root);
+    const entries = "unknown" in list ? undefined : list.entries.filter((e) => !e.prunable && !P.same(e.path, wt.path));
+    if (!entries) return { ...at, left: "unknown" };
+    const v = await branchVerdict(b, root, wt.branch, { entries });
+    if ("ok" in v) return { ...at, left: "kept" };
+    if (v.why === "commits") return { ...at, left: "kept", ...(v.unique !== undefined ? { unique: v.unique } : {}) };
+    return { ...at, left: v.why === "missing" ? "missing" : v.why === "checked_out" ? "in_use" : "unknown" };
+  } catch { return { ...at, left: "unknown" }; }
+}
+
+/**
+ * (Stage 11.9w, D605; design §4.10 [Make it again]) Session `conv`'s own worktree, its folder deleted outside piayn,
+ * made again under its lock: refused like Remove worktree (404 no_worktree, 409 session_busy) and 409 worktree_not_gone
+ * while its folder is there. Its branch (meta.worktree.branch: the one the folder had, its last commits) still there
+ * and not checked out elsewhere: the same folder on it (src/worktrees.ts remakeWorktree; 409 worktree_unavailable
+ * {reason: branch_checked_out} otherwise). The branch gone too: a new worktree as a new session's (claimed first,
+ * D368) from the project's HEAD, without the root's uncommitted changes, on branch piayn/<id>[-n]. Either way the
+ * project's ignored-file copy (D486) and setup command (D487) as for a new one, then a note the agent reads.
+ */
+export async function remakeSessionWorktree(d: Pick<WorktreeRouteDeps, "log" | "agent" | "projects" | "backends" | "quiet">, conv: any, id: string): Promise<{ branch: string; fresh: boolean }> {
+  const sid = String(conv.id);
+  const out = await withSessionLock(sid, async () => {
+    const wt = await sessionWorktree(d.agent, conv);
+    if (!wt || wt.shared) throw refuse(WorktreeError, "no_worktree", "this session has no worktree", { status: 404 });
+    if (await sessionOccupied(conv)) throw refuse(WorktreeError, "session_busy", "the session is working: stop it first", { status: 409 });
+    const p = d.projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(d.agent, conv)) || null });
+    const b = d.backends.get(p), set = fullWorktreeSettings(p.worktree), copy = copyPlan(set);
+    const again = await remakeWorktree(b, p.path, wt, { ...(copy ? { copy } : {}) });
+    let made: Made;
+    if (!again.missing) {
+      made = { worktree: { path: wt.path, branch: wt.branch, source: wt.source || p.path }, skipped: [], stats: { checksMs: 0, addMs: 0, carryMs: 0, commands: 0, fileCalls: 0, calls: [] }, ...(again.copied ? { copied: again.copied, copiedFiles: again.copiedFiles } : {}) };
+    } else {
+      // (its branch gone: a new worktree, as a new session's, claimed in the meta first)
+      const claim = newClaim();
+      await setWorktreeClaim(conv, claim);
+      let dropped = false;
+      try {
+        made = await createWorktree(b, p.path, sid, p.path, { claim, plan: { base: { kind: "head" }, carry: false, ...(copy ? { copy } : {}) }, dropWith: () => (d.quiet ? d.quiet(p) : b),
+          dropped: (t, done) => { dropped = done; if (t) d.log(`session ${sid}: what its worktree remake left: ${t}${done ? "" : "; the next start tries again"}`); } });
+      } catch (e) {
+        if (dropped) await clearWorktreeClaim(conv, claim).catch(() => {}); // (else the next start drops it: sweepWorktreeClaims)
+        throw e;
+      }
+      void releaseClaim(b, p.path, sid, made.worktree).catch(() => {});
+    }
+    await reattachWorktree(conv, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, { fresh: !!again.missing, was: wt.branch });
+    if (set.setup) await runSetupCommand(conv, set.setup.command, set.setup.timeoutS * 1000, setupEnv(p.path, made, sid));
+    return { branch: made.worktree.branch, fresh: !!again.missing };
+  });
+  d.log(`session ${id}: its gone worktree folder made again ${out.fresh ? `on a new branch ${maskAll(out.branch)} from the project's HEAD` : `from its branch ${maskAll(out.branch)}`}`);
+  return out;
+}
 
 /**
  * Removes session `conv`'s own worktree (DELETE below; the archived sessions' cleanup, Stage 6.0l): under its lock,
@@ -168,7 +249,17 @@ export async function sweepWorktreeClaims(d: WorktreeSweepDeps): Promise<void> {
   });
 }
 
-export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }: WorktreeRouteDeps): void {
+export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, quiet, registerState, refreshState }: WorktreeRouteDeps): void {
+  // (Stage 11.9w, D605) worktreeGone (state order 35, hub): its own folder deleted outside piayn, for the banner — one
+  // look when its hub opens or this is refreshed (an SSH project's only while its host is ready: goneLook); absent
+  // otherwise. A folder deleted while the session is open: its next run's end looks again (its open streams only).
+  registerState?.("worktreeGone", { order: 35, hub: true, load: async (conv) => {
+    const wt = await sessionWorktree(agent, conv);
+    if (!wt || wt.shared) return {};
+    try { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); const g = await goneLook(quiet ? quiet(p) : backends.get(p), p.path, wt); return g ? { worktreeGone: g } : {}; } catch { return {}; }
+  } });
+  const refresh = (id: string) => { if (refreshState) void refreshState(id, "worktreeGone").catch(() => {}); };
+  if (refreshState) agent.activity?.onChange((e: any) => { for (const id of Object.keys(e?.ended ?? {})) refresh(id); });
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
   // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
   // "!" command, agent.ts sessionOccupied, Stage 3.3a; its tools would lose their
@@ -196,6 +287,36 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
         const b = backends.get(p);
         const [loss, nested] = await Promise.all([worktreeLoss(b, wt.path, { copied: wt.copied, source: wt.source }), nestedLoss(b, p.path, wt.path).catch(() => ({ count: 0, changes: 0, env: 0, unknown: 1, locked: 0 }))]);
         return json(200, { branch: maskAll(wt.branch), loss: { ...loss, nested } });
+      } catch (e) {
+        if (e instanceof SessionGone) return gone();
+        return codedError(e);
+      }
+    }
+    // (Stage 11.9w, D605) the gone folder's banner: POST {action: "remake"} -> 200 {ok, branch, fresh (a new branch from
+    // the project's HEAD: the old one was gone too), session}; 409 worktree_not_gone (its folder is there), 409
+    // worktree_unavailable {reason: branch_checked_out}, 500 worktree_failed. {action: "detach"} -> Remove worktree's
+    // answer (the folder gone: git's record pruned, the branch rule, the session in the root). Else 400 bad_worktree
+    // {reason: bad_action}. Under the session lock; 404 no_worktree, 409 session_busy as DELETE.
+    if (req.method === "POST") {
+      if (len > 1024) return json(413, { error: "request too large" });
+      const { body, error } = await smallJson(1024);
+      if (error) return error;
+      try {
+        if (body?.action === "remake") {
+          const r = await remakeSessionWorktree({ log, agent, projects, backends, quiet }, conv, id).catch((e) => {
+            if (e instanceof WorktreeError || e instanceof SessionGone) throw e;
+            log(`session ${id}: making its worktree again failed: ${maskAll(String(e?.message ?? e))}`);
+            throw refuse(WorktreeError, "worktree_failed", String(e?.message ?? e), { status: 500 });
+          });
+          refresh(id);
+          return json(200, { ok: true, branch: maskAll(r.branch), fresh: r.fresh, session: await sessionRow(agent, conv) });
+        }
+        if (body?.action === "detach") {
+          const { wt, done } = await removeSessionWorktree({ log, agent, projects, backends }, conv, id);
+          refresh(id);
+          return json(200, { ok: true, branch: maskAll(wt.branch), branchGone: done.branch?.gone === true && done.branch.name === wt.branch, nested: done.nested.length, session: await sessionRow(agent, conv) });
+        }
+        throw refuse(WorktreeError, "bad_worktree", 'action must be "remake" or "detach"', { status: 400, params: { reason: "bad_action" } });
       } catch (e) {
         if (e instanceof SessionGone) return gone();
         return codedError(e);

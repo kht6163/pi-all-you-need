@@ -5,9 +5,9 @@
 // A session's worktree folder removed outside piayn (rm -rf, git worktree prune, a cleanup by hand) used to send its
 // tools to the project root ("its tools fall back to the root instead of failing every call", Stage 2.3b): the agent's
 // bash and edits then changed the main checkout, where other sessions and the user work (X4 (5)). Now each of them
-// ends with worktreeGoneText and nothing runs. The banner with [Make it again] / [Continue without a worktree] is wave
-// 11.8's (W4); until then the user's way on is Remove worktree (the folder gone: git's record pruned, the session in
-// the root again), said in the sentence.
+// ends with worktreeGoneText and nothing runs. (Stage 11.9w, D605) The session's state says so (worktreeGone,
+// src/features/worktree.ts goneLook) and its banner offers the ways on: [Make it again] (POST /worktree {action:
+// "remake"}) and [Continue without a worktree] ({action: "detach"}), which the sentence names for the model.
 import { join } from "node:path";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 
@@ -29,9 +29,9 @@ export function worktreeRootOf(root: string, cwd: string, P: PathFlavor = POSIX_
   return name ? base + name : undefined;
 }
 
-/** The error code of a call refused for it (an SSH host's helper; the routes have none yet). */
+/** The error code of a call refused for it (an SSH host's helper, a background task). */
 export const WORKTREE_GONE = "worktree_gone";
 
 /** The one sentence every tool, "!" command, goal check and background task of such a session ends with. */
 export const worktreeGoneText = (top: string): string =>
-  `This session's worktree folder ${top} is gone (removed outside piayn). Nothing runs until it is back: piayn does not run anything in the project root instead. Tell the user; they can make it again with git, or remove the session's worktree (session menu > Remove worktree) to go on in the project root.`;
+  `This session's worktree folder ${top} is gone (deleted outside piayn). Nothing runs until the user makes it again or continues without it from the session's banner. Tell the user.`;

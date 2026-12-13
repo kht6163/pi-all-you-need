@@ -30,7 +30,7 @@ import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
-import { branchVerdict, outcomeTotals, removeChecked, type RemoveOutcome } from "./worktree-life.ts";
+import { branchVerdict, listWorktrees, outcomeTotals, removeChecked, type RemoveOutcome } from "./worktree-life.ts";
 import { WORKTREES_DIR, worktreeRootOf } from "./worktree-gone.ts";
 
 export type Worktree = {
@@ -991,6 +991,34 @@ async function removeNow(runner: WtBackend, root: string, wt: Pick<Worktree, "pa
     throw refuse(WorktreeError, "nested_worktrees", `nothing removed: ${t.count === 1 ? "the worktree inside it has" : "worktrees inside it have"} uncommitted changes, ignored env files or a lock, or could not be checked (${which}${out.message ? `; ${out.message}` : ""})`, { status: 409, params: { ...t } });
   }
   throw new Error(out.message ?? "the worktree was not removed");
+}
+
+/**
+ * (Stage 11.9w, D605; design-worktree-life §4.10) A session's worktree folder deleted outside piayn, made again on its
+ * branch: in the repository's gate, git's record of it pruned, then `git worktree add <path> <branch>` (no -b: its
+ * commits as they are; what was uncommitted in the folder is lost already). The folder must still be missing (409
+ * worktree_not_gone). Answers `{ missing: true }` when the branch is gone too (the caller makes a new worktree), and
+ * refuses 409 worktree_unavailable {reason: branch_checked_out} when another worktree has the branch now. Then the
+ * ignored files of `o.copy` from the root (as a new worktree gets them, D486; never fatal). A failure of git worktree
+ * add: WorktreeError 500 worktree_failed (nothing made).
+ */
+export async function remakeWorktree(runner: WtBackend, root: string, wt: { path: string; branch: string }, o: { copy?: WorktreeCopyPlan } = {}): Promise<{ missing: true } | { missing?: undefined; copied?: CopiedSummary; copiedFiles?: CopiedFile[] }> {
+  if (!refNameOk(wt.branch) || wt.branch.startsWith("-")) return { missing: true };
+  const added = await repoGate(runner, root, async () => {
+    await git(runner, root, ["worktree", "prune"]);
+    if (await runner.pathKind(wt.path) !== "missing") throw refuse(WorktreeError, "worktree_not_gone", "the worktree's folder is there", { status: 409 });
+    const has = await git(runner, root, ["show-ref", "--verify", "--quiet", `refs/heads/${wt.branch}`]);
+    if (has.code === 1) return false;
+    if (has.code !== 0) throw refuse(WorktreeError, "worktree_failed", `could not look up the branch: ${why(has)}`, { status: 500 });
+    const list = await listWorktrees(runner, root);
+    if ("unknown" in list) throw refuse(WorktreeError, "worktree_failed", `could not list the worktrees: ${list.unknown}`, { status: 500 });
+    if (list.entries.some((e) => e.branch === `refs/heads/${wt.branch}`)) throw refuse(WorktreeError, "worktree_unavailable", "another worktree has the branch checked out", { status: 409, params: { reason: "branch_checked_out" } });
+    const add = await git(runner, root, ["worktree", "add", "-q", wt.path, wt.branch], { timeoutMs: SLOW_MS });
+    if (add.code !== 0) throw refuse(WorktreeError, "worktree_failed", `git worktree add failed: ${why(add)}`, { status: 500 });
+    return true;
+  });
+  if (!added) return { missing: true };
+  return o.copy ? copyIgnoredFiles(runner, root, wt.path, o.copy) : {};
 }
 
 /** Undoes a worktree a session never got: its folder and its branch. */

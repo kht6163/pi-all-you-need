@@ -287,7 +287,7 @@ export type AgentOptions = {
    * folder): `output` is stdout and stderr together, RAW (the hook exec-masks it), at most its end; `code` null when it
    * was killed (timeout, `signal`). Absent: goals are never checked (a goal can still be set).
    */
-  runGoalCheck?: (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => Promise<{ code: number | null; output: string; timedOut: boolean }>;
+  runGoalCheck?: (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => Promise<{ code: number | null; output: string; timedOut: boolean; gone?: true }>;
   /** How long a goal check may run (default goals.ts CHECK_TIMEOUT_MS; tests shorten it). */
   goalTimeoutMs?: number;
   /** Called after the goal hook changed a session's goal (the server pushes the new state to its open streams). */
@@ -643,6 +643,7 @@ export async function openAgent(opts: AgentOptions) {
       if (signal.aborted) return undefined;
       const r = await opts.runGoalCheck!({ conversationId: id, projectId: meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined, cwd: meta?.worktree?.path }, command, { signal, timeoutMs: goalTimeout });
       if (signal.aborted) return undefined;
+      if (r.gone) return { command, passed: false, code: -1, tail: "", gone: true }; // (Stage 11.9w, D605: its worktree folder is gone)
       const why = r.timedOut ? `It did not finish within ${goalTimeout >= 60_000 ? `${Math.round(goalTimeout / 60_000)} minute(s)` : `${Math.round(goalTimeout / 1000)} second(s)`}.` : "";
       return { command, passed: r.code === 0, code: r.code ?? -1, tail: checkTail(r.output, why) };
     } catch (e: any) {
@@ -668,7 +669,16 @@ export async function openAgent(opts: AgentOptions) {
       now = undefined;
       const m = await liveMeta(tx, rt.conversationId);
       const g: GoalState | undefined = m?.goal;
-      if (g?.command === check.command) {
+      if (g?.command === check.command && check.gone) {
+        // (Stage 11.9w, D605; design-fix §4.6) its worktree folder is gone: not counted, no next message; the goal stays
+        delete g.checking;
+        if (!(g.counted ?? []).includes(gen)) {
+          g.counted = [...(g.counted ?? []), gen].slice(-COUNTED);
+          now = { fresh: true, tries: Number(g.tries) || 0, max: Number(g.max) || MAX_CHECKS, event: "paused_gone" };
+          try { await conv?.admit(tx, { type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event: "paused_gone", command: maskExec(check.command), tries: now.tries, max: now.max, at: Date.now() } } }); }
+          catch (e: any) { opts.log(`session ${id}: goal note not written: ${maskAll(String(e?.message ?? e))}`); }
+        }
+      } else if (g?.command === check.command) {
         delete g.checking; // (also one a restart left behind)
         const fresh = !(g.counted ?? []).includes(gen);
         if (fresh) {
@@ -692,7 +702,8 @@ export async function openAgent(opts: AgentOptions) {
     }, c);
     opts.onGoal?.(id);
     if (!now?.fresh) return;
-    if (now.event) opts.log(`session ${id} goal ${now.event === "met" ? "met" : "given up"} after ${now.tries} check(s)`);
+    if (now.event === "paused_gone") opts.log(`session ${id} goal not checked: its worktree folder is gone`);
+    else if (now.event) opts.log(`session ${id} goal ${now.event === "met" ? "met" : "given up"} after ${now.tries} check(s)`);
     else opts.log(`session ${id} goal check ${now.tries} of ${now.max} failed (exit code ${check.code})`);
   };
   type GoalCheckInput = { command: string; gen: string; check?: GoalCheck };
