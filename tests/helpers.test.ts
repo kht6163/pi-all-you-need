@@ -40,7 +40,7 @@ import { webLibFiles } from "./helpers/web-lib.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { CLOSE_MS, findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
-import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
+import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_MAIN_WEIGHT, E2E_MAIN_WEIGHT_LINUX, E2E_WEIGHT_NEW, E2E_WEIGHTS, E2E_WEIGHTS_LINUX, e2eModuleName, e2eShare, e2eWeightTable, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 
@@ -1367,9 +1367,13 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     expect(e2eShare([{ file: "b.ts" }, { file: "a.ts" }], 1, 2, { a: 1, b: 2 })).toEqual([{ file: "b.ts" }]);
     // the real table: every module listed (a stale table is refreshed with timings.json), and the shares within one
     // module of each other (what the greedy order promises)
-    expect(files.map(e2eModuleName).filter((m) => !(m in E2E_WEIGHTS))).toEqual([]);
-    const sums = shares.map((s) => s.reduce((t, f) => t + (E2E_WEIGHTS[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
-    expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(Math.max(...Object.values(E2E_WEIGHTS)));
+    // (Stage 12.1h, D612) both tables: macOS's and Linux's (e2eWeightTable picks one by the platform)
+    expect([e2eWeightTable("darwin"), e2eWeightTable("linux")]).toEqual([{ weights: E2E_WEIGHTS, head: E2E_MAIN_WEIGHT }, { weights: E2E_WEIGHTS_LINUX, head: E2E_MAIN_WEIGHT_LINUX }]);
+    for (const [os, table] of [["darwin", E2E_WEIGHTS], ["linux", E2E_WEIGHTS_LINUX]] as const) {
+      expect([os, files.map(e2eModuleName).filter((m) => !(m in table))]).toEqual([os, []]);
+      const sums = want.map((_, i) => e2eShare(files, i + 1, E2E_FILES, table).reduce((t, f) => t + (table[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
+      expect([os, Math.max(...sums) - Math.min(...sums) <= Math.max(...Object.values(table))]).toEqual([os, true]);
+    }
     expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
     // (Stage 8.8b, D431) the fragment server builds the test feature folder in (no fragments in a copy of public/ any more)
     expect([existsSync(join(E2E_FEATURE, "index.ts")), E2E_FEATURE_ENV.PIAYN_WEB_EXTRA, E2E_FEATURE_ENV.PIAYN_WEB_CACHE === TEST_WEB_CACHE.PIAYN_WEB_CACHE]).toEqual([true, E2E_FEATURE, false]);

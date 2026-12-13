@@ -21,8 +21,9 @@ export const E2E_FILES = 3;
 
 /**
  * How long each module of tests/e2e.d takes (ms, its steps' times summed, rounded to 100; Stage 5.4n): what e2eShare
- * weighs. Every third module by name had put pip, design and archify-card together (one file 52 s, the others 32 s;
- * since then pip, background and mcp, 48 s against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW.
+ * weighs on a Mac (Stage 12.1b, D612: E2E_WEIGHTS_LINUX elsewhere, e2eWeightTable). Every third module by name had
+ * put pip, design and archify-card together (one file 52 s, the others 32 s; since then pip, background and mcp, 48 s
+ * against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW.
  * (Stage 10.6bc) The times are CI's macOS runner's now (the job where the e2e files' ends decide its time: macOS B), not
  * a developer's: there a module takes 1.5-8x its local time, and not in one ratio (pip 36.5 s against 13, about-card
  * 7.9 against 1.0 - the first module of a file has its Chrome's first pages). Refresh it with the CI timings
@@ -58,6 +59,34 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "cleanup-git": 6200, // (Stage 11.9z: twice its local time, until the next refresh)
   todo: 3400, // (Stage 12.0a, with progress's todo step: twice its local time, until the next refresh)
 };
+/**
+ * (Stage 12.1b, D612) The same on Linux: where the merge lane (.wt/notes/merge3.sh), a developer's `bun run e2e` and
+ * CI's Linux e2e job run them. A module's macOS time is 1.5-8x its Linux one, and not in one ratio, so the macOS table
+ * left Linux's files apart (e2e-1 93 s, e2e-2 79 s, e2e-3 82 s in tests/timings.json; 127, 108 and 103 s of steps in
+ * the run below); with this one the shares are within 0.1 s of each other in that run's times. e2eWeightTable picks the
+ * table by the platform. Refresh it from one `bun run e2e` on this machine at a load under 15, the e2e files alone:
+ * `e2eWeights(<its whole output>)` (the merge lane's log keeps too few of the step lines). A new module adds its line
+ * to both tables: here its local time, in E2E_WEIGHTS twice that (above). Made from the run of Stage 12.1b's second
+ * commit (load 15-31, 258 tests in 129 s).
+ */
+export const E2E_WEIGHTS_LINUX: Record<string, number> = {
+  "about-card": 3700, "activity-fold": 1100, "agent-defs": 3300, "agent-graph": 3600, "agent-models-tab": 1400,
+  "all-designs": 4100, "archify-card": 4200, ask: 4100, attachments: 3300, "aux-streams": 1300, background: 11200,
+  "bare-paths": 1900, "board-view": 3100, "boot-preload": 3100, "change-comments": 4500, "changes-tab": 3900,
+  cleanup: 4600, "cleanup-git": 2700, "composer-ime": 1600, "composer-send": 1200, "context-panel": 2500,
+  "core-menus": 3600, design: 10300, "design-archify": 7500, "design-phone": 3100, "design-system": 9600,
+  "design-tool": 13600, "device-cache": 15000, endpoints: 1300, "ext-switches": 2500, files: 2200, "find-empty": 800,
+  "fork-menu": 600, glass: 1600, "group-fold": 400, header: 600, held: 900, home: 1900, "home-menu": 600,
+  "html-preview": 1700, icons: 300, incoming: 1700, "lang-load": 1600, limits: 1000, "log-visibility": 6800,
+  mcp: 12400, "mcp-remote": 4200, "memory-call": 3000, "new-busy": 2000, overview: 1000, "page-scroll": 4300,
+  peek: 6200, "phone-keyboard": 8000, pip: 22800, "pr-comment": 2300, "pr-create": 2800, "pr-watch": 2400,
+  priority: 3500, progress: 2600, push: 2500, "queue-modes": 4000, "queue-phone": 2500, "quote-reply": 5000,
+  render: 1800, "run-failure": 3300, "running-now": 3400, schedules: 3700, "session-ctx": 3700, "session-tags": 2000,
+  "sidebar-tree": 1000, skills: 3500, spend: 4900, ssh: 4400, "ssh-keychain": 7000, "stream-park": 600,
+  "stream-watch": 2700, subagents: 8400, "subagents-board": 4200, teams: 9100, thinking: 600, todo: 1700,
+  "tool-peek": 2300, "top-menu": 1200, "touch-targets": 3900, update: 1100, webhooks: 1800, workflow: 2300,
+  "worktree-later": 2700, "worktree-setup": 4300,
+};
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time (on CI's macOS runner). */
 export const E2E_WEIGHT_NEW = 5000;
 /**
@@ -67,6 +96,16 @@ export const E2E_WEIGHT_NEW = 5000;
  * ends. So the last module file starts with this much (e2eShare's head) and ends first, by about this.
  */
 export const E2E_MAIN_WEIGHT = 27000;
+/**
+ * (Stage 12.1b, D612) tests/e2e.test.ts's head on Linux: none. The merge lane runs the suite on 6 workers and a
+ * developer's `bun run e2e` all four e2e files at once, so tests/e2e.test.ts never waits there for a module file to end
+ * (CI's Linux e2e job, 3 workers, starts it after the first one: about its 10-16 s more on that job's end).
+ */
+export const E2E_MAIN_WEIGHT_LINUX = 0;
+/** (Stage 12.1b, D612) The weights and the head e2eModuleFile shares the modules by: macOS's on a Mac, Linux's elsewhere. */
+export function e2eWeightTable(platform: string = process.platform): { weights: Record<string, number>; head: number } {
+  return platform === "darwin" ? { weights: E2E_WEIGHTS, head: E2E_MAIN_WEIGHT } : { weights: E2E_WEIGHTS_LINUX, head: E2E_MAIN_WEIGHT_LINUX };
+}
 
 /** A run's module times from `bun test` output of the e2e files: "<file>: <step> [<t>ms|s]" lines summed per module. */
 export function e2eWeights(output: string): Record<string, number> {
@@ -146,7 +185,8 @@ export function e2eModuleFile(n: number): void {
     // every module is loaded (the fragment server gets their merged serverEnv, as when they shared one file); this
     // file runs its share
     const all = loadE2ESteps();
-    const mine: E2EModule[] = e2eShare(all, n, E2E_FILES, E2E_WEIGHTS, e2eModuleName, E2E_MAIN_WEIGHT);
+    const table = e2eWeightTable();
+    const mine: E2EModule[] = e2eShare(all, n, E2E_FILES, table.weights, e2eModuleName, table.head);
     const ctx = {} as E2ECtx;
     let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined;
     // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the servers stop first,
