@@ -26,6 +26,8 @@ export const MAX_WORKFLOW_BRIEFS = 200_000;
 /** Most write patterns of one node, and the longest pattern. */
 export const MAX_NODE_WRITES = 16;
 export const MAX_GLOB = 200;
+/** (Stage 12.0e, D613) Longest common text (characters): put before every node's brief, written once. */
+export const MAX_WORKFLOW_COMMON = 8000;
 /** Longest run name (longer ones are cut). */
 export const MAX_WORKFLOW_NAME = 80;
 /** A node id: lower-case letters, digits and "-", starting with a letter or digit, up to 30 characters. */
@@ -41,14 +43,15 @@ export type WorkflowNodeInput = {
   model?: string;
   thinking?: string;
 };
-export type WorkflowDef = { name?: string; nodes: WorkflowNodeInput[] };
+/** common (Stage 12.0e, D613): the text every node's brief starts with (the rules they share, written once). */
+export type WorkflowDef = { name?: string; common?: string; nodes: WorkflowNodeInput[] };
 
 /** A definition's problem codes (the tool's answer and the routes use the same words). */
 /** (Stage 11.8q, D590) A definition's problems: the workflow tool's text for the model (graphErrorsText), never the page's. */
 export const GRAPH_ERRORS = {
   bad_workflow: {}, empty_workflow: {}, too_many_nodes: {}, bad_node_id: {}, duplicate_node: {}, unknown_dependency: {},
   self_dependency: {}, cycle: {}, brief_too_long: {}, definition_too_long: {}, writes_required: {}, writes_on_read_only: {},
-  bad_glob: {}, bad_toolset: {}, bad_model: {}, bad_thinking: {},
+  bad_glob: {}, bad_toolset: {}, bad_model: {}, bad_thinking: {}, common_too_long: {},
 } as const;
 export type GraphErrorCode = keyof typeof GRAPH_ERRORS;
 export type GraphError = { code: GraphErrorCode; node?: string; message: string };
@@ -56,6 +59,7 @@ export type GraphError = { code: GraphErrorCode; node?: string; message: string 
 /** A checked definition: its nodes (normalized, in the order given), their waves, fingerprints and dependents. */
 export type WorkflowGraph = {
   name?: string;
+  common?: string;
   nodes: WorkflowNodeInput[];
   /** id → wave (1 for a node that depends on none). */
   waves: Record<string, number>;
@@ -191,13 +195,18 @@ export function writesOverlap(a: readonly string[] | undefined, b: readonly stri
 
 // ---- fingerprints ----
 
-/** A node's fingerprint: its canonical form (sorted dependencies and writes, defaults filled in) hashed. */
-export function nodeFingerprint(n: WorkflowNodeInput): string {
+/**
+ * A node's fingerprint: its canonical form (sorted dependencies and writes, defaults filled in) hashed. (Stage 12.0e,
+ * D613) With the definition's common text, which its brief starts with (none: the form as before, so a run started
+ * before keeps its fingerprints).
+ */
+export function nodeFingerprint(n: WorkflowNodeInput, common?: string): string {
   const canon = {
     id: n.id, brief: n.brief,
     dependsOn: [...new Set(n.dependsOn ?? [])].sort(),
     writes: [...new Set(n.writes ?? [])].sort(),
     toolset: n.toolset ?? "all", model: n.model ?? null, thinking: n.thinking ?? null,
+    ...(common ? { common } : {}),
   };
   return createHash("sha256").update(JSON.stringify(canon)).digest("hex");
 }
@@ -267,6 +276,12 @@ export function compileWorkflow(input: unknown, opts: CompileOptions): { ok: tru
   if (raw.nodes !== undefined && !Array.isArray(raw.nodes)) return { ok: false, errors: [{ code: "bad_workflow", message: "nodes is a list of {id, brief, ...}" }] };
   const list: unknown[] = raw.nodes ?? [];
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().replace(/\s+/g, " ").slice(0, MAX_WORKFLOW_NAME) : undefined;
+  let common: string | undefined;
+  if (raw.common !== undefined && raw.common !== null) {
+    if (typeof raw.common !== "string") err("bad_workflow", "common is a text");
+    else if (raw.common.trim().length > MAX_WORKFLOW_COMMON) err("common_too_long", `common is ${raw.common.trim().length} characters; at most ${MAX_WORKFLOW_COMMON}`);
+    else if (raw.common.trim()) common = raw.common.trim();
+  }
   if (!list.length) err("empty_workflow", "the workflow has no nodes");
   if (list.length > MAX_WORKFLOW_NODES) err("too_many_nodes", `${list.length} nodes; at most ${MAX_WORKFLOW_NODES}`);
   const nodes: WorkflowNodeInput[] = [];
@@ -300,13 +315,15 @@ export function compileWorkflow(input: unknown, opts: CompileOptions): { ok: tru
         if (n.writes.length > MAX_NODE_WRITES) err("bad_glob", `node ${who} has ${n.writes.length} writes; at most ${MAX_NODE_WRITES}`, id || undefined);
         for (const w of n.writes.slice(0, MAX_NODE_WRITES)) {
           const g = normalizeGlob(w);
-          if (g === undefined) err("bad_glob", `node ${who}'s write ${shown(w)}: a path or glob inside the folder (* ? **; no /, ~, .., {}, [], !, or .piayn/)`, id || undefined);
+          // (Stage 12.0e, D613) a write under .piayn/ is most often a place for notes: the node's scratch folder is that
+          if (g === undefined && typeof w === "string" && /^(\.\/)*\.piayn(\/|$)/i.test(w.trim())) err("bad_glob", `node ${who}'s write ${shown(w)}: .piayn/ is the server's; a node's notes and scripts go in its scratch folder (.piayn/workflows/<run>/<node>.scratch/), writable without writes`, id || undefined);
+          else if (g === undefined) err("bad_glob", `node ${who}'s write ${shown(w)}: a path or glob inside the folder (* ? **; no /, ~, .., {}, [], !, or .piayn/)`, id || undefined);
           else if (!writes.includes(g)) writes.push(g);
         }
       }
     }
     if (toolset === "read-only" && Array.isArray(n.writes) && n.writes.length) err("writes_on_read_only", `node ${who} is read-only: it writes nothing, so it has no writes`, id || undefined);
-    if (toolset === "all" && !(Array.isArray(n.writes) && n.writes.length)) err("writes_required", `node ${who} may change files: name them in writes (or make it toolset read-only)`, id || undefined);
+    if (toolset === "all" && !(Array.isArray(n.writes) && n.writes.length)) err("writes_required", `node ${who} may change files: name them in writes, or make it toolset read-only (its scratch folder stays writable)`, id || undefined);
     let model: string | undefined;
     if (n.model !== undefined) {
       if (typeof n.model === "string" && /^[^/\s]+\/\S+$/.test(n.model.trim()) && n.model.length <= 200) model = n.model.trim();
@@ -319,6 +336,7 @@ export function compileWorkflow(input: unknown, opts: CompileOptions): { ok: tru
     }
     nodes.push({ id, brief, ...(dependsOn.length ? { dependsOn } : {}), ...(writes.length && toolset === "all" ? { writes } : {}), ...(toolset !== "all" ? { toolset } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
   });
+  briefs += common?.length ?? 0;
   if (briefs > MAX_WORKFLOW_BRIEFS) err("definition_too_long", `the briefs are ${briefs} characters together; at most ${MAX_WORKFLOW_BRIEFS}`);
   // dependencies (only among nodes with a good, unique id)
   const good = nodes.filter((n) => ids.has(n.id));
@@ -368,8 +386,8 @@ export function compileWorkflow(input: unknown, opts: CompileOptions): { ok: tru
   for (const n of nodes) dependents[n.id] = [];
   for (const n of nodes) for (const d of n.dependsOn ?? []) dependents[d]!.push(n.id);
   const fp: Record<string, string> = {};
-  for (const n of nodes) fp[n.id] = nodeFingerprint(n);
-  return { ok: true, graph: { ...(name ? { name } : {}), nodes, waves, depth: Math.max(...Object.values(waves)), fp, dependents } };
+  for (const n of nodes) fp[n.id] = nodeFingerprint(n, common);
+  return { ok: true, graph: { ...(name ? { name } : {}), ...(common ? { common } : {}), nodes, waves, depth: Math.max(...Object.values(waves)), fp, dependents } };
 }
 
 /** A definition's problems as the tool's answer says them: one line each, the code first. */

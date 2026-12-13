@@ -150,6 +150,12 @@ export const runOrder = (ids: Iterable<string>) => [...ids].sort((a, b) => Numbe
 export const nodeChildName = (run: string, node: string) => `${run}-${node}`;
 /** A node's handoff file, from the session's folder. */
 export const handoffPath = (run: string, node: string) => `${WORKFLOWS_DIR}/${run}/${node}.md`;
+/**
+ * (Stage 12.0e, D613) A node's scratch folder, from the session's folder: beside its result file, made when it starts,
+ * writable by its write and edit calls whatever its writes (a read-only node's too: the guards, scratchWrite), for its
+ * notes, scripts and measurements. It stays as the result files do (a run kept no more leaves its files).
+ */
+export const scratchDir = (run: string, node: string) => `${WORKFLOWS_DIR}/${run}/${node}.scratch`;
 /** A node's wait as read from its document: a known reason, or none (Stage 11.0b: an old document's "slot"). */
 const waitOf = (n: WorkflowNode): WorkflowNode["waitsFor"] => (n.waitsFor === "scope" || n.waitsFor === "plan" || n.waitsFor === "model" ? n.waitsFor : undefined);
 const set = <O extends object, K extends keyof O>(o: O, k: K, v: O[K]) => { if (o[k] !== v) o[k] = v; };
@@ -312,10 +318,53 @@ export function workflowReportText(rid: string, run: WorkflowRun, order: readonl
   return [head, ...out, ...(noted ? [noted] : []), ...(tail ? [tail] : [])].join("\n");
 }
 
-/** The server's line after a node's brief: the files it reads first, and where its answer goes. */
+/** The server's line after a node's brief: the files it reads first, where its answer goes, its scratch folder (12.0e). */
 export function nodeFooter(rid: string, node: string, deps: readonly string[]): string {
   const reads = deps.length ? `what you depend on is in ${deps.map((d) => handoffPath(rid, d)).join(", ")} (read them first). Your` : "your";
-  return `[workflow ${rid}, node ${node}: ${reads} final answer is saved as ${handoffPath(rid, node)} for the nodes after you.]`;
+  return `[workflow ${rid}, node ${node}: ${reads} final answer is saved as ${handoffPath(rid, node)} for the nodes after you. Notes, scripts and measurements may go in your scratch folder ${scratchDir(rid, node)}/ (always writable; the nodes after you do not read it).]`;
+}
+
+// ---- (Stage 12.0e, D613) a refused definition kept, and a patch over it ----
+/** How long a refused or checked definition is kept for a patch (or until the conversation's next start). */
+export const DRAFT_MS = 30 * 60_000;
+/** Most definitions kept at once (the oldest go). */
+const MAX_DRAFTS = 100;
+/** The last line of a refused or failed check: how to send only the fixes. */
+export const FIX_PATCH = 'Fix them all: send {op: "start", patch: [{id, only the fields to change}]} with the nodes to fix; the rest of this definition is kept (30 minutes, until your next start). In a patch null removes a field, a new id adds a node, {id, remove: true} drops one; name and common may come along. op "check" takes a patch too.';
+type DraftDef = { name?: unknown; common?: unknown; nodes: any[] };
+/**
+ * A definition from kept `draft` and patch `w` ({patch: [{id, ...fields}], name?, common?}; pure): a node named is
+ * changed field by field (null removes one; {remove: true} drops the node), a new id is added at the end; name and common
+ * the same (null removes). The result is checked as a whole by the caller (compileWorkflow). `draft` is not changed.
+ */
+export function patchDefinition(draft: DraftDef, w: any): { ok: true; def: DraftDef } | { ok: false; message: string } {
+  if (w?.nodes !== undefined) return { ok: false, message: "bad_workflow: send nodes or patch, not both (a patch changes the definition kept from your last refused or checked one)." };
+  const patch: unknown = w?.patch;
+  if (!Array.isArray(patch) || patch.length > 64 || patch.some((p: any) => !p || typeof p !== "object" || Array.isArray(p) || typeof p.id !== "string")) {
+    return { ok: false, message: "bad_workflow: patch is a list of {id, ...the fields to change} (at most 64)." };
+  }
+  const nodes: any[] = (Array.isArray(draft.nodes) ? draft.nodes : []).map((n) => (n && typeof n === "object" && !Array.isArray(n) ? { ...n } : n));
+  const at = (id: string) => nodes.findIndex((n) => n?.id === id);
+  for (const p of patch as any[]) {
+    const i = at(p.id);
+    if (p.remove === true) {
+      if (i < 0) return { ok: false, message: `bad_workflow: the kept definition has no node ${String(p.id).slice(0, 40)} to remove.` };
+      nodes.splice(i, 1);
+      continue;
+    }
+    const n: any = i < 0 ? { id: p.id } : nodes[i];
+    for (const [k, v] of Object.entries(p)) {
+      if (k === "id" || k === "remove") continue;
+      if (v === null) delete n[k]; else n[k] = v;
+    }
+    if (i < 0) nodes.push(n);
+  }
+  const def: DraftDef = { nodes };
+  for (const k of ["name", "common"] as const) {
+    const v = w?.[k] !== undefined ? w[k] : draft[k];
+    if (v !== undefined && v !== null) def[k] = v;
+  }
+  return { ok: true, def: { ...(def.name !== undefined ? { name: def.name } : {}), ...(def.common !== undefined ? { common: def.common } : {}), nodes } };
 }
 
 /** A node's status line (op status): its state, session, wait, error or answer. */
@@ -478,6 +527,15 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (!r?.ok) throw new Error(`cannot write ${node}.md: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 120, { exec: true })}`);
   };
 
+  /** (Stage 12.0e, D613) Makes node `node`'s scratch folder of run `rid` (there already: nothing; a failure logged only). */
+  const makeScratch = async (p: Place, parentId: unknown, rid: string, node: string): Promise<void> => {
+    try {
+      const { P, dir } = await runDir(p, rid, true);
+      const r: any = await p.b.fs.call("createDir", [P.join(dir, `${node}.scratch`), { recursive: true }]);
+      if (!r?.ok) throw new Error(String(r?.error?.message ?? r?.error?.code ?? "failed"));
+    } catch (e: any) { deps.log(`session ${parentId}: workflow ${rid} node ${node}: no scratch folder: ${maskClip(String(e?.message ?? e), 160, { exec: true })}`); }
+  };
+
   // ---- the node task: one attempt of one node ----
   /** Records an attempt's outcome and ends the task (nothing recorded when the attempt was replaced, the node is no longer
    * at work, or the parent is gone). */
@@ -603,9 +661,12 @@ export function createWorkflows(deps: WorkflowDeps) {
         const signal = signalOf(runtime, context);
         const place = await placeOf(runtime.conversationId, context);
         if (!(await depsThere(runtime, context, input, place))) return;
+        // (beside the send, not before it: the brief goes out as soon as it did; a failure is logged only)
+        const made = place ? makeScratch(place, runtime.conversationId, input.run, input.node) : undefined;
         let subId: string | undefined;
         try { subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } }, { notify: notifyFor(runtime, input.requestId) }); }
-        catch (e: any) { return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
+        catch (e: any) { await made; return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
+        await made;
         if (subId === undefined) return settle(runtime, context, input, { status: "stopped", why: "its session was deleted" }, place);
         // (queued behind what a failed run left in an idle session: taken back now)
         await withdrawStranded(deps.harness(), Number(input.sessionId), context, Number(subId)).catch((e) => { if (signal?.aborted) throw e; });
@@ -710,7 +771,9 @@ export function createWorkflows(deps: WorkflowDeps) {
               ...(model?.other ? { model: keyOf(model) } : {}), ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
               workflow: { run: rid, node: id, attempt: n.attempt },
             };
-            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
+            // (Stage 12.0e, D613) the definition's common text first, the brief, the server's line
+            const common = d.def.common ? `${d.def.common}\n\n` : "";
+            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${common}${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
             started.push(name);
           }
           touched = started.length > 0 || reports.length > 0 || JSON.stringify(doc.runs) !== before;
@@ -789,16 +852,54 @@ export function createWorkflows(deps: WorkflowDeps) {
   const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only");
   const PLAN_MODE = "plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.";
 
-  /** op start: checks the whole definition, chooses the nodes' models, and starts the run (one commit). */
-  const start = async (w: any, io: Io, parent: any, meta: any): Promise<OpResult & { run?: string }> => {
-    const r = compileWorkflow({ name: w?.name, nodes: w?.nodes }, { levels: deps.levels });
-    if (!r.ok) return no(refuse(Refusal, "bad_workflow", `The workflow was not started:\n${graphErrorsText(r.errors)}\n${FIX}`, { status: 400 }));
+  // ---- (Stage 12.0e, D613) the definitions kept for a patch: one per conversation, in memory, DRAFT_MS or its next start ----
+  const drafts = new Map<string, { def: DraftDef; at: number }>();
+  const keep = (parentId: unknown, def: DraftDef) => {
+    const now = Date.now();
+    for (const [k, v] of drafts) if (now - v.at > DRAFT_MS) drafts.delete(k);
+    drafts.delete(String(parentId));
+    drafts.set(String(parentId), { def: structuredClone(def), at: now });
+    while (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
+  };
+  const kept = (parentId: unknown): DraftDef | undefined => {
+    const d = drafts.get(String(parentId));
+    if (d && Date.now() - d.at > DRAFT_MS) { drafts.delete(String(parentId)); return undefined; }
+    return d?.def;
+  };
+  /** The definition a start or check sends: its nodes as given, or its patch over the kept one. */
+  const definitionOf = (w: any, io: Io): { ok: true; def: DraftDef } | { ok: false; result: OpResult } => {
+    if (w?.patch === undefined) return { ok: true, def: { ...(w?.name !== undefined ? { name: w.name } : {}), ...(w?.common !== undefined ? { common: w.common } : {}), nodes: w?.nodes } };
+    const draft = kept(io.parentId);
+    if (!draft && w?.nodes === undefined) return { ok: false, result: no(refuse(Refusal, "no_draft", "no_draft: no refused or checked definition is kept (one is kept 30 minutes, until a start): send the whole definition.", { status: 409 })) };
+    const p = patchDefinition(draft ?? { nodes: [] }, w);
+    return p.ok ? p : { ok: false, result: no(refuse(Refusal, "bad_workflow", p.message, { status: 400 })) };
+  };
+
+  /**
+   * op start, and op check (Stage 12.0e, D613: the same checks, nothing started): checks the whole definition (its nodes,
+   * or a patch over the kept one), chooses the nodes' models, and starts the run (one commit). A definition refused for
+   * itself (its problems, plan mode, a model), or checked, is kept for a patch; a start drops it.
+   */
+  const start = async (w: any, io: Io, parent: any, meta: any, only?: "check"): Promise<OpResult & { run?: string }> => {
+    const got = definitionOf(w, io);
+    if (!got.ok) return got.result;
+    const def = got.def;
+    const notStarted = only ? "The workflow would not start" : "The workflow was not started";
+    const refused = (r: OpResult) => { keep(io.parentId, def); return r; };
+    const r = compileWorkflow(def, { levels: deps.levels });
+    if (!r.ok) return refused(no(refuse(Refusal, "bad_workflow", `${notStarted}:\n${graphErrorsText(r.errors)}\n${FIX_PATCH}`, { status: 400 })));
     const g = r.graph;
-    if (planBlocks(meta, g.nodes)) return no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 }));
+    if (planBlocks(meta, g.nodes)) return refused(no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 })));
     if (!deps.projectOf(meta)) return no(refuse(Refusal, "bad_workflow", "This session belongs to no project: a workflow could not work.", { status: 400 }));
     if (!parent?.model) return no(refuse(Refusal, "bad_workflow", "This session has no model yet: a workflow could not run.", { status: 400 }));
     const { models, bad } = await chooseModels(parent, g.nodes);
-    if (bad.length) return no(refuse(Refusal, "bad_model", `The workflow was not started:\n${bad.join("\n")}\n${FIX}`, { status: 400 }));
+    if (bad.length) return refused(no(refuse(Refusal, "bad_model", `${notStarted}:\n${bad.join("\n")}\n${FIX_PATCH}`, { status: 400 })));
+    const first = g.nodes.filter((n) => g.waves[n.id] === 1).map((n) => n.id);
+    const shape = `${g.nodes.length} nodes in ${g.depth} wave${g.depth === 1 ? "" : "s"} (${first.join(", ")} first)`;
+    if (only) {
+      keep(io.parentId, def);
+      return done(`ok: workflow${g.name ? ` "${g.name}"` : ""} would start: ${shape}. Nothing started: {op: "start", patch: []} starts it as checked (kept 30 minutes).`);
+    }
     const now = Date.now();
     const rid: string = await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
@@ -809,7 +910,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       const k = (doc.next ?? 0) + 1;
       doc.next = k;
       const id = `wf${k}`;
-      defs.runs[id] = { gen: 1, def: { ...(g.name ? { name: g.name } : {}), nodes: g.nodes }, fp: g.fp, models };
+      defs.runs[id] = { gen: 1, def: { ...(g.name ? { name: g.name } : {}), ...(g.common ? { common: g.common } : {}), nodes: g.nodes }, fp: g.fp, models };
       const nodes: Record<string, WorkflowNode> = {};
       for (const n of g.nodes) nodes[n.id] = { state: "pending", wave: g.waves[n.id]!, attempt: 1, queuedAt: now };
       doc.runs[id] = { ...(g.name ? { name: g.name } : {}), gen: 1, round: 1, status: "running", createdAt: now, waves: g.depth, nodes };
@@ -827,11 +928,11 @@ export function createWorkflows(deps: WorkflowDeps) {
       }
       return id;
     });
+    if (rid) drafts.delete(String(io.parentId)); else keep(io.parentId, def);
     if (!rid) return no(refuse(Refusal, "too_many_workflows", `too_many_workflows: ${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`, { status: 409 }));
     changed(io.parentId);
     deps.log(`session ${io.parentId}: workflow ${rid} started (${g.nodes.length} nodes, ${g.depth} waves)`);
-    const first = g.nodes.filter((n) => g.waves[n.id] === 1).map((n) => n.id);
-    return { ...done(`Started workflow ${rid}${g.name ? ` "${g.name}"` : ""}: ${g.nodes.length} nodes in ${g.depth} wave${g.depth === 1 ? "" : "s"} (${first.join(", ")} first). Each node's answer is saved as ${WORKFLOWS_DIR}/${rid}/<node>.md. One report comes back by itself when it ends or stops: carry on, or finish your reply; do not poll (op status shows where it is).`), run: rid };
+    return { ...done(`Started workflow ${rid}${g.name ? ` "${g.name}"` : ""}: ${shape}. Each node's answer is saved as ${WORKFLOWS_DIR}/${rid}/<node>.md. One report comes back by itself when it ends or stops: carry on, or finish your reply; do not poll (op status shows where it is).`), run: rid };
   };
 
   /** op status: one run's nodes, or every run's head line. */
@@ -1003,7 +1104,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     const snapDefs: WorkflowDefs | undefined = await io.snapshot(WorkflowDefsDoc, io.parentId);
     const old = own(snapDefs?.runs, rid);
     if (!old || !own(snapDoc?.runs, rid)) return noRun(rid);
-    const r = compileWorkflow({ name: w?.name ?? old.def.name, nodes: w?.nodes }, { levels: deps.levels });
+    // (Stage 12.0e) common as name: the run's own unless the amendment names it (null: none)
+    const r = compileWorkflow({ name: w?.name ?? old.def.name, common: w?.common === undefined ? old.def.common : w.common, nodes: w?.nodes }, { levels: deps.levels });
     if (!r.ok) return no(refuse(Refusal, "bad_workflow", `The workflow was not amended:\n${graphErrorsText(r.errors)}\n${FIX}`, { status: 400 }));
     const g = r.graph;
     if (planBlocks(meta, g.nodes)) return no(refuse(Refusal, "plan_mode", PLAN_MODE, { status: 409 }));
@@ -1024,7 +1126,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       await poke(tx, io.parentId, doc);
       const models: Record<string, NodeModel> = {};
       for (const n of g.nodes) models[n.id] = own(fresh.models, n.id) ?? own(d.models, n.id)!;
-      defs.runs[rid] = { gen: d.gen + 1, def: { ...(g.name ? { name: g.name } : {}), nodes: g.nodes }, fp: g.fp, models };
+      defs.runs[rid] = { gen: d.gen + 1, def: { ...(g.name ? { name: g.name } : {}), ...(g.common ? { common: g.common } : {}), nodes: g.nodes }, fp: g.fp, models };
       for (const id of diff.removed) delete run.nodes[id];
       const now = Date.now();
       for (const n of g.nodes) {
@@ -1059,14 +1161,19 @@ export function createWorkflows(deps: WorkflowDeps) {
       await io.commit(async (tx: any) => { const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId); if (doc.guide !== WORKFLOW_GUIDE_VERSION) doc.guide = WORKFLOW_GUIDE_VERSION; });
       return reply(WORKFLOW_GUIDE, false, { action: "workflow", workflow: { op: "guide", version: WORKFLOW_GUIDE_VERSION } });
     }
-    if ((op === "start" || op === "amend") && await guideFirst(io)) r = no(refuse(Refusal, "guide_first", "guide_first: read the workflow guide first (op guide), then send this again.", { status: 409 }));
-    else if (op === "start") r = await start(w, io, await api.agent(context), meta);
+    if ((op === "start" || op === "amend" || op === "check") && await guideFirst(io)) {
+      // (Stage 12.0e) a start's definition is kept: a patch of nothing sends it as it was
+      const own = op !== "amend" && w?.patch === undefined && Array.isArray(w?.nodes);
+      if (own) keep(io.parentId, { ...(w.name !== undefined ? { name: w.name } : {}), ...(w.common !== undefined ? { common: w.common } : {}), nodes: w.nodes });
+      r = no(refuse(Refusal, "guide_first", `guide_first: read the workflow guide first (op guide), then send this again${own ? `, or {op: "${op}", patch: []} to ${op === "check" ? "check" : "start"} what you sent (it is kept 30 minutes)` : ""}.`, { status: 409 }));
+    } else if (op === "start") r = await start(w, io, await api.agent(context), meta);
+    else if (op === "check") r = await start(w, io, await api.agent(context), meta, "check");
     else if (op === "status") r = await status(w, io);
     else if (op === "retry") r = await retry(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "cancel") r = await cancel(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "send") r = await send(io, rid, w?.node, w?.message, `workflow:${String(api.conversationId)}:${rid}:${String(w?.node ?? "")}:steer:${String(api.taskId)}`, context);
     else if (op === "amend") r = await amend(w, io, await api.agent(context), meta);
-    else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: guide, start, status, send, retry, cancel or amend.`, true);
+    else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: guide, check, start, status, send, retry, cancel or amend.`, true);
     return reply(r.ok ? r.text : r.refusal.message, !r.ok, { action: "workflow", workflow: { op, ...(r.run ?? rid ? { run: r.run ?? rid } : {}), ...(r.ok ? {} : { code: r.refusal.code }) } });
   };
   /** Whether a start or amend is refused once: the session never read this version of the guide (the refusal is kept). */
@@ -1143,14 +1250,9 @@ export function blockedWrite(name: string, args: any, meta: any): string | undef
   const wf = meta?.workflow, own = wf ? undefined : meta?.writes;
   const writes = wf ? wf.writes : own?.globs;
   if (!Array.isArray(writes) || (name !== "write" && name !== "edit")) return undefined;
-  const raw = typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : "";
-  const top = wf ? wf.root : own.root;
-  const root = typeof top === "string" ? top.replace(/\/+$/, "") : "";
-  let rel = raw.trim();
-  if (rel.startsWith("/")) rel = root && (rel === root || rel.startsWith(`${root}/`)) ? rel.slice(root.length + 1) : "";
-  const segs = rel.split("/").filter((x: string) => x !== "" && x !== ".");
-  const norm = segs.length && !segs.includes("..") ? segs.join("/") : undefined;
-  const ok = norm !== undefined && writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
+  const raw = pathArg(args);
+  const norm = relPath(raw, wf ? wf.root : own.root);
+  const ok = norm !== undefined && (writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm)) || scratchWrite(name, args, meta));
   if (ok) return undefined;
   const what = `${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
   if (wf) return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${writes.join(", ")}), from its folder. ${what}`;
@@ -1158,10 +1260,32 @@ export function blockedWrite(name: string, args: any, meta: any): string | undef
   return `You are subagent${name0}: you change only your writes (${writes.join(", ")}), from your folder. ${what}`;
 }
 
+/** A write or edit call's path argument. */
+const pathArg = (args: any): string => (typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : "");
+/** Path `raw` from folder `top` (an absolute one only under it): normalized, or undefined ("..", outside, empty). */
+function relPath(raw: string, top: unknown): string | undefined {
+  const root = typeof top === "string" ? top.replace(/\/+$/, "") : "";
+  let rel = raw.trim();
+  if (rel.startsWith("/")) rel = root && (rel === root || rel.startsWith(`${root}/`)) ? rel.slice(root.length + 1) : "";
+  const segs = rel.split("/").filter((x: string) => x !== "" && x !== ".");
+  return segs.length && !segs.includes("..") ? segs.join("/") : undefined;
+}
+/**
+ * (Stage 12.0e, D613) Whether a write or edit call of a workflow node's session goes into its own scratch folder
+ * (scratchDir, under it; from meta.workflow.root): the writes guard lets it through, and so does a read-only node's
+ * (src/agent.ts read_only, order 33). Its commands stay as its toolset has them (a read-only node's bash only reads).
+ */
+export function scratchWrite(name: string, args: any, meta: any): boolean {
+  const wf = meta?.workflow;
+  if ((name !== "write" && name !== "edit") || typeof wf?.run !== "string" || typeof wf?.node !== "string") return false;
+  const norm = relPath(pathArg(args), wf.root);
+  return norm !== undefined && norm.startsWith(`${scratchDir(wf.run, wf.node)}/`);
+}
+
 /** What a workflow action's card shows (Stage 5.2k; the tool card's item.workflow, public/app.d/workflows.js): its op, run, refusal code. */
 export function workflowCall(details: any): { op: string; run?: string; code?: string } | undefined {
   const w = details?.action === "workflow" ? details.workflow : undefined;
-  if (!w || typeof w.op !== "string" || !["guide", "start", "status", "send", "retry", "cancel", "amend"].includes(w.op)) return undefined;
+  if (!w || typeof w.op !== "string" || !["guide", "check", "start", "status", "send", "retry", "cancel", "amend"].includes(w.op)) return undefined;
   return { op: w.op, ...(typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) ? { run: w.run } : {}), ...(typeof w.code === "string" && /^[a-z_]{1,40}$/.test(w.code) ? { code: w.code } : {}) };
 }
 

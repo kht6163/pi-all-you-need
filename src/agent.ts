@@ -50,7 +50,7 @@ import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { endScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWrite, WorkflowDoc } from "./workflows.ts";
+import { blockedWrite, scratchWrite, WorkflowDoc } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, SubagentsDoc, type StallNews } from "./subagents.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -582,7 +582,7 @@ export async function openAgent(opts: AgentOptions) {
   // A read-only session (Stage 3.4v, D112: a subagent spawned with toolset read-only, meta.toolset): plan mode's policy
   // in its own words (plan.ts: the section text and the block text), always on: no approval lifts it, a fork drops it
   prompt.register("read_only", { order: 23, render: async (input: any) => (await sectionMeta(input))?.toolset === "read-only" ? READ_ONLY : undefined });
-  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta) : undefined });
+  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? (scratchWrite(String(call?.name), call?.arguments ?? {}, meta) ? undefined : blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta)) : undefined }); // (Stage 12.0e, D613: a node's scratch folder is its own)
   // A workflow node (Stage 5.2i, D276, src/workflows.ts): its write and edit calls stay inside its writes (a bash command is not checked)
   // (Stage 5.6j, D293: a workflow node's writes and, since, a subagent's its spawn named: one guard)
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });

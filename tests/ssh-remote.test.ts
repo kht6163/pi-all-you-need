@@ -226,6 +226,18 @@ describe("a remote project", () => {
     await poll("the worktree removed", () => !existsSync(wt), { ms: 15_000 });
   }, 60_000);
 
+  test("(Stage 12.0e, D613) a workflow on the host: each node's scratch folder made there, a read-only node writes in its own; its result file", async () => {
+    const wsid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const sub = (w: unknown) => `STUB_TOOL:subagent ${JSON.stringify({ action: "workflow", workflow: w })}`;
+    await runTools(c, wsid, sub({ op: "guide" }));
+    const note = `STUB_TOOL:write ${JSON.stringify({ path: ".piayn/workflows/wf1/look.scratch/m.txt", content: "on the host" })}`;
+    const [t] = await runTools(c, wsid, sub({ op: "start", nodes: [{ id: "look", brief: note, toolset: "read-only" }, { id: "idle", brief: "nothing", toolset: "read-only" }] }));
+    expect(t.output).toStartWith("Started workflow wf1");
+    await poll("the run's report", async () => ((await c.get(`/api/sessions/${wsid}/state`)).j.items ?? []).some((x: any) => x.type === "subagent-report" && String(x.text).includes("[workflow wf1 completed: 2/2")), { ms: 30_000 });
+    const wf = join(root, ".piayn", "workflows", "wf1");
+    expect([readFileSync(join(wf, "look.scratch", "m.txt"), "utf8"), existsSync(join(wf, "idle.scratch")), existsSync(join(wf, "look.md"))]).toEqual(["on the host", true, true]);
+  }, 60_000);
+
   test("the prompt: the host's AGENTS.md and skills (read through the helper), the ssh_host section, the same system prompt for two sessions", async () => {
     writeFileSync(join(root, "AGENTS.md"), `agents-v1-${TAG}\n`);
     mkdirSync(join(root, ".pi", "skills", "s1"), { recursive: true });

@@ -44,7 +44,9 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * and code mode's api() words change nothing here, OFF_SIZES): 10,479 (the waves since 6.6b). Stage 11.9r (D598, D599,
  * the user's decision of 2026-12-12: the todo tool on by default, its section): tool todo 1,274, section todo 756:
  * 12,509 measured (12,479 before the cwd); the limit raised with it, TOKENS_MAX too. Stage 12.0f (D614: one node per
- * workflow, node: to follow one, a node of yours doing): tool todo 1,330 (+56), section todo 788 (+32): 12,597. */
+ * workflow, node: to follow one, a node of yours doing): tool todo 1,330 (+56), section todo 788 (+32): 12,597.
+ * Stage 12.0e (D613: the subagent tool's workflow parameter names op check, +47; the rules of writes, common, the
+ * scratch folder and a patch are in the workflow guide, read on demand): 12,644. */
 const LIMIT_OFF = 12_700;
 /**
  * (Stage 11.0e, D555) Code mode off's first request, every item but cwd (its folder's path), in characters as
@@ -54,7 +56,7 @@ const LIMIT_OFF = 12_700;
  */
 const OFF_SIZES = {
   sections: { preamble: 476, todo: 788 },
-  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3725, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1330 },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3772, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1330 },
 };
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554

@@ -708,7 +708,7 @@ export function createSubagents(deps: SubagentDeps) {
       instructions: Type.Optional(Type.String({ description: "spawn with agent only." })),
       extraInstructions: Type.Optional(Type.String({ description: "spawn with agent only." })),
       // (Stage 5.2g, D276: a workflow's op and definition, one loose object; its form is the workflow guide's)
-      workflow: Type.Optional(Type.Object({}, { additionalProperties: true, description: "workflow only: {op, ...}; op guide tells the rest." })),
+      workflow: Type.Optional(Type.Object({}, { additionalProperties: true, description: "workflow only: {op, ...}; op guide tells the rest; op check tests a definition, starting nothing." })),
     }),
     // not run again after a crash: a repeated spawn or stop could do it twice; the model sees the interruption and lists
     replay: "unsafe",

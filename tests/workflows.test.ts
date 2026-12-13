@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
+import { FIX_PATCH, nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -63,6 +63,7 @@ const tasksOf = async (cl: Client, kind: string, parent: string) => ((await cl.g
  */
 const quiet = (cl: Client, parent: string) => poll("no scheduler or courier left in the parent", async () =>
   (await tasksOf(cl, "piayn.workflow-scheduler", parent)).length === 0 && (await tasksOf(cl, "piayn.subagent-courier", parent)).length === 0, { ms: 10_000, every: 50 });
+const ro0 = { id: "r", brief: "x", toolset: "read-only" };
 
 describe("the pure parts", () => {
   test("scheduling: dependencies, no slots, overlapping writes, plan mode, the skip cascade only when quiet, the run's status", () => {
@@ -175,7 +176,7 @@ describe("the pure parts", () => {
     expect(workflowReportText("wf2", small, ["a"], "MODEL TEXT")).toBe(['[workflow wf2 "docs" completed: 1/1 nodes] Results: .piayn/workflows/wf2/<node>.md', "- a: wrote it", WORKFLOW_CHECK].join("\n"));
     // the other ends keep their own last line (what to do), not the check sentence
     expect(workflowReportText("wf3", run, ["a", "b", "c"], "MODEL TEXT")).not.toContain(WORKFLOW_CHECK);
-    expect(nodeFooter("wf3", "build", ["scan", "plan"])).toBe("[workflow wf3, node build: what you depend on is in .piayn/workflows/wf3/scan.md, .piayn/workflows/wf3/plan.md (read them first). Your final answer is saved as .piayn/workflows/wf3/build.md for the nodes after you.]");
+    expect(nodeFooter("wf3", "build", ["scan", "plan"])).toBe("[workflow wf3, node build: what you depend on is in .piayn/workflows/wf3/scan.md, .piayn/workflows/wf3/plan.md (read them first). Your final answer is saved as .piayn/workflows/wf3/build.md for the nodes after you. Notes, scripts and measurements may go in your scratch folder .piayn/workflows/wf3/build.scratch/ (always writable; the nodes after you do not read it).]");
   });
 });
 
@@ -517,7 +518,7 @@ describe("Stage 5.2j: the guide on demand", () => {
     const parent = await newSession(c);
     const def = { nodes: [{ id: "n", brief: `STUB_TOOL:subagent ${JSON.stringify(wf("guide"))}`, toolset: "read-only" }] };
     let t = await raw(parent, wf("start", def));
-    expect(t.output).toBe("guide_first: read the workflow guide first (op guide), then send this again.");
+    expect(t.output).toBe('guide_first: read the workflow guide first (op guide), then send this again, or {op: "start", patch: []} to start what you sent (it is kept 30 minutes).');
     expect((await raw(parent, wf("status"))).output).toBe("No workflows.");
     t = await raw(parent, wf("guide"));
     expect(t.output).toBe(WORKFLOW_GUIDE);
@@ -531,6 +532,80 @@ describe("Stage 5.2j: the guide on demand", () => {
     const other = await newSession(c);
     expect((await raw(other, wf("start", def))).output).toStartWith("guide_first");
     expect((await raw(other, wf("start", def))).output).toStartWith("Started workflow wf1");
+  }, 60_000);
+});
+
+describe("Stage 12.0e (D613): check, a patch over a refused definition, common, the scratch folder", () => {
+  test("check starts nothing; a refused definition is kept: a patch of the nodes to fix starts it; after the start none is kept", async () => {
+    const parent = await newSession(c);
+    // (guide_first keeps what it refused: a patch of nothing sends it as it was)
+    const first = await raw(parent, wf("start", { nodes: [{ id: "solo", brief: "hello", toolset: "read-only" }] }));
+    expect(first.output).toBe('guide_first: read the workflow guide first (op guide), then send this again, or {op: "start", patch: []} to start what you sent (it is kept 30 minutes).');
+    guided.add(parent);
+    await raw(parent, wf("guide"));
+    expect((await raw(parent, wf("start", { patch: [] }))).output).toStartWith("Started workflow wf1: 1 nodes in 1 wave (solo first).");
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    // a definition with two problems: check says them, starts nothing
+    const bad = { name: "perf", nodes: [
+      { id: "look", brief: "look around" },
+      { id: "fix", brief: "fix it", writes: [".piayn/workflows/perf/**"], dependsOn: ["look"] },
+      { id: "tell", brief: "say it", toolset: "read-only", dependsOn: ["fix"] },
+    ] };
+    const checked = await call(parent, wf("check", bad));
+    expect(checked.isError ?? checked.status === "error").toBeTruthy();
+    expect(checked.output.split("\n")).toEqual([
+      "The workflow would not start:",
+      "- writes_required: node look may change files: name them in writes, or make it toolset read-only (its scratch folder stays writable)",
+      '- bad_glob: node fix\'s write ".piayn/workflows/perf/**": .piayn/ is the server\'s; a node\'s notes and scripts go in its scratch folder (.piayn/workflows/<run>/<node>.scratch/), writable without writes',
+      FIX_PATCH,
+    ]);
+    expect((await call(parent, wf("status"))).output.split("\n")[0]).toStartWith("wf1: completed");
+    // start refuses it the same way; a patch of the two nodes (and a third problem) is checked as a whole again
+    expect((await call(parent, wf("start", bad))).output.split("\n").at(-1)).toBe(FIX_PATCH);
+    const again = await call(parent, wf("start", { patch: [{ id: "look", toolset: "read-only" }, { id: "fix", writes: ["notes/fix.md"], thinking: "loud" }] }));
+    expect(again.output.split("\n").slice(1, -1)).toEqual([expect.stringMatching(/^- bad_thinking: node fix's thinking "loud": one of /)]);
+    const t = await call(parent, wf("check", { patch: [{ id: "fix", thinking: null }] }));
+    expect(t.output).toBe('ok: workflow "perf" would start: 3 nodes in 3 waves (look first). Nothing started: {op: "start", patch: []} starts it as checked (kept 30 minutes).');
+    expect(t.isError).toBeFalsy();
+    expect((await call(parent, wf("start", { patch: [] }))).output).toStartWith('Started workflow wf2 "perf": 3 nodes in 3 waves (look first).');
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(st.workflows.find((r: any) => r.id === "wf2").nodes.map((n: any) => [n.id, n.toolset ?? "all", n.writes])).toEqual([["look", "read-only", []], ["fix", "all", ["notes/fix.md"]], ["tell", "read-only", []]]);
+    // started: nothing is kept any more; nodes and patch together are refused
+    const none = await call(parent, wf("start", { patch: [{ id: "look", brief: "x" }] }));
+    expect([none.output, none.isError ?? none.status === "error"]).toEqual(["no_draft: no refused or checked definition is kept (one is kept 30 minutes, until a start): send the whole definition.", true]);
+    expect((await call(parent, wf("check", { nodes: [ro0], patch: [] }))).output).toStartWith("bad_workflow: send nodes or patch, not both");
+  }, 60_000);
+
+  test("common goes before every node's brief; a node writes its scratch folder (a read-only one too), not another's nor outside its writes", async () => {
+    const parent = await newSession(c);
+    const scratch = (node: string, f: string) => `.piayn/workflows/wf1/${node}.scratch/${f}`;
+    const wrote = (path: string, content: string) => `STUB_TOOL:write ${JSON.stringify({ path, content })}`;
+    await call(parent, wf("start", { name: "notes", nodes: [
+      { id: "look", brief: wrote(scratch("look", "m.txt"), "measured"), toolset: "read-only" },
+      { id: "peek", brief: wrote("notes/peek.md", "no"), toolset: "read-only" },
+      { id: "work", brief: wrote(scratch("look", "x.txt"), "no"), writes: ["notes/**"] },
+      { id: "keep", brief: wrote(join(folder(), scratch("keep", "deep/k.txt")), "kept"), writes: ["notes/**"] },
+    ] }));
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    const [rep] = wfReports(st);
+    expect(readFileSync(join(folder(), scratch("look", "m.txt")), "utf8")).toBe("measured");
+    expect(readFileSync(join(folder(), scratch("keep", "deep/k.txt")), "utf8")).toBe("kept");
+    expect(rep).toContain("This session is read-only: The write tool can change things, so it is blocked.");
+    expect(rep).toContain(`This is node work of workflow wf1: it changes only its writes (notes/**), from its folder. ${scratch("look", "x.txt")} is not one of them`);
+    expect([existsSync(join(folder(), "notes/peek.md")), existsSync(join(folder(), scratch("look", "x.txt")))]).toEqual([false, false]);
+    // every node's folder is made at its start, used or not; the footer names it
+    expect(existsSync(join(folder(), ".piayn/workflows/wf1/peek.scratch"))).toBe(true);
+    const peek = await state(kid(st, "wf1-peek").id);
+    expect(peek.items.find((x: any) => x.type === "subagent-message")?.text).toEndWith(`\n\n${nodeFooter("wf1", "peek", [])}`);
+    expect(nodeFooter("wf1", "peek", [])).toContain("your scratch folder .piayn/workflows/wf1/peek.scratch/");
+    // common: before each brief, once in the definition
+    await call(parent, wf("start", { common: `Shared rules ${TAG}.`, nodes: [{ id: "one", brief: "first", toolset: "read-only" }, { id: "two", brief: "second", toolset: "read-only", dependsOn: ["one"] }] }));
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    for (const id of ["one", "two"]) {
+      const s = await state(kid(st, `wf2-${id}`).id);
+      expect(s.items.find((x: any) => x.type === "subagent-message")?.text).toBe(`Shared rules ${TAG}.\n\n${id === "one" ? "first" : "second"}\n\n${nodeFooter("wf2", id, id === "two" ? ["one"] : [])}`);
+    }
+    expect(readFileSync(join(folder(), ".piayn/workflows/wf2/one.md"), "utf8")).toBe(`stub reply: Shared rules ${TAG}.\n\nfirst`);
   }, 60_000);
 });
 

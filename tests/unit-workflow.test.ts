@@ -4,9 +4,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   amendScope, compileWorkflow, diffFingerprints, downstream, globCovers, globsOverlap, graphErrorsText, MAX_NODE_BRIEF, MAX_WORKFLOW_NODES,
-  nodeFingerprint, normalizeGlob, writesOverlap,
+  MAX_WORKFLOW_COMMON, nodeFingerprint, normalizeGlob, writesOverlap,
 } from "../src/workflow-graph.ts";
-import { blockedWrite } from "../src/workflows.ts";
+import { blockedWrite, patchDefinition, scratchDir, scratchWrite } from "../src/workflows.ts";
 import * as Workflows from "../src/workflows.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "../src/workflow-guide.ts";
 
@@ -168,9 +168,61 @@ describe("Stage 5.2f workflow definitions", () => {
   });
 
   test("(5.2j) the workflow guide: compact, the brief's five parts, the definition, the operations", () => {
+    // (Stage 12.0e, D613: with the rules of writes, common, the scratch folder, check and patch: 2,851 -> 3,522)
     expect(WORKFLOW_GUIDE.length).toBeLessThan(3600);
     expect(WORKFLOW_GUIDE).toStartWith(`Workflow guide (version ${WORKFLOW_GUIDE_VERSION})`);
     for (const s of ["TASK:", "DELIVERABLE:", "SCOPE:", "VERIFY:", "STOP WHEN:", "up to 32", "dependsOn", "writes", "toolset read-only", ".piayn/workflows/<run>/<node>.md", "do not poll", "In plan mode every node must be read-only", "Two or three parts with no order between them are not a workflow"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
     for (const op of ["retry {nodeIds?}", "send {node, message}", "amend {nodes, name?}", "cancel {nodeIds?}", "op status"]) expect([op, WORKFLOW_GUIDE.includes(op)]).toEqual([op, true]);
+    // (Stage 12.0e, D613) the rules a start refused for, told before: writes, common, the scratch folder, check, patch
+    expect(WORKFLOW_GUIDE_VERSION).toBe(2);
+    for (const s of ["common?", "never under .piayn/", "so it needs writes", "has no writes", ".piayn/workflows/<run>/<node>.scratch/", "op check", 'patch: [{id', "{id, remove: true}"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
+  });
+});
+
+describe("Stage 12.0e (D613): common, the scratch folder, a patch", () => {
+  test("common: a text of at most 8000 characters, kept with the nodes and in every node's fingerprint; none leaves the fingerprints as they were", () => {
+    const nodes = [ro("a"), ro("b", ["a"])];
+    const plain = ok({ nodes });
+    const withCommon = ok({ common: "  Shared rules.  ", nodes });
+    expect(withCommon.common).toBe("Shared rules.");
+    expect(plain.common).toBeUndefined();
+    expect(plain.fp.a).toBe(nodeFingerprint(plain.nodes[0]!)); // (a run started before 12.0e keeps its fingerprints)
+    expect(withCommon.fp.a).not.toBe(plain.fp.a);
+    expect(ok({ common: "Other rules.", nodes }).fp.b).not.toBe(withCommon.fp.b);
+    expect(ok({ common: "   ", nodes }).fp).toEqual(plain.fp);
+    expect(codes({ common: "x".repeat(MAX_WORKFLOW_COMMON + 1), nodes })).toEqual(["common_too_long"]);
+    expect(codes({ common: 5, nodes })).toEqual(["bad_workflow"]);
+    expect(ok({ common: "x".repeat(MAX_WORKFLOW_COMMON), nodes }).common?.length).toBe(MAX_WORKFLOW_COMMON);
+  });
+
+  test("the scratch folder: write and edit there pass a node's writes guard and count as a read-only node's own; elsewhere as before", () => {
+    const meta = { workflow: { run: "wf2", node: "out", writes: ["notes/**"], root: "/w/proj" } };
+    expect(scratchDir("wf2", "out")).toBe(".piayn/workflows/wf2/out.scratch");
+    for (const path of [".piayn/workflows/wf2/out.scratch/m.ts", "/w/proj/.piayn/workflows/wf2/out.scratch/a/b.md", "./.piayn/workflows/wf2/out.scratch/x"]) {
+      expect([path, blockedWrite("write", { path }, meta), scratchWrite("edit", { path }, meta)]).toEqual([path, undefined, true]);
+    }
+    // another node's scratch, the run's folder, its result file, a way out: not its scratch
+    for (const path of [".piayn/workflows/wf2/in.scratch/m.ts", ".piayn/workflows/wf2/out.md", ".piayn/workflows/wf2/out.scratch", ".piayn/workflows/wf2/out.scratch/../out.md", "/w/proj2/.piayn/workflows/wf2/out.scratch/x"]) {
+      expect([path, scratchWrite("write", { path }, meta)]).toEqual([path, false]);
+      expect(blockedWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2:");
+    }
+    // a read-only node (no writes) the same; bash, read, and a subagent that is no node: never
+    const ro = { toolset: "read-only", workflow: { run: "wf1", node: "look", root: "/w/proj" } };
+    expect(scratchWrite("write", { path: ".piayn/workflows/wf1/look.scratch/n.md" }, ro)).toBe(true);
+    expect(scratchWrite("bash", { command: "touch .piayn/workflows/wf1/look.scratch/n.md" }, ro)).toBe(false);
+    expect(scratchWrite("write", { path: ".piayn/workflows/wf1/look.scratch/n.md" }, { writes: { globs: ["x"], root: "/w/proj" } })).toBe(false);
+  });
+
+  test("a patch over a kept definition: fields replaced, null removes one, a new id adds a node, remove drops one; name and common; problems said", () => {
+    const draft = { name: "perf", nodes: [{ id: "a", brief: "look", toolset: "all" }, { id: "b", brief: "build", writes: [".piayn/x/**"], dependsOn: ["a"] }, { id: "c", brief: "gone" }] };
+    const r = patchDefinition(draft, { patch: [{ id: "a", toolset: "read-only" }, { id: "b", writes: ["src/**"], dependsOn: null }, { id: "c", remove: true }, { id: "d", brief: "new", toolset: "read-only" }], common: "rules" });
+    expect(r).toEqual({ ok: true, def: { name: "perf", common: "rules", nodes: [{ id: "a", brief: "look", toolset: "read-only" }, { id: "b", brief: "build", writes: ["src/**"] }, { id: "d", brief: "new", toolset: "read-only" }] } });
+    expect(draft.nodes[0]).toEqual({ id: "a", brief: "look", toolset: "all" }); // (the kept one is not changed)
+    expect(ok((r as any).def).nodes.map((n) => n.id)).toEqual(["a", "b", "d"]);
+    expect(patchDefinition(draft, { patch: [], name: null })).toEqual({ ok: true, def: { nodes: draft.nodes } });
+    for (const [w, why] of [
+      [{ patch: {} }, "patch is a list"], [{ patch: [{ brief: "x" }] }, "patch is a list"], [{ patch: [{ id: "zz", remove: true }] }, "no node zz"],
+      [{ patch: [], nodes: [] }, "nodes or patch"],
+    ] as const) expect([w, (patchDefinition(draft, w) as any).message]).toEqual([w, expect.stringContaining(why)]);
   });
 });
