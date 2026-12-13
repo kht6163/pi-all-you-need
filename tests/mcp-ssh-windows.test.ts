@@ -50,7 +50,7 @@ function server(launch: LaunchSpec, over: Partial<NonNullable<McpServer["stdio"]
     transport: "stdio", enabled: true,
     stdio: { launch, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {}, ...over },
     install: { seq: 0 }, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, tools: { exposure: "auto", disabled: [] },
-    unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
+    instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
   };
 }
 

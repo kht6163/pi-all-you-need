@@ -36,7 +36,7 @@ const view = (o: Record<string, any> = {}) => ({
   opts: { allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false }, warnings: ["shared_global"],
   approval: { state: "needed", hash12: HASH.slice(0, 12) }, status: { config: "needs_approval" },
   install: { state: "none", version: null, digest12: null, at: null, error: null, check: null }, projectsOff: [], instances: [],
-  tools: { list: [], at: null }, unattended: false, instructions: true, maskPatterns: true, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, rev: 3,
+  tools: { list: [], at: null }, instructions: true, maskPatterns: true, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, rev: 3,
   ...o,
 });
 const list = (servers: any[], o: Record<string, any> = {}) => ({ enabled: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
@@ -396,12 +396,12 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect([($("smc-paste") as HTMLTextAreaElement).value.includes(SECRET), (key("a:0:env:API_TOKEN") as HTMLInputElement).value === SECRET, (key("a:0:env:API_TOKEN") as HTMLInputElement).type]).toEqual([false, true, "password"]);
     expect(document.activeElement).toBe(key("a:0:name"));
     type("a:0:name", "e2e");
-    await click("a:0:unatt:true");
+    expect(key("a:0:unatt:true")).toBeFalsy(); // (Stage 12.1r, D619: no unattended switch)
     await click("a:ok");
     const posts = h.posts();
     expect(posts[0]).toEqual({ path: "/api/mcp/import", method: "POST", body: { text: "API_TOKEN= /opt/fake-mcp.ts --name e2e", scope: "global", apply: false } });
     expect(posts[1]!.body).toEqual({ text: "API_TOKEN= /opt/fake-mcp.ts --name e2e", scope: "global", apply: true, pick: ["fake-mcp"], values: { "fake-mcp": { env: { API_TOKEN: SECRET }, name: "e2e" } } });
-    expect(posts.slice(2)).toEqual([{ path: `/api/mcp/${ID}`, method: "POST", body: { rev: 3, unattended: true } }]);
+    expect(posts.slice(2)).toEqual([]); // nothing the form changed after the create
     expect([S.get().add, $("smc-add").hidden]).toEqual([null, true]);
     expect(dump()).not.toContain(SECRET);
   });
@@ -627,7 +627,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect([lim("outputKiB").getAttribute("aria-invalid"), $("smc-msg").textContent, hintOf(lim("outputKiB")).textContent, S.get().details.has(`${ID}:limits`), document.activeElement === lim("outputKiB")]).toEqual(["true", text, text, true, true]);
     // the server's refusal of another limit: under that field too
     type("e:lim:outputKiB", "64");
-    await click("e:unatt:true");
+    await click("e:mask:false");
     await click("e:save");
     expect([h.posts().length, lim("callSec").getAttribute("aria-invalid"), lim("outputKiB").getAttribute("aria-invalid")]).toEqual([before + 1, "true", null]);
   });

@@ -83,7 +83,7 @@ export type McpStdio = {
   allowBuild: boolean;
   /** git fsmonitor and hooks in repositories the server opens (default false). */
   allowRepoHooks: boolean;
-  /** The user's acknowledgement that args or mounts reach $PIAYN_HOME and the like (default false; never unattended). */
+  /** The user's acknowledgement that args or mounts reach $PIAYN_HOME and the like (default false). */
   reachesHome: boolean;
   resolved: ResolvedPaths;
 };
@@ -121,8 +121,6 @@ export type McpServer = {
   install: { seq: number };
   limits: McpLimitValues;
   tools: { exposure: ToolExposure; disabled: string[] };
-  /** Offered in turns a person did not start (default false, §5.9). */
-  unattended: boolean;
   /** The server's initialize instructions go into the prompt (default true for stdio, false for http). */
   instructions: boolean;
   /** Pattern masking of results (default true, §5.5). */
@@ -246,7 +244,7 @@ export const MCP_INSTANCE_STATES = [
 ] as const;
 export type McpInstanceState = (typeof MCP_INSTANCE_STATES)[number];
 
-/** Where a turn came from (§5.9 mcpOrigin): anything but "person" closes the unattended gate. */
+/** Where a turn came from (§5.9 mcpOrigin): anything but "person" sets the session's meta.mcpGate (its origin record). */
 /** ("background": a background task's message when it ended, Stage 3.9z, D184; no person sent it.) */
 /** ("unknown": a message no path marked, Stage 6.0g, D332: fail closed, never a person's.) */
 export type McpOrigin = "person" | "webhook" | "pr-watch" | "schedule" | "team" | "subagent" | "pip" | "background" | "unknown";
@@ -377,7 +375,6 @@ export type McpView = {
   instances: McpInstanceView[];
   /** `disabled`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). */
   tools: McpToolsView & { disabled: string[] };
-  unattended: boolean;
   instructions: boolean;
   maskPatterns: boolean;
   /** (Stage 9.6f, D453) "auto" or "2026-07-28" (the stateless revision only). */

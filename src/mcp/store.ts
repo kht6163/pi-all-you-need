@@ -157,8 +157,9 @@ export class McpStore {
         const servers = m.servers.filter(serverOk) as McpServer[];
         const ids = new Set<string>();
         const unique = servers.filter((x) => !ids.has(x.id) && ids.add(x.id));
-        // (Stage 12.1r, D618) an older piayn's tools.readOnly (D140's "allowed in plan" marks): read, dropped, not written again
-        for (const x of unique) delete (x.tools as { readOnly?: unknown }).readOnly;
+        // (Stage 12.1r) an older piayn's tools.readOnly (D618: D140's "allowed in plan" marks) and unattended (D619: D141's
+        // switch): read, dropped, not written again
+        for (const x of unique) { delete (x.tools as { readOnly?: unknown }).readOnly; delete (x as { unattended?: unknown }).unattended; }
         const drop = m.servers.length - unique.length;
         if (drop) { this.dropped = true; this.o.log(`mcp: ${this.files.mcp}: dropped ${drop} entr${drop === 1 ? "y" : "ies"} that cannot be used`); }
         const projects: McpDoc["projects"] = {};

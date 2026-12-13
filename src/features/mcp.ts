@@ -11,7 +11,7 @@
  *        paths set in Settings and how many approved servers hold each); (a project's view: the global servers, (wave 7.6) its SSH
  *        host's when it is a remote project, and that project's, each with `effective`; a host's view: the global
  *        servers and the host's; `hosts` while the ssh switch is on).
- * - POST /api/mcp {name, scope, projectId?, hostId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
+ * - POST /api/mcp {name, scope, projectId?, hostId?, transport, stdio? | http?, limits?, tools?, instructions?,
  *        maskPatterns?, protocol? ("auto" | "2026-07-28", Stage 9.6f)} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
  *        LaunchSpec, or stdio.line one command line (parsed as import does). (wave 7.6, D392) scope "host" with hostId, or
  *        "project" of a remote project: the server runs on that SSH host (`remote`, filled here).
@@ -520,7 +520,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       instances: manager.instancesOf(s.id),
       // the stored filters as they are (a prefix `x*`, a tool not listed now): the UI's toggles edit these (Stage 3.7k)
       tools: { ...manager.toolsView(s.id), disabled: [...s.tools.disabled] },
-      unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, protocol: s.protocol === MCP_MODERN ? MCP_MODERN : "auto", limits: { ...s.limits }, rev: s.rev,
+      instructions: s.instructions, maskPatterns: s.maskPatterns, protocol: s.protocol === MCP_MODERN ? MCP_MODERN : "auto", limits: { ...s.limits }, rev: s.rev,
     };
     if (pid) {
       if (!enabled()) v.effective = "switch-off";

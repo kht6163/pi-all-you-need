@@ -13,7 +13,6 @@ import { requestErrorText } from "../../lib/core-errors.ts";
 import { mcpVersionExact } from "../../lib/mcp.ts";
 
 const ch = (f: () => void) => { f(); redraw(); };
-const unattendedChoices = () => [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]] as [boolean, string][];
 const KIND_KEYS: Record<string, string> = { npm: "mcp.kind.npm", pypi: "mcp.kind.pypi", docker: "mcp.kind.docker", command: "mcp.kind.command" };
 /** (wave 7.6) Where a stdio server runs: this computer, or the SSH host with its account's rights. */
 const runsNote = (a: any) => { const h = A.addWhere(a).host; return h ? t("mcp.hostNoteRemote", { host: h }) : t("mcp.hostNote"); };
@@ -142,9 +141,6 @@ function Candidate({ a, c, i, st, options }: { a: any; c: any; i: number; st: Mc
               onInput={(v) => ch(() => { p.headers[h.name] = v; })} disabled={busy} />
           </Field>
         ))}
-        <Field label={t("mcp.unattended")} hint={t("mcp.unattendedHint")}>
-          <UiSeg uiKey={`a:${i}:unatt`} label={t("mcp.unattended")} choices={unattendedChoices()} value={!!p.unattended} onPick={(v) => ch(() => { p.unattended = v; })} disabled={busy} />
-        </Field>
       </div>
       {pkg ? (
         <div className="smc-checks">
@@ -194,9 +190,6 @@ function Direct({ a, st, options }: { a: any; st: McpState; options: Option[] })
             </Field>
           </>
         )}
-        <Field label={t("mcp.unattended")} hint={t("mcp.unattendedHint")}>
-          <UiSeg uiKey="a:d:unatt" label={t("mcp.unattended")} choices={unattendedChoices()} value={!!x.unattended} onPick={(v) => ch(() => { x.unattended = v; })} disabled={busy} />
-        </Field>
       </div>
       <div className="smc-rows">
         <span className="field-label">{t(stdio ? "mcp.env" : "mcp.headers")}</span>

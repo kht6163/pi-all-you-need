@@ -833,7 +833,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     install: { seq: existing?.install.seq ?? 0 },
     limits: { ...MCP_LIMIT_DEFAULTS },
     tools: { exposure: "auto", disabled: [] },
-    unattended: false, instructions: transport === "stdio", maskPatterns: true,
+    instructions: transport === "stdio", maskPatterns: true,
     ...(existing?.approval ? { approval: { ...existing.approval } } : {}),
     createdAt: existing?.createdAt ?? ctx.now, updatedAt: ctx.now, rev: (existing?.rev ?? 0) + 1,
   };
@@ -865,7 +865,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     const { entries, values } = st.env === undefined ? { entries: prev ? prev.env.map((e) => ({ ...e })) : [], values: {} } : envEntries(st.env, scope);
     // (Stage 3.7j) docker's own variables come from piayn's environment only (mcpEnv): a docker server's entry is refused
     // when the request sets the env or the launch (an entry a server saved before 3.7j keeps: mcpEnv drops it, and an
-    // unrelated edit such as the unattended switch still saves)
+    // unrelated edit such as the masking switch still saves)
     const fixed = launchNow.kind === "docker" && (st.env !== undefined || st.launch !== undefined) ? entries.find((e) => dockerFixedEnv(e.name)) : undefined;
     if (fixed) throw bad(`env.${fixed.name}`, `${fixed.name} of a docker server is piayn's own (from the server's environment)`);
     patch.env = values;
@@ -931,7 +931,8 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   }
   server.limits = limitsOf(x.limits, existing?.limits ?? (transport === "stdio" && server.stdio?.launch.kind === "docker" ? { ...MCP_LIMIT_DEFAULTS, startSec: MCP_DOCKER_START_SEC } : MCP_LIMIT_DEFAULTS));
   server.tools = toolsOf(x.tools, existing?.tools ?? server.tools);
-  server.unattended = bool(x.unattended, "unattended", existing?.unattended ?? false);
+  // (Stage 12.1r, D619) `unattended` (D141's switch) is no longer used: an older client's is taken and ignored, a stored
+  // one is dropped on load (src/mcp/store.ts)
   server.instructions = bool(x.instructions, "instructions", existing?.instructions ?? transport === "stdio");
   server.maskPatterns = bool(x.maskPatterns, "maskPatterns", existing?.maskPatterns ?? true);
   // (Stage 9.6f, D453) the MCP revision: "2026-07-28" forces the stateless one, "auto" or null clears it (outside the hash)
@@ -939,8 +940,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   if (protocol !== undefined && protocol !== null && protocol !== "auto" && protocol !== MCP_MODERN) throw bad("protocol", `protocol is "auto" or "${MCP_MODERN}"`);
   if (protocol === MCP_MODERN) server.protocol = MCP_MODERN;
   if (existing && x.protocol !== undefined && (existing.protocol ?? "auto") !== (server.protocol ?? "auto")) changed.add("filters");
-  if (server.unattended && server.stdio?.reachesHome) throw refuse(McpRefused, "bad_mcp", "a server that reaches piayn's own files never runs unattended", { params: { field: "unattended" } });
-  if (existing && (x.limits !== undefined || x.tools !== undefined || x.unattended !== undefined || x.instructions !== undefined || x.maskPatterns !== undefined)) changed.add("filters");
+  if (existing && (x.limits !== undefined || x.tools !== undefined || x.instructions !== undefined || x.maskPatterns !== undefined)) changed.add("filters");
   if (Object.keys(patch.env).length || Object.keys(patch.headers).length || patch.bearer !== undefined) changed.add("secrets");
   return { server, patch, changed: [...changed] };
 }

@@ -278,7 +278,7 @@ export async function saveEdit(s: any): Promise<void> {
 export function addOpen(): void {
   if (get().add) { addClose(); return; }
   set({ add: { mode: "paste", text: "", parsed: null, scope: scopeNow(), dirty: false,
-    direct: { transport: "stdio", name: "", line: "", url: "", bearer: "", env: [], headers: [], unattended: false } } });
+    direct: { transport: "stdio", name: "", line: "", url: "", bearer: "", env: [], headers: [] } } });
   focusNext(q("a:text"));
 }
 export function addClose(): void {
@@ -317,7 +317,7 @@ export async function addParse(): Promise<void> {
     text: ps.text, cands,
     picks: cands.map((c: any, i: number) => {
       const m = ps.moved[i] || { env: {}, headers: {} };
-      return { pick: !(c.issues || []).length, name: String(c.name || ""), version: c.launch && c.launch.version ? c.launch.version : "", env: { ...m.env }, headers: { ...m.headers }, bearer: m.bearer || "", unattended: false, allowInstallScripts: false, allowBuild: false };
+      return { pick: !(c.issues || []).length, name: String(c.name || ""), version: c.launch && c.launch.version ? c.launch.version : "", env: { ...m.env }, headers: { ...m.headers }, bearer: m.bearer || "", allowInstallScripts: false, allowBuild: false };
     }),
   };
   // (Stage 3.7r) nothing that can be added: a warning, not a green "found"
@@ -354,7 +354,7 @@ export async function addSubmit(): Promise<void> {
   const where = addWhere(a).body;
   if (a.mode === "direct") {
     const x = a.direct;
-    const body: any = { name: x.name.trim(), ...where, transport: x.transport, unattended: x.unattended };
+    const body: any = { name: x.name.trim(), ...where, transport: x.transport };
     if (x.transport === "stdio") {
       body.stdio = { line: x.line.trim() };
       const env = x.env.filter((e: any) => e.name.trim()).map((e: any) => (e.secret === false ? { name: e.name.trim(), secret: false, value: e.value } : e.value ? { name: e.name.trim(), secret: true, value: e.value } : { name: e.name.trim(), secret: true }));
@@ -394,7 +394,6 @@ export async function addSubmit(): Promise<void> {
     if (p.version && c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) v.version = p.version.trim();
     values[c.name] = v;
     const fix: any = {};
-    if (p.unattended) fix.unattended = true;
     if (p.allowInstallScripts || p.allowBuild) fix.stdio = { ...(p.allowInstallScripts ? { allowInstallScripts: true } : {}), ...(p.allowBuild ? { allowBuild: true } : {}) };
     after.push([name, fix]);
   });
@@ -402,7 +401,7 @@ export async function addSubmit(): Promise<void> {
   if (!r) return;
   const created = Array.isArray(r.created) ? r.created : [];
   const skipped = Array.isArray(r.skipped) ? r.skipped : [];
-  // the unattended switch and opt-ins the form changed: an edit of each created server (by the name typed)
+  // the opt-ins the form changed: an edit of each created server (by the name typed)
   const firstId = created[0] && created[0].id;
   let editFailed = false;
   for (const [name, fix] of after) {

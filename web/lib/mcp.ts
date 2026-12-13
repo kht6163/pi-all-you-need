@@ -110,7 +110,7 @@ function serverOf(s: any) {
     projectsOff: strs(s.projectsOff),
     instances: Array.isArray(s.instances) ? s.instances.map(instanceOf).filter(Boolean) : [],
     tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at), disabled: strs(tools.disabled) },
-    unattended: bool(s.unattended), instructions: bool(s.instructions), maskPatterns: s.maskPatterns !== false,
+    instructions: bool(s.instructions), maskPatterns: s.maskPatterns !== false,
     protocol: s.protocol === "2026-07-28" ? "2026-07-28" : "auto",
     limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, num(lim[k])])), rev: num(s.rev),
   };
@@ -581,7 +581,7 @@ export function mcpDraftOf(s: any) {
     // (Stage 3.7r) every http server has the field: `had` = bearer auth now (clear: auth none), else typing one turns it on
     bearer: s.transport === "http" ? { value: "", clear: false, set: !!(s.secrets.bearer && s.secrets.bearer.set), had: !!s.secrets.bearer } : null,
     passEnv: s.passEnv.join(", "), cwd: s.launch ? s.launch.cwd : "neutral", opts: { ...s.opts },
-    unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits },
+    instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits },
   };
 }
 const listOf = (text: any) => String(text == null ? "" : text).split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
@@ -628,7 +628,7 @@ export function mcpDraftBody(d: any, s: any) {
     else if (d.bearer && d.bearer.value !== "") { h.auth = "bearer"; h.bearer = d.bearer.value; }
     if (Object.keys(h).length) body.http = h;
   }
-  for (const k of ["unattended", "instructions", "maskPatterns"]) if (d[k] !== s[k]) body[k] = d[k];
+  for (const k of ["instructions", "maskPatterns"]) if (d[k] !== s[k]) body[k] = d[k];
   // a field left blank (or not a number) keeps its value: Number("") would send 0 (idleMin 0 = never stop)
   const lim = (k: any) => { const v = String(d.limits[k] ?? "").trim(); return v !== "" && Number.isFinite(Number(v)) ? Number(v) : s.limits[k]; };
   if (LIMIT_KEYS.some((k) => lim(k) !== s.limits[k])) body.limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, lim(k)]));

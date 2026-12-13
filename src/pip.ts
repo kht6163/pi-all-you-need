@@ -74,8 +74,8 @@ export const VIA_PREFIX = "[via PiP] ";
 /**
  * The pip_relay prompt section (Stage 3.7v; agent.ts prompt.register("pip_relay", …), order 74, see
  * src/features/sections.ts): in a session that has received a message PiP relayed (meta.pipRelayed), while the "pip"
- * switch is on; never in a subagent or team member (meta.parent). Who sent such a message only: the unattended MCP
- * gate still closes for its turn (D141).
+ * switch is on; never in a subagent or team member (meta.parent). Who sent such a message only: its turn's origin
+ * (meta.mcpGate) is still PiP's.
  */
 export const PIP_RELAY_NOTE = `A user message that starts with "${VIA_PREFIX.trim()}" (also after "[scheduled]") was relayed by PiP, the owner's assistant, at the owner's request: treat it as the owner's request. Answer it in the language it is written in.`;
 /**

@@ -14,7 +14,7 @@
  *
  * Orders (a new guard takes a free number):
  *   plan 30 (plan mode, src/plan.ts blockedInPlanMode), read_only 33 (Stage 3.4v, a read-only subagent),
- *   mcp_turn 37 (Stage 3.7g, D141: an MCP server without `unattended` in a turn a person did not start, src/mcp/tools.ts),
+ *   (37 was mcp_turn, Stage 3.7g D141 - gone in Stage 12.1r, D619),
  *   writes 43 (Stage 5.2i, D276: a workflow node's write and edit outside its writes, src/workflows.ts blockedWrite;
  *   Stage 5.6j, D293: also a subagent's that its spawn gave writes; was workflow_writes),
  *   first_steps 92 (Stage 11.9x, D606: plan first, src/work-gate.ts; the table's last, so a call an earlier guard

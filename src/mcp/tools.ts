@@ -36,15 +36,14 @@
  * - The prompt section `mcp` (order 77, src/agent.ts) says the results are data, lists the servers, and adds the
  *   initialize instructions of servers with `instructions` on, fenced. tool_search (src/mcp/tool-search.ts over pi-durable's, Stage 4.1b) joins the extension when
  *   any tool is deferred (§5.7: over 20 tools or 6000 tokens of definitions as pi-ai estimates them, for servers on "auto").
- * - The unattended gate (§5.9, Stage 3.7g, D141): a message a person did not send (mcpOrigin: a webhook, a PR watch
+ * - Where a turn came from (§5.9, Stage 3.7g): a message a person did not send (mcpOrigin: a webhook, a PR watch
  *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z; since Stage
  *   6.0g, D332, fail closed: any message without the mark a person's route writes, personRequest) sets the session's meta.mcpGate
  *   (noteMcpOrigin, in src/agent.ts sendMessage's meta commit, before the message is queued); a person's message
- *   (src/agent.ts onPersonMessage notes it) opens it in its own send's meta commit once admitted (openMcpGate), unless a
- *   message that set it is still queued (its turn has not started). While it is set, only servers with `unattended` on
- *   run: the tool guard mcp_turn (37, turnBlock, the session's own meta) and, in execute, the same check against the
- *   session's own and its parent's gate (a subagent or a team member follows its parent's; one level; a parent meta that
- *   cannot be read: closed). One layer, no session taint (Q4).
+ *   (src/agent.ts onPersonMessage notes it) clears it in its own send's meta commit once admitted (openMcpGate), unless a
+ *   message that set it is still queued (its turn has not started). It only records the origin (ask's and a PR
+ *   comment's card show it): since Stage 12.1r (D619, the user's decision; D141's unattended gate, its guard mcp_turn
+ *   and the servers' `unattended` switch are gone) every MCP tool runs whoever started the turn.
  * Nothing here imports the MCP config module, the import parser or the routes (tests/mcp-sources.test.ts): the agent side
  * reads the config only through the manager (McpToolSource).
  */
@@ -394,7 +393,7 @@ export function deferPlan(servers: DeferInput): { deferred: Set<string>; search:
   return { deferred, search: deferred.size > 0 };
 }
 
-// ---- turns a person did not start (§5.9, the unattended gate: Stage 3.7g, D141)
+// ---- where a turn came from (§5.9: Stage 3.7g; it blocked MCP servers without `unattended` until Stage 12.1r, D619)
 /**
  * The request id mark of a person's message (Stage 6.0g, D332, fail closed): only the routes a person uses write it
  * (personRequest: POST /messages, with its @agent call; a resend's fork; a plan's approval; tests/mcp-sources.test.ts
@@ -406,10 +405,10 @@ export const personRequest = (clientId?: string): string => `${PERSON_REQUEST}${
 /**
  * A parent agent's message to its linked session (Stage 6.0g, D332): a subagent's task or message (src/subagents.ts
  * `subagent:<task>`), a workflow node's brief or steer (src/workflows.ts `workflow:…`). Not a person's ("subagent"), but
- * while the link lives the parent's gate is the child's (execute, one level), so it leaves the child's own (noteMcpOrigin).
+ * while the link lives it leaves the child's own record as it is (noteMcpOrigin).
  */
 export const fromParentAgent = (requestId: unknown): boolean => typeof requestId === "string" && /^(?:subagent|workflow):/.test(requestId);
-/** A live link to a parent (the meta's `parent`, as agent.ts mcpGates reads it): not ended, a session id. */
+/** A live link to a parent (the meta's `parent`): not ended, a session id. */
 const liveLink = (meta: any): boolean => {
   const l = meta?.parent;
   return !!l && typeof l === "object" && !l.ended && /^\d+$/.test(String(l.sessionId));
@@ -450,7 +449,7 @@ export const gatePending = (g: McpGate | undefined): string[] => Array.isArray(g
  * sendMessage's line (src/agent.ts, in its meta commit, after the queue cap): a message a person did not send sets the
  * gate (or renews its source and time) and adds its request id to pending; a person's leaves it as it is (openMcpGate,
  * after a person's message noted by onPersonMessage, opens it). A parent agent's message to a session that has a live
- * link leaves it too (fromParentAgent: the parent's gate governs; Stage 6.0g, D332); with no live link it sets it.
+ * link leaves it too (fromParentAgent; Stage 6.0g, D332); with no live link it sets it.
  */
 export function noteMcpOrigin(meta: { mcpGate?: McpGate }, requestId: unknown, entry?: { kind?: string; data?: Record<string, unknown> }, now = Date.now()): void {
   const source = mcpOrigin(requestId, entry);
@@ -470,13 +469,6 @@ export function openMcpGate(meta: { mcpGate?: McpGate }, stillQueued: string[]):
   if (!stillQueued.length) delete meta.mcpGate;
   else meta.mcpGate = { ...meta.mcpGate, pending: stillQueued };
 }
-/** Whether a server may run in a turn a person did not start: its `unattended` on, and never one that reaches home (§3.5.2). */
-export const runsUnattended = (s: Pick<McpServer, "unattended" | "stdio">): boolean => s.unattended === true && s.stdio?.reachesHome !== true;
-/** The refusal of the gate (the guard's block text and execute's error alike). */
-export const mcpGateText = (server: string, source: string) =>
-  `MCP server ${server} does not run in turns a person did not start (${source}); the user can allow it in Settings > MCP`;
-/** The gate a call follows when its parent's meta (a live link) cannot be read: closed (fail closed, §5.9). */
-export const GATE_UNREADABLE: McpGate = { source: "subagent", at: 0 };
 /** A gate read from a meta (anything else: no gate). */
 export const gateOf = (meta: any): McpGate | undefined => {
   const g = meta?.mcpGate;
@@ -528,7 +520,7 @@ export type McpCachedTools = { tools: unknown[]; at: number; instructions?: stri
 export type McpToolSource = {
   effective(projectId: string): McpEffectiveServer[];
   cachedTools(id: string): McpCachedTools | undefined;
-  acquire(id: string, o: { project?: string; signal?: AbortSignal; origin: McpOrigin }): Promise<any>;
+  acquire(id: string, o: { project?: string; signal?: AbortSignal; origin?: McpOrigin }): Promise<any>;
   instancesOf(id: string): McpInstanceView[];
   onToolsChanged(fn: (id: string) => void): () => void;
   onConfigChange(fn: () => void): () => void;
@@ -556,8 +548,7 @@ const isAbort = (e: any, signal?: AbortSignal) => !!signal?.aborted || e?.name =
 export type McpTools = ReturnType<typeof createMcpTools>;
 /**
  * The per-project MCP extensions over a manager. `wrap` puts each tool behind the session's lock (src/codemode.ts
- * lockedTool "shared"); `syncMs` is the debounce of background rebuilds (tests: small). `gates` reads, for a call's
- * session (the tool's api), its own unattended gate and its parent's (src/agent.ts: SessionMeta; none given: no gate).
+ * lockedTool "shared"); `syncMs` is the debounce of background rebuilds (tests: small).
  */
 export function createMcpTools(o: {
   source: McpToolSource;
@@ -565,7 +556,6 @@ export function createMcpTools(o: {
   log: (line: string) => void;
   wrap?: <T extends { name: string; execute: (...a: any[]) => any }>(t: T) => T;
   syncMs?: number;
-  gates?: (api: any) => Promise<{ own?: McpGate; parent?: McpGate }>;
 }) {
   const { source } = o;
   const states = new Map<string, ProjectState>();
@@ -618,18 +608,9 @@ export function createMcpTools(o: {
     if (!e || !s) return fail(`MCP server ${entry.serverName} is not available in this project any more`, base);
     if (e.status.config !== "ok") return fail(`MCP server ${s.name} is not available now (${e.status.config})`, base);
     if (matchesTool(s.tools.disabled, entry.original)) return fail(`the MCP tool ${tool} of ${s.name} is turned off in Settings > MCP`, base);
-    // the unattended gate (§5.9): the session's own (the guard mcp_turn checked it before the call; again here) and its
-    // parent's (a subagent's or a team member's: the guard cannot read another session's meta); a failed read: closed
-    let gates: { own?: McpGate; parent?: McpGate } = {};
-    try { gates = (await o.gates?.(api)) ?? {}; } catch { gates = { parent: GATE_UNREADABLE }; }
-    const gate = gates.own ?? gates.parent;
-    if (gate && !runsUnattended(s)) {
-      o.log(`tool call blocked: ${name.slice(0, 40)}${nested ? " (nested in codemode)" : ""} in session ${api?.conversationId ?? "?"}: unattended turn (${gates.own ? "its own" : "its parent's"})`);
-      return fail(mcpGateText(s.name, gate.source), base);
-    }
     const signal: AbortSignal | undefined = context?.abortSignal;
     let client: any;
-    try { client = await source.acquire(s.id, { project: pid, signal, origin: gate?.source ?? "person" }); } catch (err: any) {
+    try { client = await source.acquire(s.id, { project: pid, signal }); } catch (err: any) {
       if (isAbort(err, signal)) throw err;
       const code = typeof err?.code === "string" ? err.code : "error";
       // (Stage 7.6j, the owner's approved text) a server of an SSH host has nothing to install: no pin there is an approval
@@ -820,18 +801,6 @@ export function createMcpTools(o: {
      * install is picked up by that name).
      */
     selection: (pid: string): string[] => [...(MCP_PROJECT.test(pid) ? fresh(pid).serverExts.map((e) => e.name) : []), mcpExtensionName(pid)],
-    /**
-     * The guard mcp_turn (37, src/agent.ts; synchronous, the session's own meta): the block text for an MCP tool of a
-     * server that does not run unattended while the session's gate is set, else undefined. A tool this project does not
-     * know (any more) is blocked too while the gate is set (fail closed).
-     */
-    turnBlock(pid: string, tool: string, gate: McpGate | undefined): string | undefined {
-      if (!gate || !tool.startsWith("mcp__")) return undefined;
-      const entry = states.get(pid)?.index.get(tool);
-      const s = entry ? source.effective(pid).find((x) => x.server.id === entry.serverId)?.server : undefined;
-      if (s && runsUnattended(s)) return undefined;
-      return mcpGateText(s?.name ?? entry?.serverName ?? (/^mcp__([a-z0-9_]+?)__/.exec(tool)?.[1] ?? "?").replace(/_/g, "-"), gate.source);
-    },
     /**
      * (Stage 11.9x, D606) The server's readOnlyHint for a tool of the project's extension (plan first's reading of a
      * call, src/work-gate.ts: a hint only says whether the call is work, never what plan mode allows), or undefined.

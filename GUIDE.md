@@ -2113,8 +2113,7 @@ the Steer / Queue toggle, says how many wait, with **View** (each one's start, w
 reports, PiP, a background task, PR watch, the parent agent or unknown, and its mode) and **Send all**; in the list each one has
 **Send**, **Edit** (your own messages only: back into the message box, its files too) and **×** (cancel sending it,
 as for a queued one). Sending
-goes in their order, each as it was queued (its mode; a webhook's or a team's message keeps its author, so MCP servers
-that do not run unattended still do not run for it), and only when the queue has room for them. Held messages stay
+goes in their order, each as it was queued (its mode; a webhook's or a team's message keeps its author), and only when the queue has room for them. Held messages stay
 across a restart; nothing else sends them. A message that comes meanwhile (yours, a report, a schedule) goes as usual
 and the held ones go after it when sent. The goal loop ends with the Stop and is not brought back by Send. PiP's own
 conversation, an Interrupt's stop and an agent stopping or deleting its subagent still withdraw the queue. A subagent
@@ -2393,7 +2392,7 @@ with its own ×, "Remove all" from two on) and they go first in your next messag
 told which session each comes from and can read it. A deleted session's quotes leave the list. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
 kept in `data/pip/uploads/<PiP id>/` through the server's file helpers and deleted when PiP is reset). A session
 that receives a `[via PiP]` message from PiP gets a system-prompt note (`pip_relay`) telling the model that `[via PiP]`
-messages were relayed by the owner's assistant at the owner's request (the unattended MCP gate below still applies).
+messages were relayed by the owner's assistant at the owner's request.
 
 ### PR watch
 
@@ -2554,21 +2553,23 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   its own Install (since Stage 7.7). A remote project's sessions get this
   computer's global servers too (they run here); a project's server hides a host's of the same name, a host's hides a
   global one, and the remote project's view turns a host's or a global server off there.
-- **Tools and unattended gate**: turning the `mcp` switch on, turning an approved server on (globally or in a project),
+- **Tools and turns a person did not start**: turning the `mcp` switch on, turning an approved server on (globally or in a project),
   approving an enabled server, or finishing an install starts it once to cache `tools/list` (`autoList`) before the idle
   timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` for servers set to
   deferred, and for those on auto when a project's servers have more than 20 tools or more than 6000 tokens of
-  definitions by pi-ai's estimate, about 21,000 characters), with outputs wrapped in `<mcp-result>` fences. In turns not started by a person typing in the
-  session (webhooks, PR watch, schedules, subagent or team messages, PiP relays), only servers with `unattended` enabled
-  may be called (`mcp_turn` guard). Plan mode and read-only sessions (read-only subagents, workflow nodes and team
+  definitions by pi-ai's estimate, about 21,000 characters), with outputs wrapped in `<mcp-result>` fences. MCP tools run in every turn, also in turns not started by a person typing
+  in the session (webhooks, PR watch, schedules, subagent or team messages, PiP relays): the per-server `unattended`
+  switch of earlier versions is gone (a stored value is ignored and dropped at the next save). Text from outside (a
+  webhook's body, a PR comment) can start such a turn, so an instruction hidden in it can make the agent call any MCP
+  tool, a server that reaches piayn's files included. Plan mode and read-only sessions (read-only subagents, workflow nodes and team
   members) do not block a project's MCP tools, directly or in a codemode script: piayn cannot tell which of a server's
   tools change something, and a change through one happens on that server, not in the project's files (the per-tool
   "allowed in plan" box of earlier versions is gone; a stored `tools.readOnly` is ignored and dropped at the next save).
-  To keep a tool from every session, turn it off with its "use" box. A message counts as a person's only when it came through a person's own action: the
+  To keep a tool from every session, turn it off with its "use" box. piayn still records where a turn's words came
+  from (an `ask` card and a PR comment proposal say so): a message counts as a person's only when it came through a person's own action: the
   message box (also Steer, Interrupt, and a queued or held message edited and sent again, or sent from the held list),
   Resend, a plan's approval, or an `@agent` call. Anything else counts as not a person's, including a message that was
-  held across the update that brought this rule (it shows as from "Unknown" and cannot be edited). (`ask` no longer
-  follows this rule since Stage 10.6k: its card shows in any turn of a session you work in.)
+  held across the update that brought this rule (it shows as from "Unknown" and cannot be edited).
 
 ## HTTP
 

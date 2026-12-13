@@ -43,7 +43,7 @@ import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownLi
 import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
 import { todoOpen } from "./shared/todo.ts";
-import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, mcpOrigin, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { createMcpTools, MCP_PROJECT, mcpOrigin, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
 import { createScheduleTask, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, scheduleKind, ScheduleLate, type ScheduleItem, type SendOutcome } from "./schedules.ts";
 import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
@@ -1303,28 +1303,15 @@ export async function openAgent(opts: AgentOptions) {
   // session PiP has sent one (meta.pipRelayed, never PiP's own) while the "pip" switch is on; none: the bytes stay.
   // Never in a subagent or team member (meta.parent, kept even once the link ended): its parent's messages arrive as
   // the parent model's raw text, which could start with "[via PiP] " and pass for the owner's request.
-  // The unattended MCP gate is unchanged: such a turn still runs only `unattended` servers (D141).
   prompt.register("pip_relay", { order: 74, render: async (input: any) => { if (!ext.isEnabled(PIP_EXTENSION)) return undefined; const m: any = await sectionMeta(input); return m?.pipRelayed === true && !m.pip && !m.parent ? PIP_RELAY_NOTE : undefined; } });
   // ---- MCP servers' tools (Stage 3.7f, D140; src/mcp/tools.ts, docs/mcp-design.md §5) ----
-  /**
-   * A call's unattended gates (Stage 3.7g): its session's own and its parent's (one level; not once the link ended, nor
-   * for a parent that is gone). A live link whose parent meta cannot be read: closed (GATE_UNREADABLE).
-   */
-  const mcpGates = async (api: any): Promise<{ own?: McpGate; parent?: McpGate }> => {
-    const meta: any = await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined);
-    const link = meta?.parent;
-    if (!link || link.ended || !/^\d+$/.test(String(link.sessionId))) return { own: gateOf(meta) };
-    let pm: any;
-    try { pm = await api.snapshot(SessionMeta, Number(link.sessionId), context); } catch { return { own: gateOf(meta), parent: GATE_UNREADABLE }; }
-    return { own: gateOf(meta), parent: pm?.createdAt && !pm.deletedAt ? gateOf(pm) : undefined };
-  };
   // Not in the default selection (settings.extensions is every session's): each project's tools are one extension of
   // its own, `piayn-mcp:<projectId>`, which a session of that project selects once (createSession; chooseNext for older
   // sessions) and keeps; an extension that is not installed is skipped, so PiP and sessions in no project never get one.
   // (Stage 10.4j, D498) ahead of it, one extension per server (its code mode namespace), selected the same way.
   // The tools come from the manager's cache (no server starts to be listed) and are rebuilt when the config, a tool
   // list or a switch changes; a call starts its server lazily. The results are fenced data (the `mcp` section says so).
-  mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs, gates: mcpGates }) : undefined;
+  mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs }) : undefined;
   ext.onChange?.(() => mcpTools?.changed()); // (the "mcp" switch: effective servers are [] while it is off)
   // the section: the servers of the session's project with tools, their instructions (fenced), tool_search when deferred
   prompt.register("mcp", { order: 77, render: async (input: any) => {
@@ -1335,13 +1322,11 @@ export async function openAgent(opts: AgentOptions) {
     return mcpTools.promptSection(memoryProject(await sectionMeta(input)), { only, selected });
   } });
   // (Stage 12.1r, D618) plan mode and read-only sessions: the project's MCP tools pass (what one changes, it changes on its
-  // server); the unattended gate below and a server's "use" switches still hold
+  // server); a server's "use" switches still hold
   if (mcpTools) registerOpenTool((tool, meta: any) => !!mcpTools && mcpTools.ownTool(memoryProject(meta) ?? "", tool));
-  // The unattended gate (Stage 3.7g, D141; docs/mcp-design.md §5.9): in a turn a person did not start (meta.mcpGate, set
-  // by sendMessage) only servers with `unattended` on run. The guard reads the session's own meta; execute also follows
-  // a subagent's or team member's parent (gates below). A person's message opens the gate (one layer, no taint, Q4): the
-  // hook only notes it; its sendMessage opens the gate once the message is admitted (mcpPersonNoted, there).
-  toolGuards.register("mcp_turn", { order: 37, reason: "unattended turn", check: (call, meta) => mcpTools?.turnBlock(memoryProject(meta) ?? "", String(call?.name), gateOf(meta)) });
+  // (Stage 12.1r, D619; D141's unattended gate and its guard mcp_turn are gone: MCP tools run in any turn) meta.mcpGate
+  // only records where the session's turns came from (ask's and a PR comment's card say so): a person's message clears
+  // it; the hook only notes it, its sendMessage clears it once the message is admitted (mcpPersonNoted, there).
   if (mcpTools) onPersonMessage((cid) => { mcpPersonNoted.add(String(cid)); });
   // The language servers' tools (Stage 3.9p, D176): created once; installed while the lsp switch is on (below). A write
   // or an edit that worked gets the errors it added to its file appended (src/lsp/tool.ts afterEdit), inside its lock.

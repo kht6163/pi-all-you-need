@@ -87,7 +87,7 @@ const big: McpServer = {
   id: "mwireabcdef", name: "big", scope: "project", projectId: P, transport: "stdio", enabled: true,
   stdio: { launch: { kind: "command", command: "/usr/local/bin/bun", args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {} },
   install: { seq: 0 }, limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "deferred", disabled: [] },
-  unattended: false, instructions: false, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
+  instructions: false, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 1,
 } as McpServer;
 const ZETA: FakeTool[] = Array.from({ length: 6 }, (_, i) => ({ name: `zeta${i}`, description: `Zeta tool number ${i}`, inputSchema: { type: "object", properties: { n: { type: "number" } } } }));
 ZETA.push({ name: "shot", description: "Takes a screenshot", inputSchema: { type: "object" }, result: { content: [{ type: "text", text: "a picture" }, { type: "image", data: PNG_1x1, mimeType: "image/png" }] } });

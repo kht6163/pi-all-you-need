@@ -22,7 +22,7 @@
 // Who can be asked: a session a person works in, whoever started the turn (Stage 10.6k, D526, the user's decision
 // 2026-12-08: a turn a team member's answer, a webhook, a schedule, a PR watch report, a background task's or subagents'
 // report started asks too — the work waits for the person's answer either way; before, D192 / D332 refused it by
-// meta.mcpGate, which MCP's unattended gate still reads, src/mcp/tools.ts mcpOrigin). The card shows wherever a waiting
+// meta.mcpGate, the turn's origin record, src/mcp/tools.ts mcpOrigin). The card shows wherever a waiting
 // one does, whatever started the turn: the session list's `asking` (src/features/ask.ts, from the task graph), the tab
 // title and favicon, Needs you. (Stage 10.6m, SR6 F1) Such a card says where the turn's words came from: the call keeps
 // meta.mcpGate's source as it asks (its details, `auto`: pi-durable's park stores them in its pi.live slot), the card

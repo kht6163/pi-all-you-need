@@ -295,7 +295,7 @@ export function dockerOnly(docker: string): McpServer {
     id: "m0000000000", name: "docker", scope: "global", transport: "stdio", enabled: false,
     stdio: { launch: { kind: "docker", image: "none", tag: "none", flags: [], args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { docker } },
     install: { seq: 0 }, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 },
-    tools: { exposure: "auto", disabled: [] }, unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 0,
+    tools: { exposure: "auto", disabled: [] }, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 0,
   };
 }
 

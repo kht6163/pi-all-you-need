@@ -185,7 +185,7 @@ export interface McpManager {
    * takes one of the instance's call slots, checks the config again, and fails with mcp_exited when the process ended
    * under it.
    */
-  acquire(id: string, o: { project?: string; signal?: AbortSignal; origin: McpOrigin }): Promise<Client>;
+  acquire(id: string, o?: { project?: string; signal?: AbortSignal; origin?: McpOrigin }): Promise<Client>;
   /** The last tools/list of a server (mcp/pkgs/<id>/tools.json, Stage 3.7c/3.7f); undefined when none was taken. */
   cachedTools(id: string): CachedTools | undefined;
   status(): InstanceStatus[];

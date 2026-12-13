@@ -45,7 +45,7 @@ describe("bun run orders (Stage 5.1d)", () => {
     }
     expect(table("state contributor").used.map((u) => `${u.order} ${u.who}`)).toEqual(expect.arrayContaining(["10 projectId (src/server.ts)", "30 branch (src/server.ts)", "40 plan (src/features/plan.ts)", "71 held (src/features/held.ts)"]));
     expect(table("prompt section").used.map((u) => `${u.order} ${u.who.split(" ")[0]}`)).toEqual(expect.arrayContaining(["0 preamble", "50 memory", "100 cwd"]));
-    expect(table("tool guard").used.map((u) => u.who.split(" ")[0])).toEqual(expect.arrayContaining(["plan", "read_only", "mcp_turn"]));
+    expect(table("tool guard").used.map((u) => u.who.split(" ")[0])).toEqual(expect.arrayContaining(["plan", "read_only", "writes"]));
     expect(table("extension switch").used.map((u) => [u.order, u.who])).toEqual(extensions.list().map((e) => [e.order, e.id]));
     // (the modules src/server.ts loads registered every switch there is in src/)
     const calls = (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).reduce((n, f) => n + (readFileSync(join(ROOT, "src", f), "utf8").match(/^registerExtension\(/gm)?.length ?? 0), 0);

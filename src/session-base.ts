@@ -81,12 +81,12 @@ export const context = BACKGROUND_CONTEXT;
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
-// - mcpGate: the unattended gate (Stage 3.7g, D141; src/mcp/tools.ts) {source, at}: set by a message a person did not
+// - mcpGate: where the session's turns came from (Stage 3.7g; src/mcp/tools.ts) {source, at}: set by a message a person did not
 //   send (a webhook, a PR watch report, a schedule, a team message, subagents' reports, PiP; since Stage 6.0g, D332, any
 //   without a person's route's mark, mcp/tools.ts personRequest, as "unknown"; sendMessage's meta commit,
 //   before the message is queued; pending: their request ids), opened by a person's message (onPersonMessage notes it,
-//   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). While set, only
-//   MCP servers with `unattended` on run (the tool guard mcp_turn; a subagent or team member also follows its parent's).
+//   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). ask's and a PR
+//   comment's card show its source; until Stage 12.1r (D619) it also kept MCP servers without `unattended` from running.
 //   A fork starts without it. Absent: a person's turns.
 // - pipRelayed: the session has been sent a message PiP relayed (Stage 3.7v; src/pip.ts isPipRelay: sendPip's, or a
 //   schedule whose text starts with "[via PiP] " firing, PiP's or the owner's; set in sendMessage's meta commit once

@@ -1,7 +1,7 @@
 // beforeTool's checks (src/agent.ts) and the tool guard table (Stage 3.4u, src/features/tool-guards.ts): the pinned
 // behaviour of today's checks (their texts, log lines and order: the secret refusal, then the nested-call cap, then
 // the guards, of which plan mode is the first, also for a codemode script's nested calls; the read-only guard of
-// Stage 3.4v after it, from meta.toolset, nested calls included; the MCP unattended gate's line, Stage 3.7g), the table itself (order,
+// Stage 3.4v after it, from meta.toolset, nested calls included; the MCP unattended gate's guard of Stage 3.7g is gone, D619), the table itself (order,
 // a key or an order taken twice, a bad order), and the source order in beforeTool. The stub model drives tools; no
 // network. Run:
 //   bun test tests/tool-guards.test.ts
@@ -194,8 +194,8 @@ describe("the tool guard table", () => {
     const cond = ts.isArrowFunction(ro) && ts.isConditionalExpression(ro.body) ? ro.body.condition : undefined;
     expect(cond && ts.isBinaryExpression(cond) && [shape(cond.left), ts.tokenToString(cond.operatorToken.kind), lit(cond.right)]).toEqual(["meta.toolset", "===", "read-only"]);
     expect(usesOf("blockedReadOnly")).toEqual(["import", "read_only"]);
-    // the MCP unattended gate (Stage 3.7g, D141): 37, after read-only's; its behaviour is pinned in tests/mcp-agent.test.ts
-    expect(reg(guard("mcp_turn"))).toEqual(["mcp_turn", 37, "unattended turn"]);
-    expect(callsIn(check("mcp_turn"))[0]).toBe("mcpTools.turnBlock");
+    // (Stage 12.1r, D619) the MCP unattended gate's guard mcp_turn (37, D141) is gone; tests/mcp-agent.test.ts pins that
+    // MCP tools run in turns a person did not start
+    expect(guard("mcp_turn")).toBeUndefined();
   });
 });

@@ -274,8 +274,8 @@ export function argPaths(s: McpServer, project: string | null, where?: { home: s
 }
 /**
  * The argument guard (§3.5.2): the first path that is, holds or lies inside $PIAYN_HOME (with mcp/), gh's config
- * folder, $XDG_RUNTIME_DIR or a tmux socket folder; null: none. A server with reachesHome (a hashed opt-in, red badge,
- * never unattended) is not checked.
+ * folder, $XDG_RUNTIME_DIR or a tmux socket folder; null: none. A server with reachesHome (a hashed opt-in, red badge)
+ * is not checked.
  */
 export function unsafeArg(s: McpServer, project: string | null, g: Pick<GuardInput, "home" | "env" | "uid" | "mp">): number | null {
   if (!s.stdio || s.stdio.reachesHome) return null;

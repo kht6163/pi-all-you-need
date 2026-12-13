@@ -5,7 +5,7 @@
 // - convertResult (images, audio, blobs, unknown content, resource links, isError, structured only, the 4 MiB cut, the
 //   output-limit cut before the fence, fence attacks, nested calls unfenced, pattern masking on and off); mcpCardOf
 //   (Stage 3.7i: a tool card's item.mcp from details.mcp);
-// - deferPlan (20 tools / 6000 tokens, exposure overrides, tool_search), mcpOrigin and the unattended gate's helpers
+// - deferPlan (20 tools / 6000 tokens, exposure overrides, tool_search), mcpOrigin and the origin record's helpers
 //   (Stage 3.7g), the section text;
 // - the tools cache (tools.json 600, the first list acked, new / changed / removed with one log line, ack, view states);
 // - the manager's part (src/mcp/manager.ts): effective() with states, the cache seeded when an instance becomes ready
@@ -25,7 +25,7 @@ import { createMcpManager } from "../src/mcp/manager.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
 import {
   acceptSchema, convertResult, createMcpTools, deferPlan, MCP_CARD_TOOL_CHARS, mcpCardOf, exposedNames, isMcpToolName, limitText, matchesTool, MCP_DEFER_TOKENS, MCP_DEFER_TOOLS,
-  gateOf, gatePending, MCP_GATE_PENDING, MCP_SECTION_LINES, mcpGateText, mcpOrigin, mcpSectionText, noteMcpOrigin, openMcpGate, runsUnattended, serverKey,
+  gateOf, gatePending, MCP_GATE_PENDING, MCP_SECTION_LINES, mcpOrigin, mcpSectionText, noteMcpOrigin, openMcpGate, serverKey,
 } from "../src/mcp/tools.ts";
 import { MCP_LIMIT_DEFAULTS, MCP_LIMITS } from "../src/mcp/types.ts";
 import { isDeclarable, undeclarableName } from "../src/mcp/declarable.ts";
@@ -306,8 +306,8 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     for (const [what, r, e, want] of rows) expect([what, mcpOrigin(r, e)]).toEqual([what, want]);
   });
 
-  // Stage 3.7g (D141): what sendMessage's line writes, which servers pass, the one refusal text
-  test("the unattended gate's helpers: noteMcpOrigin sets or renews with pending ids (a person's message leaves it), openMcpGate, runsUnattended, the text", () => {
+  // Stage 3.7g: what sendMessage's line writes (the turn's origin record; it gated servers until Stage 12.1r, D619)
+  test("the origin record's helpers: noteMcpOrigin sets or renews with pending ids (a person's message leaves it), openMcpGate", () => {
     const m: any = {};
     noteMcpOrigin(m, "person:r1", undefined, 5);
     expect(m).toEqual({});
@@ -335,12 +335,6 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     expect(m).toEqual({});
     openMcpGate(m, []);
     expect(m).toEqual({});
-    const stdio = (reachesHome: boolean) => ({ reachesHome } as any);
-    expect([
-      runsUnattended({ unattended: false }), runsUnattended({ unattended: true }), runsUnattended({ unattended: true, stdio: stdio(false) }),
-      runsUnattended({ unattended: true, stdio: stdio(true) }), runsUnattended({ unattended: "yes" as any }),
-    ]).toEqual([false, true, true, false, false]);
-    expect(mcpGateText("docs", "schedule")).toBe("MCP server docs does not run in turns a person did not start (schedule); the user can allow it in Settings > MCP");
   });
 
   // Stage 6.0g (D332): an unmarked message sets the gate; a parent agent's message leaves its live-linked child's own gate
@@ -372,43 +366,35 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     }
   });
 
-  test("execute's gates: a parent's gate or a failed read refuses a server without unattended (no acquire); one with it runs", async () => {
-    const srv = (id: string, name: string, unattended: boolean) => ({
-      id, name, scope: "global", transport: "http", enabled: true, unattended, instructions: false, maskPatterns: false,
+  test("execute (Stage 12.1r, D619): a server runs whoever started the turn (D141's gates are gone); its start asks with no origin", async () => {
+    const srv = (id: string, name: string) => ({
+      id, name, scope: "global", transport: "http", enabled: true, instructions: false, maskPatterns: false,
       limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure: "inline", disabled: [] },
     } as any);
-    const servers = [srv("m1", "att", false), srv("m2", "unat", true)];
-    const acquired: string[] = [];
+    const servers = [srv("m1", "att"), srv("m2", "other")];
+    const acquired: unknown[] = [];
     let ext: any;
     const logs: string[] = [];
-    let gates: () => Promise<any> = async () => { throw new Error("no meta"); };
     const t = createMcpTools({
       source: {
         effective: () => servers.map((server) => ({ server, status: { config: "ok" } }) as any),
         cachedTools: () => ({ tools: [{ name: "echo", inputSchema: { type: "object" } }] }) as any,
-        acquire: async (id) => { acquired.push(id); return { callTool: async () => ({ content: [{ type: "text", text: "ran" }] }) }; },
+        acquire: async (id, o) => { acquired.push([id, Object.hasOwn(o, "origin")]); return { callTool: async () => ({ content: [{ type: "text", text: "ran" }] }) }; },
         instancesOf: () => [], onToolsChanged: () => () => {}, onConfigChange: () => () => {},
       },
       registry: { install: (e: any) => { ext = e; }, uninstall: () => {} },
       log: (l) => logs.push(l),
-      gates: () => gates(),
     });
     t.sync("pgate000001");
     const run = (name: string) => ext.tools.find((x: any) => x.name === name).execute({}, { conversationId: 5 }, {});
-    const failed = await run("mcp__att__echo");
-    expect([failed.isError, failed.output[0].text, acquired]).toEqual([true, mcpGateText("att", "subagent"), []]);
-    expect(logs.at(-1)).toBe("tool call blocked: mcp__att__echo in session 5: unattended turn (its parent's)");
-    expect((await run("mcp__unat__echo")).isError).toBeFalsy();
-    gates = async () => ({ parent: { source: "team", at: 1 } });
-    expect((await run("mcp__att__echo")).output[0].text).toBe(mcpGateText("att", "team"));
-    gates = async () => ({});
-    expect((await run("mcp__att__echo")).isError).toBeFalsy();
-    expect(acquired).toEqual(["m2", "m1"]);
+    for (const name of ["mcp__att__echo", "mcp__other__echo"]) expect((await run(name)).isError).toBeFalsy();
+    expect([acquired, logs.filter((l) => l.startsWith("tool call blocked"))]).toEqual([[["m1", false], ["m2", false]], []]);
+    expect(Object.hasOwn(t, "turnBlock")).toBe(false);
   });
 
   test("Stage 10.4j (D498): one extension per server, its code mode namespace, ahead of the project's (every tool and tool_search, as before); the selection names them; a server gone: its extension uninstalled", () => {
     const srv = (id: string, name: string, exposure = "inline") => ({
-      id, name, scope: "global", transport: "http", enabled: true, unattended: true, instructions: false, maskPatterns: false,
+      id, name, scope: "global", transport: "http", enabled: true, instructions: false, maskPatterns: false,
       limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [] },
     } as any);
     let servers = [srv("m1", "github"), srv("m2", "notion-x", "deferred")];
@@ -447,7 +433,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
   });
 
   test("Stage 3.7r: a structured tool's result with no structuredContent, or one over 1 MiB: a model's call keeps its (cut) text, a program's is an error naming the case with the text after", async () => {
-    const server = { id: "mstruct0001", name: "wiki", scope: "global", transport: "http", enabled: true, unattended: true, instructions: false, maskPatterns: false,
+    const server = { id: "mstruct0001", name: "wiki", scope: "global", transport: "http", enabled: true, instructions: false, maskPatterns: false,
       limits: { ...MCP_LIMIT_DEFAULTS, outputKiB: 8 }, tools: { exposure: "inline", disabled: [] } } as any;
     let result: any;
     let ext: any;

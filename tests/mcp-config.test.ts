@@ -105,7 +105,6 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
       [code(() => build({ ...stdioBody(), limits: { idleMin: 1441 } })), '400 mcp_bad_limits {"field":"idleMin","min":0,"max":1440}'],
       [code(() => build({ ...stdioBody(), tools: { disabled: ["bad name"] } })), '400 mcp_bad_tools {"max":256}'],
       [code(() => build({ ...stdioBody(), tools: { disabled: Array(257).fill("x") } })), '400 mcp_bad_tools {"max":256}'],
-      [code(() => build({ ...stdioBody({}, { reachesHome: true }), unattended: true })), '400 bad_mcp {"field":"unattended"}'],
       [code(() => build({ name: "h", scope: "global", transport: "http", http: { url: "ftp://x/" } })), "400 mcp_url_scheme"],
       [code(() => build({ name: "h", scope: "global", transport: "http", http: { url: "https://u:p@x.example/" } })), "400 mcp_url_userinfo"],
       [code(() => build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/#f" } })), "400 mcp_bad_url"],
@@ -159,7 +158,10 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
 
   test("defaults: disabled, unapproved, seq 0; instructions on for stdio and off for http; docker starts with 120 s; resolved realpath", () => {
     const { server } = build(stdioBody());
-    expect([server.enabled, server.approval, server.install.seq, server.instructions, server.maskPatterns, server.unattended, server.limits.startSec]).toEqual([false, undefined, 0, true, true, false, 30]);
+    expect([server.enabled, server.approval, server.install.seq, server.instructions, server.maskPatterns, Object.hasOwn(server, "unattended"), server.limits.startSec]).toEqual([false, undefined, 0, true, true, false, 30]);
+    // (Stage 12.1r, D619) an older client's unattended (D141's switch), also with reachesHome (it was 400 bad_mcp): ignored
+    const home = build({ ...stdioBody({}, { reachesHome: true }), unattended: true }).server;
+    expect([home.stdio!.reachesHome, Object.hasOwn(home, "unattended")]).toEqual([true, false]);
     expect(server.stdio!.resolved.command).toBe(Bun.which(MCP_TEST_BUN) ? require("node:fs").realpathSync(MCP_TEST_BUN) : undefined);
     const d = build(stdioBody({}, { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: ["-i", "--rm"], args: [] } })).server;
     expect(d.limits.startSec).toBe(120);
@@ -329,7 +331,7 @@ describe("approval spec and launch hash (§2.6)", () => {
     for (const [what, f] of hashed) expect([what, change(f) !== h0]).toEqual([what, true]);
     const excluded: [string, (s: McpServer) => void][] = [
       ["name", (s) => { s.name = "renamed"; }], ["enabled", (s) => { s.enabled = true; }], ["limits", (s) => { s.limits.callSec = 5; }],
-      ["tools", (s) => { s.tools.disabled.push("x"); }], ["unattended", (s) => { s.unattended = true; }], ["instructions", (s) => { s.instructions = false; }],
+      ["tools", (s) => { s.tools.disabled.push("x"); }], ["a stray unattended (D619)", (s) => { (s as any).unattended = true; }], ["instructions", (s) => { s.instructions = false; }],
       ["maskPatterns", (s) => { s.maskPatterns = false; }], ["a runtime's resolved (D522)", (s) => { s.stdio!.resolved.node = "/other/node"; }], ["approval", (s) => { s.approval = { hash: "x", at: 1 }; }], ["rev", (s) => { s.rev = 99; }],
       ["env order", (s) => { s.stdio!.env.reverse(); }], ["passEnv order", (s) => { s.stdio!.passEnv.reverse(); }],
       ["key order", (s) => { const st: any = s.stdio!; s.stdio = Object.fromEntries(Object.entries(st).reverse()) as any; }],
@@ -556,6 +558,7 @@ describe("the store (§2.3)", () => {
     const doc = JSON.parse(readFileSync(join(data, "mcp.json"), "utf8"));
     doc.servers.push({ id: "mbadentry01", name: "Bad Name" });
     doc.servers[0].tools.readOnly = ["ec*"]; // (Stage 12.1r, D618) an older piayn's "allowed in plan" marks: read, dropped
+    doc.servers[0].unattended = true; // (D619) and its unattended switch
     const text = JSON.stringify(doc);
     writeFileSync(join(data, "mcp.json"), text);
     const state = JSON.parse(readFileSync(join(data, "mcp-state.json"), "utf8"));
@@ -564,10 +567,10 @@ describe("the store (§2.3)", () => {
     const st = storeAt(data);
     expect([st.list().map((s) => s.id), st.problem, st.configChanged]).toEqual([[good.id], null, null]);
     expect(logs.some((l) => l.includes("dropped 1 entry"))).toBe(true);
-    expect(st.list()[0]!.tools).toEqual({ exposure: "auto", disabled: [] });
+    expect([st.list()[0]!.tools, Object.hasOwn(st.list()[0]!, "unattended")]).toEqual([{ exposure: "auto", disabled: [] }, false]);
     saveNew(st, stdioBody({ name: "second" }));
     saveNew(st, stdioBody({ name: "third" }));
-    expect(readFileSync(join(data, "mcp.json"), "utf8")).not.toContain("readOnly");
+    expect([readFileSync(join(data, "mcp.json"), "utf8").includes("readOnly"), readFileSync(join(data, "mcp.json"), "utf8").includes("unattended")]).toEqual([false, false]);
     const baks = readdirSync(data).filter((f) => f.startsWith("mcp.json.bak-"));
     expect(baks.length).toBe(1);
     expect(readFileSync(join(data, baks[0]!), "utf8")).toBe(text);

@@ -21,7 +21,7 @@
  *   piayn.pr-comment: a note in the transcript, a `[note] …` for the model; no new turn).
  * - The tool's call carries details.prComment {id, nonce}: a fork or a resend shows the source's calls with a document
  *   that starts empty (ids again from 1), so a card draws a proposal only when both match (the page).
- * - `auto`: the session's unattended gate's source at the proposal (meta.mcpGate, Stage 3.7g): a hint on the card that
+ * - `auto`: the session's turn origin at the proposal (meta.mcpGate's source, Stage 3.7g): a hint on the card that
  *   a message a person did not send came lately, never a promise that one did not.
  * Nothing here imports src/agent.ts (it imports this) or src/features/pr-watch.ts (a cycle through ../agent.ts): the
  * remotes come in through attach (src/features/pr-comment.ts).

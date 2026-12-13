@@ -43,7 +43,7 @@ const view = (o: Record<string, any> = {}) => ({
   opts: { allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false }, warnings: ["shared_global"],
   approval: { state: "needed", hash12: HASH.slice(0, 12) }, status: { config: "needs_approval" },
   install: { state: "none", version: null, digest12: null, at: null, error: null, check: null }, projectsOff: [], instances: [],
-  tools: { list: [], at: null }, unattended: false, instructions: true, maskPatterns: true, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, rev: 3,
+  tools: { list: [], at: null }, instructions: true, maskPatterns: true, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, rev: 3,
   ...o,
 });
 const list = (servers: any[], o: Record<string, any> = {}) => UI.mcpView({ enabled: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
@@ -411,9 +411,9 @@ describe("lib.d/mcp.js: pure helpers", () => {
     }
     // the switches and limits: in the body, no new approval
     const sw = d();
-    Object.assign(sw, { unattended: true, maskPatterns: false });
+    Object.assign(sw, { unattended: true, maskPatterns: false }); // (unattended: gone, D619 - not sent)
     sw.limits.idleMin = "0";
-    expect(UI.mcpDraftBody(sw, s)).toEqual({ rev: 3, unattended: true, maskPatterns: false, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 0, outputKiB: 64 } });
+    expect(UI.mcpDraftBody(sw, s)).toEqual({ rev: 3, maskPatterns: false, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 0, outputKiB: 64 } });
     expect(UI.mcpNeedsReapproval(s, sw)).toBe(false);
     // a limit field left blank (or not a number) keeps its value: never 0 ("never stop" for idleMin)
     for (const v of ["", "  ", "abc"]) {

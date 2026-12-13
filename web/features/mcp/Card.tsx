@@ -1,7 +1,7 @@
 // Settings > MCP's server cards (Stage 3.7h, D142; wave 7.6; React since Stage 8.2c): name, scope, transport (stdio ·
 // host / HTTP · class, a host's server where it runs), warnings, its status (lib mcpStatus, live from `event: mcp`), what
 // runs (the command line or the origin), the approval, install and secrets lines, and its buttons; "⋯" opens the rest
-// (install and updates, approval revoke, the unattended / masking / instructions switches, the tools with their change
+// (install and updates, approval revoke, the masking / instructions / protocol switches, the tools with their change
 // badges and diffs, the log, restart, delete). Edit turns the card into a form (the draft keeps what is typed; a secret's
 // field is a password input that is never filled with a value). Every string a server sends is text.
 import { Fragment, type KeyboardEvent, type ReactNode } from "react";
@@ -15,7 +15,6 @@ import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPendi
 
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];
-const unattendedChoices = () => [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]] as [boolean, string][];
 /** (Stage 9.6f, D453) auto (initialize first) or the stateless revision only. */
 const protocolChoices = () => [["auto", t("mcp.protocolAuto")], ["2026-07-28", "2026-07-28"]] as [string, string][];
 
@@ -91,7 +90,6 @@ function MetaLine({ s, inst }: { s: any; inst: any }) {
           ))}
         </span>
       ) : null}
-      {s.unattended ? <span>{t("mcp.unattendedOn")}</span> : null}
     </p>
   );
 }
@@ -208,9 +206,6 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
         </div>
         {/* the switches (saved at once: an edit of only that field) */}
         <div className="smc-dcol">
-          <span className="field-label">{t("mcp.unattended")}</span>
-          <UiSeg uiKey={`unatt:${s.id}`} label={t("mcp.unattended")} choices={unattendedChoices()} value={!!s.unattended} onPick={(v) => save("unattended", v)} disabled={s.opts.reachesHome || busy} />
-          {s.opts.reachesHome ? <p className="field-hint">{t("mcp.unattendedHome")}</p> : null}
           <span className="field-label">{t("mcp.mask")}</span>
           <UiSeg uiKey={`mask:${s.id}`} label={t("mcp.mask")} choices={on(true)} value={!!s.maskPatterns} onPick={(v) => save("maskPatterns", v)} disabled={busy} />
           <span className="field-label">{t("mcp.instructions")}</span>
@@ -363,14 +358,11 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
           </div>
           <div className="smc-checks">
             {optList.map((k) => <UiCheck key={k} uiKey={`e:${k}`} label={t(`mcp.opt.${k}`)} hint={t(`mcp.opt.${k}Hint`)} checked={!!d.opts[k]} disabled={busy}
-              onChange={(v) => ch(() => { d.opts[k] = v; if (k === "reachesHome" && v) d.unattended = false; })} />)}
+              onChange={(v) => ch(() => { d.opts[k] = v; })} />)}
           </div>
         </>
       ) : null}
       <div className="smc-grid">
-        <Field label={t("mcp.unattended")} hint={t(d.opts.reachesHome ? "mcp.unattendedHome" : "mcp.unattendedHint")}>
-          <UiSeg uiKey="e:unatt" label={t("mcp.unattended")} choices={unattendedChoices()} value={!!d.unattended} onPick={(v) => ch(() => { d.unattended = v; })} disabled={d.opts.reachesHome || busy} />
-        </Field>
         <Field label={t("mcp.mask")}>
           <UiSeg uiKey="e:mask" label={t("mcp.mask")} choices={on(true)} value={!!d.maskPatterns} onPick={(v) => ch(() => { d.maskPatterns = v; })} disabled={busy} />
         </Field>
