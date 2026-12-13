@@ -1,0 +1,108 @@
+/* ---- the agent map (Stage 11.9y, D607; design-dag-view.md 4.4, MKA): a modal over the app (#confirm's scaffolding:
+   .confirm, .cf-backdrop, .cf-panel), the whole screen on a phone. Achromatic: a state shows by its symbol, its word,
+   its border's weight and shape (doing: thick, handed off: dashed, to check: double, waiting: light dashed, blocked: a
+   gray ground, done: light words); a state class is amap-n--<word> (D589: a class, no attribute selector). Cards 180 px
+   wide, 28 apart (MKA); the graph view places them (a transform each) over an SVG of the edges, the list view flows. */
+.amap-map{ place-items:center; }
+.amap-panel{ width:min(1100px, calc(100vw - 64px)); height:min(85vh, 1000px); max-height:100%; padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
+.amap-panel:focus{ outline:none; }
+.amap-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
+.amap-h{ flex:1; min-width:0; margin:0; font-size:16px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.amap-sess{ font-weight:400; color:var(--fg-muted); font-size:var(--fs-lg); }
+.amap-seg{ display:inline-flex; flex:none; gap:2px; padding:2px; border:1px solid var(--border); border-radius:var(--r-md); }
+.amap-seg-b{ height:28px; padding:0 10px; border-radius:var(--r-sm); font-size:var(--fs-sm); color:var(--fg-muted); }
+.amap-seg-b:hover{ background:var(--hover); color:var(--fg); }
+.amap-seg-b--on{ background:var(--active); color:var(--fg); font-weight:500; }
+.amap-follow{ flex:none; }
+.amap-x{ flex:none; }
+.amap-body{ flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:var(--s-2) var(--s-4) var(--s-4); }
+.amap-empty{ margin:var(--s-4) 0; color:var(--fg-muted); font-size:14px; }
+
+/* a band: its head (the fold, the title, its words), its cards */
+.amap-band{ margin-top:var(--s-2); }
+.amap-band--sub{ margin:var(--s-3) 0 0 var(--s-3); padding-left:var(--s-3); border-left:1px dashed var(--border-strong); }
+.amap-band-h{ margin:0 0 var(--s-1); font-size:var(--fs-md); }
+.amap-tog{ display:inline-flex; align-items:baseline; gap:var(--s-2); min-height:32px; max-width:100%; padding:0 var(--s-1); border-radius:var(--r-sm); color:var(--fg); text-align:left; }
+.amap-tog:hover{ background:var(--hover); }
+.amap-tog-i{ width:1em; flex:none; color:var(--fg-muted); font-size:var(--fs-sm); }
+.amap-bt{ font-weight:600; white-space:nowrap; }
+.amap-bs{ font-weight:400; color:var(--fg-muted); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* the cards: placed (graph) or flowing by column (list) */
+.amap-graph{ overflow-x:auto; padding-bottom:var(--s-1); }
+.amap-cards{ position:relative; }
+.amap-edges{ position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+.amap-e{ fill:none; stroke:var(--border-strong); stroke-width:1.25; }
+.amap-e--hot{ stroke:var(--fg-muted); stroke-width:1.75; }
+.amap-cols{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); }
+.amap-col{ list-style:none; }
+.amap-col-h{ margin:0 0 6px; font-size:var(--fs-xs); font-weight:500; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.amap-col-cards{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.amap-slot{ position:relative; list-style:none; }
+.amap-graph--on .amap-cols{ display:block; }
+.amap-graph--on .amap-col-h{ position:absolute; left:0; top:0; width:180px; }
+.amap-graph--on .amap-slot{ position:absolute; left:0; top:0; width:180px; height:76px; }
+.amap-flow{ list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:12px; }
+.amap-flow > .amap-slot{ width:180px; }
+
+/* a card: three lines (symbol, id, title / owner, state / waits, note, now) */
+.amap-n{ display:flex; flex-direction:column; justify-content:center; gap:2px; box-sizing:border-box; min-height:44px; padding:7px 9px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); color:var(--fg); text-decoration:none; font-size:var(--fs-sm); min-width:0; }
+.amap-graph--on .amap-n, .amap-flow .amap-n{ height:76px; overflow:hidden; }
+a.amap-n:hover, .amap-n:focus-visible{ background:var(--hover); }
+.amap-n:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+.amap-l1, .amap-l2{ display:flex; align-items:baseline; gap:6px; min-width:0; white-space:nowrap; }
+.amap-l2{ align-items:center; color:var(--fg-muted); }
+.amap-l3{ min-width:0; color:var(--fg-subtle); font-size:var(--fs-xs); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+.amap-sym{ width:1.1em; flex:none; text-align:center; color:var(--fg-muted); }
+.amap-id{ flex:none; font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--fg-muted); }
+.amap-tt{ min-width:0; font-weight:500; overflow:hidden; text-overflow:ellipsis; }
+.amap-time{ margin-left:auto; flex:none; color:var(--fg-subtle); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.amap-by{ display:inline-flex; align-items:center; gap:3px; flex:none; max-width:120px; overflow:hidden; text-overflow:ellipsis; padding:0 5px; border:1px solid var(--border); border-radius:var(--r-sm); font-size:var(--fs-xs); line-height:16px; color:var(--fg-muted); }
+.amap-by--me{ border-color:transparent; padding:0; }
+.amap-by--plan{ border-style:dashed; }
+.amap-bi{ width:11px; height:11px; flex:none; }
+.amap-st{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.amap-note{ margin-top:4px; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg-muted); font-size:var(--fs-xs); }
+.amap-n--open{ height:auto; }
+.amap-graph--on .amap-slot:has(> .amap-n--open){ z-index:1; height:auto; }
+.amap-fold{ position:absolute; right:8px; top:6px; font-size:var(--fs-xs); color:var(--fg-muted); text-decoration:underline; text-underline-offset:2px; }
+.amap-retry{ position:absolute; right:6px; bottom:6px; height:24px; padding:0 8px; font-size:var(--fs-xs); }
+
+/* the list view: the state on the first line's right, the third line wraps */
+.amap-graph--list .amap-n{ flex-direction:row; flex-wrap:wrap; align-items:baseline; column-gap:var(--s-2); }
+.amap-graph--list .amap-l1{ flex:1 1 auto; }
+.amap-graph--list .amap-l2{ margin-left:auto; flex:none; }
+.amap-graph--list .amap-l3{ flex-basis:100%; white-space:normal; }
+.amap-graph--list .amap-fold{ position:static; margin:4px 0 0 var(--s-2); }
+.amap-graph--list .amap-retry{ position:static; margin:4px 0 0 var(--s-2); }
+
+/* the states (the allowed words) */
+.amap-n--done, .amap-n--completed, .amap-n--idle, .amap-n--dropped, .amap-n--cancelled, .amap-n--skipped{ color:var(--fg-muted); }
+.amap-n--done .amap-tt, .amap-n--dropped .amap-tt{ font-weight:400; }
+.amap-n--dropped .amap-tt{ text-decoration:line-through; }
+.amap-n--doing, .amap-n--running, .amap-n--working{ border:2px solid var(--fg); padding:6px 8px; }
+.amap-n--doing .amap-sym, .amap-n--running .amap-sym, .amap-n--working .amap-sym{ color:var(--fg); }
+.amap-n--delegated{ border:1.5px dashed var(--fg-muted); }
+.amap-n--reported{ border:3px double var(--fg-muted); padding:5px 7px; }
+.amap-n--reported .amap-st, .amap-n--blocked .amap-st, .amap-n--stalled .amap-st{ color:var(--fg); font-weight:500; }
+.amap-n--waiting, .amap-n--ready, .amap-n--pending, .amap-n--queued, .amap-n--held{ border-style:dashed; border-color:var(--border-strong); }
+.amap-n--waiting .amap-tt, .amap-n--pending .amap-tt{ color:var(--fg-muted); }
+.amap-n--blocked, .amap-n--stalled{ background:var(--hover); border-color:var(--border-strong); }
+.amap-n--failed .amap-st, .amap-n--failed .amap-sym, .amap-n--stopped .amap-sym{ color:var(--danger); }
+@media (prefers-reduced-motion: no-preference){ .amap-n--running .amap-sym, .amap-n--doing .amap-sym{ animation:amap-pulse 2s ease-in-out infinite; } }
+@keyframes amap-pulse{ 50%{ opacity:.45; } }
+
+/* a phone: the whole screen, 44 px targets */
+@media (max-width: 899px){
+  .amap-map{ padding:0; }
+  .amap-panel{ width:100%; height:100%; max-height:none; border-radius:0; border:0; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .amap-head{ padding-left:var(--s-3); }
+  .amap-sess{ display:none; }
+  .amap-x, .amap-follow{ min-width:44px; min-height:44px; }
+  .amap-tog{ min-height:44px; }
+  .amap-body{ padding:var(--s-2) var(--s-3) var(--s-4); }
+  .amap-band--sub{ margin-left:var(--s-1); padding-left:var(--s-2); }
+  .amap-flow > .amap-slot{ width:100%; }
+  .amap-flow .amap-n{ height:auto; }
+  .amap-fold, .amap-retry{ min-height:44px; }
+}

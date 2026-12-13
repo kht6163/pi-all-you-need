@@ -5,7 +5,7 @@
 // throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, TODO_SYMBOL, agClass, agentMap, crossings, layoutGraph, mapFollow, mapHas, mapProgress, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
+import { BOX, TODO_SYMBOL, agState, agentMap, crossings, layoutGraph, mapFollow, mapHas, mapProgress, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -128,6 +128,6 @@ describe("the layout", () => {
 
 test("the states' symbols and classes: the nine live words, the run's and the agents', nothing else", () => {
   expect(Object.keys(TODO_SYMBOL).sort()).toEqual(["blocked", "delegated", "doing", "done", "dropped", "failed", "ready", "reported", "waiting"]);
-  for (const w of [...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]) expect(agClass(w)).toBe(`ag-n--${w}`);
-  expect(agClass('x" onclick="y')).toBe("ag-n--waiting");
+  for (const w of [...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]) expect(agState(w)).toBe(w);
+  expect(agState('x" onclick="y')).toBe("waiting");
 });

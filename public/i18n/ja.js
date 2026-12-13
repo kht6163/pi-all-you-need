@@ -100,6 +100,24 @@
     "err.agent_call_refused": "エージェントを開始できませんでした",
     "err.agent_call_attachments": "@エージェントの呼び出しには添付できません",
 
+    // ---- agent-map
+    // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
+    "ag.title": "エージェントマップ",
+    "ag.session": "セッション「{title}」",
+    "ag.open": "グラフ",
+    "ag.openTitle": "このセッションのやることとエージェントをグラフで見ます",
+    "ag.viewList": "リスト",
+    "ag.viewGraph": "グラフ",
+    "ag.follow": "実行中へ",
+    "ag.close": "閉じる",
+    "ag.wave": "ウェーブ {n}",
+    "ag.needs": "← {ids}",
+    "ag.under": "{id} ⇢ {run}",
+    "ag.agents": "未接続のエージェント",
+    "ag.unfold": "展開 ▾",
+    "ag.fold": "折りたたむ ▴",
+    "ag.empty": "このセッションにはまだやることも他のエージェントもありません。",
+
     // ---- all-designs
     // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
     "ad.menu": "すべてのデザイン",
@@ -4552,6 +4570,24 @@
     "ext.time-gap.desc": "3 時間以上静かだったセッションに書くと、Pi はメッセージの後にどのくらい経ったかの短いメモを受け取り、古い実行の状態を今のものと取り違えません。すぐに入る自分のメッセージにだけ(キュー、割り込み、予約、Webhook、チーム、PiP のものは除く)一度だけ付き、システムプロンプトはそのままです。オフ: メモなし。",
     "note.time_gap_hours": "前のメッセージから約 {count} 時間",
     "note.time_gap_days": "前のメッセージから約 {count} 日",
+
+    // ---- todo
+    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    "todo.title": "やること",
+    "todo.live.waiting": "待機",
+    "todo.live.ready": "次に着手",
+    "todo.live.doing": "進行中",
+    "todo.live.delegated": "委任中",
+    "todo.live.reported": "確認待ち",
+    "todo.live.failed": "失敗",
+    "todo.live.done": "完了",
+    "todo.live.blocked": "ブロック",
+    "todo.live.dropped": "除外",
+    "todo.byMe": "自分",
+    "todo.byPlanned": "{name} に委任予定",
+    "todo.done": "{done}/{total} 完了",
+    "todo.handed": "委任 {count}",
+    "todo.check": "確認待ち {count}",
 
     // ---- topbar
     // sidebar footer, top bar

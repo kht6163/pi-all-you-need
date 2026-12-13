@@ -1,0 +1,67 @@
+// Stage 11.9y (D607): the agent map. A session's to-do plan (t1 done, t2 after t1, t3 handed to the workflow "e2e map")
+// and that run (a at work, b after a): the workflow card's Graph opens the sheet — the plan's band first, t2 right of t1,
+// the run's band under it with b right of a and an edge per dependsOn; a's card previews a's session over the sheet (Esc
+// back to the sheet); at 390 px the same cards flow in a list with no edges; a language switch redraws the words; Esc
+// closes it. The run is cancelled at the end.
+import { expect } from "bun:test";
+import { freshSession, layers, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+const MAP = `document.getElementById("amap-map")`;
+const SHOWN = `${MAP} && !${MAP}.hidden`;
+const CARD = (k: string) => `[...document.querySelectorAll("#amap-map [data-f]")].find((n) => n.dataset.f === ${JSON.stringify(k)})`;
+const X = (k: string) => `${CARD(k)}.getBoundingClientRect().left`;
+const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringify(args)}`;
+
+export default [
+  {
+    name: "agent-graph (Stage 11.9y, D607): the workflow card's Graph opens the map — the plan's band, the run under its node, a card's peek, the phone's list, the language",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, tool("todo", { set: [{ id: "t1", title: "scan", state: "done" }, { id: "t2", title: "build", after: ["t1"] }, { id: "t3", title: "auth", by: { workflow: "e2e map" } }] }));
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
+      await submit(page, tool("subagent", { action: "workflow", workflow: { op: "guide" } })); // (a run starts after its guide is read)
+      await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector('#log .tool[data-wf-guide="1"]')`, "the guide read");
+      await submit(page, tool("subagent", { action: "workflow", workflow: { op: "start", name: "e2e map", nodes: [
+        { id: "a", brief: `STUB_CALLS:${JSON.stringify([["bash", { command: "sleep 30" }]])}`, writes: ["scratch/**"] },
+        { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" },
+      ] } }));
+      const wfCard = `document.querySelector("#log .wf-card")`;
+      await page.until(`!__piayn.busy && !__piayn.sending && ${wfCard}?.querySelector('.wf-node[data-node="a"]')?.dataset.state === "running" && ${wfCard}.querySelector(".wf-graph")`, "the run's card, a at work");
+      const run = await page.eval<string>(`${wfCard}.dataset.run`);
+      try {
+        await page.eval(`${wfCard}.querySelector(".wf-graph").click()`);
+        await page.until(`${SHOWN} && ${layers(1)} && ${CARD("todo/t2")} && ${CARD(`${run}/b`)}`, "the map with the plan and the run");
+        expect(await page.eval<string[]>(`[...document.querySelectorAll("#amap-map [data-band]")].map((b) => b.dataset.band)`)).toEqual(["todo", `run:${run}`]);
+        expect(await page.eval<boolean>(`${X("todo/t2")} > ${X("todo/t1")} && ${X(`${run}/b`)} > ${X(`${run}/a`)}`)).toBe(true);
+        expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path").length`)).toBe(1);
+        expect(await page.eval<string[]>(`[${CARD("todo/t3")}.className, ${CARD("todo/t1")}.className]`)).toEqual(["amap-n amap-t amap-n--delegated", "amap-n amap-t amap-n--done"]);
+        // a's card previews a's session over the sheet; Esc closes the preview, the sheet stays
+        expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.dataset.peekKind]`)).toEqual(["A", "workflow"]);
+        await page.eval(`${CARD(`${run}/a`)}.click()`);
+        await page.until(`!document.getElementById("peek").hidden && ${layers(2)}`, "the preview over the map");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(1)}`, "the map again");
+        // a phone: the same cards in a list, no edges
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && !document.querySelector("#amap-map svg.amap-edges")`, what: "the list with no edges" });
+        expect(await page.eval<boolean>(`!!${CARD("todo/t2")} && ${MAP}.querySelector(".amap-panel").getBoundingClientRect().width <= 390`)).toBe(true);
+        await viewport(page, null);
+        // the language: the band's title follows
+        const was = await page.eval<string>(`PiaynI18n.locale()`);
+        try {
+          await page.eval(`PiaynI18n.setLocale("en")`);
+          await page.until(`document.documentElement.lang === "en" && document.querySelector('#amap-map [data-band="todo"] .amap-bt')?.textContent === "To-do"`, "the map in English");
+        } finally {
+          await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
+        }
+        expect(await page.eval<string>(`document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent`)).toBe(await tr(page, "todo.title"));
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${MAP}.hidden && ${layers(0)}`, "the map closed");
+      } finally {
+        await viewport(page, null);
+        await postFromPage(page, `/api/sessions/${sid}/workflows/${run}/cancel`, {});
+      }
+    },
+  },
+] satisfies E2EStep[];

@@ -1,6 +1,8 @@
 /* the subagents list's link to the board (public/app.d/subagents.js) */
 .sa-board-link{ display:inline-flex; align-items:center; gap:6px; margin:var(--s-2) var(--s-3) var(--s-3); align-self:flex-start; font-size:13px; }
 @media (pointer: coarse){ .sa-board-link{ min-height:44px; } }
+.sa-map-link{ margin-top:0; } /* (Stage 11.9y, D607) the agent map, under the board link */
+.sa-map-i{ width:14px; height:14px; }
 
 /* subagents (Stage 3.2h; Stage 10.0d, D471, sheet s6): a spawn is a Trace row of the log (DelegateRow: the verb, the name
    — its preview —, the state's word, what it does now, its turn and time while it works, its ⋯ at hover and focus; no

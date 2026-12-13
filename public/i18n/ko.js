@@ -122,6 +122,24 @@
     "err.agent_call_refused": "에이전트를 시작하지 못했어요",
     "err.agent_call_attachments": "@에이전트 호출에는 첨부를 붙일 수 없어요",
 
+    // ---- agent-map
+    // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
+    "ag.title": "에이전트 지도",
+    "ag.session": "세션 \"{title}\"",
+    "ag.open": "그래프",
+    "ag.openTitle": "이 세션의 할 일과 에이전트를 그래프로 봐요",
+    "ag.viewList": "목록",
+    "ag.viewGraph": "그래프",
+    "ag.follow": "실행 중으로",
+    "ag.close": "닫기",
+    "ag.wave": "{n}단계",
+    "ag.needs": "← {ids}",
+    "ag.under": "{id} ⇢ {run}",
+    "ag.agents": "연결 안 된 에이전트",
+    "ag.unfold": "펼치기 ▾",
+    "ag.fold": "접기 ▴",
+    "ag.empty": "이 세션에는 아직 할 일도 다른 에이전트도 없어요.",
+
     // ---- all-designs
     // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
     "ad.menu": "모든 디자인",
@@ -4580,6 +4598,24 @@
     "ext.time-gap.desc": "3시간 넘게 조용하던 세션에 쓰면, Pi가 메시지 뒤에 대략 얼마나 지났는지 짧은 메모를 받아 예전 실행의 상태를 지금으로 알지 않아요. 바로 들어가는 내 메시지에만(대기열·끼어들기·예약·웹훅·팀·PiP 메시지는 아님) 한 번 붙고, 시스템 프롬프트는 그대로예요. 끄면 메모가 없어요.",
     "note.time_gap_hours": "지난 메시지 뒤 약 {count}시간이 지났어요",
     "note.time_gap_days": "지난 메시지 뒤 약 {count}일이 지났어요",
+
+    // ---- todo
+    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    "todo.title": "할 일",
+    "todo.live.waiting": "기다림",
+    "todo.live.ready": "할 차례",
+    "todo.live.doing": "진행",
+    "todo.live.delegated": "맡김",
+    "todo.live.reported": "확인 필요",
+    "todo.live.failed": "실패",
+    "todo.live.done": "완료",
+    "todo.live.blocked": "막힘",
+    "todo.live.dropped": "뺌",
+    "todo.byMe": "나",
+    "todo.byPlanned": "{name}에게 맡길 예정",
+    "todo.done": "{done}/{total} 완료",
+    "todo.handed": "맡김 {count}",
+    "todo.check": "확인 필요 {count}",
 
     // ---- topbar
     // sidebar footer, top bar

@@ -6,7 +6,7 @@
 // agents no node names (folded), the ended runs (folded). A band's columns are the longest path from its roots
 // (todoRanks: a node's `after`, a run's `dependsOn` — the server's wave by the same definition), the order within a
 // column a barycenter sweep (four times each way), the edges cubic curves from a card's right middle to the next one's
-// left middle. Only numbers go into an edge's path; a state goes into a class only through the allowed words (D589).
+// left middle. Only numbers go into an edge's path; a state goes into a class only through the allowed words (agState, D589).
 import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
 import { subagentProgress } from "./subagents";
 import { teamMembers } from "./teams";
@@ -163,8 +163,8 @@ export const mapHas = (m: AgentMap): boolean => !!(m.todo.length || Object.keys(
 export const TODO_SYMBOL: Record<TodoLive, string> = { waiting: "◌", ready: "○", doing: "●", delegated: "◐", reported: "◑", failed: "✕", done: "✓", blocked: "⏸", dropped: "⊘" };
 export const AGENT_SYMBOL: Record<string, string> = { working: "●", queued: "◔", idle: "✓", failed: "✕", stopped: "■" };
 const WORDS = new Set<string>([...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]);
-/** A card's state class: `ag-n--<word>` for an allowed word, else the waiting one's. */
-export const agClass = (word: string): string => `ag-n--${WORDS.has(word) ? word : "waiting"}`;
+/** A card's state word for its class (the sheet builds the class): an allowed word as it is, else the waiting one's. */
+export const agState = (word: string): string => (WORDS.has(word) ? word : "waiting");
 
 // ---- the layout
 export type Layout = {

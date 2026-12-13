@@ -4,33 +4,22 @@
 // at work beyond; "+N more" shows the rest; an ended run folds to its failed rows), each with its state's symbol and
 // word, its line (a working node's is the subagents' progress line), its retry mark, Open and, failed, Retry. Under it
 // Retry failed and Cancel run (asked first). Times tick each second (useNow) while a part shows one. Text only.
-import { api } from "../../core/api.ts";
+// (Stage 11.9y, D607) The head's Graph opens the agent map on this run (web/features/agent-graph).
 import { t as tNow, useT } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
-import { stores, useStore } from "../../core/store.ts";
+import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useRow, useScope } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
-import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
-import { requestErrorText } from "../../lib/core-errors.ts";
+import { wf, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
+import { wfAsk } from "./ask.ts";
+import { openAgentMap } from "../agent-graph/store.ts";
 import { fmtElapsed } from "../../lib/core-tools.ts";
 import { WF_SYMBOL, wfAttempt, wfEnded, wfHead, wfNodeLine, wfOrder, wfRows } from "../../lib/workflows.ts";
 
 type Part = { kind: string; text: string; since?: number; wrap?: string };
-const cur = (): string => stores().session.getState().sid || "";
 
-/** A person's retry (some nodes, or every failed one) or cancel (the whole run). */
-async function wfAsk(run: WfRun, verb: "retry" | "cancel", nodes?: string[]): Promise<void> {
-  const key = nodes && nodes.length === 1 ? `${run.id}/${nodes[0]}` : run.id;
-  const sid = cur();
-  wfAskOn(key);
-  try { await api(`/api/sessions/${sid}/workflows/${run.id}/${verb}`, { method: "POST", body: JSON.stringify(nodes ? { nodes } : {}) }); }
-  catch (err) {
-    const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (cur() === sid) page.notice(() => tNow(verb === "retry" ? "wf.retryFailedMsg" : "wf.cancelFailedMsg", { error: requestErrorText(e.code || "", e.message, e.params) }));
-  } finally { wfAskOff(key); }
-}
 async function wfCancel(run: WfRun): Promise<void> {
   const name = run.name || run.id;
   const working = run.nodes.filter((x) => x.state === "running" || x.state === "held").length;
@@ -114,6 +103,7 @@ export const WorkflowCard: RowView = ({ item, rowKey, rowRef }) => {
         <Icon name="activity" />
         <span className="wf-title">{name ? t("wf.card", { name }) : t("wf.cardRun", { run: id })}</span>
         {run ? <><span className="badge wf-badge" data-status={run.status}>{t(`wf.status.${run.status}`)}</span><span className="wf-sum">{wfHead(run)}</span></> : null}
+        {run ? <button className="chip-btn wf-graph" type="button" title={t("ag.openTitle")} onClick={() => openAgentMap({ run: id })}><Icon name="map" cls="wf-graph-i" />{t("ag.open")}</button> : null}
       </div>
       {body}
     </div>

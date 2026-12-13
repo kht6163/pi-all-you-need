@@ -35,7 +35,7 @@ export const E2E_FILES = 3;
  * time less the audit's estimate of what went (.wt/notes/11.6 TA3, TA3b), until the next refresh (also Stage 11.7w, 11.7x).
  */
 export const E2E_WEIGHTS: Record<string, number> = {
-  "about-card": 7900, "activity-fold": 2900, "agent-defs": 8100, "agent-models-tab": 2000, "all-designs": 6300,
+  "about-card": 7900, "activity-fold": 2900, "agent-defs": 8100, "agent-graph": 3000, "agent-models-tab": 2000, "all-designs": 6300,
   "archify-card": 6200, ask: 10800, attachments: 4900, "aux-streams": 1400, background: 14400, "board-view": 2500,
   "boot-preload": 6000, "change-comments": 4300, "changes-tab": 7500, cleanup: 5300,
   "composer-ime": 3000, "composer-send": 1900, "context-panel": 2000, "core-menus": 7400, design: 20500,

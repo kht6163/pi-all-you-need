@@ -36,3 +36,7 @@
 .wf-parent{ flex:none; }
 .sa-group.wf-group{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rn-wf{ margin:0; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
+/* (Stage 11.9y, D607) the head's Graph: the agent map on this run */
+.wf-graph{ margin-left:auto; height:26px; padding:0 8px; font-size:var(--fs-sm); }
+.wf-graph-i{ width:14px; height:14px; }
+@media (pointer: coarse){ .wf-graph{ min-height:44px; } }

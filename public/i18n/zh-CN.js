@@ -101,6 +101,24 @@
     "err.agent_call_refused": "无法启动代理",
     "err.agent_call_attachments": "@代理调用不能带附件",
 
+    // ---- agent-map
+    // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
+    "ag.title": "智能体图",
+    "ag.session": "会话\"{title}\"",
+    "ag.open": "图",
+    "ag.openTitle": "以图查看此会话的待办和智能体",
+    "ag.viewList": "列表",
+    "ag.viewGraph": "图",
+    "ag.follow": "跳到运行中",
+    "ag.close": "关闭",
+    "ag.wave": "第 {n} 波",
+    "ag.needs": "← {ids}",
+    "ag.under": "{id} ⇢ {run}",
+    "ag.agents": "未关联的智能体",
+    "ag.unfold": "展开 ▾",
+    "ag.fold": "收起 ▴",
+    "ag.empty": "此会话中还没有待办,也没有其他智能体。",
+
     // ---- all-designs
     // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
     "ad.menu": "所有设计",
@@ -4553,6 +4571,24 @@
     "ext.time-gap.desc": "在安静了 3 小时以上的会话里写消息时，Pi 会在你的消息后收到一条简短备注，说明大约过了多久，这样它不会把旧运行的状态当成现在。只给立即进入的你自己的消息（排队、插话、定时、Webhook、团队、PiP 的消息除外）加一次，系统提示词不变。关闭：不加备注。",
     "note.time_gap_hours": "距上一条消息约 {count} 小时",
     "note.time_gap_days": "距上一条消息约 {count} 天",
+
+    // ---- todo
+    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    "todo.title": "待办",
+    "todo.live.waiting": "等待",
+    "todo.live.ready": "可开始",
+    "todo.live.doing": "进行中",
+    "todo.live.delegated": "已委派",
+    "todo.live.reported": "待核对",
+    "todo.live.failed": "失败",
+    "todo.live.done": "已完成",
+    "todo.live.blocked": "受阻",
+    "todo.live.dropped": "已移除",
+    "todo.byMe": "我",
+    "todo.byPlanned": "将交给 {name}",
+    "todo.done": "{done}/{total} 已完成",
+    "todo.handed": "已委派 {count}",
+    "todo.check": "待核对 {count}",
 
     // ---- topbar
     // sidebar footer, top bar

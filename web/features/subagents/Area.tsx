@@ -23,6 +23,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
+import { openAgentMap } from "../agent-graph/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
 import { LP_KEY, lpCmdCount, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
@@ -108,6 +109,10 @@ export function Body() {
       {/* (Stage 3.8i) every session's subagents: the board (web/features/running) */}
       <button className="lnk sa-board-link" id="sa-board-link" type="button" onClick={() => { saSheetClose(false); openBoard(); }}>
         <span className="sa-board-text">{t("sb.listLink")}</span>
+      </button>
+      {/* (Stage 11.9y, D607) this session's agents as a graph: the agent map (web/features/agent-graph) */}
+      <button className="lnk sa-board-link sa-map-link" id="sa-map-link" type="button" title={t("ag.openTitle")} onClick={() => { saSheetClose(false); openAgentMap(); }}>
+        <Icon name="map" cls="sa-map-i" /><span className="sa-board-text">{t("ag.title")}</span>
       </button>
     </div>
   );

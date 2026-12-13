@@ -100,6 +100,17 @@ describe("the workflow card (React)", () => {
     expect(page.notices[0]).toBe(tt("wf.retryFailedMsg", { error: W.lib.requestErrorText("no_such_workflow", "gone") }));
   });
 
+  test("(Stage 11.9y, D607) the head's Graph opens the agent map on this run", async () => {
+    push(stateOf([node("a", "running", { startedAt: 1 })]));
+    const n = await card();
+    const { agm, closeAgentMap } = await import("../web/features/agent-graph/store.ts");
+    const b = n.querySelector<HTMLButtonElement>(".wf-head .wf-graph")!;
+    expect([b.textContent, b.title]).toEqual([tt("ag.open"), tt("ag.openTitle")]);
+    await act(async () => { b.click(); });
+    expect([agm.getState().open, agm.getState().run]).toEqual([true, "wf1"]);
+    act(() => { closeAgentMap(); });
+  });
+
   test("Cancel run asks first (how many at work); no keeps it, yes posts cancel", async () => {
     push(stateOf([node("a", "running", { startedAt: 1 }), node("b", "held")]));
     const n = await card();

@@ -100,6 +100,24 @@
     "err.agent_call_refused": "The agent could not be started",
     "err.agent_call_attachments": "An @agent call takes no attachments",
 
+    // ---- agent-map
+    // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
+    "ag.title": "Agent map",
+    "ag.session": "Session \"{title}\"",
+    "ag.open": "Graph",
+    "ag.openTitle": "See this session's to-do and agents as a graph",
+    "ag.viewList": "List",
+    "ag.viewGraph": "Graph",
+    "ag.follow": "Go to running",
+    "ag.close": "Close",
+    "ag.wave": "Wave {n}",
+    "ag.needs": "← {ids}",
+    "ag.under": "{id} ⇢ {run}",
+    "ag.agents": "Unlinked agents",
+    "ag.unfold": "Show ▾",
+    "ag.fold": "Hide ▴",
+    "ag.empty": "No to-do and no other agents in this session yet.",
+
     // ---- all-designs
     // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
     "ad.menu": "All designs",
@@ -4557,6 +4575,24 @@
     "ext.time-gap.desc": "When you write in a session that was quiet for 3 hours or more, Pi gets a short note after your message saying about how long it has been, so it does not take an old run's state for now. Only your own message that goes in at once (not a queued one, an Interrupt, a schedule's, a webhook's, a team's or PiP's), once; the system prompt stays as it was. Off: no note.",
     "note.time_gap_hours": "About {count, plural, one {# hour} other {# hours}} since the previous message",
     "note.time_gap_days": "About {count, plural, one {# day} other {# days}} since the previous message",
+
+    // ---- todo
+    // the to-do graph's words (Stage 11.9y, D607): the agent map, the overview's to-do line
+    "todo.title": "To-do",
+    "todo.live.waiting": "Waiting",
+    "todo.live.ready": "Ready",
+    "todo.live.doing": "Doing",
+    "todo.live.delegated": "Handed off",
+    "todo.live.reported": "Needs a check",
+    "todo.live.failed": "Failed",
+    "todo.live.done": "Done",
+    "todo.live.blocked": "Blocked",
+    "todo.live.dropped": "Dropped",
+    "todo.byMe": "Me",
+    "todo.byPlanned": "To hand to {name}",
+    "todo.done": "{done}/{total} done",
+    "todo.handed": "{count} handed off",
+    "todo.check": "{count} to check",
 
     // ---- topbar
     // sidebar footer, top bar
