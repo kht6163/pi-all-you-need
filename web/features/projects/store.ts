@@ -27,6 +27,8 @@ export type SpFocus = { id: string; act: string; n: number };
 export type SpState = {
   /** GET /api/projects?counts=1's rows (null before the first). */
   rows: SpRow[] | null;
+  /** (Stage 12.3w) How many times `rows` came from GET (a row's SYSTEM.md lines ask again at each). */
+  rowsAt: number;
   msg: { fn: () => string; kind: string } | null;
   /** The project renamed in place, whose palette / model list is open (one at a time). */
   edit: string | null;
@@ -39,7 +41,7 @@ export type SpState = {
   query: string;
   focus: SpFocus | null;
 };
-export const sp = createStore<SpState>(() => ({ rows: null, msg: null, edit: null, color: null, model: null, wt: null, modelBusy: false, query: "", focus: null }));
+export const sp = createStore<SpState>(() => ({ rows: null, rowsAt: 0, msg: null, edit: null, color: null, model: null, wt: null, modelBusy: false, query: "", focus: null }));
 
 export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };
@@ -65,7 +67,7 @@ export async function loadSettingsProjects(): Promise<void> {
     const r = await api("/api/projects?counts=1") as { projects?: SpRow[]; unreadable?: boolean };
     if (sp.getState().edit || !fresh()) return;
     const rows = Array.isArray(r.projects) ? r.projects : [];
-    sp.setState({ rows });
+    sp.setState((s) => ({ rows, rowsAt: s.rowsAt + 1 }));
     if (freshList()) takeProjects(rows, !!r.unreadable);
     page.syncReady();
   } catch (err) {

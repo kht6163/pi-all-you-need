@@ -94,11 +94,20 @@ export default [
     name: "cleanup-git (Stage 11.9z): what is left removed (the project and its session)",
     async run(ctx) {
       if (!made) return;
-      const base = ctx.fragSrv.base;
-      const del = (await fetch(`${base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H(base), body: "{}" })).status;
-      const rm = (await fetch(`${base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) })).status;
-      made = undefined;
-      expect([[200, 404].includes(del), rm]).toEqual([true, 200]);
+      const base = ctx.fragSrv.base, { sid, pid } = made;
+      // (Stage 12.3w, rule 11) the page leaves Settings > Projects and the project's session first: a new session in the
+      // fragment server's own project, in a document of its own (what the old one still asked for goes with it), and no
+      // changes count under way. Removed under the open tab, a row's SYSTEM.md lines asked after the removal (a showing of
+      // the tab as the step began: its list, then the lines) were answered 404, a console error (CI run 49216362931, macOS)
+      try {
+        await freshSession(ctx);
+        await ctx.page.until(`__piayn.changeLooks.size === 0`, "the page's Changes counts answered");
+      } finally {
+        made = undefined;
+        const del = (await fetch(`${base}/api/sessions/${sid}/delete`, { method: "POST", headers: H(base), body: "{}" })).status;
+        const rm = (await fetch(`${base}/api/projects/${pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) })).status;
+        expect([[200, 404].includes(del), rm]).toEqual([true, 200]);
+      }
     },
   },
 ] satisfies E2EStep[];

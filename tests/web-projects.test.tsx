@@ -56,11 +56,12 @@ afterAll(() => { setPage(null); });
 
 let answers: Record<string, unknown> = {};
 let calls: { path: string; method: string; body: any }[] = [];
+const sysAsked: string[] = [];
 const coded = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(code), { code, params });
 const fakeApi = async (path: string, init?: RequestInit) => {
   // (Stage 11.1l) a row's SYSTEM.md / APPEND_SYSTEM.md lines (web/features/system-files; their own test:
-  // tests/web-system-files.test.tsx): never answered here, not in this file's request list
-  if (path.startsWith("/api/system-files")) return new Promise<unknown>(() => {});
+  // tests/web-system-files.test.tsx): never answered here, not in this file's request list (in sysAsked)
+  if (path.startsWith("/api/system-files")) { sysAsked.push(path.replace(/^.*=/, "")); return new Promise<unknown>(() => {}); }
   calls.push({ path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
   let a = answers[path];
   if (typeof a === "function") a = await (a as (i?: RequestInit) => unknown)(init);
@@ -99,6 +100,7 @@ beforeEach(async () => {
   setApi(fakeApi);
   answers = { "/api/projects?counts=1": { projects: [proj(), proj({ id: "p2", path: "/w/beta", name: "Beta", colorAuto: false, color: "red", available: false, reason: "project_missing", sessions: undefined })] } };
   calls = [];
+  sysAsked.length = 0;
   Object.assign(page, { log: [], answer: true, confirms: [], current: "", pid: "", pinned: false, favs: null });
   act(() => { S.sp.setState({ rows: null, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }); pageStores().ui.setState({ page: "chat" }); });
 });
@@ -133,6 +135,29 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
       ]);
     const kids = [...q("#st-projects .pv-col")!.children].map((n) => n.id || n.className);
     expect(kids).toEqual(["pv-lede", "sp-tools", "sp-msg", "t-before", "sp-list", "t-after"]);
+    // (Stage 12.3w) each row's SYSTEM.md lines ask once the tab's list came; p2 removed elsewhere (another tab, an API
+    // call): back to the tab (catchUp, a showing) asks for none until the list comes again, then only for the rows in it;
+    // the tab hidden asks for nothing (was: every row at once at each showing and hiding, p2's answered 404)
+    await waitFor(() => expect(sysAsked.toSorted()).toEqual(["p1", "p2"]));
+    let listed!: (v: unknown) => void;
+    answers["/api/projects?counts=1"] = () => new Promise((r) => { listed = r; });
+    sysAsked.length = 0;
+    act(() => { pageStores().ui.setState((u) => ({ tabShown: u.tabShown + 1 })); });
+    await flush();
+    expect([sysAsked, qa("#sp-list .sp-row").length, typeof listed]).toEqual([[], 2, "function"]);
+    await act(async () => { listed({ projects: [proj()] }); });
+    await flush();
+    expect([sysAsked, qa("#sp-list .sp-row").map((r) => r.dataset.project)]).toEqual([["p1"], ["p1"]]);
+    answers["/api/projects?counts=1"] = { projects: [proj()] };
+    act(() => { pageStores().ui.setState({ page: "chat" }); });
+    await flush();
+    act(() => { pageStores().ui.setState((u) => ({ page: "settings", tabShown: u.tabShown + 1 })); });
+    await flush();
+    act(() => { pageStores().ui.setState({ page: "chat" }); });
+    await flush();
+    expect(sysAsked).toEqual(["p1", "p1"]); // (the showing: once more after its list; the hidings: none)
+    act(() => { pageStores().ui.setState((u) => ({ page: "settings", tabShown: u.tabShown + 1 })); });
+    await flush();
     act(() => { fireEvent.click(q("#sp-add")!); });
     expect([PK.pk.getState().open, PK.pk.getState().mode]).toEqual([true, "add"]);
     act(() => { PK.pk.setState({ open: false }); });

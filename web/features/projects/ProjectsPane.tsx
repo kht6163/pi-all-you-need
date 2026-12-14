@@ -153,8 +153,10 @@ function Row({ p, query, setQuery }: { p: SpRow; query: string; setQuery: (q: st
           </span>
           <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: projectModelText(p, page.modelRows) })}</span>
           {env === "worktree" || env === "ask" ? <span className="sp-model sp-wtenv">{t("settings.projects.wt.meta", { env: t(env === "ask" ? "settings.projects.wt.envAsk" : "settings.projects.wt.envWorktree") })}</span> : null}
-          {/* (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md its sessions use (web/features/system-files, a lazy part) */}
-          <Suspense fallback={null}><SystemFilesLines tab="projects" project={p.id} /></Suspense>
+          {/* (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md its sessions use (web/features/system-files, a lazy part); (Stage
+              12.3w) asked once this tab's own list came (and each time it comes again), not at a showing: a project
+              removed elsewhere would be asked for before the list drops its row (404) */}
+          {s.rows ? <Suspense fallback={null}><SystemFilesLines tab="projects" project={p.id} at={s.rowsAt} /></Suspense> : null}
         </div>
         <div className="sp-actions">
           <button type="button" className="btn btn-sm btn-ghost sp-color" data-act="color" aria-expanded={s.color === p.id} title={t("settings.projects.colorOf", { color: colorName })} aria-label={t("settings.projects.colorOf", { color: colorName })} onClick={() => act("color")}>
