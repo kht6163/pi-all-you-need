@@ -2988,7 +2988,7 @@
     "progress.goalFailed": "Could not drop the goal: {error}",
     "progress.hideEndTitle": "Hide how the last goal ended",
     "ext.todo.title": "To-do",
-    "ext.todo.desc": "The agent plans its work as a to-do graph and sees it through: a third work call in a turn without a plan is refused, and open steps wake it again. Adds about 2200 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
+    "ext.todo.desc": "The agent plans its work as a to-do graph and sees it through: a third work call in a turn without a plan is refused, and open steps wake it again. Adds about 2300 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

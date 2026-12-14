@@ -175,14 +175,23 @@ export const allDone = (list: Pick<Checklist, "done" | "total"> | undefined): bo
 /** (Stage 11.9r) A todo plan whose every node is done or dropped (one at least): what a person's next message clears. */
 export const todoAllDone = (plan: Pick<TodoPlan, "nodes"> | undefined): boolean => !!plan?.nodes?.length && plan.nodes.every((n) => n.state === "done" || n.state === "dropped");
 
-/** (Stage 11.9r) A todo node as the session state carries it: title cut to STEP_SHOWN, note to TODO_NOTE_SHOWN. */
-export type TodoNodeView = { id: string; title: string; state: TodoState; after?: string[]; by?: TodoBy; note?: string; since?: number };
+/**
+ * (Stage 11.9r) A todo node as the session state carries it: title cut to STEP_SHOWN, note to TODO_NOTE_SHOWN.
+ * (Stage 12.2b, D622) For the Work map's card (how long it took, reopened): when it was first doing (startedAt), done
+ * (doneAt), and how many times a person's redo reopened it among its kept history (reopened); the history, former notes
+ * and decisions themselves are the detail route's (GET …/work/<key>), not in the state pushed every few seconds.
+ */
+export type TodoNodeView = { id: string; title: string; state: TodoState; after?: string[]; by?: TodoBy; note?: string; since?: number; startedAt?: number; doneAt?: number; reopened?: number };
 export const TODO_NOTE_SHOWN = 120;
-export const todoNodeView = (n: TodoNode): TodoNodeView => ({
-  id: n.id, title: stepText(n.title, Math.min(STEP_SHOWN, TODO_TITLE)), state: n.state,
-  ...(n.after?.length ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}),
-  ...(n.note ? { note: stepText(n.note, Math.min(TODO_NOTE_SHOWN, TODO_NOTE)) } : {}), ...(n.since !== undefined ? { since: n.since } : {}),
-});
+export const todoNodeView = (n: TodoNode): TodoNodeView => {
+  const reopened = n.history?.filter((s) => s.by === "feedback").length ?? 0;
+  return {
+    id: n.id, title: stepText(n.title, Math.min(STEP_SHOWN, TODO_TITLE)), state: n.state,
+    ...(n.after?.length ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}),
+    ...(n.note ? { note: stepText(n.note, Math.min(TODO_NOTE_SHOWN, TODO_NOTE)) } : {}), ...(n.since !== undefined ? { since: n.since } : {}),
+    ...(n.startedAt !== undefined ? { startedAt: n.startedAt } : {}), ...(n.state === "done" && n.doneAt !== undefined ? { doneAt: n.doneAt } : {}), ...(reopened ? { reopened } : {}),
+  };
+};
 
 /** The `progress` field of a session's state (the hub contributor, src/features/progress.ts), or nothing. */
 export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: ListSource; steps: Step[]; nodes?: TodoNodeView[] };

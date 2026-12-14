@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 import { checklistOf, progressRow, progressState, shownList, todoAllDone, toolNodes } from "../src/progress.ts";
 import { todoCount, todoLive, todoNow, todoOrder, todoOwner, todoRanks, type TodoNode, type TodoWho } from "../src/shared/todo.ts";
-import { applyTodoCall, TODO_SECTION, TODO_SECTION_CHILD, todoCardOf, todoKey, todoList, todoPlanOf, todoReply, todoSection } from "../src/todo.ts";
+import { applyTodoCall, reopenTodo, TODO_SECTION, TODO_SECTION_CHILD, todoCardOf, todoKey, todoList, todoPlanOf, todoReopen, todoReply, todoSection } from "../src/todo.ts";
 
 const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 const T0 = 1000, T1 = 2000;
@@ -21,16 +21,17 @@ describe("applyTodoCall", () => {
   const plan = nodes(apply(undefined, { set: [{ id: "a", title: "read" }, { id: "b", title: "fix", after: ["a"] }, { id: "c", title: "test", after: ["b"], by: { subagent: "runner" } }] }, T0));
 
   test("set (every node open unless given, an owner's since), marks, drop, by, note, in the order the call writes them", () => {
+    const born: TodoNode["history"] = [{ at: T0, state: "open" }];
     expect(plan).toEqual([
-      { id: "a", title: "read", state: "open" },
-      { id: "b", title: "fix", state: "open", after: ["a"] },
-      { id: "c", title: "test", state: "open", after: ["b"], by: { subagent: "runner" }, since: T0 },
+      { id: "a", title: "read", state: "open", history: born },
+      { id: "b", title: "fix", state: "open", after: ["a"], history: born },
+      { id: "c", title: "test", state: "open", after: ["b"], by: { subagent: "runner" }, since: T0, history: born },
     ]);
     const next = nodes(apply(plan, { done: ["a"], doing: ["b"], note: { a: "two files", b: `use ${SECRET}` }, by: { c: { team: "qa" } } }));
     expect(next).toEqual([
-      { id: "a", title: "read", state: "done", doneAt: T1, note: "two files" },
-      { id: "b", title: "fix", state: "doing", after: ["a"], since: T1, note: "use [REDACTED]" },
-      { id: "c", title: "test", state: "open", after: ["b"], by: { team: "qa" }, since: T1 },
+      { id: "a", title: "read", state: "done", doneAt: T1, note: "two files", noteAt: T1, history: [...born!, { at: T1, state: "done" }] },
+      { id: "b", title: "fix", state: "doing", after: ["a"], since: T1, startedAt: T1, note: "use [REDACTED]", noteAt: T1, history: [...born!, { at: T1, state: "doing" }] },
+      { id: "c", title: "test", state: "open", after: ["b"], by: { team: "qa" }, since: T1, history: born },
     ]);
     expect(plan[0]!.state).toBe("open"); // (not changed in place)
     // drop, by back to me ({} or "me"), a note emptied
@@ -186,6 +187,93 @@ describe("the graph (src/shared/todo.ts)", () => {
     expect(progressState(shownList({ tool, answer })).progress).toMatchObject({ source: "todo", done: 1, total: 3, now: "three", nodes: [{ id: "t1" }, { id: "t2" }, { id: "t3" }] });
     // no plan: the answer's, without nodes
     expect(progressState(shownList({ answer })).progress).toEqual({ done: 0, total: 2, now: "p", source: "answer", steps: answer.steps });
+  });
+});
+
+describe("what happened to a node (Stage 12.2b, D622): history, former notes, decisions, a person's redo", () => {
+  const T2 = 3000, T3 = 4000;
+  const plan = nodes(apply(undefined, { set: [{ id: "a", title: "read" }, { id: "b", title: "fix", after: ["a"], by: { subagent: "kid" } }] }, T0));
+
+  test("history: every state change (none for a mark to the same state), the newest 12; set keeps an id's record; startedAt the first doing", () => {
+    let n = nodes(apply(plan, { doing: ["a"] }, T1));
+    n = nodes(apply(n, { doing: ["a"] }, T2)); // the same state: no step, startedAt and since as they were
+    expect([n[0]!.history, n[0]!.startedAt]).toEqual([[{ at: T0, state: "open" }, { at: T1, state: "doing" }], T1]);
+    for (let i = 0; i < 12; i++) n = nodes(apply(n, i % 2 ? { doing: ["a"] } : { blocked: ["a"] }, 5000 + i));
+    expect(n[0]!.history!.length).toBe(12);
+    expect(n[0]!.history![0]!.at).toBe(5000); // (14 steps: the two oldest gone)
+    expect(n[0]!.startedAt).toBe(T1);
+    // set again with the same id: the record stays, its state change is a step, its note a former note; a new id starts fresh
+    const noted = nodes(apply(n, { note: { a: "half done" } }, T2));
+    const again = nodes(apply(noted, { set: [{ id: "a", title: "read more", state: "done" }, { id: "z", title: "new" }] }, T3));
+    expect(again[0]).toMatchObject({ title: "read more", state: "done", startedAt: T1, doneAt: T3, notes: [{ at: T2, text: "half done" }] });
+    expect(again[0]!.note).toBeUndefined();
+    expect(again[0]!.history!.slice(-1)).toEqual([{ at: T3, state: "done" }]);
+    expect(again[1]!.history).toEqual([{ at: T3, state: "open" }]);
+  });
+
+  test("notes: the one before goes to notes with its time (the newest 5; unknown time for one stored before); the same note again changes nothing", () => {
+    let n = nodes(apply(plan, { note: { a: "n0" } }, 100));
+    for (let i = 1; i <= 6; i++) n = nodes(apply(n, { note: { a: `n${i}` } }, 100 + i));
+    expect([n[0]!.note, n[0]!.noteAt, n[0]!.notes]).toEqual(["n6", 106, [1, 2, 3, 4, 5].map((i) => ({ at: 100 + i, text: `n${i}` }))]); // (n0 gone)
+    expect(nodes(apply(n, { note: { a: "n6" } }, 999))[0]).toEqual(n[0]);
+    // emptied: the note goes to notes
+    expect(nodes(apply(n, { note: { a: "" } }, 200))[0]).toMatchObject({ notes: [{ text: "n2" }, { text: "n3" }, { text: "n4" }, { text: "n5" }, { at: 106, text: "n6" }] });
+    // a node stored before Stage 12.2b (no history, no noteAt): read and changed as before, its old note without a time
+    const old: TodoNode[] = [{ id: "a", title: "read", state: "doing", note: "old", since: 5 }];
+    expect(nodes(apply(old, { note: { a: "new" }, done: ["a"] }, T1))[0]).toEqual({ id: "a", title: "read", state: "done", since: 5, doneAt: T1, note: "new", noteAt: T1, notes: [{ text: "old" }], history: [{ at: T1, state: "done" }] });
+  });
+
+  test("decision {id: text}: one line, masked and cut, with its time, the newest 8; the same line again not added; in the key; never in the answers", () => {
+    let n = nodes(apply(plan, { decision: { a: `use the cache\nnot ${SECRET}` } }, T1));
+    expect(n[0]!.decisions).toEqual([{ at: T1, text: "use the cache not [REDACTED]" }]);
+    expect(todoKey(n)).not.toBe(todoKey(plan)); // (a call that only decides is stored)
+    expect(nodes(apply(n, { decision: { a: `use the cache\nnot ${SECRET}` } }, T2))).toEqual(n); // replayed
+    for (let i = 0; i < 9; i++) n = nodes(apply(n, { decision: { a: `d${i}` } }, 5000 + i));
+    expect(n[0]!.decisions!.map((d) => d.text)).toEqual(["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"]);
+    expect(nodes(apply(plan, { decision: { a: "x".repeat(300) } }))[0]!.decisions![0]!.text.length).toBeLessThanOrEqual(200);
+    expect(nodes(apply(plan, { decision: { a: "  " } }))[0]!.decisions).toBeUndefined();
+    expect(refusal(apply(plan, { decision: { a: 5 } }))).toMatch(/the decision on a must be text/);
+    expect(refusal(apply(plan, { decision: { zz: "x" } }))).toMatch(/decision: "zz" is not a node/);
+    expect(refusal(apply(plan, { decision: "x" }))).toMatch(/decision is \{id: text\}/);
+    // no model bytes: the short answer and the list say what they said
+    const said = [todoReply(plan), todoList(plan)];
+    expect([todoReply(n), todoList(n)]).toEqual(said);
+  });
+
+  test("todoReopen: a done or dropped node opens again (mine doing, handed open), since now, its step by feedback; other states and ids refused", () => {
+    const done = nodes(apply(plan, { doing: ["a"], note: { a: "ok" }, decision: { a: "one file" } }, T1));
+    const ended = nodes(apply(done, { done: ["a", "b"] }, T2));
+    const r = todoReopen(ended, "a", T3);
+    if ("refuse" in r) throw new Error(r.refuse);
+    const { doneAt: _d, ...was } = ended[0]!;
+    expect([r.to, r.node]).toEqual(["doing", { ...was, state: "doing", since: T3, history: [...was.history!, { at: T3, state: "doing", by: "feedback" }] }]);
+    expect([r.node.startedAt, r.node.note, r.node.decisions]).toEqual([T1, "ok", [{ at: T1, text: "one file" }]]);
+    expect(ended[0]!.state).toBe("done"); // (not changed in place)
+    const h = todoReopen(nodes(apply(ended, { drop: ["b"] }, T2)), "b", T3);
+    expect("refuse" in h ? h : [h.to, h.node.state, h.node.since, h.node.history!.slice(-1)]).toEqual(["open", "open", T3, [{ at: T3, state: "open", by: "feedback" }]]);
+    // a report from before the redo is not about it
+    expect("refuse" in h ? "" : todoLive(h.node, h.nodes, { agents: { kid: { status: "idle", answeredAt: T2 + 1 } } })).toBe("ready");
+    expect([todoReopen(plan, "a", T3), todoReopen(ended, "zz", T3), todoReopen(undefined, "a", T3), todoReopen([], "a", T3)]).toEqual([{ refuse: "not_ended" }, { refuse: "no_node" }, { refuse: "no_plan" }, { refuse: "no_plan" }]);
+    // on a ProgressDoc (an old one too: a node without history or time)
+    const doc: any = { todo: todoPlanOf([{ id: "a", title: "read", state: "done" }], 1), tool: { steps: [] }, at: 1 };
+    const d = reopenTodo(doc, "a", T3);
+    expect(["refuse" in d ? d : d.to, doc.todo.nodes, doc.at, doc.tool, doc.todo.key === todoKey(doc.todo.nodes), doc.todo.at]).toEqual(["doing", [{ id: "a", title: "read", state: "doing", since: T3, startedAt: T3, history: [{ at: T3, state: "doing", by: "feedback" }] }], T3, undefined, true, T3]);
+    const none: any = {};
+    expect([reopenTodo(none, "a", T3), none]).toEqual([{ refuse: "no_plan" }, {}]);
+  });
+
+  test("the session state: startedAt, doneAt (done only) and how many redos; not the history, notes or decisions (and its size)", () => {
+    let n = nodes(apply(plan, { doing: ["a"], decision: { a: "why" } }, T1));
+    n = nodes(apply(n, { done: ["a"], note: { a: "one" } }, T2));
+    n = nodes(apply(n, { note: { a: "two" } }, T2));
+    const r = todoReopen(n, "a", T3);
+    if ("refuse" in r) throw new Error(r.refuse);
+    const shown = (x: TodoNode[]) => progressState(shownList({ todo: todoPlanOf(x, 9) })).progress!.nodes!;
+    expect(shown(n)[0]).toEqual({ id: "a", title: "read", state: "done", note: "two", since: T1, startedAt: T1, doneAt: T2 });
+    expect(shown(r.nodes)[0]).toEqual({ id: "a", title: "read", state: "doing", note: "two", since: T3, startedAt: T1, reopened: 1 });
+    // a plan stored before: the same view as before
+    const old: TodoNode[] = [{ id: "a", title: "read", state: "done", doneAt: 5 }, { id: "b", title: "b", state: "open" }];
+    expect(shown(old)).toEqual([{ id: "a", title: "read", state: "done", doneAt: 5 }, { id: "b", title: "b", state: "open" }]);
   });
 });
 

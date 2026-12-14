@@ -209,7 +209,7 @@ describe("the todo tool over HTTP (Stage 11.9r; the progress tool's, Stage 5.2e,
     expect([t.status, String(t.output), t.progress]).toEqual(["done", 'Plan 1/3 (1 with others). Next for you: fix "fix it".', { done: 1, total: 3, now: "fix it" }]);
     const p = await progressIs(id, (x) => x?.source === "todo");
     expect(p).toMatchObject({ done: 1, total: 3, now: "fix it", steps: [{ text: "read the code", state: "done" }, { text: "fix it", state: "open" }, { text: "run the tests", state: "open" }] });
-    expect(p.nodes).toEqual([{ id: "read", title: "read the code", state: "done" }, { id: "fix", title: "fix it", state: "open", after: ["read"] }, { id: "test", title: "run the tests", state: "open", after: ["fix"], by: { subagent: "tester" }, since: expect.any(Number) }]);
+    expect(p.nodes).toEqual([{ id: "read", title: "read the code", state: "done", doneAt: expect.any(Number) }, { id: "fix", title: "fix it", state: "open", after: ["read"] }, { id: "test", title: "run the tests", state: "open", after: ["fix"], by: { subagent: "tester" }, since: expect.any(Number) }]);
     expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3, now: "fix it" });
     // a refused call changes nothing
     const bad = await call(id, { done: ["nine"] });
@@ -218,6 +218,10 @@ describe("the todo tool over HTTP (Stage 11.9r; the progress tool's, Stage 5.2e,
     // mine done: the node now is the one handed off, with its owner's name (the list row's \"what it does\")
     expect(String((await call(id, { done: ["fix"] })).output)).toBe("Plan 2/3 (1 with others). None of yours is ready.");
     expect((await progressIs(id, (x) => x?.done === 2)).now).toBe("run the tests · tester");
+    // (Stage 12.2b, D622) a decision: taken by the tool's schema, the same short answer, not in the session state
+    const decided = await call(id, { decision: { fix: "kept the old API" } });
+    expect([decided.status, String(decided.output)]).toEqual(["done", "Plan 2/3 (1 with others). None of yours is ready."]);
+    expect(JSON.stringify((await state(id)).progress)).not.toContain("kept the old API");
     // {} lists it
     expect(String((await call(id, {})).output)).toBe('Plan 2/3:\n- read [done] "read the code"\n- fix [done] "fix it" after read\n- test [open] "run the tests" by subagent tester after fix');
     // a newer answer's checklist does not replace the plan

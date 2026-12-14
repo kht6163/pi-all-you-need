@@ -5,7 +5,7 @@
  * (src/progress.ts), which wins over the answers' checklists (D274, kept for sessions without a plan or with the switch
  * off); the list row's numbers, the session state's `progress` (with `nodes`) and Running now's pill come from it.
  *
- * todo({set?, add?, doing?, done?, blocked?, open?, drop?, by?, note?}): set replaces the plan ([] removes it), add adds
+ * todo({set?, add?, doing?, done?, blocked?, open?, drop?, by?, note?, decision?}): set replaces the plan ([] removes it), add adds
  * nodes (one already there with the same title, after and by is left as it is: replay safe; another is refused), the
  * marks take ids, by changes owners, note keeps a result line. Applied in the order the call writes its keys; a refused
  * call (an unknown or bad id, one id twice, more than TODO_NODES nodes, an `after` that is unknown, itself or goes round,
@@ -21,15 +21,23 @@
  * member, workflow node) is one sentence; a session without the tool gets none (design-fix §3.7, P13). Plan mode, with
  * the switch on, asks for the plan with the tool (src/plan.ts PLANNING_TODO) and the approval to keep it current
  * (PLAN_APPROVED_TOOL).
+ *
+ * (Stage 12.2b, D622: the Work map's detail) A node keeps what happened to it, for the server and the screen only (the
+ * tool's answers and todo({}) never show it: no model bytes): its state changes (history, the newest TODO_HISTORY; a set
+ * that keeps an id keeps them), its former notes (notes, TODO_NOTES), when it was first doing (startedAt). The agent may
+ * log what it decided on a node: decision {id: text} (one line, the newest TODO_DECISIONS kept, each with its time; the
+ * same line again is not added: replay safe). Only a person's redo reopens a done or dropped node (todoReopen,
+ * reopenTodo: the feedback route's), never the agent's own call nor the server by itself (D598). A plan stored before
+ * has none of these fields and reads as it did.
  */
 import { createHash } from "node:crypto";
 import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { registerReadOnlyCheck } from "./plan.ts";
-import { ProgressDoc, stepText } from "./progress.ts";
+import { ProgressDoc, stepText, type ProgressLists } from "./progress.ts";
 import { Type } from "./schema.ts";
 import {
-  TODO_AFTER, TODO_ID, TODO_NODES, TODO_NOTE, TODO_STATES, TODO_TITLE,
+  TODO_AFTER, TODO_DECISION, TODO_DECISIONS, TODO_HISTORY, TODO_ID, TODO_NODES, TODO_NOTE, TODO_NOTES, TODO_STATES, TODO_TITLE,
   todoByName, todoCount, todoMine, todoNow, todoOrder,
   type TodoBy, type TodoNode, type TodoPlan, type TodoState,
 } from "./shared/todo.ts";
@@ -43,7 +51,7 @@ export const TODO_NAME = 64;
 /** The node now on a card (as src/progress.ts NOW_SHOWN). */
 const CARD_NOW = 80;
 
-const DESCRIPTION = "Your plan as a graph the user watches. set replaces it with nodes {id, title, after?: ids it waits for, by?: {subagent|team: name} or {workflow: run name} (one node per run; node: id to follow one of its nodes), none for you}; add adds nodes; doing, done, blocked, open, drop take ids; by {id: owner} hands a node on ({} back to you); note {id: text} keeps a result line; {} shows the plan.";
+const DESCRIPTION = "Your plan as a graph the user watches. set replaces it with nodes {id, title, after?: ids it waits for, by?: {subagent|team: name} or {workflow: run name} (one node per run; node: id to follow one of its nodes), none for you}; add adds nodes; doing, done, blocked, open, drop take ids; by {id: owner} hands a node on ({} back to you); note {id: text} keeps a result line; decision {id: text} logs a choice you made; {} shows the plan.";
 
 /** The prompt section of a top session (D599). */
 export const TODO_SECTION = "Keep your work as a todo plan with the todo tool. Before a job of more than two steps, set its steps as nodes; after says what a node waits for; by says who does it (you unless you hand it to a subagent, a team member or a workflow: one node per workflow). Mark a node of yours doing when you start it and done only after you checked its result: a report from someone else is a claim. When the work changes, change the plan; drop steps no longer needed. A question or a one- or two-step change needs no plan. Past two work calls in a turn (three when you start by handing work to others), piayn asks for a plan first, and while steps of yours are open, ending your answer does not end the work: you are asked to go on. If a step needs the user, mark it blocked and say why.";
@@ -66,7 +74,32 @@ const MARK_STATE: Record<(typeof MARKS)[number], TodoState> = { doing: "doing", 
 
 /** A plan's key: its nodes' content, hashed (the times left out). */
 export function todoKey(nodes: readonly TodoNode[]): string {
-  return createHash("sha256").update(JSON.stringify(nodes.map((n) => [n.id, n.title, n.state, n.after ?? [], n.by ?? null, n.note ?? ""]))).digest("hex").slice(0, 32);
+  // (Stage 12.2b: the decisions too, so a call that only adds one is stored; not the history: it moves with the state)
+  return createHash("sha256").update(JSON.stringify(nodes.map((n) => [n.id, n.title, n.state, n.after ?? [], n.by ?? null, n.note ?? "", ...(n.decisions?.length ? [n.decisions.map((d) => d.text)] : [])]))).digest("hex").slice(0, 32);
+}
+
+/** (Stage 12.2b) The newest `max` of a list. */
+const newest = <T>(list: T[], max: number): T[] => (list.length > max ? list.slice(-max) : list);
+/** A node's state changed to `state` (by the agent, or a person's redo): its history and first doing. */
+function stepTo(n: TodoNode, state: TodoState, now: number, by?: "feedback"): void {
+  if (state === "doing" && n.startedAt === undefined) n.startedAt = now;
+  n.history = newest([...(n.history ?? []), { at: now, state, ...(by ? { by } : {}) }], TODO_HISTORY);
+}
+/** A node's note replaced (or emptied): the one before goes to its notes. */
+function noteTo(n: TodoNode, text: string, now: number): void {
+  if (text === (n.note ?? "")) return;
+  if (n.note) n.notes = newest([...(n.notes ?? []), { ...(n.noteAt !== undefined ? { at: n.noteAt } : {}), text: n.note }], TODO_NOTES);
+  if (text) { n.note = text; n.noteAt = now; } else { delete n.note; delete n.noteAt; }
+}
+/** A node given again by set (`old`: the one of that id before): what happened to it stays, its note becomes a former one. */
+function keepRecord(n: TodoNode, old: TodoNode, now: number): void {
+  if (old.startedAt !== undefined) n.startedAt = old.startedAt;
+  if (old.state === "done" && n.state === "done" && old.doneAt !== undefined) n.doneAt = old.doneAt;
+  n.history = old.history ? [...old.history] : [];
+  if (old.state !== n.state) stepTo(n, n.state, now); else if (!n.history.length) delete n.history;
+  if (old.notes?.length) n.notes = [...old.notes];
+  if (old.note) { n.note = old.note; if (old.noteAt !== undefined) n.noteAt = old.noteAt; noteTo(n, "", now); }
+  if (old.decisions?.length) n.decisions = [...old.decisions];
 }
 export const todoPlanOf = (nodes: TodoNode[], at: number): TodoPlan => ({ nodes, key: todoKey(nodes), at });
 
@@ -101,7 +134,7 @@ function nodeOf(v: unknown, at: string, now: number): { node: TodoNode } | { ref
   if ("refuse" in by) return by;
   const after = [...new Set((o.after as string[] | undefined) ?? [])];
   const state = (o.state as TodoState | undefined) ?? "open";
-  return { node: { id: o.id, title: stepText(o.title, TODO_TITLE), state, ...(after.length ? { after } : {}), ...(by.by ? { by: by.by } : {}), ...(by.by || state === "doing" ? { since: now } : {}), ...(state === "done" ? { doneAt: now } : {}) } };
+  return { node: { id: o.id, title: stepText(o.title, TODO_TITLE), state, ...(after.length ? { after } : {}), ...(by.by ? { by: by.by } : {}), ...(by.by || state === "doing" ? { since: now } : {}), ...(state === "done" ? { doneAt: now } : {}), ...(state === "doing" ? { startedAt: now } : {}), history: [{ at: now, state }] } };
 }
 
 /** The first circle among the nodes' `after`, as a path ("a -> b -> a"), or undefined. */
@@ -121,6 +154,46 @@ function cycleOf(nodes: readonly TodoNode[]): string | undefined {
   return undefined;
 }
 
+/** A node to change (its lists copied: the one given stays as it is). */
+const copyNode = (n: TodoNode): TodoNode => ({
+  ...n, ...(n.after ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}),
+  ...(n.history ? { history: n.history.map((s) => ({ ...s })) } : {}), ...(n.notes ? { notes: n.notes.map((s) => ({ ...s })) } : {}), ...(n.decisions ? { decisions: n.decisions.map((s) => ({ ...s })) } : {}),
+});
+
+/** (Stage 12.2b, D622) What a person's redo did: the plan with the node reopened, or why not (nothing changes). */
+export type TodoReopen = { nodes: TodoNode[]; node: TodoNode; to: "doing" | "open" } | { refuse: "no_plan" | "no_node" | "not_ended" };
+/**
+ * A person's redo (the feedback route only; D598: the agent's call never reopens by itself): a done or dropped node
+ * opens again, mine as doing (its turn: the person's message asks for the work), one handed to someone as open (it
+ * follows its owner again). Its `since` is now (a report from before is not about the redo), its doneAt goes, its
+ * history gets the step `by: "feedback"`; its note, decisions and startedAt stay. Another state: "not_ended".
+ */
+export function todoReopen(was: readonly TodoNode[] | undefined, id: string, now: number): TodoReopen {
+  if (!was?.length) return { refuse: "no_plan" };
+  const nodes = was.map(copyNode);
+  const n = nodes.find((x) => x.id === id);
+  if (!n) return { refuse: "no_node" };
+  if (n.state !== "done" && n.state !== "dropped") return { refuse: "not_ended" };
+  const to = todoMine(n) ? "doing" : "open";
+  delete n.doneAt;
+  n.since = now;
+  stepTo(n, to, now, "feedback");
+  n.state = to;
+  return { nodes, node: n, to };
+}
+/**
+ * todoReopen on a session's ProgressDoc (the draft of the caller's commit): its plan and time written when it reopens.
+ * After the commit the caller syncs the list row and pushes, as the tool does (src/agent.ts: the todo tool's `changed`).
+ */
+export function reopenTodo(doc: ProgressLists, id: string, now: number): TodoReopen {
+  const r = todoReopen(doc.todo?.nodes, id, now);
+  if ("refuse" in r) return r;
+  doc.todo = todoPlanOf(r.nodes, now);
+  delete doc.tool;
+  doc.at = now;
+  return { nodes: JSON.parse(JSON.stringify(r.nodes)), node: JSON.parse(JSON.stringify(r.node)), to: r.to };
+}
+
 const sameNode = (a: TodoNode, b: TodoNode) => a.title === b.title && JSON.stringify(a.after ?? []) === JSON.stringify(b.after ?? []) && JSON.stringify(a.by ?? null) === JSON.stringify(b.by ?? null);
 
 /**
@@ -129,7 +202,7 @@ const sameNode = (a: TodoNode, b: TodoNode) => a.title === b.title && JSON.strin
  */
 export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknown, now: number): { nodes: TodoNode[] | null; warn: string[]; handed?: string[] } | { refuse: string } {
   const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-  let nodes: TodoNode[] | undefined = was?.length ? was.map((n) => ({ ...n, ...(n.after ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}) })) : undefined;
+  let nodes: TodoNode[] | undefined = was?.length ? was.map(copyNode) : undefined;
   const marked = new Set<string>();
   const warn: string[] = [];
   // (Stage 12.0f, D614) doing on a node handed to someone: its live state follows its owner, so it stays as it is
@@ -151,7 +224,11 @@ export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknow
         if (got.some((g) => g.id === r.node.id)) return { refuse: `node ${r.node.id} is given twice` };
         got.push(r.node);
       }
-      if (key === "set") { nodes = got; marked.clear(); continue; }
+      if (key === "set") {
+        // (Stage 12.2b) a node that keeps its id keeps what happened to it
+        for (const n of got) { const old = nodes?.find((x) => x.id === n.id); if (old) keepRecord(n, old, now); }
+        nodes = got; marked.clear(); continue;
+      }
       nodes ??= [];
       for (const n of got) {
         const old = nodes.find((x) => x.id === n.id);
@@ -169,9 +246,10 @@ export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknow
         if (state === "doing" && !todoMine(n)) { handed.push(n.id); continue; }
         if (state === "doing" && n.state !== "doing") n.since = now;
         if (state === "done") n.doneAt = n.state === "done" ? n.doneAt ?? now : now; else delete n.doneAt;
+        if (n.state !== state) stepTo(n, state, now);
         n.state = state;
       }
-    } else if (key === "by" || key === "note") {
+    } else if (key === "by" || key === "note" || key === "decision") {
       if (!v || typeof v !== "object" || Array.isArray(v)) return { refuse: `${key} is {id: ${key === "by" ? "owner" : "text"}}` };
       for (const [id, x] of Object.entries(v as Record<string, unknown>)) {
         const n = find(id, key);
@@ -180,10 +258,14 @@ export function applyTodoCall(was: readonly TodoNode[] | undefined, args: unknow
           const b = byOf(x, `node ${n.id}`);
           if ("refuse" in b) return b;
           if (JSON.stringify(b.by ?? null) !== JSON.stringify(n.by ?? null)) { if (b.by) n.by = b.by; else delete n.by; n.since = now; }
+        } else if (key === "decision") {
+          if (typeof x !== "string") return { refuse: `the decision on ${n.id} must be text` };
+          const t = stepText(x, TODO_DECISION);
+          // (the same line as the last one again: a replayed call, not added)
+          if (t && n.decisions?.at(-1)?.text !== t) n.decisions = newest([...(n.decisions ?? []), { at: now, text: t }], TODO_DECISIONS);
         } else {
           if (typeof x !== "string") return { refuse: `the note of ${n.id} must be text` };
-          const t = stepText(x, TODO_NOTE);
-          if (t) n.note = t; else delete n.note;
+          noteTo(n, stepText(x, TODO_NOTE), now);
         }
       }
     }
@@ -281,6 +363,7 @@ export function createTodoTool(deps: TodoToolDeps) {
       doing: Ids, done: Ids, blocked: Ids, open: Ids, drop: Ids,
       by: Type.Optional({ type: "object", additionalProperties: ByArg }),
       note: Type.Optional({ type: "object", additionalProperties: Type.String() }),
+      decision: Type.Optional({ type: "object", additionalProperties: Type.String() }),
     }),
     replay: "safe",
     execute: async (args: any, api: any, context: any) => {

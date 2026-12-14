@@ -1523,7 +1523,8 @@ and cut.
 a graph with the `todo` tool: nodes with an id, a title, what each waits for (`after`) and who does it (`by`: the
 agent itself, a subagent, a team member or a workflow run), such as
 `todo({set: [{id: "read", title: "read the code"}, {id: "fix", title: "fix it", after: ["read"]}]})`; `add` adds nodes,
-`doing`, `done`, `blocked`, `open` and `drop` mark them by id, `note` keeps a result line, `set: []` removes the plan
+`doing`, `done`, `blocked`, `open` and `drop` mark them by id, `note` keeps a result line, `decision` logs a one-line
+choice the agent made on a node (the newest 8 kept, with their times; Stage 12.2b), `set: []` removes the plan
 (at most 50 nodes). That plan wins over the checklists in its answers until removed; "Now" is the agent's node in
 progress, else its next one, else one handed to someone else (with that one's name). A node handed to a subagent or a
 team member is done only when the agent marks it after checking the report. A workflow is one node
@@ -1536,7 +1537,7 @@ plan with the tool, and an approved plan asks the agent to keep it current. Suba
 scripts (`tools.todo`) can use it too. Its card says `To-do 1/3 · Next: fix it` (Stage 12.0a). In the overview the
 row is named To-do, with what is next and how many steps are handed off or back with a report to check; its Details
 lists the nodes in the plan's order (a mark, the id, the title, the state or `← t2, t4` while one waits, whose it is
-and its note) with Hide and Map, and the row's map icon opens the agent map on the plan. The switch adds about 2,200
+and its note) with Hide and Map, and the row's map icon opens the agent map on the plan. The switch adds about 2,300
 characters to every session's prompt; off, progress comes from the checklists in the agent's messages only. (It
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
@@ -2182,7 +2183,7 @@ with its own default and warning).
 | `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account. ssh reads your `~/.ssh/config` with its `ProxyCommand`, `Match exec` and the like (since Stage 6.6c piayn no longer refuses a config it cannot check; piayn's own options come first), but the programs it starts get a small environment (`HOME`, `USER`, `LOGNAME`, `LANG=C`, `SSH_AUTH_SOCK`, and the server's `PATH`, with `/usr/bin` and `/bin`, since Stage 6.6d; no other variable): a program the server's `PATH` does not reach needs its full path (`$HOME/bin/...` works); what such a program leaves running in the background ends with the ssh that started it (since Stage 6.6e: a helper meant to stay must detach itself, as a daemon does). Since Stage 6.8l the connection to a host opens ahead when you are about to use it (the project menu lists one of its projects, a session of one opens), quietly: never with a login question (a host that asks for a password connects at the first request, as before) and a failure waits for that request |
 | `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
 | `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore; each new version is checked in your open piayn tab (see [Design checks](#design-checks)) |
-| `todo` | on | the `todo` tool: the agent keeps its plan as a to-do graph, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 2,200 more characters in every session's prompt |
+| `todo` | on | the `todo` tool: the agent keeps its plan as a to-do graph, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 2,300 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `antigravity` | off | the `antigravity` tool (with `background` on): the agent hands a whole task to Google's Antigravity CLI (`agy`), signed in as you on this computer, as a background task in the session's folder. You approve how piayn runs it (its path, permission mode, isolation, agent) and, by default, allow each run on a card; a run cut off by a server restart goes on in the same conversation at the next start (three times in a row at most). What it is sent goes to Google, which may review it; anyone who can open piayn can approve and allow runs on your Antigravity account. Sign in by running `agy` once in a terminal |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |

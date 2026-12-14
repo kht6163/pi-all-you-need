@@ -27,7 +27,25 @@ export type TodoNode = {
   /** When its owner or its doing changed last: a report after it is one about this node. */
   since?: number;
   doneAt?: number;
+  // (Stage 12.2b, D622: the Work map's detail; kept by the server, never in the model's words — a node from before
+  // has none of these and reads as it did)
+  /** When it was first marked doing (a reopen keeps it). */
+  startedAt?: number;
+  /** Its state changes, oldest first (the newest TODO_HISTORY): `by: "feedback"` for a person's redo (todoReopen). */
+  history?: TodoStep[];
+  /** When `note` was written. */
+  noteAt?: number;
+  /** The notes it had before, oldest first (the newest TODO_NOTES), each with when it was written. */
+  notes?: TodoFormerNote[];
+  /** What the agent decided on it (the tool's `decision`), oldest first (the newest TODO_DECISIONS). */
+  decisions?: TodoLine[];
 };
+/** A state change: when, to what, and `by: "feedback"` when a person's redo reopened it (else the agent's call). */
+export type TodoStep = { at: number; state: TodoState; by?: "feedback" };
+/** A line with its time (a decision). */
+export type TodoLine = { at: number; text: string };
+/** A former note, with when it was written (unknown for one written before Stage 12.2b). */
+export type TodoFormerNote = { at?: number; text: string };
 /** A session's plan: its nodes (in the order given), a key of their content, and when it changed. */
 export type TodoPlan = { nodes: TodoNode[]; key: string; at: number };
 
@@ -38,6 +56,11 @@ export const TODO_NODES = 50;
 export const TODO_AFTER = 16;
 export const TODO_TITLE = 120;
 export const TODO_NOTE = 300;
+/** (Stage 12.2b, D622) The state changes, former notes and decisions a node keeps (the newest), a decision's length. */
+export const TODO_HISTORY = 12;
+export const TODO_NOTES = 5;
+export const TODO_DECISIONS = 8;
+export const TODO_DECISION = 200;
 
 /** An owner's state now: a child (subagent or team member) or a workflow run. */
 export type TodoChild = { status: "working" | "queued" | "idle" | "failed" | "stopped"; answeredAt?: number; sessionId?: string };
