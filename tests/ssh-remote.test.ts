@@ -115,7 +115,7 @@ beforeAll(async () => {
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
-  // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
+  // code mode off: the stub model calls lsp directly (Stage 12.3q, D630: code mode on offers it directly too)
   // (Stage 12.3g) a socket room shorter than the host's session folders: each gets a short alias, in this test's folder
   aliasMax = join(aliasBase, aliasName(root, "123456")).length;
   srvOpts = { home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET, PIAYN_TMP_ALIAS_BASES: aliasBase, PIAYN_TMP_PATH_MAX: String(aliasMax), PIAYN_BG_GATHER_MS: "0", PIAYN_BG_LOG_BYTES: "16384" }, seedProject: true, args: ["--code-mode", "off"] };
