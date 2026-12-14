@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { personRequest } from "../src/mcp/tools.ts";
 import { PLAN_FIRST } from "../src/work-gate.ts";
+import { ProgressDoc } from "../src/progress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
 
@@ -57,6 +58,19 @@ describe("plan first (the stub model)", () => {
     expect(existsSync(join(dir, "b3.txt"))).toBe(true);
     s = await run(steps(write("c1.txt"), write("c2.txt")));
     expect(tools(s).slice(-2).map((t: any) => t.status)).toEqual(["done", "done"]);
+  });
+
+  test("(Stage 12.3a, D625) a job a call makes keeps the entry of the person's message that opened the turn; the card names the jobs it changed", async () => {
+    const own = await A.createSession(agent, dir); // (its own session: the plan of the tests before is not in it)
+    await A.sendMessage(own, `STUB_TOOL:todo ${JSON.stringify({ set: [{ id: "j", title: "x", job: "Scroll follow", state: "done" }] })}`, { requestId: personRequest(), whenBusy: "followUp", choose: agent.chooseNext });
+    await own.waitForIdle(ctx);
+    const s = await summarizedState(own);
+    const page = await own.entries({}, 50, undefined, ctx);
+    const person = page.items.find((e: any) => e.kind === "pi.user" && e.byTaskId == null);
+    const doc: any = await agent.harness.snapshot(ProgressDoc, own.id, ctx);
+    expect(doc.todo.jobs).toEqual([{ id: "j1", name: "Scroll follow", at: expect.any(Number), from: String(person.id), endedAt: expect.any(Number) }]);
+    // the card (src/transcript.ts: progressCall of its details): the jobs it changed, the source of the conversation's chips
+    expect(tools(s).at(-1).progress).toEqual({ done: 1, total: 1, jobs: [{ id: "j1", name: "Scroll follow", done: 1, total: 1, new: true }] });
   });
 
   test("a code mode script is one call, judged before it starts", async () => {

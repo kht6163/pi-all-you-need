@@ -39,7 +39,16 @@ export type TodoNode = {
   notes?: TodoFormerNote[];
   /** What the agent decided on it (the tool's `decision`), oldest first (the newest TODO_DECISIONS). */
   decisions?: TodoLine[];
+  /** (Stage 12.3a, D625) The id of the job (TodoPlan.jobs) it serves; none: the plan's one unnamed job (a plan from before). */
+  job?: string;
 };
+/**
+ * (Stage 12.3a, D625) A job: the user's request a group of nodes serves. The model writes only its name; the server
+ * gives the id ("j1", "j2"…: kept when nodes move, the screen's key), when it was made, the entry that opened it (the
+ * turn's newest placed input: a person's message), when its every node became done or dropped (gone when one opens
+ * again) and, once the TODO_NODES limit emptied it (the oldest ended job first), its numbers.
+ */
+export type TodoJob = { id: string; name: string; from?: string; at: number; endedAt?: number; archived?: { done: number; total: number } };
 /** A state change: when, to what, and `by: "feedback"` when a person's redo reopened it (else the agent's call). */
 export type TodoStep = { at: number; state: TodoState; by?: "feedback" };
 /** A line with its time (a decision). */
@@ -47,7 +56,7 @@ export type TodoLine = { at: number; text: string };
 /** A former note, with when it was written (unknown for one written before Stage 12.2b). */
 export type TodoFormerNote = { at?: number; text: string };
 /** A session's plan: its nodes (in the order given), a key of their content, and when it changed. */
-export type TodoPlan = { nodes: TodoNode[]; key: string; at: number };
+export type TodoPlan = { nodes: TodoNode[]; key: string; at: number; /** (Stage 12.3a, D625) its jobs in the order made; none: one unnamed job. */ jobs?: TodoJob[] };
 
 /** A node id (the same rule as a workflow node's, src/workflow-graph.ts WORKFLOW_NODE_ID). */
 export const TODO_ID = /^[a-z0-9][a-z0-9-]{0,29}$/;
@@ -61,6 +70,9 @@ export const TODO_HISTORY = 12;
 export const TODO_NOTES = 5;
 export const TODO_DECISIONS = 8;
 export const TODO_DECISION = 200;
+/** (Stage 12.3a, D625) The most jobs a plan keeps (the archived ones go first, then the oldest ended), a job name's length. */
+export const TODO_JOBS = 12;
+export const TODO_JOB_NAME = 40;
 
 /** An owner's state now: a child (subagent or team member) or a workflow run. */
 export type TodoChild = { status: "working" | "queued" | "idle" | "failed" | "stopped"; answeredAt?: number; sessionId?: string };
@@ -181,3 +193,47 @@ export function todoCount(nodes: readonly Pick<TodoNode, "state">[]): { done: nu
 }
 /** Whether a plan has open work (an open, doing or blocked node). */
 export const todoOpen = (nodes: readonly Pick<TodoNode, "state">[] | undefined): boolean => !!nodes?.some((n) => n.state === "open" || n.state === "doing" || n.state === "blocked");
+
+/** (Stage 12.3a, D625) A job as the screen reads it: its numbers, a state of its stored nodes, when it moved last. */
+export type TodoJobView = {
+  /** The job's id; "" for the unnamed nodes of a plan that has named jobs (the screen's "to-do"). */
+  id: string;
+  name: string;
+  /** done: its every node done or dropped (or archived); blocked: one is; doing: one is; else open. */
+  state: "open" | "doing" | "blocked" | "done";
+  done: number;
+  total: number;
+  blocked?: number;
+  /** When it was made, and when a node of it last changed state (its history), or ended. */
+  at: number;
+  lastAt: number;
+  from?: string;
+  endedAt?: number;
+  /** Its nodes emptied by the TODO_NODES limit: only these numbers are left. */
+  archived?: true;
+};
+/**
+ * (Stage 12.3a, D625) A plan's jobs (the order made; the unnamed nodes first as id ""), or [] for a plan without named
+ * jobs (one job: the screen shows it as before). Pure: the server's session state and the web compute the same.
+ */
+export function todoJobs(plan: { nodes: readonly TodoNode[]; jobs?: readonly TodoJob[] } | undefined): TodoJobView[] {
+  if (!plan?.jobs?.length) return [];
+  const known = new Set(plan.jobs.map((j) => j.id));
+  const view = (id: string, name: string, nodes: readonly TodoNode[], j?: TodoJob): TodoJobView => {
+    if (j?.archived) {
+      const end = j.endedAt ?? j.at;
+      return { id, name, state: "done", done: j.archived.done, total: j.archived.total, at: j.at, lastAt: end, ...(j.from ? { from: j.from } : {}), endedAt: end, archived: true };
+    }
+    const c = todoCount(nodes);
+    const ended = nodes.length > 0 && nodes.every((n) => n.state === "done" || n.state === "dropped");
+    const state = ended ? "done" : c.blocked ? "blocked" : nodes.some((n) => n.state === "doing") ? "doing" : "open";
+    const at = j?.at ?? Math.min(...nodes.map((n) => n.history?.[0]?.at ?? Infinity));
+    const lastAt = Math.max(Number.isFinite(at) ? at : 0, ...nodes.map((n) => n.history?.at(-1)?.at ?? 0), ...(j?.endedAt !== undefined ? [j.endedAt] : []));
+    return {
+      id, name, state, done: c.done, total: c.total, ...(c.blocked ? { blocked: c.blocked } : {}), at: Number.isFinite(at) ? at : lastAt, lastAt,
+      ...(j?.from ? { from: j.from } : {}), ...(j?.endedAt !== undefined ? { endedAt: j.endedAt } : {}),
+    };
+  };
+  const loose = plan.nodes.filter((n) => !n.job || !known.has(n.job));
+  return [...(loose.length ? [view("", "", loose)] : []), ...plan.jobs.map((j) => view(j.id, j.name, plan.nodes.filter((n) => n.job === j.id), j))];
+}

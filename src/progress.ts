@@ -29,7 +29,7 @@
 import { createHash } from "node:crypto";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { maskClip } from "./mask.ts";
-import { todoByName, todoCount, todoNow, todoOrder, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
+import { todoByName, todoCount, todoJobs, todoNow, todoOrder, TODO_JOB_NAME, TODO_JOBS, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoJob, type TodoJobView, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
 import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { TodoNudge } from "./work-gate.ts";
@@ -134,14 +134,14 @@ export const messageText = (content: unknown): string => typeof content === "str
 /** (Stage 11.9r) The old progress tool's list as todo nodes t1..tn (no dependencies). */
 export const toolNodes = (list: StepList): TodoNode[] => list.steps.map((s, i) => ({ id: `t${i + 1}`, title: s.text, state: s.state }));
 /** A todo plan as a list: its nodes in column order, dropped ones out of the counts and steps, doing as open. */
-export function todoStepList(plan: TodoPlan): StepList & { nodes: TodoNode[] } {
+export function todoStepList(plan: TodoPlan): StepList & { nodes: TodoNode[]; jobs?: TodoJob[] } {
   const c = todoCount(plan.nodes);
   const steps = todoOrder(plan.nodes).filter((n) => n.state !== "dropped").map((n) => ({ text: n.title, state: (n.state === "doing" ? "open" : n.state) as StepState }));
-  return { steps: steps.slice(0, STEPS_KEPT), total: c.total, done: c.done, blocked: c.blocked, key: plan.key, at: plan.at, nodes: plan.nodes };
+  return { steps: steps.slice(0, STEPS_KEPT), total: c.total, done: c.done, blocked: c.blocked, key: plan.key, at: plan.at, nodes: plan.nodes, ...(plan.jobs?.length ? { jobs: plan.jobs } : {}) };
 }
 /** The shown list's source: an answer's checklist or the todo plan ("tool": a state from before Stage 11.9r). */
 export type ListSource = "answer" | "tool" | "todo";
-export type ShownList = StepList & { source: ListSource; nodes?: TodoNode[] };
+export type ShownList = StepList & { source: ListSource; nodes?: TodoNode[]; /** (Stage 12.3a, D625) */ jobs?: TodoJob[] };
 /** The list shown: the todo plan when there is one (the old tool's list read as one), else the answer's. */
 export const shownList = (doc: ProgressLists | undefined): ShownList | undefined =>
   doc?.todo?.nodes?.length ? { ...todoStepList(doc.todo), source: "todo" }
@@ -181,7 +181,7 @@ export const todoAllDone = (plan: Pick<TodoPlan, "nodes"> | undefined): boolean 
  * (doneAt), and how many times a person's redo reopened it among its kept history (reopened); the history, former notes
  * and decisions themselves are the detail route's (GET …/work/<key>), not in the state pushed every few seconds.
  */
-export type TodoNodeView = { id: string; title: string; state: TodoState; after?: string[]; by?: TodoBy; note?: string; since?: number; startedAt?: number; doneAt?: number; reopened?: number };
+export type TodoNodeView = { id: string; title: string; state: TodoState; after?: string[]; by?: TodoBy; note?: string; since?: number; startedAt?: number; doneAt?: number; reopened?: number; /** (Stage 12.3a, D625) its job's id */ job?: string };
 export const TODO_NOTE_SHOWN = 120;
 export const todoNodeView = (n: TodoNode): TodoNodeView => {
   const reopened = n.history?.filter((s) => s.by === "feedback").length ?? 0;
@@ -190,11 +190,17 @@ export const todoNodeView = (n: TodoNode): TodoNodeView => {
     ...(n.after?.length ? { after: [...n.after] } : {}), ...(n.by ? { by: { ...n.by } as TodoBy } : {}),
     ...(n.note ? { note: stepText(n.note, Math.min(TODO_NOTE_SHOWN, TODO_NOTE)) } : {}), ...(n.since !== undefined ? { since: n.since } : {}),
     ...(n.startedAt !== undefined ? { startedAt: n.startedAt } : {}), ...(n.state === "done" && n.doneAt !== undefined ? { doneAt: n.doneAt } : {}), ...(reopened ? { reopened } : {}),
+    ...(n.job ? { job: n.job } : {}),
   };
 };
 
 /** The `progress` field of a session's state (the hub contributor, src/features/progress.ts), or nothing. */
-export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: ListSource; steps: Step[]; nodes?: TodoNodeView[] };
+/**
+ * (Stage 12.3a, D625) With named jobs, `jobs`: each job's view (src/shared/todo.ts todoJobs — the web computes the same
+ * from the nodes and these): its name, numbers, state, when made and last moved, the entry that opened it, its end and
+ * whether the node limit archived it. A plan without named jobs has none (the screen as before).
+ */
+export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: ListSource; steps: Step[]; nodes?: TodoNodeView[]; jobs?: TodoJobView[] };
 export function progressState(list: ShownList | undefined): { progress?: ProgressState } {
   if (!list || !(list.total > 0)) return {};
   const steps = list.steps.slice(0, STEPS_KEPT).map((s) => ({ text: stepText(s.text, STEP_SHOWN), state: s.state }));
@@ -202,7 +208,13 @@ export function progressState(list: ShownList | undefined): { progress?: Progres
   // (a plan: its node now, else only blocked ones left — or waiting behind them — the first blocked one)
   const blockedStep = (): { text: string; blocked: true } | undefined => { const b = list.steps.find((s) => s.state === "blocked"); return b ? { text: b.text, blocked: true } : undefined; };
   const now: { text: string; blocked?: true } | undefined = list.nodes ? (mine !== undefined ? { text: mine } : blockedStep()) : nowStep(list.steps);
-  return { progress: { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now ? { now: stepText(now.text, NOW_SHOWN), ...(now.blocked ? { nowBlocked: true as const } : {}) } : {}), source: list.source, steps, ...(list.nodes ? { nodes: list.nodes.slice(0, STEPS_KEPT).map(todoNodeView) } : {}) } };
+  return { progress: { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now ? { now: stepText(now.text, NOW_SHOWN), ...(now.blocked ? { nowBlocked: true as const } : {}) } : {}), source: list.source, steps, ...(list.nodes ? { nodes: list.nodes.slice(0, STEPS_KEPT).map(todoNodeView) } : {}), ...jobsOf(list) } };
+}
+
+/** (Stage 12.3a, D625) The session state's jobs: names cut to STEP_SHOWN (they are TODO_JOB_NAME already). */
+function jobsOf(list: ShownList): { jobs?: TodoJobView[] } {
+  const jobs = list.nodes && list.jobs?.length ? todoJobs({ nodes: list.nodes, jobs: list.jobs }) : [];
+  return jobs.length ? { jobs: jobs.map((j) => ({ ...j, name: stepText(j.name, STEP_SHOWN) })) } : {};
 }
 
 /** Running now's pill: the numbers and the step now (cut to NOW_SHOWN). */
@@ -210,7 +222,7 @@ export type RunningProgress = { done: number; total: number; blocked?: number; n
 export function runningProgress(doc: ProgressLists | undefined): RunningProgress | undefined {
   const p = progressState(shownList(doc)).progress;
   if (!p) return undefined;
-  const { steps: _s, source: _src, nodes: _n, ...rest } = p;
+  const { steps: _s, source: _src, nodes: _n, jobs: _j, ...rest } = p;
   return rest;
 }
 
@@ -218,15 +230,23 @@ export function runningProgress(doc: ProgressLists | undefined): RunningProgress
 /** The old tool's name: its cards in old transcripts still draw (src/transcript.ts). */
 export const PROGRESS_TOOL = "progress";
 
-/** A progress call's card (the tool card's line, public/app.d/progress.js): its numbers and step now, or cleared. */
-export type ProgressCall = RunningProgress | { cleared: true };
+/**
+ * A progress call's card (the tool card's line, public/app.d/progress.js): its numbers and step now, or cleared.
+ * (Stage 12.3a, D625) A todo call's card also names the jobs that call changed (src/todo.ts todoCardJobs): the
+ * conversation's job chips come from these (a turn's message gets the job its todo calls touched).
+ */
+export type ProgressCallJob = { id: string; name: string; done: number; total: number; new?: true; archived?: true };
+export type ProgressCall = (RunningProgress & { jobs?: ProgressCallJob[] }) | { cleared: true };
 export function progressCall(details: any): ProgressCall | undefined {
   const p = details?.progress;
   if (p === null) return { cleared: true };
   const n = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
   if (!p || !n(p.done) || !n(p.total) || !(p.total > 0) || p.done > p.total) return undefined;
   const now = typeof p.now === "string" && p.now ? stepText(p.now, NOW_SHOWN) : "";
-  return { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(now ? { now, ...(p.nowBlocked === true ? { nowBlocked: true as const } : {}) } : {}) };
+  const jobs = Array.isArray(details?.jobs) ? details.jobs.slice(0, TODO_JOBS).flatMap((j: any): ProgressCallJob[] =>
+    j && typeof j.id === "string" && /^j\d{1,6}$/.test(j.id) && typeof j.name === "string" && j.name && n(j.done) && n(j.total) && j.done <= j.total
+      ? [{ id: j.id, name: stepText(j.name, TODO_JOB_NAME), done: j.done, total: j.total, ...(j.new === true ? { new: true as const } : {}), ...(j.archived === true ? { archived: true as const } : {}) }] : []) : [];
+  return { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(now ? { now, ...(p.nowBlocked === true ? { nowBlocked: true as const } : {}) } : {}), ...(jobs.length ? { jobs } : {}) };
 }
 
 /** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry then, and the list. */

@@ -7,9 +7,9 @@
 // Run: bun run t tests/todo.test.ts
 import { describe, expect, test } from "bun:test";
 import { compileWorkflow } from "../src/workflow-graph.ts";
-import { checklistOf, progressRow, progressState, shownList, todoAllDone, toolNodes } from "../src/progress.ts";
-import { todoCount, todoLive, todoNow, todoOrder, todoOwner, todoRanks, type TodoNode, type TodoWho } from "../src/shared/todo.ts";
-import { applyTodoCall, reopenTodo, TODO_SECTION, TODO_SECTION_CHILD, todoCardOf, todoKey, todoList, todoPlanOf, todoReopen, todoReply, todoSection } from "../src/todo.ts";
+import { checklistOf, progressCall, progressRow, progressState, runningProgress, shownList, todoAllDone, toolNodes } from "../src/progress.ts";
+import { todoCount, todoJobs, todoLive, todoNow, todoOrder, todoOwner, todoRanks, type TodoJob, type TodoNode, type TodoWho } from "../src/shared/todo.ts";
+import { applyTodoCall, reopenTodo, TODO_SECTION, TODO_SECTION_CHILD, todoCardJobs, todoCardOf, todoKey, todoList, todoPlanOf, todoReopen, todoReply, todoSection, type TodoCall } from "../src/todo.ts";
 
 const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 const T0 = 1000, T1 = 2000;
@@ -324,5 +324,133 @@ describe("the prompt sections (D599, design-fix §3.7)", () => {
     expect(todoSection(undefined, undefined)).toBeUndefined();
     expect(TODO_SECTION).toContain("Past two work calls in a turn");
     expect(TODO_SECTION_CHILD).not.toContain("refused");
+  });
+});
+
+describe("jobs (Stage 12.3a, D625): one per user request", () => {
+  const T2 = 3000, T3 = 4000, T4 = 5000;
+  const call = (r: ReturnType<typeof applyTodoCall>): TodoCall => { if ("refuse" in r) throw new Error(r.refuse); return r; };
+  /** A plan as the tool keeps it: nodes and jobs. */
+  const planOf = (r: TodoCall) => ({ nodes: r.nodes!, ...(r.jobs ? { jobs: r.jobs } : {}) });
+  const ids = (p: { nodes: TodoNode[] }) => p.nodes.map((n) => `${n.id}:${n.job ?? "-"}:${n.state}`);
+  const two = call(applyTodoCall(undefined, { set: [{ id: "m1", title: "find the MCP fault", job: "MCP blocked" }, { id: "m2", title: "fix it", job: " mcp BLOCKED ", after: ["m1"] }, { id: "s1", title: "follow the end", job: "Scroll follow" }] }, T0, "41"));
+
+  test("a node's job is a name: the server gives ids, the same name (blanks, case) is one job, the entry that opened it; the answer says so", () => {
+    expect(two.jobs).toEqual([{ id: "j1", name: "MCP blocked", at: T0, from: "41" }, { id: "j2", name: "Scroll follow", at: T0, from: "41" }]);
+    expect(ids(planOf(two))).toEqual(["m1:j1:open", "m2:j1:open", "s1:j2:open"]);
+    expect(two.touched).toEqual([{ id: "j1", name: "MCP blocked", new: true }, { id: "j2", name: "Scroll follow", new: true }]);
+    expect(todoReply(two.nodes!, two.warn, [], two.touched)).toBe('Plan 0/3. Next for you: m1 "find the MCP fault". New jobs "MCP blocked", "Scroll follow".');
+    // a later call: an existing job is not new and keeps its from; a name is masked and cut to 40
+    const more = call(applyTodoCall(planOf(two), { add: [{ id: "s2", title: "test", job: "scroll follow", after: ["s1"] }, { id: "k", title: "k", job: `key ${SECRET} ${"x".repeat(50)}` }] }, T1, "77"));
+    expect(more.jobs!.map((j) => [j.id, j.from, j.at])).toEqual([["j1", "41", T0], ["j2", "41", T0], ["j3", "77", T1]]);
+    expect(more.jobs![2]!.name).not.toContain("ghp_");
+    expect(more.jobs![2]!.name.length).toBeLessThanOrEqual(40);
+    expect(more.touched!.map((t) => [t.id, !!t.new])).toEqual([["j2", false], ["j3", true]]);
+    // add again (replay) is the same plan; the same id in another job is other content
+    expect(call(applyTodoCall(planOf(more), { add: [{ id: "s2", title: "test", job: "Scroll follow", after: ["s1"] }] }, T2)).nodes).toEqual(more.nodes);
+    expect(refusal(applyTodoCall(planOf(more), { add: [{ id: "s2", title: "test", job: "MCP blocked" }] }, T2))).toMatch(/node s2 is already in the plan with other content/);
+    expect(refusal(applyTodoCall(planOf(two), { set: [{ id: "a", title: "a", job: 5 }] }, T2))).toMatch(/node a: job is the name of the user's request/);
+    // the key follows a node's job
+    expect(todoKey(two.nodes!, two.jobs)).not.toBe(todoKey(two.nodes!.map(({ job: _j, ...n }) => n)));
+  });
+
+  test("set replaces only the jobs it names (and the ids it gives); unnamed nodes are one group; set [] removes all", () => {
+    const r = call(applyTodoCall(planOf(two), { set: [{ id: "m3", title: "restart the server", job: "MCP blocked" }] }, T1));
+    expect(ids(planOf(r))).toEqual(["s1:j2:open", "m3:j1:open"]);
+    expect(r.touched).toEqual([{ id: "j1", name: "MCP blocked" }]);
+    // a set that gives an id of another job moves it, with its record; that job goes when left empty
+    const d = call(applyTodoCall(planOf(two), { done: ["s1"], note: { s1: "ok" } }, T1));
+    const moved = call(applyTodoCall(planOf(d), { set: [{ id: "s1", title: "follow the end", job: "MCP blocked", state: "done" }] }, T2));
+    expect(ids(planOf(moved))).toEqual(["s1:j1:done"]);
+    expect(moved.nodes![0]).toMatchObject({ doneAt: T1, notes: [{ at: T1, text: "ok" }] });
+    expect(moved.jobs!.map((j) => j.id)).toEqual(["j1"]);
+    // unnamed nodes in a plan with jobs: their own group
+    const loose = call(applyTodoCall(planOf(two), { add: [{ id: "u", title: "tidy" }] }, T1));
+    expect(ids(planOf(call(applyTodoCall(planOf(loose), { set: [{ id: "v", title: "other" }] }, T2))))).toEqual(["m1:j1:open", "m2:j1:open", "s1:j2:open", "v:-:open"]);
+    // a plan from before (no jobs): set replaces it whole, as before; a named set keeps its nodes as the unnamed group
+    const old: TodoNode[] = [{ id: "a", title: "a", state: "done" }, { id: "b", title: "b", state: "open" }];
+    expect(call(applyTodoCall({ nodes: old, jobs: [] }, { set: [{ id: "c", title: "c" }] }, T1))).toEqual({ nodes: [{ id: "c", title: "c", state: "open", history: [{ at: T1, state: "open" }] }], warn: [] });
+    expect(ids(planOf(call(applyTodoCall({ nodes: old }, { set: [{ id: "c", title: "c", job: "New" }] }, T1))))).toEqual(["a:-:done", "b:-:open", "c:j1:open"]);
+    expect(applyTodoCall(planOf(two), { set: [] }, T1)).toEqual({ nodes: null, warn: [] });
+  });
+
+  test("after stays within a job: across jobs refused (set, add, a move); a node moved with what it waits for is fine", () => {
+    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "s2", title: "x", job: "Scroll follow", after: ["m1"] }] }, T1))).toBe("node s2 waits for m1 of another job: after stays within a job");
+    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "u", title: "x", after: ["s1"] }] }, T1))).toMatch(/node u waits for s1 of another job/);
+    expect(refusal(applyTodoCall(planOf(two), { job: { m1: "Scroll follow" } }, T1))).toMatch(/node m2 waits for m1 of another job/);
+    const both = call(applyTodoCall(planOf(two), { job: { m1: "Scroll follow", m2: "Scroll follow" } }, T1));
+    expect(ids(planOf(both))).toEqual(["m1:j2:open", "m2:j2:open", "s1:j2:open"]);
+    expect(both.jobs!.map((j) => j.id)).toEqual(["j2"]); // (j1 left empty: gone)
+  });
+
+  test("job {id: name} moves a node (a person said it belongs elsewhere): to a job, a new one, none; refusals", () => {
+    const r = call(applyTodoCall(planOf(two), { job: { s1: "Tool names" } }, T1, "90"));
+    expect(ids(planOf(r))).toEqual(["m1:j1:open", "m2:j1:open", "s1:j3:open"]);
+    expect([r.jobs!.map((j) => [j.id, j.name, j.from]), r.touched]).toEqual([[["j1", "MCP blocked", "41"], ["j3", "Tool names", "90"]], [{ id: "j3", name: "Tool names", new: true }]]);
+    expect(ids(planOf(call(applyTodoCall(planOf(two), { job: { s1: "" } }, T1))))).toEqual(["m1:j1:open", "m2:j1:open", "s1:-:open"]);
+    expect(refusal(applyTodoCall(planOf(two), { job: { zz: "x" } }, T1))).toMatch(/job: "zz" is not a node/);
+    expect(refusal(applyTodoCall(planOf(two), { job: { s1: 3 } }, T1))).toMatch(/node s1: job is the name/);
+    expect(refusal(applyTodoCall(planOf(two), { job: "x" }, T1))).toMatch(/job is \{id: name\}/);
+  });
+
+  test("endedAt: when every node of a job is done or dropped; a mark that opens one, or a person's redo, clears it", () => {
+    const e = call(applyTodoCall(planOf(two), { done: ["s1"] }, T1));
+    expect(e.jobs!.map((j) => j.endedAt)).toEqual([undefined, T1]);
+    const again = call(applyTodoCall(planOf(e), { note: { s1: "x" } }, T2));
+    expect(again.jobs![1]!.endedAt).toBe(T1); // (stays when it was ended already)
+    expect(call(applyTodoCall(planOf(e), { open: ["s1"] }, T2)).jobs![1]!.endedAt).toBeUndefined();
+    const doc: any = { todo: todoPlanOf(e.nodes!, T1, e.jobs) };
+    const r = reopenTodo(doc, "s1", T3);
+    expect(["refuse" in r ? r : r.to, doc.todo.jobs.map((j: TodoJob) => j.endedAt), doc.todo.key === todoKey(doc.todo.nodes, doc.todo.jobs)]).toEqual(["doing", [undefined, undefined], true]);
+  });
+
+  test("the node limit: the oldest ended job is archived (its numbers kept, its name takes nodes again); none ended: refused; at most 12 jobs", () => {
+    const many = (job: string, n: number, p: string, state = "done") => Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, title: `${p}${i}`, job, state }));
+    let p = planOf(call(applyTodoCall(undefined, { set: many("Old", 20, "o") }, T0)));
+    p = planOf(call(applyTodoCall(p, { add: [...many("Mid", 19, "m"), { id: "m19", title: "m19", job: "Mid", state: "dropped" }] }, T1)));
+    const r = call(applyTodoCall(p, { add: many("New", 15, "n", "open") }, T2));
+    expect([r.nodes!.length, r.jobs!.map((j) => [j.name, j.archived ?? null, j.endedAt ?? null])]).toEqual([35, [["Old", { done: 20, total: 20 }, T0], ["Mid", null, T1], ["New", null, null]]]);
+    expect(r.touched).toEqual([{ id: "j1", name: "Old", archived: true }, { id: "j3", name: "New", new: true }]);
+    expect(todoReply(r.nodes!, r.warn, [], r.touched)).toMatch(/New job "New"\. Ended job "Old" archived \(the plan's 50-node limit\)\.$/);
+    const views = todoJobs(planOf(r));
+    expect(views.map((v) => [v.id, v.state, v.done, v.total, v.archived ?? false])).toEqual([["j1", "done", 20, 20, true], ["j2", "done", 19, 19, false], ["j3", "open", 0, 15, false]]);
+    expect(todoList(r.nodes!, r.jobs).split("\n").slice(0, 3)).toEqual(["Plan 19/34, 3 jobs:", 'Job "Old" 20/20 (ended; its nodes archived)', 'Job "Mid" 19/19 (ended):']);
+    // its name again: the job takes nodes (no longer archived)
+    const back = call(applyTodoCall(planOf(r), { add: [{ id: "o-redo", title: "redo", job: "old" }] }, T3));
+    expect(back.jobs![0]).toEqual({ id: "j1", name: "Old", at: T0, ...(back.jobs![0]!.from ? { from: back.jobs![0]!.from } : {}) });
+    // none ended: refused as before
+    const open = planOf(call(applyTodoCall(undefined, { set: many("A", 40, "a", "open") }, T0)));
+    expect(refusal(applyTodoCall(open, { add: many("B", 11, "b", "open") }, T1))).toBe("a plan holds at most 50 nodes");
+    // 12 jobs: the oldest archived goes first, then the oldest ended (with its nodes); 13 open ones refused
+    let q = planOf(call(applyTodoCall(undefined, { set: [{ id: "x0", title: "x", job: "J0", state: "done" }] }, T0)));
+    for (let i = 1; i < 12; i++) q = planOf(call(applyTodoCall(q, { add: [{ id: `x${i}`, title: "x", job: `J${i}` }] }, T0 + i)));
+    const thirteen = call(applyTodoCall(q, { add: [{ id: "x12", title: "x", job: "J12" }] }, T4));
+    expect([thirteen.jobs!.length, thirteen.jobs![0]!.name, thirteen.nodes!.some((n) => n.id === "x0")]).toEqual([12, "J1", false]);
+    const allOpen = planOf(call(applyTodoCall(q, { open: ["x0"] }, T4)));
+    expect(refusal(applyTodoCall(allOpen, { add: [{ id: "x12", title: "x", job: "J12" }] }, T4))).toBe("a plan holds at most 12 jobs: finish or drop the nodes of one");
+  });
+
+  test("the session state and the card: jobs (the unnamed group first), a node's job; none for a plan without jobs; the list by job", () => {
+    const p = call(applyTodoCall(planOf(two), { add: [{ id: "u", title: "tidy", state: "doing" }], done: ["s1"], blocked: ["m2"] }, T1));
+    const st = progressState(shownList({ todo: todoPlanOf(p.nodes!, T1, p.jobs) })).progress!;
+    expect(st.jobs).toEqual([
+      { id: "", name: "", state: "doing", done: 0, total: 1, at: T1, lastAt: T1 },
+      { id: "j1", name: "MCP blocked", state: "blocked", done: 0, total: 2, blocked: 1, at: T0, lastAt: T1, from: "41" },
+      { id: "j2", name: "Scroll follow", state: "done", done: 1, total: 1, at: T0, lastAt: T1, from: "41", endedAt: T1 },
+    ]);
+    expect(st.nodes!.find((n) => n.id === "s1")!.job).toBe("j2");
+    expect(st.nodes!.find((n) => n.id === "u")!.job).toBeUndefined();
+    expect(runningProgress({ todo: todoPlanOf(p.nodes!, T1, p.jobs) })).not.toHaveProperty("jobs");
+    // a plan without jobs: no jobs field, the list as before
+    expect(progressState(shownList({ todo: todoPlanOf([{ id: "a", title: "a", state: "open" }], 1) })).progress).not.toHaveProperty("jobs");
+    expect(todoJobs({ nodes: p.nodes!.map(({ job: _j, ...n }) => n) })).toEqual([]);
+    expect(todoList(p.nodes!, p.jobs)).toBe('Plan 1/4, 3 jobs:\nNo job 0/1:\n- u [doing] "tidy"\nJob "MCP blocked" 0/2:\n- m1 [open] "find the MCP fault"\n- m2 [blocked] "fix it" after m1\nJob "Scroll follow" 1/1 (ended):\n- s1 [done] "follow the end"');
+    // the card: the jobs this call changed, with their numbers (the chips' source); none without
+    expect(todoCardJobs(p.nodes!, p.jobs, p.touched)).toEqual([{ id: "j1", name: "MCP blocked", done: 0, total: 2 }, { id: "j2", name: "Scroll follow", done: 1, total: 1 }]);
+    expect(todoCardJobs(two.nodes!, two.jobs, undefined)).toBeUndefined();
+    // read back from a card's details (src/transcript.ts): checked, a name masked and cut; others left out
+    expect(progressCall({ progress: { done: 0, total: 2 }, jobs: [{ id: "j1", name: `MCP ${SECRET}`, done: 0, total: 2, new: true }, { id: "x", name: "bad", done: 0, total: 1 }, { id: "j2", name: "n", done: 3, total: 1 }] }))
+      .toEqual({ done: 0, total: 2, jobs: [{ id: "j1", name: "MCP [REDACTED]", done: 0, total: 2, new: true }] });
+    expect(progressCall({ progress: { done: 0, total: 2 } })).toEqual({ done: 0, total: 2 });
   });
 });
