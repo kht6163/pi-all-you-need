@@ -107,4 +107,36 @@ export default [
       }
     },
   },
+  {
+    // (Stage 12.3b, D625; design jobs §1) a plan of two jobs: a band per job, the ended one a line, the filter's chips
+    // under the pane's head (kept in sight while the bands scroll; a phone: one line scrolled sideways, the page not wider)
+    name: "agent-graph: a plan of two jobs — a band per job, the ended one folded to a line, the filter (one line on a phone)",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await submit(page, tool("todo", { set: [
+        { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"] },
+        { id: "s1", title: "repro", job: "Scroll follow", state: "done" },
+      ] }));
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
+      const JOBS = `[...document.querySelectorAll("#amap-map [data-job]")]`;
+      try {
+        await page.until(`!document.getElementById("amap-btn").hidden`, "the map's button");
+        if (!(await page.eval<boolean>(SHOWN))) await page.eval(`document.getElementById("amap-btn").click()`);
+        await page.until(`${SHOWN} && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the two jobs' bands");
+        expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 2]);
+        await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
+        expect(await page.eval<string[]>(LOOKS)).toEqual([]);
+        // a phone: the chips on one line, the page no wider than the screen
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && ${CARD("todo/w3")} && ${FITS}`, what: "the jobs on the phone" });
+        expect(await page.eval<unknown[]>(`[new Set([...document.querySelectorAll("#amap-map .amap-jf-b")].map((b) => Math.round(b.getBoundingClientRect().top))).size, document.documentElement.scrollWidth <= innerWidth]`)).toEqual([1, true]);
+        // the filter stays in sight as the bands scroll
+        await page.eval(`(() => { const b = ${MAP}.querySelector(".amap-body"); b.scrollTop = b.scrollHeight; })()`);
+        await page.until(`(() => { const b = ${MAP}.querySelector(".amap-body").getBoundingClientRect(), f = ${MAP}.querySelector(".amap-jf").getBoundingClientRect(); return f.top >= b.top - 1 && f.top <= b.top + 2; })()`, "the filter at the top of the scrolled pane");
+      } finally {
+        await viewport(page, null);
+      }
+    },
+  },
 ] satisfies E2EStep[];

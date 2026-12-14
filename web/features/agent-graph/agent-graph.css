@@ -262,3 +262,58 @@
   .amap-f{ padding:var(--s-2) var(--s-3) calc(var(--s-2) + env(safe-area-inset-bottom)); }
   .amap-f .amap-seg-b, .amap-f-send, .amap-f-main, .amap-f-tell{ min-height:44px; }
 }
+
+/* (Stage 12.3b, D625; design jobs §1, mock .wt/notes/12.3/mocks/jobs) A plan of more than one job: the filter's chips
+   (under the pane's head, kept in sight as the bands scroll; a phone: one line scrolled sideways) and a band per job —
+   its head (fold, the state pill, the name, done of total; the owners, the last activity, Show in chat; a 4 px bar),
+   its cards inside; an ended job folded to one line. The job's state colours its pill and its mark only. */
+.amap-jf{ position:sticky; top:calc(-1 * var(--s-3)); z-index:3; display:flex; flex-wrap:wrap; gap:6px; margin:calc(-1 * var(--s-3)) calc(-1 * var(--s-4)) var(--s-3); padding:var(--s-2) var(--s-4); background:var(--bg); border-bottom:1px solid var(--border); }
+.amap-jf-b{ --c:var(--fg-muted); display:inline-flex; align-items:center; gap:6px; flex:none; max-width:100%; height:30px; padding:0 11px; border:1px solid var(--border-strong); border-radius:var(--r-full); font-size:13px; font-weight:500; color:var(--fg-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.amap-jf-b:hover{ background:var(--hover); color:var(--fg); }
+.amap-jf-b:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+.amap-jf-b[aria-pressed=true]{ background:var(--active); border-color:var(--fg-muted); color:var(--fg); font-weight:700; }
+.amap-jf-b > .amap-pi, .amap-jf-b > .amap-pd{ color:var(--c); }
+.amap-jf-n{ min-width:0; max-width:16em; overflow:hidden; text-overflow:ellipsis; }
+.amap-jf-c{ font-weight:600; }
+.amap-jf-b--doing, .amap-job--doing{ --c:var(--live); }
+.amap-jf-b--done, .amap-job--done{ --c:var(--success); }
+.amap-jf-b--reported, .amap-jf-b--blocked, .amap-job--reported, .amap-job--blocked{ --c:var(--attn); }
+.amap-jf-b--failed, .amap-job--failed{ --c:var(--danger); }
+.amap-job-hid{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:0 0 var(--s-3); font-size:13px; color:var(--fg-muted); }
+.amap-job-all, .amap-job-go{ min-height:24px; color:var(--fg); font-weight:600; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
+.amap-job{ --c:var(--fg-muted); margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }
+.amap-job--doing:not(.amap-job--line){ border-color:color-mix(in oklch, var(--live) 35%, transparent); }
+.amap-job-h{ display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px; align-items:center; padding:8px 12px 10px 6px; border-radius:11px 11px 0 0; background:var(--surface); }
+.amap-job-t{ min-width:0; margin:0; font-size:15px; }
+.amap-job-b{ display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; min-height:32px; padding:0 4px; border-radius:var(--r-sm); color:var(--fg); text-align:left; }
+.amap-job-b:hover{ background:var(--hover); }
+.amap-job-st{ --stt:var(--c); }
+.amap-job-n{ min-width:0; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.amap-job-c{ font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.amap-job-c small{ font-size:12px; color:var(--fg-muted); }
+.amap-job-m{ grid-column:1 / 3; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 0 calc(1em + 12px); font-size:12.5px; color:var(--fg-muted); }
+.amap-job-o{ display:inline-flex; flex-wrap:wrap; align-items:center; min-width:0; }
+.amap-job-ow{ display:inline-flex; align-items:center; gap:3px; white-space:pre; }
+.amap-job-w{ font-variant-numeric:tabular-nums; }
+.amap-job-m .amap-job-go{ margin-left:auto; }
+.amap-job-bar{ grid-column:1 / 3; height:4px; margin:4px 0 0 calc(1em + 12px); width:calc(100% - 1em - 12px); }
+.amap-job-in{ padding:var(--s-2) var(--s-3) var(--s-3); border-top:1px solid var(--border); }
+.amap-job-in > .amap-graph{ margin-top:0; }
+.amap-job-end{ margin:var(--s-4) 0 var(--s-2); font-size:12px; font-weight:700; color:var(--fg-muted); }
+.amap-job--line{ display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; background:var(--surface); }
+.amap-jl{ flex:1; min-width:0; margin:0; font-size:14px; }
+.amap-jl-b{ display:grid; grid-template-columns:1em auto minmax(0,1fr) auto; gap:8px; align-items:center; width:100%; min-height:46px; padding:0 12px 0 8px; border-radius:11px; color:var(--fg); text-align:left; }
+button.amap-jl-b:hover{ background:var(--hover); }
+.amap-jl-k{ display:inline-flex; color:var(--c); }
+.amap-jl-t{ min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.amap-jl-r{ font-size:12.5px; font-weight:400; color:var(--fg-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.amap-jl-r b{ color:var(--c); font-weight:700; }
+.amap-job--line > .amap-job-go{ margin:0 12px 0 auto; padding:0 0 8px calc(1em + 16px); }
+#log [data-job-hit]{ outline:2px solid var(--ring); outline-offset:3px; border-radius:var(--r-md); }
+@media (max-width: 899px){
+  .amap-jf{ top:calc(-1 * var(--s-2)); flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin:calc(-1 * var(--s-2)) calc(-1 * var(--s-3)) var(--s-3); padding:var(--s-2) var(--s-3); }  /* (the body's phone padding) */
+  .amap-jf-b{ height:36px; }
+  .amap-job-m .amap-job-go{ margin-left:0; }
+  .amap-job-go, .amap-job-all{ min-height:32px; }
+  .amap-job-in{ padding:var(--s-2) var(--s-2) var(--s-3); }
+}

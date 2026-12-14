@@ -14,10 +14,12 @@
 // polite live region's sentence (a card's new state, a feedback sent — Body.tsx draws it, graph or detail); `dotAnswer`:
 // the dot is for a feedback's answer (its aria-label says so); `seen`: bumped when this browser saw a card's answers
 // (auto.ts markAnswersSeen — the summary's "Feedback answers n" counts those not seen).
+// (Stage 12.3b, D625) `job`: the job it was opened for (a job chip's id in the conversation, track J3): its band shows,
+// unfolded, the filter showing all when it hid it.
 import { createStore } from "zustand/vanilla";
 
-export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; by: string; dot: boolean; dotAnswer: boolean; detail: string; quote: { n: number; key: string; text: string }; said: string; seen: number };
-export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, by: "", dot: false, dotAnswer: false, detail: "", quote: { n: 0, key: "", text: "" }, said: "", seen: 0 }));
+export type AgmState = { open: boolean; run: string; job: string; seq: number; focus: boolean; by: string; dot: boolean; dotAnswer: boolean; detail: string; quote: { n: number; key: string; text: string }; said: string; seen: number };
+export const agm = createStore<AgmState>(() => ({ open: false, run: "", job: "", seq: 0, focus: false, by: "", dot: false, dotAnswer: false, detail: "", quote: { n: 0, key: "", text: "" }, said: "", seen: 0 }));
 /** (Stage 12.2g) The live region's sentence. */
 export function say(text: string): void { agm.setState({ said: text }); }
 
@@ -29,16 +31,16 @@ export function closeDetail(): void { if (agm.getState().detail) agm.setState({ 
 export function quoteFeedback(key: string, text: string): void { agm.setState((s) => ({ quote: { n: s.quote.n + 1, key, text } })); }
 
 let back: HTMLElement | null = null;
-/** Opens the open session's agent map, the focus into it (`run`: a workflow run's id, its band shown); open already: goes to that run. */
-export function openAgentMap(o: { run?: string } = {}): void {
+/** Opens the open session's agent map, the focus into it (`run`: a workflow run's id, its band shown; `job`: a job's id, its band shown); open already: goes to that run or job. */
+export function openAgentMap(o: { run?: string; job?: string } = {}): void {
   const was = agm.getState(), a = document.activeElement;
   if (!was.open) back = a instanceof HTMLElement && a !== document.body ? a : null;
-  agm.setState({ open: true, run: o.run ?? "", seq: was.seq + 1, focus: true, by: "person", ...(o.run ? { detail: "" } : {}) });
+  agm.setState({ open: true, run: o.run ?? "", job: o.job ?? "", seq: was.seq + 1, focus: true, by: "person", ...(o.run || o.job ? { detail: "" } : {}) });
 }
 /** Closes it as the person did (no automatic opening there again); `refocus`: the focus back to where it was opened from, else the top bar's button (a phone: the switch's Map). */
 export function closeAgentMap(refocus = false): void {
   if (!agm.getState().open) return;
-  agm.setState({ open: false, run: "", focus: false, by: "person", detail: "" });
+  agm.setState({ open: false, run: "", job: "", focus: false, by: "person", detail: "" });
   const b = back;
   back = null;
   if (refocus) (b?.isConnected && b.getClientRects().length && !b.closest("[hidden]") ? b

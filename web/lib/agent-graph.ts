@@ -12,7 +12,7 @@
 // middle. Before, the levels were columns left to right (D607), the graph only in a pane of 420 px or more and a list
 // under it (D610): a 480 px pane cut the third column. Only numbers go into an edge's path; a state goes into a class
 // only through the allowed words (agState, D589).
-import { TODO_AFTER, TODO_ID, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
+import { TODO_AFTER, TODO_ID, TODO_JOB_NAME, TODO_JOBS, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
 import { subagentProgress } from "./subagents";
 import { teamMembers } from "./teams";
 import { workflowRuns } from "./workflows-first";
@@ -48,6 +48,8 @@ export function mapTodo(state: any): TodoNode[] {
       // (Stage 12.2b, D622: the state's view carries when it was first doing and when done — the card's "took")
       ...(Number.isSafeInteger(n.startedAt) && n.startedAt > 0 ? { startedAt: n.startedAt } : {}),
       ...(Number.isSafeInteger(n.doneAt) && n.doneAt > 0 ? { doneAt: n.doneAt } : {}),
+      // (Stage 12.3b, D625: the job it serves, the server's id)
+      ...(typeof n.job === "string" && JOB.test(n.job) && n.job ? { job: n.job } : {}),
     });
   }
   return out;
@@ -279,6 +281,88 @@ export function mapNow(m: AgentMap): NowRow[] {
     (row.turn ? wait : work).push(row);
   }
   return [...work, ...wait];
+}
+
+// ---- the jobs (Stage 12.3b, D625; design jobs §1): a plan of more than one job is a band per job
+/** A job's word for its head's pill: a failed, to-check or blocked node first (attention), else at work, waiting, done. */
+export type MapJobState = "failed" | "reported" | "blocked" | "doing" | "waiting" | "done";
+export type MapOwner = { kind: "me" | "subagent" | "team" | "workflow"; name: string };
+export type MapJob = {
+  /** The server's id ("": the nodes no job names — the plan's "To-do"), its name, numbers, times, the entry that opened it. */
+  id: string; name: string; done: number; total: number; at: number; lastAt: number; from?: string; endedAt?: number;
+  /** Its nodes emptied by the plan's 50-node limit: a summary line only. */
+  archived?: true;
+  state: MapJobState;
+  /** attn: a node failed, to check or blocked (the first group); ended: every node done or dropped (the last group, folded). */
+  attn: boolean; ended: boolean;
+  /**
+   * This browser's keys: the job's (`<id>@<at>` — a plan made again reuses j1) for the filter, its fold's (an ended
+   * one's with when it ended: reopened, the key changes and it unfolds).
+   */
+  key: string; fold: string;
+  /** Its cards in the plan's order, its owners (by first card: mine, a subagent, a team member, a workflow). */
+  todo: TodoCard[]; owners: MapOwner[];
+};
+const JOB = /^(?:j\d{1,9})?$/;
+const JOB_STATES = ["open", "doing", "blocked", "done"];
+type JobRow = Pick<MapJob, "id" | "name" | "done" | "total" | "at" | "lastAt" | "from" | "endedAt" | "archived"> & { state: string };
+/** state.progress.jobs read safely (Stage 12.3a's TodoJobView; sent only when a job has a name), [] when none. */
+export function mapJobList(state: any): JobRow[] {
+  const p = state && state.progress, out: JobRow[] = [], seen = new Set<string>();
+  if (!p || p.source !== "todo" || !Array.isArray(p.jobs)) return out;
+  for (const j of p.jobs) {
+    if (out.length > TODO_JOBS) break;
+    if (!j || typeof j.id !== "string" || !JOB.test(j.id) || seen.has(j.id)) continue;
+    seen.add(j.id);
+    const total = whole(j.total), at = whole(j.at);
+    out.push({
+      id: j.id, name: str(j.name, TODO_JOB_NAME), state: JOB_STATES.includes(j.state) ? j.state : "open", done: Math.min(whole(j.done), total), total, at, lastAt: Math.max(at, whole(j.lastAt)),
+      ...(typeof j.from === "string" && ID.test(j.from) ? { from: j.from } : {}), ...(whole(j.endedAt) ? { endedAt: whole(j.endedAt) } : {}), ...(j.archived === true ? { archived: true as const } : {}),
+    });
+  }
+  return out;
+}
+/**
+ * The map's jobs (design jobs §1), or null when the plan has one job or none (the map as before: one "To-do" band, no
+ * filter, no job heads). Each job: its cards (a node naming no known job is the unnamed one's), its state (a failed node,
+ * one to check, a blocked one — attention — else at work, waiting, done), its owners. In order: the jobs needing
+ * attention, then those at work or waiting, by their last activity (newest first), then the ended ones by when they
+ * ended (newest first).
+ */
+export function mapJobs(state: any, m: AgentMap): MapJob[] | null {
+  const rows = mapJobList(state);
+  if (rows.length < 2) return null;
+  const known = new Set(rows.map((j) => j.id));
+  const of = (c: TodoCard) => (c.node.job && known.has(c.node.job) ? c.node.job : "");
+  const jobs = rows.map((j): MapJob => {
+    const todo = j.archived ? [] : m.todo.filter((c) => of(c) === j.id);
+    const has = (w: TodoLive) => todo.some((c) => c.live === w);
+    const ended = !!j.archived || j.state === "done" || (todo.length > 0 && todo.every((c) => c.live === "done" || c.live === "dropped"));
+    const state: MapJobState = has("failed") ? "failed" : has("reported") ? "reported" : has("blocked") || (!ended && j.state === "blocked") ? "blocked"
+      : ended ? "done" : has("doing") || has("delegated") ? "doing" : "waiting";
+    const owners: MapOwner[] = [];
+    for (const c of todo) {
+      const o = c.owner, w: MapOwner = o.kind === "me" ? { kind: "me", name: "" } : { kind: o.kind, name: o.name };
+      if (!owners.some((x) => x.kind === w.kind && x.name === w.name)) owners.push(w);
+    }
+    const key = `${j.id || "-"}@${j.at}`;
+    return { ...j, state, attn: state === "failed" || state === "reported" || state === "blocked", ended, key, fold: ended ? `job:${key}:${j.endedAt ?? 0}` : `job:${key}`, todo, owners };
+  });
+  const group = (j: MapJob) => (j.attn ? 0 : j.ended ? 2 : 1);
+  return jobs.sort((a, b) => group(a) - group(b) || (group(a) === 2 ? (b.endedAt ?? b.lastAt) - (a.endedAt ?? a.lastAt) : b.lastAt - a.lastAt));
+}
+/** The job filter's choices: all, the jobs not ended ("live"), or one job's key. */
+export type JobPick = "all" | "live" | string;
+/** The jobs a filter shows (a job's key no job has any more: all) and how many it hides. */
+export function jobsShown(jobs: readonly MapJob[], pick: JobPick): { shown: MapJob[]; hidden: number; pick: JobPick } {
+  const p = pick === "live" || jobs.some((j) => j.key === pick) ? pick : "all";
+  const shown = p === "all" ? [...jobs] : p === "live" ? jobs.filter((j) => !j.ended) : jobs.filter((j) => j.key === p);
+  return { shown, hidden: jobs.length - shown.length, pick: p };
+}
+/** The job a card (its data-f key) or a run (by its id, handed by a node) is in, or undefined. */
+export function jobOfKey(jobs: readonly MapJob[], m: AgentMap, k: { card?: string; run?: string }): MapJob | undefined {
+  const node = k.card?.startsWith("todo/") ? k.card.slice(5) : k.run ? Object.entries(m.under).find(([, r]) => r.id === k.run)?.[0] : undefined;
+  return node ? jobs.find((j) => j.todo.some((c) => c.node.id === node)) : undefined;
 }
 
 /** Whether the map has anything to show (a plan, a run or a live child): the buttons that open it show only then. */

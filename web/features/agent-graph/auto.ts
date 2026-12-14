@@ -75,8 +75,8 @@ export function mapWidth(): number { const n = Number(read(W_KEY)); return Numbe
 export function setMapWidth(w: number): void { write(W_KEY, String(Math.round(w))); }
 
 /** Closes it with no record (no session, a phone's session switch, the room for the right panel). */
-export function hideAgentMap(): void { if (agm.getState().open || agm.getState().dot) agm.setState({ open: false, run: "", focus: false, by: "auto", dot: false, dotAnswer: false, detail: "" }); }
-const show = (): void => agm.setState((s) => ({ open: true, run: "", seq: s.seq + 1, focus: false, by: "auto" }));
+export function hideAgentMap(): void { if (agm.getState().open || agm.getState().dot) agm.setState({ open: false, run: "", job: "", focus: false, by: "auto", dot: false, dotAnswer: false, detail: "" }); }
+const show = (): void => agm.setState((s) => ({ open: true, run: "", job: "", seq: s.seq + 1, focus: false, by: "auto" }));
 
 /** Whether a state has anything the map shows: a to-do plan, a workflow run, a child or a team member. */
 export function mapAny(state: any): boolean {

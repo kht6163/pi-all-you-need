@@ -6,7 +6,7 @@
 // unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -223,4 +223,58 @@ test("the states' symbols and classes: the nine live words, the run's and the ag
   expect(Object.keys(TODO_SYMBOL).sort()).toEqual(["blocked", "delegated", "doing", "done", "dropped", "failed", "ready", "reported", "waiting"]);
   for (const w of [...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]) expect(agState(w)).toBe(w);
   expect(agState('x" onclick="y')).toBe("waiting");
+});
+
+// (Stage 12.3b, D625; design jobs §1) a plan of more than one job: a band per job
+describe("the jobs", () => {
+  /** Four jobs: the unnamed nodes, one at work (a run handed under it), one blocked, one ended; one archived. */
+  function jobsState(): any {
+    return {
+      progress: {
+        done: 3, total: 7, source: "todo", steps: [],
+        nodes: [
+          node("u1", "open"),
+          node("w1", "done", { job: "j1" }), node("w2", "doing", { job: "j1", after: ["w1"], by: { workflow: "impl" } }), node("w3", "open", { job: "j1", after: ["w2", "s1"] }),
+          node("s1", "doing", { job: "j2" }), node("s2", "blocked", { job: "j2", after: ["s1"] }),
+          node("d1", "done", { job: "j3" }), node("d2", "dropped", { job: "j3", after: ["d1"] }),
+        ],
+        jobs: [
+          { id: "", name: "", state: "open", done: 0, total: 1, at: 50, lastAt: 50 },
+          { id: "j1", name: "Work map", state: "doing", done: 1, total: 3, at: 10, lastAt: 300, from: "41" },
+          { id: "j2", name: "Scroll", state: "blocked", done: 0, total: 2, blocked: 1, at: 20, lastAt: 100, from: "52" },
+          { id: "j3", name: "Tool names", state: "done", done: 1, total: 1, at: 5, lastAt: 90, endedAt: 90, from: "7" },
+          { id: "j4", name: "MCP", state: "done", done: 6, total: 6, at: 1, lastAt: 200, endedAt: 200, archived: true },
+          { id: "bad id", name: "x", state: "open", done: 0, total: 0, at: 0, lastAt: 0 },
+        ],
+      },
+      workflows: [{ id: "wf1", name: "impl", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "a", state: "running", wave: 1, dependsOn: [] }] }],
+    };
+  }
+  test("one job or none: null (the map as before); more: attention, then at work by last activity, then the ended by when they ended", () => {
+    const one = { progress: { source: "todo", nodes: [node("a", "open", { job: "j1" })], jobs: [{ id: "j1", name: "A", state: "open", done: 0, total: 1, at: 1, lastAt: 1 }] } };
+    expect(mapJobs(one, agentMap(one))).toBeNull();
+    expect(mapJobs(mka(), agentMap(mka()))).toBeNull();
+    const s = jobsState(), m = agentMap(s), js = mapJobs(s, m)!;
+    expect(js.map((j) => [j.id, j.state, j.attn, j.ended, j.todo.map((c) => c.node.id).join(",")])).toEqual([
+      ["j2", "blocked", true, false, "s1,s2"], ["j1", "doing", false, false, "w1,w2,w3"], ["", "waiting", false, false, "u1"],
+      ["j4", "done", false, true, ""], ["j3", "done", false, true, "d1,d2"],
+    ]);
+    expect(js.find((j) => j.id === "j1")!.owners).toEqual([{ kind: "me", name: "" }, { kind: "workflow", name: "impl" }]);
+    expect(js.find((j) => j.id === "j4")!.archived).toBe(true);
+    // the keys: a job's with its time; an ended one's fold with when it ended (reopened: the key changes, it unfolds)
+    expect([js[1]!.key, js[1]!.fold, js[4]!.fold]).toEqual(["j1@10", "job:j1@10", "job:j3@5:90"]);
+    // a run a node of j1 handed work to is in j1; a card's job
+    expect([jobOfKey(js, m, { run: "wf1" })?.id, jobOfKey(js, m, { card: "todo/s2" })?.id, jobOfKey(js, m, { card: "wf1/a" })]).toEqual(["j1", "j2", undefined]);
+  });
+  test("the filter: all, the jobs not ended, one job (a key no job has any more: all)", () => {
+    const s = jobsState(), js = mapJobs(s, agentMap(s))!;
+    expect([jobsShown(js, "all").hidden, jobsShown(js, "live").shown.map((j) => j.id), jobsShown(js, "live").hidden]).toEqual([0, ["j2", "j1", ""], 2]);
+    expect([jobsShown(js, "j1@10").shown.map((j) => j.id), jobsShown(js, "j1@10").hidden, jobsShown(js, "j1@999").pick]).toEqual([["j1"], 4, "all"]);
+  });
+  test("a job's graph: its nodes only, no edge to another job's node (an after across jobs is left out)", () => {
+    const s = jobsState(), js = mapJobs(s, agentMap(s))!;
+    const j1 = js.find((j) => j.id === "j1")!;
+    const lay = layoutGraph(j1.todo.map((c) => ({ id: c.node.id, deps: c.node.after ?? [] })));
+    expect([lay.levels, lay.edges.map((e) => `${e.from}>${e.to}`)]).toEqual([[["w1"], ["w2"], ["w3"]], ["w1>w2", "w2>w3"]]);
+  });
 });

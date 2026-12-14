@@ -365,4 +365,57 @@ describe("the agent map pane", () => {
     expect(agm.getState().run).toBe("wf2");
     await act(async () => { closeAgentMap(); });
   });
+  // (Stage 12.3b, D625; design jobs §1) old code: no filter, no job band (one "To-do" band of all the nodes)
+  test("a plan of more jobs: the filter (kept per session), a band per job in order, an ended job one line that unfolds, Show in chat, opened for a job", async () => {
+    try { localStorage.clear(); } catch {}
+    const jobState = (): any => ({
+      progress: { done: 2, total: 5, source: "todo", steps: [], nodes: [
+        node("w1", "done", { job: "j1" }), node("w2", "doing", { job: "j1", after: ["w1"], since: Date.now() - 1000 }),
+        node("s1", "blocked", { job: "j2" }),
+        node("d1", "done", { job: "j3" }), node("d2", "done", { job: "j3", after: ["d1"] }),
+      ], jobs: [
+        { id: "j1", name: "Work map", state: "doing", done: 1, total: 2, at: 10, lastAt: 300, from: "41" },
+        { id: "j2", name: "Scroll", state: "blocked", done: 0, total: 1, blocked: 1, at: 20, lastAt: 100 },
+        { id: "j3", name: "Tool names", state: "done", done: 2, total: 2, at: 5, lastAt: 90, endedAt: 90, from: "7" },
+      ] },
+    });
+    await open(jobState());
+    const jobs = () => [...document.querySelectorAll<HTMLElement>("#amap-map [data-job]")];
+    await waitFor(() => expect(jobs().map((x) => x.dataset.job)).toEqual(["j2", "j1", "j3"]));
+    expect(band("todo")).toBeNull();
+    const chips = () => [...document.querySelectorAll<HTMLButtonElement>("#amap-map .amap-jf-b")];
+    expect(chips().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      [tt("ag.jobAll", { count: 3 }), "true"], [tt("ag.jobLive", { count: 2 }), "false"], ["Scroll0/1", "false"], ["Work map1/2", "false"], ["Tool names", "false"],
+    ]);
+    // each job's graph its own cards; the ended one a line under "Ended jobs 1"
+    const [j2, j1, j3] = jobs();
+    expect([...j1!.querySelectorAll("[data-f]")].map((x) => (x as HTMLElement).dataset.f)).toEqual(["todo/w1", "todo/w2"]);
+    expect(j1!.querySelectorAll(".amap-edges path.amap-e").length).toBe(1);
+    expect([j2!.querySelector(".amap-job-st")?.textContent, j1!.querySelector(".amap-job-c b")?.textContent, !!j1!.querySelector(".amap-job-go")]).toEqual([tt("todo.live.blocked"), "1/2", true]);
+    expect([$("#amap-map .amap-job-end")?.textContent, j3!.classList.contains("amap-job--line"), j3!.querySelectorAll("[data-f]").length]).toEqual([tt("ag.jobEnded", { count: 1 }), true, 0]);
+    // unfolded by the person: its cards, kept in this browser
+    await act(async () => { j3!.querySelector<HTMLButtonElement>(".amap-jl-b")!.click(); });
+    await waitFor(() => expect(jobs()[2]!.querySelectorAll("[data-f]").length).toBe(2));
+    expect(Object.entries(JSON.parse(localStorage.getItem("piayn.agmap.fold") || "{}"))).toEqual([["job:j3@5:90", false]]);
+    // one job's chip: that band only, "2 jobs hidden · Show all"; kept for this session
+    await act(async () => { chips()[3]!.click(); });
+    await waitFor(() => expect(jobs().map((x) => x.dataset.job)).toEqual(["j1"]));
+    expect($("#amap-map .amap-job-hid")?.textContent).toBe(`${tt("ag.jobHidden", { count: 2 })} · ${tt("ag.jobShowAll")}`);
+    expect(JSON.parse(localStorage.getItem("piayn.agmap.jobs") || "{}")).toEqual({ 5: "j1@10" });
+    // opened for a job the filter hides (a job chip in the conversation): all again, that band
+    await act(async () => { openAgentMap({ job: "j2" }); });
+    await waitFor(() => expect(jobs().map((x) => x.dataset.job)).toEqual(["j2", "j1", "j3"]));
+    // the live chip: the ended job hidden
+    await act(async () => { chips()[1]!.click(); });
+    await waitFor(() => expect(jobs().map((x) => x.dataset.job)).toEqual(["j2", "j1"]));
+    // Show in chat: the message that opened the job in the log, its ring
+    const log = $("#log")!, row = document.createElement("div");
+    row.dataset.eid = "41"; row.dataset.itype = "user";
+    log.appendChild(row);
+    await act(async () => { jobs()[1]!.querySelector<HTMLButtonElement>(".amap-job-go")!.click(); });
+    await waitFor(() => expect([row.dataset.jobHit, document.activeElement === row]).toEqual(["1", true]));
+    row.remove();
+    // (all again for the tests after)
+    await act(async () => { chips()[0]!.click(); closeAgentMap(); });
+  });
 });
