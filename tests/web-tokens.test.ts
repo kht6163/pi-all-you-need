@@ -156,6 +156,15 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       for (const x of ["--fg", "--fg-muted"]) check(`${x} on a card`, ratio(c(x), card), 4.5);
       for (const x of ["--live", "--success", "--attn", "--danger", "--ink-8"]) check(`stripe ${x}`, ratio(c(x), pane), 3);
       check("edge --fg-subtle", ratio(c("--fg-subtle"), pane), 3);
+      // (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills contrast.ts) the state icons, no word beside them: >= 3:1
+      // (WCAG 1.4.11) on every ground they sit on — the pane, a card, a pill's tint over a card, a chip's over the pane, a
+      // card at work, a box head's 7% tint, the legend (--surface); dropped: its --fg-subtle icon on its --fg-muted tint
+      // (lowest: dark dropped about 4.1, light needs-a-check about 4.5)
+      for (const [x, tok] of [["--success", "--success"], ["--live", "--live"], ["--fg-muted", "--fg-muted"], ["--attn", "--attn"], ["--danger", "--danger"], ["--fg-subtle", "--fg-muted"], ["--fg-subtle", "--fg-subtle"]] as const) {
+        const grounds: Record<string, Rgba> = { pane, card, "pill tint": tint(tok, a, card), "chip tint": tint(tok, a, pane), "card at work": live,
+          "box head": parse(mix(raw(`var(${tok})`, v), 0.07, raw("var(--surface)", v)), v), legend: c("--surface") };
+        for (const [g, ground] of Object.entries(grounds)) check(`icon ${x} on ${g} (${tok})`, ratio(c(x), ground), 3);
+      }
       // (the card's 13% --fg border on the pane is about 1.6:1 dark, 1.2 light — not asserted: the stripe carries the card's edge)
     }
     expect(rows).toEqual([]);
@@ -243,7 +252,7 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
         // feedback card, waiting for its answer, and its state word; Stage 12.3b, D625: a job needing a check or blocked —
         // its filter chip and its band's pill; Stage 12.4b, D632: a task group's or a chain's, needing a check or blocked —
         // its edge and its pill) — its stylesheet only
-        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb|d-fbst|fr|fr-st b|jf-b--(reported|blocked)|job--(reported|blocked)|g--(reported|blocked))$/.test(x.trim()))) continue;
+        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb|d-fbst|fr|fr-st b|jf-b--(reported|blocked)|job--(reported|blocked)|g--(reported|blocked)|bw--check|lg--(reported|blocked))$/.test(x.trim()))) continue; // (Stage 12.4d, D635: the numbers' and the legend's needs a check, blocked)
         // (Stage 12.3c, D625) a blocked job's mark on its chip in the log (the Work map's blocked, the same state)
         if (f.endsWith(join("progress", "progress.css")) && sel === ".job-chip[data-state=blocked] > i") continue;
         out.push(`${relative(ROOT, f)}: ${sel}`);

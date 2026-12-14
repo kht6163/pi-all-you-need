@@ -225,7 +225,7 @@ export function Detail({ target, parent, state, onBack, onStep, asking }: { targ
       <div className="amap-body amap-d-body">
         <header className={`amap-d-top amap-n--${agState(target.w)}`}>
           <p className="amap-d-l1">
-            <Pill w={target.w} word={target.word} time={target.time} />
+            <Pill w={target.w} word={target.word} time={target.time} words />
             {target.id ? <span className="amap-id">{target.id}</span> : null}
             {target.level ? <span>{t("ag.wave", { n: target.level })}</span> : null}
             {target.waits.length ? <span>{t("ag.needs", { ids: target.waits.join(", ") })}</span> : null}

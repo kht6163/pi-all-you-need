@@ -111,7 +111,7 @@ describe("a Work map card's detail", () => {
     const view = part("feedback")!.querySelector<HTMLAnchorElement>("a.amap-d-view")!;
     expect([view.textContent, view.dataset.peek, view.dataset.peekKind, view.dataset.peekName, part("feedback")!.querySelectorAll(".amap-d-view").length]).toEqual([tt("ag.f.view"), "11", "subagent", "runner", 1]);
     // the head
-    expect([$("#amap-map .amap-d-h")!.textContent, $("#amap-map .amap-d-top")!.className, $("#amap-map .amap-d-top .amap-st")!.textContent!.startsWith(tt("todo.live.doing"))]).toEqual(["title t4", "amap-d-top amap-n--doing", true]);
+    expect([$("#amap-map .amap-d-h")!.textContent, $("#amap-map .amap-d-top")!.className, $("#amap-map .amap-d-top .amap-st")!.textContent!.startsWith(tt("todo.live.doing")), $("#amap-map .amap-d-top .amap-said")]).toEqual(["title t4", "amap-d-top amap-n--doing", true, null]); // (Stage 12.4d, D635: the detail's pill keeps its word shown)
     expect(texts(".amap-d-l1 > span:not(.amap-st)")).toEqual(["t4", tt("ag.wave", { n: 2 })]);
     // (Stage 12.4b, D633) mine: no session to view (a card with one opens its preview instead of a detail)
     expect([texts(".amap-d-who > span"), $("#amap-map .amap-d-acts")]).toEqual([["Me", tt("ag.d.askedAt", { time: texts(".amap-d-s[data-part=asked] .amap-d-n")[0] })], null]);
@@ -335,7 +335,8 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     W.fakeApi({ [WORK]: first, [FB]: fbList });
     await open(s);
     const chip = () => $('#amap-map .amap-sum-b[data-cat="check"]') as HTMLButtonElement | null;
-    expect([chip()!.textContent!.endsWith(tt("ag.sum.fbAnswers", { count: 1 })), chip()!.disabled]).toEqual([true, false]);
+    // (Stage 12.4d, D635) its sentence its name; shown: the icon and "💬 1"
+    expect([chip()!.getAttribute("aria-label"), chip()!.textContent, chip()!.disabled]).toEqual([tt("ag.sum.fbAnswers", { count: 1 }), "💬 1", false]);
     await act(async () => { chip()!.click(); });
     expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t4");
     // (Stage 12.4b) its preview's box shown: its answers seen

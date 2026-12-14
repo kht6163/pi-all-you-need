@@ -21,6 +21,15 @@ const LOOKS = `[...document.querySelectorAll("#amap-map .amap-graph--on")].flatM
 /** a card's stripe colour (its ::before) and its pill's words' */
 const HUE = (k: string) => `[getComputedStyle(${CARD(k)}, "::before").backgroundColor, getComputedStyle(${CARD(k)}.querySelector(".amap-st")).color]`;
 const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringify(args)}`;
+/** (Stage 12.4d, D635) ? opens the icons' legend inside the pane (8 states), the focus in it; Esc: closed, the focus on ?, the pane still there. */
+async function legend(page: Parameters<E2EStep["run"]>[0]["page"]) {
+  const HELP = `${MAP}.querySelector(".amap-sum-help")`, POP = `${MAP}.querySelector(".amap-legend")`;
+  await page.eval(`${HELP}.click()`);
+  await page.until(`${POP} && ${POP}.contains(document.activeElement)`, "the legend open, the focus in it");
+  expect(await page.eval<unknown[]>(`(() => { const p = ${POP}.getBoundingClientRect(), m = ${MAP}.getBoundingClientRect(); return [${POP}.querySelectorAll(".amap-lg-w").length, p.left >= m.left - 1 && p.right <= m.right + 1 && p.right <= innerWidth, ${HELP}.getAttribute("aria-expanded"), document.documentElement.scrollWidth <= innerWidth]; })()`)).toEqual([8, true, "true", true]);
+  await page.key("Escape", "Escape", 27);
+  await page.until(`!${POP} && document.activeElement === ${HELP} && ${SHOWN}`, "the legend closed by Esc, the focus on ?, the pane still there");
+}
 
 export default [
   {
@@ -120,6 +129,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
+      await page.eval(`localStorage.removeItem("piayn.agmap.legend")`); // (Stage 12.4d: the first-use line shows)
       await submit(page, tool("todo", { set: [
         { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", state: "doing", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"] },
         { id: "s1", title: "repro", job: "Scroll follow", state: "done" },
@@ -137,8 +147,16 @@ export default [
         const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
         expect(await page.eval<boolean[]>(`[getComputedStyle(${JOBS}[0].querySelector(".amap-job-st")).color === ${JSON.stringify(live)}, getComputedStyle(${JOBS}[1].querySelector(".amap-jl-k")).color === ${JSON.stringify(live)}]`)).toEqual([true, false]);
         expect(await page.eval<string[]>(LOOKS)).toEqual([]);
+        // (Stage 12.4d, D635) the states as icons: every pill's, chip's and number's word off the screen (1 px), its title
+        // there; the legend: the first-use line under the summary, ? opens what the icons mean inside the pane, the focus
+        // in it; Esc closes it (the pane stays), the focus on ?; Got it: the line gone, kept in this browser
+        expect(await page.eval<unknown[]>(`[[...document.querySelectorAll("#amap-map .amap-st--ico, #amap-map .amap-bw")].every((p) => p.title && p.querySelector(".amap-said").getBoundingClientRect().width <= 1), document.querySelectorAll("#amap-map .amap-st--ico").length > 0, !!${MAP}.querySelector(".amap-first")]`)).toEqual([true, true, true]);
+        await legend(page);
+        await page.eval(`${MAP}.querySelector(".amap-first-ok").click()`);
+        await page.until(`!${MAP}.querySelector(".amap-first") && localStorage.getItem("piayn.agmap.legend") === "1"`, "the first-use line gone, kept");
         // a phone: the chips on one line, the page no wider than the screen
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && ${CARD("todo/w3")} && ${FITS}`, what: "the jobs on the phone" });
+        await legend(page); // (Stage 12.4d: the legend inside the phone's screen)
         expect(await page.eval<unknown[]>(`[new Set([...document.querySelectorAll("#amap-map .amap-jf-b")].map((b) => Math.round(b.getBoundingClientRect().top))).size, document.documentElement.scrollWidth <= innerWidth]`)).toEqual([1, true]);
         // the filter stays in sight as the bands scroll
         await page.eval(`(() => { const b = ${MAP}.querySelector(".amap-body"); b.scrollTop = b.scrollHeight; })()`);

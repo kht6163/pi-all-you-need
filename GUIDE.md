@@ -1559,12 +1559,17 @@ Done and dropped steps are folded: a chain's done first steps behind `✓ Done n
 and the chains all done behind one `✓ Done n ▸` line under the band, the dropped ones (and their links) behind
 `Dropped n ▸`. They open on a click and fold again when the map opens again. The map's structure words (Chain, Tasks,
 Done, Dropped, To-do, List / Graph, Working now, All / Active, …) are English in every language; the state words and
-the sentences follow the language.
-Above them a summary line counts the cards by state (working, waiting their turn, needs a check, blocked, failed, done
-of the plan, with a bar; a chip goes to its first card, again to the next) and a Working now box lists what works now
+the sentences follow the language (the state words show only in a card's detail and the legend; elsewhere icons say
+the state — the To-do band's numbers, a Tasks or Chain box's head, a job's head, the filter's Active n, a dot).
+Above them a summary line counts the cards by state (an icon and a number a chip — working, waiting their turn, needs a
+check, blocked, failed, done of the plan —, with a bar; a chip goes to its first card, again to the next; `?` at its end
+shows what each icon means, Esc closes it, and the first time a line under it says the same until **Got it**, kept in
+this browser as `piayn.agmap.legend`) and a Working now box lists what works now
 with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one
-handed first works). A card shows its state in colour and words (a pill: working in blue, done in green, a check or
-blocked in amber, failed in red, with how long it has worked or how long it took), its owner, the id and title (three
+handed first works). A card shows its state in colour and an icon (Stage 12.4d — a pill with no word, the word on
+hover and for a screen reader: a pulsing dot working or handed off, a clock waiting its turn, a ring waiting, a triangle
+needing a check, a stopped circle blocked, ✕ failed, ✓ done, a faint – dropped; working in blue, done in green, a check
+or blocked in amber, failed in red; with how long it has worked or how long it took), its owner, the id and title (three
 lines at most, the whole on hover), its result (two lines) and, when the server counts them, a linked session's
 files, commits, tests and feedback. The cards are one tab stop: the arrows move between them, Home and End, `]` and
 `[` to the next and previous card that needs attention; a screen reader hears a card's new state. On a desktop it is a pane right of the conversation (the right

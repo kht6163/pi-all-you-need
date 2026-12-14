@@ -41,6 +41,12 @@
 // pane's state only (never kept). The detail's ↑ ↓, the keys and a summary chip follow that order (a card behind a fold:
 // the fold opens). The list view: the same groups. The map's structure words are English in every language (D632);
 // the state words (the pills, the summary chips) stay translated.
+// (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills ②) The states as icons: a pill (a card's head, a task's row,
+// a Tasks or Chain box's head, a job's head), a summary chip, the plan's numbers, the filter's Active, a working-now row
+// show a state's icon (one shape a state: Mark) and the time or the number, the translated word off the screen (a
+// title, a screen reader's .amap-said, a button's aria-label); the detail's pill keeps its word shown. ? at the
+// summary's end opens what the icons mean (Legend); a first-use line under the summary says it once (Got it: this
+// browser's, piayn.agmap.legend).
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -76,11 +82,16 @@ const PICK_KEY = "piayn.agmap.jobs", PICKS = 30;
 const readPicks = (): Record<string, string> => {
   try { const o = JSON.parse(read(PICK_KEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string")) as Record<string, string> : {}; } catch { return {}; }
 };
-/** The cards a state pill marks with an icon (the others: a dot at work, a ring waiting). */
-const MARK: Record<string, string> = { done: "check", completed: "check", idle: "check", failed: "x", stopped: "x", reported: "alert", stalled: "alert", held: "alert", blocked: "circle-stop", dropped: "minus", cancelled: "minus", skipped: "minus" };
+/**
+ * The states a mark shows with an icon of the sprite (the others: a filled dot at work — it pulses —, a ring waiting).
+ * (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills) each of the eight states its own shape, the word off the
+ * screen: needs a check a triangle (was the circled "!", round as blocked's), waiting its turn a clock (was the ring,
+ * as waiting), held blocked's.
+ */
+const MARK: Record<string, string> = { done: "check", completed: "check", idle: "check", failed: "x", stopped: "x", reported: "triangle-alert", stalled: "triangle-alert", held: "circle-stop", blocked: "circle-stop", dropped: "minus", cancelled: "minus", skipped: "minus", "queued-turn": "clock", queued: "clock" };
 const DOT = new Set(["doing", "delegated", "running", "working"]);
-/** A state's mark (aria-hidden: the word says it). */
-const Mark = ({ w }: { w: string }) => (MARK[w] ? <Icon name={MARK[w]} cls="amap-pi" /> : <span className={DOT.has(w) ? "amap-pd amap-pd--on" : "amap-pd"} aria-hidden="true" />);
+/** A state's mark (aria-hidden: the word says it — shown, or a title and a screen reader's). */
+const Mark = ({ w }: { w: string }) => (MARK[w] ? <Icon name={MARK[w]} cls={`amap-pi amap-pi--${MARK[w]}`} /> : <span className={DOT.has(w) ? "amap-pd amap-pd--on" : "amap-pd"} aria-hidden="true" />);
 /** The cards needing attention (] / [): at work, to check, blocked, failed. */
 const ATTN = new Set<string>(["working", "check", "blocked", "failed"]);
 /** The card a word's sentence starts with: "Decision:" (a note's decision, design §3.3) in bold. */
@@ -187,9 +198,20 @@ function Box({ cls, label, k, children }: { cls: string; label: string; k: strin
 }
 
 const since = (now: number, at?: number): string => (at && at > 0 ? fmtElapsed(Math.max(0, now - at)) : "");
-/** The pill: a mark, the state's word, the time. */
-export const Pill = ({ w, word, time }: { w: string; word: string; time?: string }) => (
-  <span className="amap-st"><Mark w={w} /><span>{time ? `${word} · ${time}` : word}</span></span>
+/**
+ * The pill (every state pill of the map draws here): a mark, the state's word, the time. (Stage 12.4d, D635) The word
+ * off the screen — its title (with the time) and a screen reader's (.amap-said) —, the mark and the time shown; no time:
+ * a round chip. `words`: the word shown too (the detail's head, where there is room).
+ */
+export const Pill = ({ w, word, time, words, cls }: { w: string; word: string; time?: string; words?: boolean; cls?: string }) => (words
+  ? <span className={cls ? `amap-st ${cls}` : "amap-st"}><Mark w={w} /><span>{time ? `${word} · ${time}` : word}</span></span>
+  : <span className={`amap-st amap-st--ico${time ? "" : " amap-st--solo"}${cls ? ` ${cls}` : ""}`} title={time ? `${word} · ${time}` : word}>
+    <Mark w={w} /><span className="amap-said">{word}</span>{time ? <span className="amap-tm">{time}</span> : null}
+  </span>);
+
+/** (Stage 12.4d, D635) A count with its state's icon (a band's numbers): the sentence its title and a screen reader's, the icon and the number shown. */
+const Count = ({ w, cat, n, said }: { w: string; cat: string; n: string; said: string }) => (
+  <span className={`amap-bw amap-bw--${cat}`} title={said}><Mark w={w} /><span className="amap-said">{said}</span><span aria-hidden="true">{n}</span></span>
 );
 
 /** The badge line (design §3.3): a linked session's files, commits, tests; feedback; (Stage 12.2f) how many times a person's redo reopened it — only what there is. */
@@ -473,7 +495,7 @@ export function cardTarget(t: T, k: string, state: any, now: number): DetailTarg
 }
 
 /** A band: its head (a fold button with its title and words) and, unfolded, its body. */
-function Band({ id, title, words, folded, onFold, sub, children }: { id: string; title: ReactNode; words?: string; folded: boolean; onFold: () => void; sub?: boolean; children?: ReactNode }) {
+function Band({ id, title, words, folded, onFold, sub, children }: { id: string; title: ReactNode; words?: ReactNode; folded: boolean; onFold: () => void; sub?: boolean; children?: ReactNode }) {
   return (
     <section className={sub ? "amap-band amap-band--sub" : "amap-band"} data-band={id}>
       <h3 className="amap-band-h">
@@ -494,18 +516,78 @@ export function cardKeyOf(work: string): string {
 /** (Stage 12.2a; Stage 12.2g: "Needs a check" counts the feedback answers this browser has not seen — `checks` the cards to check, `answers` those answers.) */
 function Summary({ keys, done, total, onGo, checks, answers }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number }) {
   const t = useT();
+  // (Stage 12.4d, D635) a chip: its state's icon and its number; its sentence (ag.sum.*) its name and its title
+  const said = (c: MapCat) => c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
+  const shown = (c: MapCat) => c === "done" ? `${done}/${total}` : c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
+  const [first, setFirst] = useState(() => read(LEGEND_KEY) !== "1");
   return (
     <div className="amap-sum-w">
       <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
         {MAP_CATS.filter((c) => c === "working" || c === "done" || keys[c].length).map((c) => (
-          <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} onClick={() => onGo(c)}>
-            <Mark w={c === "working" ? "doing" : c === "queued" ? "queued" : c === "check" ? "reported" : c === "done" ? "done" : c} />
-            {c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length })}
+          <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
+            <Mark w={CAT_MARK[c]} />{shown(c)}
           </button>
         ))}
+        <Legend />
       </div>
       {total ? <progress className="amap-bar" max={total} value={done} aria-label={t("ag.sum.done", { done, total })} /> : null}
+      {first ? (
+        <div className="amap-first" role="note" aria-label={t("ag.lg.title")}>
+          {LEGEND.map(([w, k]) => <span key={w} className={`amap-first-i amap-lg--${w}`}><Mark w={w} />{t(k)}</span>)}
+          <button type="button" className="amap-first-ok" onClick={() => { write(LEGEND_KEY, "1"); setFirst(false); }}>{t("ag.lg.ok")}</button>
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+/** (Stage 12.4d, D635) A summary group's mark. */
+const CAT_MARK: Record<MapCat, string> = { working: "doing", queued: "queued", check: "reported", blocked: "blocked", failed: "failed", done: "done" };
+/** (Stage 12.4d, D635) The legend's states: a state of the mark, its word's key, its line's key. */
+const LEGEND: [string, string, string][] = [
+  ["doing", "ag.lg.working", "ag.lg.d.working"], ["queued-turn", "ag.turn", "ag.lg.d.queued"], ["waiting", "todo.live.waiting", "ag.lg.d.waiting"],
+  ["reported", "todo.live.reported", "ag.lg.d.check"], ["blocked", "todo.live.blocked", "ag.lg.d.blocked"], ["failed", "todo.live.failed", "ag.lg.d.failed"],
+  ["done", "todo.live.done", "ag.lg.d.done"], ["dropped", "todo.live.dropped", "ag.lg.d.dropped"],
+];
+/** (Stage 12.4d, D635) The first-use line seen (Got it): this browser's. */
+const LEGEND_KEY = "piayn.agmap.legend";
+
+/**
+ * (Stage 12.4d, D635) ? at the summary's end: what the icons mean (a non-modal popover). Opened: the focus in it; Esc
+ * (heard before the pane's, which would close the pane) closes it and gives the focus back to ?; a press outside or
+ * the focus leaving closes it.
+ */
+function Legend() {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement | null>(null), pop = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = pop.current;
+    if (!open || !el) return;
+    el.focus({ preventScroll: true });
+    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
+    const away = (e: Event) => { const x = e.target as Node | null; if (x && !el.contains(x) && !btn.current?.contains(x)) setOpen(false); };
+    const left = (e: FocusEvent) => { const x = e.relatedTarget as Node | null; if (x && !el.contains(x) && x !== btn.current) setOpen(false); };
+    el.addEventListener("keydown", key);
+    el.addEventListener("focusout", left);
+    document.addEventListener("pointerdown", away, true);
+    return () => { el.removeEventListener("keydown", key); el.removeEventListener("focusout", left); document.removeEventListener("pointerdown", away, true); };
+  }, [open]);
+  return (
+    <>
+      <button type="button" className="amap-sum-help" ref={btn} aria-expanded={open} aria-controls="amap-legend" aria-label={t("ag.lg.title")} title={t("ag.lg.title")} onClick={() => setOpen((x) => !x)}><span aria-hidden="true">?</span></button>
+      {open ? (
+        <div className="amap-legend" id="amap-legend" role="dialog" aria-label={t("ag.lg.title")} tabIndex={-1} ref={pop}>
+          <p className="amap-lg-h" aria-hidden="true">{t("ag.lg.title")}</p>
+          <ul className="amap-lg-l">
+            {LEGEND.map(([w, k, d]) => (
+              <li key={w}><span className={`amap-lg-i amap-lg--${w}`}><Mark w={w} /></span><span className="amap-lg-w">{t(k)}</span><span className="amap-lg-d">{t(d)}</span></li>
+            ))}
+          </ul>
+          <p className="amap-lg-n">{t("ag.lg.note")}</p>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -517,13 +599,15 @@ const jobName = (t: T, j: MapJob): string => j.name || t("ag.todo");
 /** The filter's chips: all, the jobs not ended, a chip per job (in the map's order: the jobs needing attention and at work first). */
 function JobFilter({ jobs, pick, onPick }: { jobs: MapJob[]; pick: JobPick; onPick: (p: JobPick) => void }) {
   const t = useT();
-  const chip = (p: JobPick, body: ReactNode, cls = "") => (
-    <button key={p} type="button" className={`amap-jf-b${cls}`} aria-pressed={pick === p} onClick={() => onPick(p)}>{body}</button>
+  const live = jobs.filter((j) => !j.ended).length;
+  const chip = (p: JobPick, body: ReactNode, cls = "", said?: string) => (
+    <button key={p} type="button" className={`amap-jf-b${cls}`} aria-pressed={pick === p} aria-label={said} title={said} onClick={() => onPick(p)}>{body}</button>
   );
   return (
     <div className="amap-jf" role="group" aria-label={t("ag.jobs")}>
       {chip("all", t("ag.jobAll", { count: jobs.length }))}
-      {chip("live", t("ag.jobLive", { count: jobs.filter((j) => !j.ended).length }))}
+      {/* (Stage 12.4d, D635) the jobs not ended: a dot and their number, "Active n" its name and its title */}
+      {chip("live", <><Mark w="doing" /><span aria-hidden="true">{live}</span></>, " amap-jf-b--live", t("ag.jobLive", { count: live }))}
       {jobs.map((j) => chip(j.key, <><Mark w={j.state} /><span className="amap-jf-n">{jobName(t, j)}</span>{j.ended ? null : <span className="amap-jf-c">{`${j.done}/${j.total}`}</span>}</>, ` amap-jf-b--${j.state}`))}
     </div>
   );
@@ -576,11 +660,11 @@ function JobBand({ j, folded, onFold, sid, children }: { j: MapJob; folded: bool
         <h3 className="amap-job-t">
           <button type="button" className="amap-job-b" aria-expanded={!folded} onClick={onFold}>
             <span className="amap-tog-i" aria-hidden="true">{folded ? "▸" : "▾"}</span>
-            <span className="amap-st amap-job-st"><Mark w={j.state} /><span>{word}</span></span>
+            <Pill w={j.state} word={word} cls="amap-job-st" />
             <span className="amap-job-n">{name}</span>
           </button>
         </h3>
-        <span className="amap-job-c"><b>{`${j.done}/${j.total}`}</b> <small>{j.ended ? word : t("ag.jobSteps")}</small></span>
+        <span className="amap-job-c"><b>{`${j.done}/${j.total}`}</b> <small>{t("ag.jobSteps")}</small></span>
         <p className="amap-job-m"><JobOwners j={j} /><span className="amap-job-w">{when}</span>{go}</p>
         <progress className="amap-bar amap-job-bar" max={Math.max(1, j.total)} value={j.done} aria-hidden="true" />
       </div>
@@ -603,7 +687,7 @@ function NowBox({ rows, prog, now, onGo }: { rows: NowRow[]; prog: Record<string
           return (
             <li key={r.key}>
               <button type="button" className={r.turn ? "amap-now-r amap-now-r--turn" : "amap-now-r"} data-go={r.key} onClick={() => onGo(r.key)}>
-                <span className={r.turn ? "amap-pd" : "amap-pd amap-pd--on"} aria-hidden="true" />
+                <Mark w={r.turn ? "queued-turn" : "doing"} />
                 <span className="amap-now-w"><b>{r.id}</b> {r.title}</span>
                 <span className="amap-now-t">{since(now, r.since ?? p?.since)}</span>
                 {d ? <span className="amap-now-d">{d}</span> : null}
@@ -853,7 +937,14 @@ export function AgBody() {
       </div>
     );
   };
-  const counts = [t("todo.done", { done: m.count.done, total: m.count.total }), m.count.handed ? t("todo.handed", { count: m.count.handed }) : "", m.count.check ? t("todo.check", { count: m.count.check }) : ""].filter(Boolean).join(" · ");
+  // (Stage 12.4d, D635) the plan's numbers: an icon and a number each (the sentences their titles, a screen reader's)
+  const counts = (
+    <span className="amap-bws">
+      <Count w="done" cat="done" n={`${m.count.done}/${m.count.total}`} said={t("todo.done", { done: m.count.done, total: m.count.total })} />
+      {m.count.handed ? <Count w="delegated" cat="working" n={String(m.count.handed)} said={t("todo.handed", { count: m.count.handed })} /> : null}
+      {m.count.check ? <Count w="reported" cat="check" n={String(m.count.check)} said={t("todo.check", { count: m.count.check })} /> : null}
+    </span>
+  );
   const ended = new Set(["completed", "failed", "cancelled"]);
   const something = many || m.agents.length || m.ended.length;
   // (Stage 12.4b, D632; mock amap-layout 2nd) a to-do band's inside (one job's, or the plan's), by what is linked:

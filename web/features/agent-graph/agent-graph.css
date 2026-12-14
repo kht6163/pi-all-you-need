@@ -42,8 +42,8 @@
 /* (Stage 12.2a, D621; design 12.2 §3.1) The summary line, the "working now" box: above the bands */
 .amap-said{ position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .amap-sum-w{ margin:var(--s-1) 0 var(--s-3); }
-.amap-sum{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-.amap-sum-b{ --c:var(--fg-muted); display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:var(--r-full); font-size:13px; font-weight:600; color:var(--c); background:color-mix(in oklch, var(--c) var(--amap-tint), transparent); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.amap-sum{ position:relative; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.amap-sum-b{ --c:var(--fg-muted); display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px 0 8px; border-radius:var(--r-full); font-size:13px; font-weight:600; color:var(--c); background:color-mix(in oklch, var(--c) var(--amap-tint), transparent); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .amap-sum-b:hover:not(:disabled){ background:color-mix(in oklch, var(--c) 24%, transparent); }
 .amap-sum-b:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
 .amap-sum-b--working{ --c:var(--live); } .amap-sum-b--queued{ --c:var(--live); } .amap-sum-b--check, .amap-sum-b--blocked{ --c:var(--attn); }
@@ -71,6 +71,42 @@
 .amap-pd--on{ background:currentColor; border-color:transparent; }
 .amap-now-r .amap-pd{ color:var(--live); }
 .amap-now-r .amap-pd--on{ box-shadow:0 0 0 3px color-mix(in oklch, var(--live) 25%, transparent); }
+.amap-now-r > .amap-pi{ align-self:center; color:var(--live); }
+/* (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills ②) the states as icons: one shape a state, 14 px and heavier
+   where no word is beside it; a pill shows its icon and its time (none: a round chip), its word off the screen; dropped's
+   icon faint. A band's numbers: an icon and a number each. The legend: ? at the summary's end and its popover, the
+   first-use line under the summary. */
+.amap-st--ico{ gap:5px; padding:0 8px 0 6px; }
+.amap-st--solo{ width:24px; padding:0; justify-content:center; }
+.amap-tm{ font-weight:700; }
+:is(.amap-st, .amap-sum-b, .amap-now-r, .amap-lg-i, .amap-first-i) .amap-pi{ width:14px; height:14px; stroke-width:2.5; }
+:is(.amap-st, .amap-sum-b, .amap-bw, .amap-lg-i, .amap-first-i, .amap-jf-b) .amap-pd{ width:12px; height:12px; border-width:2px; }
+.amap-pi--minus{ color:var(--fg-subtle); }
+.amap-bws{ display:inline-flex; flex-wrap:wrap; align-items:center; gap:2px 10px; }
+.amap-bw{ --c:var(--fg-muted); display:inline-flex; align-items:center; gap:4px; color:var(--fg); font-weight:600; white-space:nowrap; }
+.amap-bw > .amap-pi{ width:13px; height:13px; stroke-width:2.4; }
+.amap-bw > :is(.amap-pi, .amap-pd){ color:var(--c); }
+.amap-bw--working{ --c:var(--live); } .amap-bw--check{ --c:var(--attn); } .amap-bw--done{ --c:var(--success); }
+.amap-sum-help{ position:relative; display:inline-grid; place-items:center; flex:none; width:26px; height:26px; margin-left:2px; border-radius:50%; box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg-muted); font-size:13px; font-weight:700; }
+.amap-sum-help::after{ content:""; position:absolute; inset:-9px; }  /* (a 44 px target) */
+.amap-sum-help:hover{ background:var(--hover); color:var(--fg); }
+.amap-sum-help:focus-visible, .amap-first-ok:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+.amap-sum-help[aria-expanded=true]{ background:var(--active); color:var(--fg); }
+.amap-legend{ position:absolute; z-index:6; left:0; top:calc(100% + 6px); box-sizing:border-box; width:min(340px, 100%); padding:10px 12px 8px; border:1px solid var(--border-strong); border-radius:12px; background:var(--surface); box-shadow:0 8px 28px oklch(0 0 0 / .35); color:var(--fg); font-size:13px; }
+.amap-legend:focus{ outline:none; }
+.amap-lg-h{ margin:0 0 6px; font-size:12px; font-weight:700; color:var(--fg-muted); }
+.amap-lg-l{ list-style:none; margin:0; padding:0; display:grid; grid-template-columns:18px auto minmax(0,1fr); gap:5px 8px; align-items:center; }
+.amap-lg-l > li{ grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:center; }
+.amap-lg-i{ display:inline-grid; place-items:center; width:18px; height:18px; color:var(--c, var(--fg-muted)); }
+.amap-lg-w{ font-weight:600; white-space:nowrap; }
+.amap-lg-d{ min-width:0; color:var(--fg-muted); font-size:12px; }
+.amap-lg-n{ margin:8px 0 0; padding-top:6px; border-top:1px solid var(--border); color:var(--fg-muted); font-size:12px; line-height:1.45; }
+.amap-lg--doing, .amap-lg--queued-turn{ --c:var(--live); } .amap-lg--reported, .amap-lg--blocked{ --c:var(--attn); } .amap-lg--failed{ --c:var(--danger); } .amap-lg--done{ --c:var(--success); }
+.amap-first{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:var(--s-2) 0 0; padding:6px 6px 6px 10px; border:1px dashed var(--border-strong); border-radius:10px; font-size:12px; color:var(--fg-muted); }
+.amap-first-i{ display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.amap-first-i > :is(.amap-pi, .amap-pd){ color:var(--c, var(--fg-muted)); }
+.amap-first-ok{ margin-left:auto; min-height:28px; padding:0 10px; border-radius:var(--r-md); box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); font-size:12px; font-weight:600; }
+.amap-first-ok:hover{ background:var(--hover); }
 
 /* a band: its head (the fold, the title, its words), its cards */
 .amap-band{ margin-top:var(--s-2); }
@@ -203,6 +239,9 @@
   .amap-body{ padding:var(--s-2) var(--s-3) var(--s-4); }
   .amap-band--sub{ margin-left:var(--s-1); padding-left:var(--s-2); }
   .amap-sum-b{ height:32px; }
+  .amap-sum-help{ width:32px; height:32px; }
+  .amap-sum-help::after{ inset:-6px; }
+  .amap-first-ok{ min-height:44px; }
   .amap-fold, .amap-retry{ min-height:44px; min-width:44px; }
   .amap-end{ min-height:44px; }
   .amap-row.amap-n{ flex-wrap:wrap; }
@@ -322,7 +361,7 @@
 .amap-jf-b > .amap-pi, .amap-jf-b > .amap-pd{ color:var(--c); }
 .amap-jf-n{ min-width:0; max-width:16em; overflow:hidden; text-overflow:ellipsis; }
 .amap-jf-c{ font-weight:600; }
-.amap-jf-b--doing, .amap-job--doing, .amap-g--doing{ --c:var(--live); }
+.amap-jf-b--doing, .amap-jf-b--live, .amap-job--doing, .amap-g--doing{ --c:var(--live); }
 .amap-jf-b--done, .amap-job--done, .amap-g--done{ --c:var(--success); }
 .amap-jf-b--reported, .amap-jf-b--blocked, .amap-job--reported, .amap-job--blocked, .amap-g--reported, .amap-g--blocked{ --c:var(--attn); }
 .amap-jf-b--failed, .amap-job--failed, .amap-g--failed{ --c:var(--danger); }
