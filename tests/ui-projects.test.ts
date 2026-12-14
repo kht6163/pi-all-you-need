@@ -44,9 +44,9 @@ describe("project helpers (lib.js)", () => {
     expect(UI.sessionProject({ projectId: "pabc" })).toBe("pabc");
   });
 
-  test("groupByProject: the projects in list order whatever their sessions (Stage 4.7a, D218), sessions newest first; unknown ids get a stand-in after them", () => {
+  test("groupByProject: the projects in list order whatever their sessions (Stage 4.7a, D218), sessions newest made first (Stage 12.4e, D636); unknown ids get a stand-in after them", () => {
     const P = [proj({ id: "pw", lastUsed: 0, createdAt: 0 }), proj({ id: "pa", lastUsed: 50, createdAt: 5 }), proj({ id: "pb", lastUsed: 10, createdAt: 9 }), proj({ id: "pc", lastUsed: 10, createdAt: 20 }), proj({ id: "pd", lastUsed: 99 })];
-    const S = [{ id: "1", projectId: "pw", updatedAt: 100 }, { id: "2", projectId: "pb", updatedAt: 300 }, { id: "3", projectId: "pb", updatedAt: 200 }, { id: "4", projectId: "pgone", updatedAt: 150 }, { id: "5", projectId: "pb", updatedAt: 400 }, { id: "6", projectId: "", updatedAt: 50 }];
+    const S = [{ id: "1", projectId: "pw", createdAt: 100, updatedAt: 100 }, { id: "2", projectId: "pb", createdAt: 300, updatedAt: 300 }, { id: "3", projectId: "pb", createdAt: 200, updatedAt: 200 }, { id: "4", projectId: "pgone", createdAt: 150, updatedAt: 150 }, { id: "5", projectId: "pb", createdAt: 400, updatedAt: 400 }, { id: "6", projectId: "", createdAt: 50, updatedAt: 50 }];
     const order = (s: any[]) => UI.groupByProject(s, P).map((x: any) => x.project.id);
     const g = UI.groupByProject(S, P);
     expect(g.map((x: any) => x.project.id)).toEqual(["pw", "pa", "pb", "pc", "pd", "pgone", ""]); // the stand-ins: newest session first
@@ -62,6 +62,13 @@ describe("project helpers (lib.js)", () => {
     expect(order([...S, { id: "7", projectId: "pd", updatedAt: 999 }]).slice(0, 5)).toEqual(listed);
     expect(order([])).toEqual(listed);
     expect(UI.groupByProject([], [])).toEqual([]);
+    // (Stage 12.4e, D636) a message sent to an older session (its updatedAt moves on) moves no row: newest made first,
+    // the same createdAt by the larger id; the stand-in groups too, and they keep their places among themselves
+    const sent = S.map((s) => (s.id === "3" || s.id === "6" ? { ...s, updatedAt: 9999 } : s));
+    const after = UI.groupByProject([...sent, { id: "10", projectId: "pb", createdAt: 300, updatedAt: 1 }, { id: "8", projectId: "pgone", createdAt: 20, updatedAt: 5000 }], P);
+    expect(after.find((x: any) => x.project.id === "pb").sessions.map((s: any) => s.id)).toEqual(["5", "10", "2", "3"]);
+    expect(after.map((x: any) => x.project.id).slice(5)).toEqual(["pgone", ""]);
+    expect(after[5].sessions.map((s: any) => s.id)).toEqual(["4", "8"]);
   });
 
   test("newSessionTarget: the open session's project if usable, else the most recently used usable one, else null (ask for a project)", () => {

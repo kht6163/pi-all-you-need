@@ -129,8 +129,10 @@ export const sessionProject = (s: any) => (s && typeof s.projectId === "string" 
 /**
  * The Projects view: one group per project, [{project, sessions, last}], in the order of `projects` (the server's list:
  * the order they were added; Stage 4.7a, D218: a session made, sent to, deleted or archived never moves a project), a
- * group's sessions newest first (by updatedAt). A session whose project is not in the list (removed meanwhile, or a
- * stale list) gets a stand-in group, unavailable, after the listed projects (newest session first).
+ * group's sessions in the order they were made, newest first (createdAt, then the larger id; Stage 12.4e, D636: a
+ * message sent never moves a row — the Recent view is the one by activity). A session whose project is not in the list
+ * (removed meanwhile, or a stale list) gets a stand-in group, unavailable, after the listed projects (the one whose
+ * newest session was made last first; `last`: that createdAt).
  */
 export function groupByProject(sessions: any, projects: any) {
   const groups = new Map();
@@ -141,9 +143,9 @@ export function groupByProject(sessions: any, projects: any) {
     let g = groups.get(id);
     if (!g) { g = { project: { id, name: "", defaultName: id, path: "", display: "", color: "gray", available: false, reason: "project_removed" }, sessions: [], last: 0 }; groups.set(id, g); }
     g.sessions.push(s);
-    g.last = Math.max(g.last, Number(s.updatedAt) || 0);
+    g.last = Math.max(g.last, Number(s.createdAt) || 0);
   }
-  for (const g of groups.values()) g.sessions.sort((a: any, b: any) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  for (const g of groups.values()) g.sessions.sort((a: any, b: any) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0) || (Number(b.id) || 0) - (Number(a.id) || 0));
   const all = [...groups.values()]; // (a Map keeps insertion order: the listed projects, then the stand-ins)
   return [...all.slice(0, listed), ...all.slice(listed).sort((a, b) => b.last - a.last)];
 }

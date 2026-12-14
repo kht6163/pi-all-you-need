@@ -3,7 +3,7 @@
 // ::before, css.d/session-tree.css: data-tree "t" ├ / "l" └), the last row's line stops at its middle, and the rows show
 // no project square (the folder names the project). The view is back on Recent at the end.
 import { expect } from "bun:test";
-import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, newSession, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 6.8i) the header's geometry: the path on a line of its own under the name, from the folder to the row's end;
 // a path too long for it shows its end (the first character cut, the last one inside), its text whole and in order
@@ -26,13 +26,22 @@ const HEAD_GEOMETRY = `(() => {
 
 export default [
   {
-    name: "Projects view: the session rows hang under their project's chevron with tree lines (Stage 3.6g)",
+    name: "Projects view: the session rows hang under their project's chevron with tree lines (Stage 3.6g), in the order they were made (Stage 12.4e)",
+    timeout: 40000,
     run: async (ctx) => {
       const { page } = ctx;
-      await freshSession(ctx);
+      // (Stage 12.4e, D636) two sessions of one project; a message to the older one puts it first in Recent (activity)
+      // and moves nothing in the Projects view (the order they were made in, newest first)
+      const older = await freshSession(ctx), newer = await newSession(ctx);
+      const before = (a: string, b: string) => `(() => { const x = document.querySelector('#sessions .s-row[data-id="${a}"]'), y = document.querySelector('#sessions .s-row[data-id="${b}"]'); return !!x && !!y && !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING); })()`;
+      await page.eval(`document.querySelector('#sessions .s-row[data-id="${older}"] a').click()`);
+      await page.until(`location.hash === "#${older}" && document.querySelector('#sessions .s-row.active[data-id="${older}"]')`, "the older session open");
+      await submit(page, "hello");
+      await page.until(`!__piayn.busy && !__piayn.sending && ${before(older, newer)}`, "the answer; Recent lists the older session first", 15000);
       await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);
       await page.until(`document.getElementById("sessions").dataset.grouped === "1" && document.querySelector("#sessions .s-row.active[data-tree]")`, "the Projects view with tree lines");
       try {
+        expect(await page.eval<boolean>(before(newer, older))).toBe(true);
         const m = await page.eval<{ first: string; children: string[]; foldX: number; lineX: number; lineW: number; img: string; sq: string; lastSize: string }>(`(() => {
           // the open session's project (the projects keep the order they were added in: Stage 4.7a, D218)
           let head = document.querySelector("#sessions .s-row.active"); while (head && !head.classList.contains("proj-head")) head = head.previousElementSibling;

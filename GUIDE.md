@@ -1760,8 +1760,8 @@ scrim, Esc). `viewport-fit=cover` plus `env(safe-area-inset-*)` paddings keep th
 
 **Projects** (see the project notes near the top: each session lives in one project folder, the tools see only that
 folder): the sidebar has a segmented switch **최근 | 프로젝트 | 보관됨** (a radio group: arrow keys switch). 최근 is
-the day-grouped list below; 프로젝트 shows one group per project, newest activity first (projects without sessions
-follow, by last use), each header with the project's color square, its name, its `~/path` (full path in the
+the day-grouped list below; 프로젝트 shows one group per project, in the order the projects were added, each group's
+sessions in the order they were made, newest first (sending a message moves no row there; 최근 is the list by activity), each header with the project's color square, its name, its `~/path` (full path in the
 tooltip), a **+** (a new session in that project), a **⋯** menu and a chevron that folds the group (folded groups
 are remembered in `localStorage` `piayn.closedProjects`). The **⋯** menu (arrow keys move, Esc closes) offers
 **프로젝트 설정** (settings > projects) and **프로젝트 삭제**: an in-app confirmation names the project and how many
