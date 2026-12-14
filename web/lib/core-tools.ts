@@ -23,12 +23,22 @@ export function itemKeys(items: any) {
 
 
 // ---- tool cards ---------------------------------------------------------------------------------------------------
-// verb / badge are dictionary keys (translated when a card is filled, not here at load time)
+// (Stage 12.1t, D620) a tool's line says its own name (the one the model called), in every language; the icon per tool
 export const TOOL: Record<string, any> = {
-  bash: { icon: "terminal", verb: "tool.verb.bash" }, read: { icon: "file", verb: "tool.verb.read" },
-  write: { icon: "file-plus", verb: "tool.verb.write" }, edit: { icon: "pencil", verb: "tool.verb.edit" },
-  codemode: { icon: "code", verb: "tool.verb.codemode" },
+  bash: { icon: "terminal" }, read: { icon: "file" }, write: { icon: "file-plus" }, edit: { icon: "pencil" }, codemode: { icon: "code" },
 };
+/** A tool call's name on its line: the tool's own name, the generic word only for a call that has none. */
+export const toolName = (name: unknown): string => (typeof name === "string" && name ? name : t("tool.verb.generic"));
+/**
+ * (Stage 12.1t, D620) The thinking line, in English in every language (not translated, as the tools' names): while it
+ * thinks "Thinking…", done "Thinking · 2s" (the seconds this page saw it stream), else "Thinking". `spoken`: the
+ * same for a screen reader ("Thinking 2 seconds"), "" when the shown text reads as is.
+ */
+export const THINKING_LIVE = "Thinking…";
+export function thoughtLabel(open: boolean, secs?: number): string {
+  return open ? THINKING_LIVE : secs ? `Thinking · ${secs}s` : "Thinking";
+}
+export const thoughtSpoken = (open: boolean, secs?: number): string => (!open && secs ? `Thinking ${secs} ${secs === 1 ? "second" : "seconds"}` : "");
 /** A script's call rows: status icons (a cancelled call: stopped). */
 export const CALL_STATUS: Record<string, string> = { pending: "clock", running: "loader", ok: "check", error: "alert", cancelled: "circle-stop" };
 const STATUS: Record<string, any> = {
@@ -276,7 +286,7 @@ export function speedView(sp: any) {
 }
 /**
  * What the working line says at local time `now`: `key` (the state, dictionary key: retrying > compacting > working
- * (`active`: the log shows a streaming answer or a running tool) > thinking), `wait` (seconds left of a backoff, 0 when it is over), `error` (why it retries), `elapsed` (fmtElapsed
+ * (`active`: the log shows a streaming answer or a running tool) > thinking: "" — THINKING_LIVE, not translated, D620), `wait` (seconds left of a backoff, 0 when it is over), `error` (why it retries), `elapsed` (fmtElapsed
  * since the start, "" without one). With the backoff's start (Stage 11.0g, D557; not a migrated one, from = at) also
  * `total` (its whole seconds) and `waited` (seconds of it passed, at most total): a tab that joins mid-backoff shows both;
  * then `wait` is at most `total` too (Stage 11.0h: a span not whole seconds, or a clock a moment behind, read 9 s of 8).
@@ -291,10 +301,10 @@ export function liveLine(clock: any, compacting: any, now: any, active: any) {
     const left = Math.max(0, Math.ceil((r.at - now) / 1000));
     return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: span ? Math.min(total, left) : left, attempt: r.attempt, error: r.error, elapsed, ...(span ? { total, waited } : {}), ...(speed ? { speed } : {}) };
   }
-  return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed, ...(speed ? { speed } : {}) };
+  return { key: compacting ? "live.compacting" : active ? "live.working" : "", wait: 0, attempt: 0, error: "", elapsed, ...(speed ? { speed } : {}) };
 }
 
-/** What a tool card's summary row shows: icons, verb, target, an optional chip, +/- counts and a status badge. */
+/** What a tool card's summary row shows: icons, verb (the tool's own name), target, an optional chip, +/- counts and a status badge. */
 export function toolSummary(item: any) {
   const a = item.args || {};
   const tool = TOOL[item.name];
@@ -314,24 +324,23 @@ export function toolSummary(item: any) {
   const hunks = item.name === "edit" && typeof item.diff === "string" && item.diff ? parseEditDiff(item.diff) : [];
   if (!hunks.length && !item.argsClipped) hunks.push(...toolHunks(item.name, a)); // (cut arguments: no count, RV6 #2)
   const count = hunks.length ? { add: hunks.reduce((n, h) => n + h.add, 0), del: hunks.reduce((n, h) => n + h.del, 0) } : null;
-  const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
+  const verb = toolName(item.name);
   return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };
 }
 
 
 // ---- tool-call groups (Stage 2.5h; the idea and the summary line adapted from pi-pocket (MIT) web/turns.js
 // summarize and transcript.js ActivityGroup) -------------------------------------------------------------------------
-/** How a group's line counts a kind of call: its dictionary key, and the argument that makes two calls one thing. */
-const GROUP_KINDS: Record<string, any> = {
-  read: { key: "toolGroup.read", by: "path" }, edit: { key: "toolGroup.edit", by: "path" }, write: { key: "toolGroup.write", by: "path" },
-  bash: { key: "toolGroup.bash" }, codemode: { key: "toolGroup.codemode" },
-};
+/** The argument that makes two calls of a tool one thing (a file's path): those tools count things, the rest calls. */
+const GROUP_BY: Record<string, string> = { read: "path", edit: "path", write: "path" };
+/** Between a group's parts (Stage 12.1t, D620: the same in every language). */
+const GROUP_SEP = " · ";
 /**
- * A group's calls in one line, in the order the model first did each kind: "Read 5 files, edited 2 files, ran 3
- * commands". Files are counted once per path (reading a.ts twice is one file), commands and scripts per call, any
- * other tool as "used <name> N times". Also how many calls failed (error), were interrupted (a stopped turn: a
- * warning on the cards, not a failure) and still run (pending, running). Only tool items count; the line carries no
- * arguments, only counts and tool names.
+ * A group's calls in one line, in the order the model first called each tool: the tools' own names and counts,
+ * "bash 2 · codemode 1 · write 1 · subagent 1" in every language (Stage 12.1t, D620; a sentence of translated verbs
+ * before). read / edit / write count a path once (reading a.ts twice is 1), any other tool per call. Also how many
+ * calls failed (error), were interrupted (a stopped turn: a warning on the cards, not a failure) and still run
+ * (pending, running). Only tool items count; the line carries no arguments, only counts and tool names.
  */
 export function groupSummary(members: any) {
   const parts = new Map();
@@ -342,23 +351,19 @@ export function groupSummary(members: any) {
     if (it.status === "error") failed++;
     if (it.status === "interrupted") interrupted++;
     if (it.status === "pending" || it.status === "running") running++;
-    const name = typeof it.name === "string" && it.name ? it.name : t("tool.verb.generic");
-    const kind = Object.hasOwn(GROUP_KINDS, name) ? GROUP_KINDS[name] : null;
-    const id = kind ? kind.key : `other:${name}`;
+    const name = toolName(it.name);
+    const by = Object.hasOwn(GROUP_BY, name) ? GROUP_BY[name] : undefined;
     // an MCP call (item.mcp, Stage 3.7i) shows the server's own tool name as its card does (lib.d/mcp.js mcpToolBadge:
     // clipped, control characters shown), not the exposed mcp__<server>__<tool>; the group stays keyed on the name
-    const mcp = !kind && it.mcp && typeof api.mcpToolBadge === "function" ? api.mcpToolBadge(it) : null;
+    const mcp = !by && it.mcp && typeof api.mcpToolBadge === "function" ? api.mcpToolBadge(it) : null;
     const shown = mcp && mcp.tool ? mcp.tool : null;
-    let p = parts.get(id);
-    if (!p) parts.set(id, (p = { key: kind ? kind.key : "toolGroup.other", name: shown || name, things: new Set(), calls: 0 }));
+    let p = parts.get(name);
+    if (!p) parts.set(name, (p = { name: shown || name, things: new Set(), calls: 0 }));
     else if (shown && p.name === name) p.name = shown; // a running member came first (no item.mcp yet)
-    const by = kind && kind.by && it.args ? it.args[kind.by] : undefined;
-    if (typeof by === "string" && by) p.things.add(by); else p.calls++;
+    const thing = by && it.args ? it.args[by] : undefined;
+    if (typeof thing === "string" && thing) p.things.add(thing); else p.calls++;
   }
-  const list = [...parts.values()];
-  let text = list.map((p) => t(p.key, { count: p.things.size + p.calls, name: p.name })).join(t("toolGroup.sep"));
-  // a sentence's first letter ("Read 2 files"; a no-op in Korean, Japanese and Chinese), but never a tool's own name
-  if (list.length && !(list[0].key === "toolGroup.other" && text.startsWith(list[0].name))) text = text.charAt(0).toUpperCase() + text.slice(1);
+  const text = [...parts.values()].map((p) => `${p.name} ${p.things.size + p.calls}`).join(GROUP_SEP);
   return { text, tools, failed, interrupted, running };
 }
 /** Fewest tool calls in a row that fold under a group's line (one card is already one line). */

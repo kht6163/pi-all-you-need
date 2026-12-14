@@ -2043,12 +2043,18 @@ one flush; every figure in the tooltip), and the working line shows the current 
 
 ### Working state
 
-**Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool (placed
+**Working state**: a "Thinking…" shimmer while the agent is busy without streaming text or a running tool (placed
 above any queued messages); a suggestion screen for an empty session; Stop shows while the agent works (in place of
 Send while the composer is empty). **Send keys**: Enter (and Shift+Enter) is a new line; **⌘+Enter** on a Mac,
 **Ctrl+Enter** elsewhere sends; IME composition never sends. On a touch screen (a phone or a tablet, even with a
 hardware keyboard) no key sends: only the Send button. The PiP panel's composer works the same way. There is no
 setting for this.
+
+**Tool lines**: each tool call in the log is named by the tool the model called (`bash`, `read`, `edit`, `write`,
+`codemode`, `subagent`, an MCP tool by its server's tool name), in every UI language; two or more calls in a row fold
+under one line of names and counts in the order first called (`bash 2 · codemode 1 · write 1 · subagent 1`; read,
+edit and write count a path once). Thinking shows as `Thinking…` while it streams and `Thinking · 2s` after. The
+state words (running, failed, stopped) follow the UI language.
 
 ### Attachments
 

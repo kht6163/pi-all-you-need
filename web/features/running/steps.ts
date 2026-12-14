@@ -43,9 +43,8 @@ export function stepsView(data: any): Map<string, Steps> {
   return out;
 }
 
-const VERB: Record<string, string> = { read: "trace.read", edit: "trace.edit", write: "trace.write", bash: "trace.bash", grep: "trace.find", find: "trace.find", ls: "trace.find", subagent: "board.v.agents" };
-/** A step's verb: the Trace row's for the core tools, "Agents" for a subagent call, else the tool's name. */
-export const stepVerb = (s: Step): string => (VERB[s.tool] ? t(VERB[s.tool]!) : s.tool);
+/** A step's verb: the tool's own name, as the log's row says it (Stage 12.1t, D620: "subagent", "bash", in every language). */
+export const stepVerb = (s: Step): string => s.tool;
 
 export type StepResult = { text: string; tone: "" | "fail" | "diff"; title: string };
 /**

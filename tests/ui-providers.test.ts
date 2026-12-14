@@ -257,9 +257,9 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
   test("toolSummary for a script: verb, target from the first code line (skipping // @options), call count chip", () => {
     const item = { type: "tool", name: "codemode", status: "running", args: { code: '\n// @options: {"timeout_ms": 500}\n  const a = await tools.read({path: "x"});\ntext(a);' }, calls: [{ id: "1" }, { id: "2" }], callsDropped: 3 };
     const ko = withLocale("ko", () => UI.toolSummary(item));
-    expect([ko.icon, ko.verb, ko.target, ko.chip]).toEqual(["code", "스크립트", 'const a = await tools.read({path: "x"});', "도구 호출 5개"]);
+    expect([ko.icon, ko.verb, ko.target, ko.chip]).toEqual(["code", "codemode", 'const a = await tools.read({path: "x"});', "도구 호출 5개"]);
     const en = withLocale("en", () => UI.toolSummary({ ...item, calls: [{ id: "1" }], callsDropped: 0 }));
-    expect([en.verb, en.chip]).toEqual(["Script", "1 tool call"]);
+    expect([en.verb, en.chip]).toEqual(["codemode", "1 tool call"]);
     expect(withLocale("en", () => UI.toolSummary({ ...item, calls: [] })).chip).toBe("");
     expect(UI.scriptHead("x".repeat(200)).length).toBe(120);
     expect([UI.fmtDuration(350), UI.fmtDuration(1234), UI.fmtDuration(undefined), UI.fmtDuration(-1)]).toEqual(["350ms", "1.2s", "", ""]);

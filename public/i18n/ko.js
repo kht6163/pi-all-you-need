@@ -687,7 +687,6 @@
 
     // ---- chat
     // chat log
-    "chat.thinking": "생각 중…",
     "live.working": "작업 중…",
     "live.retrying": "다시 시도하는 중",
     "live.retryingCompaction": "요약을 다시 시도하는 중",
@@ -731,8 +730,6 @@
     "answer.speedTitleTps": "초당 {tps} 토큰",
     "answer.speedTitleTtft": "첫 토큰까지 {time}",
     "answer.speedTitleOutput": "{count, plural, other {출력 #토큰}}",
-    "thinking.label": "생각", // SHORT
-    "thinking.live": "생각하는 중…", // SHORT
     "log.jumpLatest": "최신 메시지로 이동",
     "log.jumpLatestShort": "최신으로", // SHORT
     "log.loadEarlier": "이전 메시지 불러오기",
@@ -747,10 +744,6 @@
     "code.copyFailed": "복사 실패", // SHORT
     "code.fold": "접기", // SHORT
     "code.expand": "{count, plural, other {전체 #줄 보기}}",
-    "tool.verb.bash": "실행", // SHORT
-    "tool.verb.read": "읽기", // SHORT
-    "tool.verb.write": "쓰기", // SHORT
-    "tool.verb.edit": "수정", // SHORT
     "tool.verb.generic": "도구", // SHORT
     "tool.badge.error": "실패", // SHORT
     "tool.badge.interrupted": "중단됨", // SHORT
@@ -758,7 +751,6 @@
     "tool.newFile": "새 파일 내용",
     "tool.editN": "변경 {n}/{total}",
     "tool.noOutput": "(출력 없음)",
-    "tool.verb.codemode": "스크립트", // SHORT
     "tool.calls": "{count, plural, other {도구 호출 #개}}",
     "tool.callsLabel": "스크립트가 실행한 도구 호출 ({n})",
     "tool.callsDropped": "{count, plural, other {표시되지 않은 호출 #개}}",
@@ -776,13 +768,6 @@
     "tool.image": "이미지 {n}",
     "tool.imageFailed": "이미지 {n}: 보여 줄 수 없어요",
     "tool.images": "{count, plural, other {이미지 #개}}", // SHORT
-    "toolGroup.read": "{count, plural, other {파일 #개 읽음}}",
-    "toolGroup.edit": "{count, plural, other {파일 #개 수정}}",
-    "toolGroup.write": "{count, plural, other {파일 #개 작성}}",
-    "toolGroup.bash": "{count, plural, other {명령 #개 실행}}",
-    "toolGroup.codemode": "{count, plural, other {스크립트 #개 실행}}",
-    "toolGroup.other": "{count, plural, other {{name} #회 사용}}",
-    "toolGroup.sep": ", ",
     "toolGroup.failed": "{count}개 실패", // SHORT
     "toolGroup.interrupted": "{count}개 중단됨", // SHORT
     "toolGroup.earlier": "{count, plural, other {이전 단계 #개 보기}}",
@@ -4705,15 +4690,9 @@
     "topbar.menu": "메뉴",
 
     // ---- trace
-    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
-    "trace.read": "읽음", // SHORT
-    "trace.edit": "고침", // SHORT
-    "trace.write": "씀", // SHORT
-    "trace.bash": "실행", // SHORT
-    "trace.find": "찾음", // SHORT
+    // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "진행 중", // SHORT
     "trace.steps": "{count, plural, other {#단계}}", // SHORT
-    "trace.thought": "{count, plural, other {#초 생각함}}",
 
     // ---- trash
     "trash.title": "휴지통",

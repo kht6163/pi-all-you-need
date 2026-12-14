@@ -81,7 +81,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const hunks = UI.toolHunks("edit", edit.args);
     expect(hunks.map((h: any) => [h.header, h.add, h.del])).toEqual([["변경 1/2", 2, 1], ["변경 2/2", 1, 1]]);
     expect(UI.toolHunks("edit", { path: "p", oldText: "q", newText: "r" })).toHaveLength(1); // single-replacement form
-    expect(UI.toolSummary(edit)).toMatchObject({ icon: "pencil", verb: "수정", target: "src/a.ts", count: { add: 3, del: 2 }, badge: "", statusIcon: "check" });
+    expect(UI.toolSummary(edit)).toMatchObject({ icon: "pencil", verb: "edit", target: "src/a.ts", count: { add: 3, del: 2 }, badge: "", statusIcon: "check" });
     const big = UI.toolHunks("write", { path: "f", content: Array.from({ length: 450 }, (_, i) => `l${i}`).join("\n") + "\n" });
     expect([big[0].lines.length, big[0].more, big[0].add, big[0].lines.every((l: any) => l.t === "add")]).toEqual([400, 50, 450, true]);
     expect(UI.toolSummary({ name: "bash", status: "error", args: { command: "bun test\n  && echo ok" } })).toMatchObject({ target: "$ bun test ⏎ && echo ok", badge: "실패", tone: "danger", statusIcon: "alert", count: null });
@@ -711,8 +711,8 @@ describe("i18n (web UI languages)", () => {
     const now = new Date(2026, 9, 18, 9, 30).getTime();
     const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
     const sample = () => [UI.relTime(now - 10_000, now), UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 17, 23, 20), now), UI.relTime(at(2026, 9, 3, 12, 0), now), UI.relTime(at(2025, 11, 31, 12, 0), now), UI.dayGroup(now, now), UI.sessionTitle(""), UI.toolSummary({ name: "edit", status: "error", args: {} }).verb, UI.uploadErrorText("secret"), UI.providerErrorText("unauthorized")];
-    expect(sample()).toEqual(["방금", "5분 전", "어제 오후 11:20", "10월 3일", "2025. 12. 31.", "오늘", "새 세션", "수정", "서버의 비밀 값이 들어 있어 거부됐어요", "API 키가 거부됐어요. 키를 확인하세요"]);
-    expect(withLocale("en", sample)).toEqual(["Just now", "5 minutes ago", "Yesterday 11:20 PM", "October 3", "12/31/2025", "Today", "New session", "Edit", "Refused: it contains a server secret", "The API key was rejected. Check the key"]);
+    expect(sample()).toEqual(["방금", "5분 전", "어제 오후 11:20", "10월 3일", "2025. 12. 31.", "오늘", "새 세션", "edit", "서버의 비밀 값이 들어 있어 거부됐어요", "API 키가 거부됐어요. 키를 확인하세요"]);
+    expect(withLocale("en", sample)).toEqual(["Just now", "5 minutes ago", "Yesterday 11:20 PM", "October 3", "12/31/2025", "Today", "New session", "edit", "Refused: it contains a server secret", "The API key was rejected. Check the key"]);
     expect(withLocale("zh-CN", () => [UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 3, 12, 0), now)])).toEqual(["5分钟前", "10月3日"]);
     // header titles: the "new session" text is never taken for a real title, in any language
     expect(withLocale("en", () => UI.headerTitle({ title: "" }, { items: [] }, ""))).toBe("New session");

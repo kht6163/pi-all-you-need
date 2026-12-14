@@ -25,14 +25,9 @@ import { diffDom } from "../../lib/core-highlight.ts";
 import { carryFold, codeBlock } from "../../lib/core-markdown.ts";
 import { thinkingShown } from "../../lib/core-models.ts";
 import { fullTime, msgTime } from "../../lib/core-sessions.ts";
-import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, TOOL, toolHunks, toolOpen, toolPeek, toolSummary } from "../../lib/core-tools.ts";
+import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, thoughtLabel, thoughtSpoken, TOOL, toolHunks, toolName, toolOpen, toolPeek, toolSummary } from "../../lib/core-tools.ts";
 
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
-/**
- * (Stage 9.9d, D467) A Trace row's verb: what the step did, in one quiet word ("Read", "Edited", "Ran"); any other tool
- * by its own name (lib toolSummary's verb). Searches (grep / find / ls) are "Searched".
- */
-const TRACE_VERB: Record<string, string> = { read: "trace.read", edit: "trace.edit", write: "trace.write", bash: "trace.bash", grep: "trace.find", find: "trace.find", ls: "trace.find" };
 /** Tools whose target is a path or a command: set in mono (any other target is the tool's arguments, as text). */
 const MONO_TARGET = new Set(["read", "write", "edit", "bash", "grep", "find", "ls", "codemode"]);
 /** Rows of a script's calls the server keeps before the gap when it made over 256 calls (codemode.ts MAX_CALL_ROWS). */
@@ -271,7 +266,8 @@ const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
   const open = choice ?? thinkingShown(item.open, foldActivity());
   const toggle = useFold(rowKey, open);
   return <details ref={cb} className={`reasoning${item.live ? " live" : ""}`} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
-    <summary><Icon name="chevron" cls="chev" /><span>{item.open ? t("thinking.live") : secs ? t("trace.thought", { count: secs }) : t("thinking.label")}</span></summary>
+    {/* (Stage 12.1t, D620) English in every language, as the tools' names; the seconds spoken in words */}
+    <summary aria-label={thoughtSpoken(!!item.open, secs) || undefined}><Icon name="chevron" cls="chev" /><span>{thoughtLabel(!!item.open, secs)}</span></summary>
     <div className="reasoning-text">{item.text}</div>
   </details>;
 };
@@ -308,7 +304,7 @@ function ScriptBlock({ code, pending }: { code: string; pending: boolean }): Rea
 }
 function CallRow({ c }: { c: any }): ReactNode {
   const tool = TOOL[c.name];
-  const verb = tool ? t(tool.verb) : c.name || t("tool.verb.generic");
+  const verb = toolName(c.name);
   const status = CALL_STATUS[c.status] ? c.status : "pending";
   const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
   const d = fmtDuration(c.durationMs);
@@ -337,8 +333,8 @@ function Peek({ p }: { p: NonNullable<ReturnType<typeof toolPeek>> }): ReactNode
   return <span className="tool-peek" aria-hidden="true">
     {p.rest ? <span className="pk-line pk-more">{t("tool.peekMore", { count: p.rest })}</span> : null}
     {p.calls.map((c, i) => {
-      const tool = TOOL[c.name], status = CALL_STATUS[c.status] ? c.status : "pending";
-      return <span key={c.id ?? i} className="pk-line pk-call" data-status={status}><Icon name={CALL_STATUS[status]} cls="cst" /><span className="pk-verb">{tool ? t(tool.verb) : c.name || t("tool.verb.generic")}</span><span className="pk-target">{c.target || ""}</span></span>;
+      const status = CALL_STATUS[c.status] ? c.status : "pending";
+      return <span key={c.id ?? i} className="pk-line pk-call" data-status={status}><Icon name={CALL_STATUS[status]} cls="cst" /><span className="pk-verb">{toolName(c.name)}</span><span className="pk-target">{c.target || ""}</span></span>;
     })}
   </span>;
 }
@@ -427,9 +423,10 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {term()}
     </>;
   }
-  // (Stage 9.9d, D467) a Trace row, no card: the verb (quiet), the target (a path or a command in mono, else text), the
-  // result (the +/- counts, the lines read or calls made, failed / stopped in a word, running), the chevron only on hover
-  const verb = TRACE_VERB[item.name] ? t(TRACE_VERB[item.name]!) : sm.verb;
+  // (Stage 9.9d, D467) a Trace row, no card: the tool's own name (quiet; Stage 12.1t, D620: in every language, no
+  // translated verb), the target (a path or a command in mono, else text), the result (the +/- counts, the lines read
+  // or calls made, failed / stopped in a word, running), the chevron only on hover
+  const verb = sm.verb;
   const target = item.name === "bash" ? sm.target.replace(/^\$ /, "") : sm.target;
   const live = item.status === "running" || item.status === "pending";
   // (Stage 10.9x, D553) the preview's lines (data-peek: the summary's room for them, so its height is the lines'), none

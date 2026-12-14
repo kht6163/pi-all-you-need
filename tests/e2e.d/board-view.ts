@@ -109,8 +109,7 @@ export default [
             fail: res(steps[1]).classList.contains("st-fail"), mono: getComputedStyle(steps[0].querySelector(".bv-so")).fontFamily !== getComputedStyle(steps[0].querySelector(".bv-sv")).fontFamily,
             list: r.querySelector(".bv-steps").getAttribute("role"), meta: !!r.querySelector(".bv-meta") && r.querySelector(".bv-meta").textContent.length > 0 };
         })()`);
-        const ran = await tr(page, "trace.bash");
-        expect(look).toEqual({ verbs: [ran, ran, ran], results: [await tr(page, "board.r.pass", { count: 3 }), await tr(page, "board.r.fail", { count: 2 }), await tr(page, "trace.running")], red: [false, true, false], fail: true, mono: true, list: "list", meta: true });
+        expect(look).toEqual({ verbs: ["bash", "bash", "bash"], results: [await tr(page, "board.r.pass", { count: 3 }), await tr(page, "board.r.fail", { count: 2 }), await tr(page, "trace.running")], red: [false, true, false], fail: true, mono: true, list: "list", meta: true });
         g.open();
         await page.until(`!document.querySelector('#board-view .bv-col[data-col="running"] .bv-li[data-id="${sid}"]')`, "the run ended: off Running", 20000);
         await page.eval(`document.getElementById("bv-list").click()`);

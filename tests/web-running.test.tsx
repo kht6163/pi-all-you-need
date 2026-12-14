@@ -470,17 +470,17 @@ describe("the board view", () => {
       const lines = (el: Element) => [...el.querySelectorAll(".bv-step")].map((s) => [...s.children].map((c) => c.textContent));
       expect([run13().querySelector(".bv-li .bv-s2")!.textContent, run13().querySelector(".bv-steps")!.getAttribute("role"), run13().querySelector(".bv-steps")!.getAttribute("aria-label")]).toEqual(["make the login form", "list", T("board.r.steps")]);
       expect(lines(run13())).toEqual([
-        [T("trace.edit"), "src/login.tsx", "+12 −3"],
-        [T("trace.bash"), "bun test src/login", T("board.r.fail", { count: 2 })],
-        [T("trace.bash"), "bun run lint", T("trace.running")],
+        ["edit", "src/login.tsx", "+12 −3"],
+        ["bash", "bun test src/login", T("board.r.fail", { count: 2 })],
+        ["bash", "bun run lint", T("trace.running")],
       ]);
       const fails = [...run13().querySelectorAll(".st-fail")];
       expect([fails.length, fails[0]!.closest(".bv-step")!.getAttribute("data-s"), fails[0]!.getAttribute("title"), run13().querySelectorAll(".bv-step")[0]!.querySelector(".bv-add")!.textContent, run13().querySelectorAll(".bv-step")[0]!.querySelector(".bv-del")!.textContent])
         .toEqual([1, "fail", [T("board.r.fail", { count: 2 }), T("board.r.pass", { count: 12 }), T("board.r.exit", { code: 1 })].join(" · "), "+12", "−3"]);
-      expect(run13().querySelectorAll(".bv-step")[1]!.getAttribute("aria-label")).toBe(`${T("trace.bash")} bun test src/login, ${[T("board.r.fail", { count: 2 }), T("board.r.pass", { count: 12 }), T("board.r.exit", { code: 1 })].join(" · ")}`);
+      expect(run13().querySelectorAll(".bv-step")[1]!.getAttribute("aria-label")).toBe(`bash bun test src/login, ${[T("board.r.fail", { count: 2 }), T("board.r.pass", { count: 12 }), T("board.r.exit", { code: 1 })].join(" · ")}`);
       expect(run13().querySelector(".bv-meta")!.textContent).toBe([T("board.r.turns", { turns: 3 }), T("board.r.tools", { tools: 7 }), `${T("board.v.agents")} ${T("board.agents.working", { count: 2 })}`, `${T("board.v.agents")} ${T("board.agents.done", { count: 1 })}`].join(" · "));
       const run19 = q('#board-view .bv-li[data-id="19"]').parentElement!;
-      expect([run19.querySelector(".bv-s2")!.textContent, lines(run19), run19.querySelectorAll(".st-fail").length]).toEqual([T("board.linked"), [["w1", T("trace.read"), "a.md", T("board.r.lines", { count: 48 })]], 0]);
+      expect([run19.querySelector(".bv-s2")!.textContent, lines(run19), run19.querySelectorAll(".st-fail").length]).toEqual([T("board.linked"), [["w1", "read", "a.md", T("board.r.lines", { count: 48 })]], 0]);
       // a row's title previews (data-peek, D320); the changes asked once per ended unread run, not for a read one
       expect([q('#board-view .bv-li[data-id="13"] a.bv-t').dataset.peek, asks.filter((p) => p.endsWith("/changes")).sort()]).toEqual(["13", ["/api/sessions/14/changes", "/api/sessions/15/changes", "/api/sessions/17/changes"]]);
       // (Stage 11.6g, RV4 #6) a failed one (17's) is asked again at a redraw 30 s later (a restart: its count comes then)

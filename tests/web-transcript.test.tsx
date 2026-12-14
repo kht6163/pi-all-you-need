@@ -425,7 +425,11 @@ describe("a tool-call group as a Trace (Stage 9.9d, D467)", () => {
     expect([g.className, [...head.children].map((c) => [...c.classList].join(".")), head.querySelector(".tm")!.textContent, (g.querySelector(".tool-group-body") as HTMLElement).hidden])
       .toEqual(["tool-group", ["i.chev", "tool-group-text", "tm"], tt("trace.steps", { count: 3 }), true]);
     act(() => { head.click(); });
-    expect([g.className, [...g.querySelectorAll(".tool-group-body > details.tool.tr")].length, g.querySelector(".tool-group-body .verb")!.textContent]).toEqual(["tool-group open", 3, tt("trace.read")]);
+    expect([g.className, [...g.querySelectorAll(".tool-group-body > details.tool.tr")].length, g.querySelector(".tool-group-body .verb")!.textContent]).toEqual(["tool-group open", 3, "read"]);
+    // (Stage 12.1t, D620) Korean too: the line is the tools' names and counts, each step its tool's name
+    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
+    expect([g.querySelector(".tool-group-text")!.textContent, [...g.querySelectorAll(".tool-group-body .verb")].map((v) => v.textContent)]).toEqual(["read 1 · bash 2", ["read", "bash", "bash"]]);
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     // one guide line: 1px inset, no border on the body
     expect([cssValues(null, ".tool-group-body", "box-shadow"), cssValues(null, ".tool-group-body", "border-left"), cssValues(null, ".tool-group-body", "border-left-width")]).toEqual([["inset 1px 0 0 var(--border)"], [], []]);
     r.unmount();

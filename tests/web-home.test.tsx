@@ -218,9 +218,9 @@ describe("the home (Stage 10.0b, D469)", () => {
     await W.waitFor(() => expect(step("4")).not.toBeNull());
     const parts = (n: HTMLElement) => [...n.children].map((c) => c.textContent);
     expect([parts(step("4")!), step("4")!.querySelectorAll(".st-fail").length, step("4")!.getAttribute("aria-label"), document.querySelector('#hm-running [data-id="4"] .hm-s2')!.textContent])
-      .toEqual([[tt("trace.bash"), "bun test src/login", tt("board.r.fail", { count: 2 })], 1, `${tt("trace.bash")} bun test src/login, ${[tt("board.r.fail", { count: 2 }), tt("board.r.pass", { count: 12 }), tt("board.r.exit", { code: 1 })].join(" · ")}`, "Running the linter"]);
+      .toEqual([["bash", "bun test src/login", tt("board.r.fail", { count: 2 })], 1, `bash bun test src/login, ${[tt("board.r.fail", { count: 2 }), tt("board.r.pass", { count: 12 }), tt("board.r.exit", { code: 1 })].join(" · ")}`, "Running the linter"]);
     await W.waitFor(() => expect(step("9")).not.toBeNull());
-    expect([parts(step("9")!), step("9")!.querySelector(".a")!.textContent, step("9")!.querySelectorAll(".st-fail").length]).toEqual([["w1", tt("trace.edit"), "a.md", "+3 −1"], "+3", 0]);
+    expect([parts(step("9")!), step("9")!.querySelector(".a")!.textContent, step("9")!.querySelectorAll(".st-fail").length]).toEqual([["w1", "edit", "a.md", "+3 −1"], "+3", 0]);
     expect(asked.filter((p) => p === "/api/running").length).toBe(1);
     // no running row again: the next ask's timer stopped (none within the 5 s it would wait)
     await list([ROWS[4], ROWS[5]]);

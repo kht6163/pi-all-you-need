@@ -150,7 +150,7 @@ export default [
           const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const danger = getComputedStyle(probe).color; probe.remove();
           return { verb: s.querySelector(".hm-sv").textContent, target: s.querySelector(".hm-so").textContent, result: r.textContent, red: getComputedStyle(r).color === danger, inside: b.right <= row.right + 0.5 && b.top >= row.top };
         })()`);
-        expect(look).toEqual({ verb: await tr(page, "trace.bash"), target: "printf ' 12 pass\\n 2 fail\\n'; exit 1", result: await tr(page, "board.r.fail", { count: 2 }), red: true, inside: true });
+        expect(look).toEqual({ verb: "bash", target: "printf ' 12 pass\\n 2 fail\\n'; exit 1", result: await tr(page, "board.r.fail", { count: 2 }), red: true, inside: true });
         g.open();
         await page.until(`!document.querySelector('#hm-running .hm-row[data-id="${sid}"]')`, "the run ended: off Running", 20_000);
       } finally {

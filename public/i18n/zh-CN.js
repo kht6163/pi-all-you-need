@@ -665,7 +665,6 @@
 
     // ---- chat
     // chat log
-    "chat.thinking": "思考中…",
     "live.working": "工作中…",
     "live.retrying": "正在重试",
     "live.retryingCompaction": "正在重试总结",
@@ -709,8 +708,6 @@
     "answer.speedTitleTps": "每秒 {tps} 个 token",
     "answer.speedTitleTtft": "首个 token 用时 {time}",
     "answer.speedTitleOutput": "{count, plural, other {输出 # 个 token}}",
-    "thinking.label": "思考", // SHORT
-    "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "跳到最新消息",
     "log.jumpLatestShort": "最新", // SHORT
     "log.loadEarlier": "加载更早的消息",
@@ -725,10 +722,6 @@
     "code.copyFailed": "复制失败", // SHORT
     "code.fold": "折叠", // SHORT
     "code.expand": "{count, plural, other {显示全部 # 行}}",
-    "tool.verb.bash": "执行", // SHORT
-    "tool.verb.read": "读取", // SHORT
-    "tool.verb.write": "写入", // SHORT
-    "tool.verb.edit": "修改", // SHORT
     "tool.verb.generic": "工具", // SHORT
     "tool.badge.error": "失败", // SHORT
     "tool.badge.interrupted": "已中断", // SHORT
@@ -736,7 +729,6 @@
     "tool.newFile": "新文件内容",
     "tool.editN": "改动 {n}/{total}",
     "tool.noOutput": "（无输出）",
-    "tool.verb.codemode": "脚本", // SHORT
     "tool.calls": "{count, plural, other {# 次工具调用}}",
     "tool.callsLabel": "脚本发起的工具调用 ({n})",
     "tool.callsDropped": "{count, plural, other {另有 # 次调用未显示}}",
@@ -754,13 +746,6 @@
     "tool.image": "图片 {n}",
     "tool.imageFailed": "无法显示图片 {n}",
     "tool.images": "{count, plural, other {# 张图片}}", // SHORT
-    "toolGroup.read": "{count, plural, other {读取 # 个文件}}",
-    "toolGroup.edit": "{count, plural, other {编辑 # 个文件}}",
-    "toolGroup.write": "{count, plural, other {写入 # 个文件}}",
-    "toolGroup.bash": "{count, plural, other {运行 # 条命令}}",
-    "toolGroup.codemode": "{count, plural, other {运行 # 个脚本}}",
-    "toolGroup.other": "{count, plural, other {使用 {name} # 次}}",
-    "toolGroup.sep": "，",
     "toolGroup.failed": "{count} 个失败", // SHORT
     "toolGroup.interrupted": "{count} 个已中断", // SHORT
     "toolGroup.earlier": "{count, plural, other {显示前面的 # 个步骤}}",
@@ -4678,15 +4663,9 @@
     "topbar.menu": "菜单",
 
     // ---- trace
-    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
-    "trace.read": "读取", // SHORT
-    "trace.edit": "修改", // SHORT
-    "trace.write": "写入", // SHORT
-    "trace.bash": "运行", // SHORT
-    "trace.find": "查找", // SHORT
+    // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "运行中", // SHORT
     "trace.steps": "{count, plural, other {# 步}}", // SHORT
-    "trace.thought": "{count, plural, other {思考了 # 秒}}",
 
     // ---- trash
     "trash.title": "回收站",

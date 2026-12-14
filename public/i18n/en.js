@@ -667,7 +667,6 @@
 
     // ---- chat
     // chat log
-    "chat.thinking": "Thinking…",
     "live.working": "Working…",
     "live.retrying": "Retrying",
     "live.retryingCompaction": "Retrying the summary",
@@ -711,8 +710,6 @@
     "answer.speedTitleTps": "{tps} tokens/s",
     "answer.speedTitleTtft": "first token after {time}",
     "answer.speedTitleOutput": "{count, plural, one {# output token} other {# output tokens}}",
-    "thinking.label": "Thinking", // SHORT
-    "thinking.live": "Thinking…", // SHORT
     "log.jumpLatest": "Jump to the latest message",
     "log.jumpLatestShort": "Latest", // SHORT
     "log.loadEarlier": "Load earlier messages",
@@ -727,10 +724,6 @@
     "code.copyFailed": "Copy failed", // SHORT
     "code.fold": "Collapse", // SHORT
     "code.expand": "{count, plural, one {Show all # line} other {Show all # lines}}",
-    "tool.verb.bash": "Run", // SHORT
-    "tool.verb.read": "Read", // SHORT
-    "tool.verb.write": "Write", // SHORT
-    "tool.verb.edit": "Edit", // SHORT
     "tool.verb.generic": "Tool", // SHORT
     "tool.badge.error": "Failed", // SHORT
     "tool.badge.interrupted": "Interrupted", // SHORT
@@ -738,7 +731,6 @@
     "tool.newFile": "New file content",
     "tool.editN": "Change {n}/{total}",
     "tool.noOutput": "(no output)",
-    "tool.verb.codemode": "Script", // SHORT
     "tool.calls": "{count, plural, one {# tool call} other {# tool calls}}",
     "tool.callsLabel": "Tool calls made by the script ({n})",
     "tool.callsDropped": "{count, plural, one {# more call not shown} other {# more calls not shown}}",
@@ -756,13 +748,6 @@
     "tool.image": "Image {n}",
     "tool.imageFailed": "Image {n} could not be shown",
     "tool.images": "{count, plural, one {# image} other {# images}}", // SHORT
-    "toolGroup.read": "{count, plural, one {read # file} other {read # files}}",
-    "toolGroup.edit": "{count, plural, one {edited # file} other {edited # files}}",
-    "toolGroup.write": "{count, plural, one {wrote # file} other {wrote # files}}",
-    "toolGroup.bash": "{count, plural, one {ran # command} other {ran # commands}}",
-    "toolGroup.codemode": "{count, plural, one {ran # script} other {ran # scripts}}",
-    "toolGroup.other": "{count, plural, one {used {name}} other {used {name} # times}}",
-    "toolGroup.sep": ", ",
     "toolGroup.failed": "{count} failed", // SHORT
     "toolGroup.interrupted": "{count} interrupted", // SHORT
     "toolGroup.earlier": "{count, plural, one {Show # earlier step} other {Show # earlier steps}}",
@@ -4682,15 +4667,9 @@
     "topbar.menu": "Menu",
 
     // ---- trace
-    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
-    "trace.read": "Read", // SHORT
-    "trace.edit": "Edited", // SHORT
-    "trace.write": "Wrote", // SHORT
-    "trace.bash": "Ran", // SHORT
-    "trace.find": "Searched", // SHORT
+    // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "running", // SHORT
     "trace.steps": "{count, plural, one {# step} other {# steps}}", // SHORT
-    "trace.thought": "{count, plural, one {Thought for # second} other {Thought for # seconds}}",
 
     // ---- trash
     "trash.title": "Trash",

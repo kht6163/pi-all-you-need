@@ -664,7 +664,6 @@
 
     // ---- chat
     // chat log
-    "chat.thinking": "考え中…",
     "live.working": "作業中…",
     "live.retrying": "再試行中",
     "live.retryingCompaction": "要約を再試行中",
@@ -708,8 +707,6 @@
     "answer.speedTitleTps": "毎秒 {tps} トークン",
     "answer.speedTitleTtft": "最初のトークンまで {time}",
     "answer.speedTitleOutput": "{count, plural, other {出力 # トークン}}",
-    "thinking.label": "思考", // SHORT
-    "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "最新のメッセージへ移動",
     "log.jumpLatestShort": "最新へ", // SHORT
     "log.loadEarlier": "以前のメッセージを読み込む",
@@ -724,10 +721,6 @@
     "code.copyFailed": "コピー失敗", // SHORT
     "code.fold": "折りたたむ", // SHORT
     "code.expand": "{count, plural, other {全#行を表示}}",
-    "tool.verb.bash": "実行", // SHORT
-    "tool.verb.read": "読み取り", // SHORT
-    "tool.verb.write": "書き込み", // SHORT
-    "tool.verb.edit": "編集", // SHORT
     "tool.verb.generic": "ツール", // SHORT
     "tool.badge.error": "失敗", // SHORT
     "tool.badge.interrupted": "中断", // SHORT
@@ -735,7 +728,6 @@
     "tool.newFile": "新しいファイルの内容",
     "tool.editN": "変更 {n}/{total}",
     "tool.noOutput": "(出力なし)",
-    "tool.verb.codemode": "スクリプト", // SHORT
     "tool.calls": "{count, plural, other {ツール呼び出し # 件}}",
     "tool.callsLabel": "スクリプトが実行したツール呼び出し ({n})",
     "tool.callsDropped": "{count, plural, other {表示されていない呼び出し # 件}}",
@@ -753,13 +745,6 @@
     "tool.image": "画像 {n}",
     "tool.imageFailed": "画像 {n} を表示できません",
     "tool.images": "{count, plural, other {画像 # 枚}}", // SHORT
-    "toolGroup.read": "{count, plural, other {ファイル # 件を読み取り}}",
-    "toolGroup.edit": "{count, plural, other {ファイル # 件を編集}}",
-    "toolGroup.write": "{count, plural, other {ファイル # 件を作成}}",
-    "toolGroup.bash": "{count, plural, other {コマンド # 件を実行}}",
-    "toolGroup.codemode": "{count, plural, other {スクリプト # 件を実行}}",
-    "toolGroup.other": "{count, plural, other {{name} を # 回使用}}",
-    "toolGroup.sep": "、",
     "toolGroup.failed": "{count} 件失敗", // SHORT
     "toolGroup.interrupted": "{count} 件中断", // SHORT
     "toolGroup.earlier": "{count, plural, other {前のステップ # 件を表示}}",
@@ -4677,15 +4662,9 @@
     "topbar.menu": "メニュー",
 
     // ---- trace
-    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
-    "trace.read": "読んだ", // SHORT
-    "trace.edit": "編集", // SHORT
-    "trace.write": "作成", // SHORT
-    "trace.bash": "実行", // SHORT
-    "trace.find": "検索", // SHORT
+    // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "実行中", // SHORT
     "trace.steps": "{count, plural, other {# ステップ}}", // SHORT
-    "trace.thought": "{count, plural, other {# 秒考えた}}",
 
     // ---- trash
     "trash.title": "ゴミ箱",

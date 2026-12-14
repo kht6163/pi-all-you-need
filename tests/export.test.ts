@@ -161,7 +161,7 @@ describe("UI wiring", () => {
   //   the jump button's [hidden]: tests/web-transcript.test.tsx "the CSS: …"
 
   test("i18n: every new key in every locale", () => {
-    const keys = ["menu.export", "export.failed", "answer.copy", "thinking.label", "thinking.live", "log.jumpLatest", "log.jumpLatestShort", "settings.thinking", "settings.thinkingHint", "settings.thinkingShow", "settings.thinkingHide"];
+    const keys = ["menu.export", "export.failed", "answer.copy", "log.jumpLatest", "log.jumpLatestShort", "settings.thinking", "settings.thinkingHint", "settings.thinkingShow", "settings.thinkingHide"];
     for (const l of I18N_LOCALES) for (const k of keys) expect(typeof LOCALES[l][k] === "string" && LOCALES[l][k] !== "").toBe(true);
     for (const l of I18N_LOCALES) expect(LOCALES[l]["export.failed"]).toContain("{error}");
   });

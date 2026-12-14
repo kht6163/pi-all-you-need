@@ -193,9 +193,9 @@ describe("folding cards", () => {
     expect(look(p!)).toEqual([null, false, []]); // (no room held: a command with no output stays one line throughout)
     expect(look(q!)).toEqual(["2", false, ["a", "b"]]);
     // a script: "… 3 more" then its newest 2 calls, each one line (its status, verb and target; no path link)
-    expect(look(s!)).toEqual(["3", true, [tt("tool.peekMore", { count: 3 }), `${tt("tool.verb.bash")}t3`, `${tt("tool.verb.read")}t4`]]);
+    expect(look(s!)).toEqual(["3", true, [tt("tool.peekMore", { count: 3 }), "basht3", "readt4"]]);
     expect([[...s!.querySelectorAll(".pk-call")].map((c) => (c as HTMLElement).dataset.status), !!sum(s!).querySelector(".tool-peek [data-path]")]).toEqual([["ok", "running"], false]);
-    expect(look(s2!)).toEqual(["2", true, [`${tt("tool.verb.read")}t0`, `${tt("tool.verb.bash")}t1`]]);
+    expect(look(s2!)).toEqual(["2", true, ["readt0", "basht1"]]);
     expect(look(s3!)).toEqual(["3", true, ["2", "3", "4"]]);
     expect([look(r!), look(e!)]).toEqual([[null, false, []], ["2", false, ["Could not find the text", "in a.ts"]]]);
     // another tool's output comes at once: its first lines (a long line is cut; the CSS ends it at the row's edge)
@@ -206,8 +206,8 @@ describe("folding cards", () => {
     d.done();
   });
 
-  test("a tool call is a row: verb, target, result — no .tool card", () => {
-    // (Stage 9.9d, D467; design 9.8 F17, sheet s4 Trace) a quiet verb, the target (a path or a command in mono, a
+  test("a tool call is a row: verb, target, result — no .tool card", async () => {
+    // (Stage 9.9d, D467; design 9.8 F17, sheet s4 Trace; Stage 12.1t, D620: the tool's own name in every language), the target (a path or a command in mono, a
     // tool's arguments as text), the result in a word; no status or tool icons; the chevron last
     act(() => { stores().session.setState({ sid: "2" }); });
     const d = draw([
@@ -219,13 +219,18 @@ describe("folding cards", () => {
     const [e, b, r, w] = [...d.col.children] as HTMLElement[];
     const row = (n: HTMLElement) => [...n.querySelector(":scope > summary")!.children].map((c) => `${c.tagName.toLowerCase()}.${[...c.classList].join(".")}:${c.textContent}`);
     const tt = W.I18N.t;
-    expect([e!.className, row(e!)]).toEqual(["tool tr", [`span.verb:${tt("trace.edit")}`, "code.target:src/a.ts", "span.r.num.count:+2 −1", "svg.i.chev:"]]);
-    expect(row(b!)).toEqual([`span.verb:${tt("trace.bash")}`, "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:", "span.tool-peek:2 fail"]);
-    expect([r!.className, row(r!)]).toEqual(["tool tr live", [`span.verb:${tt("trace.bash")}`, "code.target:bun run lint", `span.r:${tt("trace.running")}`, "svg.i.chev:"]]);
+    expect([e!.className, row(e!)]).toEqual(["tool tr", ["span.verb:edit", "code.target:src/a.ts", "span.r.num.count:+2 −1", "svg.i.chev:"]]);
+    expect(row(b!)).toEqual(["span.verb:bash", "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:", "span.tool-peek:2 fail"]);
+    expect([r!.className, row(r!)]).toEqual(["tool tr live", ["span.verb:bash", "code.target:bun run lint", `span.r:${tt("trace.running")}`, "svg.i.chev:"]]);
     // (Stage 10.1c, review R100 small 15) a running one without output yet: no "(running…)" box under its head (the
     // head says it), and its state word is not the verb again ("실행 … 실행 중")
-    expect([[...r!.querySelectorAll("pre.term")].every((p) => (p as HTMLElement).hidden), tt("trace.running", {}) !== "" && !W.I18N.t("trace.bash").includes(W.I18N.t("trace.running").split(" ")[0]!)]).toEqual([true, true]);
+    expect([[...r!.querySelectorAll("pre.term")].every((p) => (p as HTMLElement).hidden), tt("trace.running", {}) !== "" && r!.querySelector(".verb")!.textContent !== tt("trace.running")]).toEqual([true, true]);
     expect(row(w!)).toEqual(["span.verb:web_search", 'span.target.plain:{"query":"zod"}', "svg.i.chev:", "span.tool-peek:x"]);
+    // Korean: the same names (no 고침 / 실행); the state word still translated
+    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
+    expect([e, b, r, w].map((n) => n!.querySelector(".verb")!.textContent)).toEqual(["edit", "bash", "bash", "web_search"]);
+    expect(r!.querySelector("summary > span.r")!.textContent).toBe("진행 중");
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     // no card: the row has no frame, face or radius of its own; a failure is its word, not a red frame
     for (const p of ["border", "border-width", "border-style", "background", "background-color", "border-radius", "box-shadow"]) expect([p, cssValues(null, ".tool", p)]).toEqual([p, []]);
     expect(cssValues(null, ".tool summary .r.bad", "color")).toEqual(["var(--danger)"]);
@@ -236,19 +241,22 @@ describe("folding cards", () => {
     d.done();
   });
 
-  test("reasoning says how long it thought; the message, answer and code block v2; action rows hover-only on a pointer, always on touch (Q6)", () => {
+  test("reasoning says how long it thought; the message, answer and code block v2; action rows hover-only on a pointer, always on touch (Q6)", async () => {
     // (Stage 9.9d, D467; sheet s4 Reasoning, Message, CodeBlock) the seconds as this page saw it stream (none for a stored one)
     act(() => { stores().session.setState({ sid: "9" }); });
     const { thoughtSecs } = items;
     expect([thoughtSecs("k", true, 1000), thoughtSecs("k", true, 5000), thoughtSecs("k", false, 12_400), thoughtSecs("k", false, 99_000), thoughtSecs("other", false, 1)]).toEqual([undefined, undefined, 11, 11, undefined]);
+    // (Stage 12.1t, D620) "Thinking…", "Thinking · Ns", "Thinking" in every language (here Korean); the seconds read out
+    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
     const d = draw([["th", { type: "thinking", text: "hm", open: true, live: true }]]);
     const label = () => d.col.querySelector(".reasoning > summary span")!.textContent;
-    expect(label()).toBe(W.I18N.t("thinking.live"));
+    expect(label()).toBe("Thinking…");
     d.again([["th", { type: "thinking", text: "hm.", open: false, live: true }]]);
-    expect(label()).toBe(W.I18N.t("trace.thought", { count: 1 }));
+    expect([label(), d.col.querySelector(".reasoning > summary")!.getAttribute("aria-label")]).toEqual(["Thinking · 1s", "Thinking 1 second"]);
     const d2 = draw([["th2", { type: "thinking", text: "old", entryId: 5 }]]);
-    expect(d2.col.querySelector(".reasoning > summary span")!.textContent).toBe(W.I18N.t("thinking.label"));
+    expect([d2.col.querySelector(".reasoning > summary span")!.textContent, d2.col.querySelector(".reasoning > summary")!.hasAttribute("aria-label")]).toEqual(["Thinking", false]);
     d.done(); d2.done();
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     // the person's words on --bubble with no frame; the answer as prose; a code block a face without a frame; the
     // reasoning's text under a 1px guide line, not a side band
     expect([cssValues(null, ".bubble", "background"), cssValues(null, ".bubble", "border"), cssValues(null, ".msg-assistant > .md", "line-height")]).toEqual([["var(--bubble)"], [], ["var(--lh-copy)"]]);
@@ -415,7 +423,7 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
     const row = d.col.firstElementChild as HTMLElement;
     const st = row.querySelector(".shimmer")!;
-    expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", W.I18N.t(W.lib.liveLine(stores().session.getState().liveNow, false, Date.now(), false).key), "true", "wait"]);
+    expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", "Thinking…", "true", "wait"]); // (D620: in every language)
     expect(row.querySelector(".live-wait")!.getAttribute("aria-hidden")).toBe("true"); // (the countdown too: Stage 11.7g, was tests/live-line.test.ts)
     d.done();
     slots.resetSlots();

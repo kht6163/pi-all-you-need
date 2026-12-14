@@ -368,7 +368,7 @@ describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
     expect([...col().children].map((n) => n.className)).toEqual(["msg-user", "tool-group open", "msg-assistant", "reasoning", "tool tr", "e2e-said", "note", "msg-assistant"]);
     expect(html(col())).toBe(html(main));
     expect([col().querySelector(".reasoning summary")!.textContent, col().querySelectorAll(".tool-group .tool.tr").length, (col().querySelector(".e2e-said") as HTMLElement).dataset.sid, col().querySelector(".tool-group")!.getAttribute("data-key")])
-      .toEqual([T("thinking.label"), 3, "16", "pk16:g:t:a"]);
+      .toEqual(["Thinking", 3, "16", "pk16:g:t:a"]);
     r.unmount(); main.remove();
     await act(async () => { stores().session.setState({ sid: "5" }); });
     // a group's line folds it: the reader's choice kept by the preview's key, not the open session's row of that key
@@ -382,7 +382,7 @@ describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
     const now = Date.now();
     await open({ busy: true, earlier: true, live: { now, startedAt: now - 65_000 }, items: [{ type: "user", text: "go", entryId: 30, at: 3 }, { type: "thinking", text: "hm", entryId: 31 }] });
     const w = col().querySelector(".thinking.live") as HTMLElement;
-    expect([!!w, w.querySelector("[role=status]")!.textContent, w.querySelector(".live-time")!.textContent!.length > 0, col().lastElementChild === w]).toEqual([true, T("thinking.live"), true, true]);
+    expect([!!w, w.querySelector("[role=status]")!.textContent, w.querySelector(".live-time")!.textContent!.length > 0, col().lastElementChild === w]).toEqual([true, "Thinking…", true, true]);
     const btn = document.querySelector("#peek-log .peek-earlier .earlier-btn") as HTMLButtonElement;
     expect(btn.textContent).toBe(T("log.loadEarlier"));
     await act(async () => { fireEvent.click(btn); });

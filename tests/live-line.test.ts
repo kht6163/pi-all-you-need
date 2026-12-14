@@ -140,7 +140,9 @@ describe("lib.js: the live line", () => {
     expect(UI.liveLine(clock, false, 12_000).wait).toBe(0);
     expect(UI.liveLine({ start: 0, retry: { ...clock.retry, what: "compaction" } }, true, 1000).key).toBe("live.retryingCompaction");
     expect(UI.liveLine({ start: 0 }, true, 61_000)).toEqual({ key: "live.compacting", wait: 0, attempt: 0, error: "", elapsed: "1m 01s" });
-    expect(UI.liveLine(null, false, 5)).toEqual({ key: "chat.thinking", wait: 0, attempt: 0, error: "", elapsed: "" });
+    // (Stage 12.1t, D620) thinking: no dictionary key — the row says "Thinking…" in every language
+    expect(withLocale("ko", () => [UI.thoughtLabel(true), UI.thoughtLabel(false, 2), UI.thoughtLabel(false)])).toEqual(["Thinking…", "Thinking · 2s", "Thinking"]);
+    expect(UI.liveLine(null, false, 5)).toEqual({ key: "", wait: 0, attempt: 0, error: "", elapsed: "" });
     expect(UI.liveLine({ start: 0 }, false, 5, true).key).toBe("live.working");
     expect(UI.liveLine({ start: 0 }, true, 5, true).key).toBe("live.compacting");
   });

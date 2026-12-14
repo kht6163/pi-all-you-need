@@ -12,7 +12,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, setCardChoice } from "./folds.ts";
 import { MsgTime, useFolds, useScope } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
-import { liveLine } from "../../lib/core-tools.ts";
+import { liveLine, THINKING_LIVE } from "../../lib/core-tools.ts";
 import { prWatchUrl } from "../../lib/pr-watch.ts";
 
 const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
@@ -38,7 +38,7 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
   const wait = v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "", speed = v.speed ? v.speed.text : "";
   return <div ref={rowRef} className="thinking live" data-key={rowKey}>
     <Icon name="sparkle" />
-    <span className="shimmer" role="status">{t(v.key)}</span>
+    <span className="shimmer" role="status">{v.key ? t(v.key) : THINKING_LIVE}</span>
     <span className="live-wait" aria-hidden="true" hidden={!wait} title={v.total ? t("live.retryWaited", { waited: v.waited, total: v.total }) : undefined}>
       {v.total && liveNow?.retry ? <WaitBar key={liveNow.retry.from} span={liveNow.retry.at - liveNow.retry.from} passed={now - liveNow.retry.from} width={(100 * (v.waited ?? 0)) / v.total} /> : null}{wait}
     </span>
