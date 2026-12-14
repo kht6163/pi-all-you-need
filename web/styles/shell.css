@@ -68,6 +68,13 @@
    until the server took it; a file added meanwhile is not dimmed (it stays for the next message) */
 .composer[data-sending] #text, .att-chip[data-going]{ opacity:.5; transition:opacity var(--dur-fast) var(--ease-out); }
 .composer.dragover{ outline:2px dashed var(--ring); outline-offset:-2px; background:var(--active); }
+/* (Stage 12.4a, D631; mock composer-lines ②) the line above the composer: the composer's width, centred, glass, one pill
+   of cells (web/core/Shell.tsx #run-line; its cells .rl-cell: web/styles/parts.css); none: no line. The first cell takes
+   the room (its words cut with …). A phone: 44 px */
+.run-line{ display:flex; align-items:stretch; max-width:var(--col); min-height:36px; margin:0 auto 6px; border-radius:var(--r-full); overflow:hidden; font-size:13px; }
+.run-line:empty{ display:none; }
+.run-line > .rl-cell:first-child{ flex:1 1 auto; }
+@media (max-width: 899px){ .run-line{ min-height:44px; } }
 
 /* ---------- piayn: base additions ---------- */
 [hidden]{ display:none !important; }

@@ -3,8 +3,8 @@
 // here: the chat's items (a spawn's card "subagent" / "team-member", the reports "subagent-report", the parent's message
 // in a child "subagent-message": log row views since Stage 8.6l, Cards.tsx), the child's line
 // under the header (#sa-parent, after #forked), the area (Stage 10.0d, D471: the overview's Agents group — slot
-// "overview" — and a phone's sheet #lp-sheet; Stage 10.4m, D502: again the third column #lp in #app and the line
-// #lp-line before #queue-bar, with the running commands too),
+// "overview" — and a phone's sheet #lp-sheet; Stage 10.4m, D502: again the third column #lp in #app, with the
+// running commands too; Stage 12.4a, D631: the cells #bg-line / #agents-line of the line #run-line, was #lp-line),
 // the hooks as before (state 189, sessionOpen 189, sessionClose 159, deleteConfirm 22, launcher 69, sessionMenu 69,
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
@@ -23,12 +23,12 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { contribute } from "../../core/slots.ts";
-import { agentsTabChunk, Line, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
+import { AgentsCell, agentsTabChunk, BgCell, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
 import { asideTab } from "../aside/aside.ts";
 import { bg } from "../background/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import {
-  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
+  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saIcon, saSheetClose, saStore, saSyncArea, saSyncCards,
   saSyncParent, saTeam, saTitleKey, setSaChildren, syncSubagents,
 } from "./store.ts";
 import { subagentCounts } from "../../lib/subagents.ts";
@@ -55,10 +55,13 @@ hostPart("log.afterForked", { tag: "div", id: "sa-parent", className: "col forke
 // those keep their places while it comes and goes; in the row only while the session has a live linked session)
 contribute("overview", { order: 10, id: "agents", Component: OvAgents });
 asideTab("agents", () => t("sa.ovGroup"), agentsTabChunk, 30, hasSubagents);
-// (Stage 10.4m, D502) the area again: the panel #app's last column, the line above the composer (their class names
-// .lp-pn / .lp-ln come with the area's chunk, so their rules load with it)
+// (Stage 10.4m, D502) the area again: the panel #app's last column (its class name .lp-pn comes with the area's chunk, so
+// its rules load with it). (Stage 12.4a, D631; D502 in part undone) no phone's line #lp-line: the line above the composer
+// #run-line (web/core/Shell.tsx) has a cell for the background tasks (order 20) and one for the agents (30), after the
+// jobs' (web/features/progress, 10) — on a phone too; on a wide screen each is left out while #lp lists it (Area.tsx)
 hostPart("app.end", { tag: "aside", id: "lp", hidden: true }, Panel, { order: 40 });
-hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "glass", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: (e: { currentTarget: HTMLElement }) => { e.currentTarget.focus(); saSheetOpen(); } }, Line); // (focused first: a browser that does not focus a pressed button gets the focus back here on close)
+part("composer.runLine", BgCell, { order: 20, id: "bg-line" });
+part("composer.runLine", AgentsCell, { order: 30, id: "agents-line" });
 part("layers", LpSheet, { order: 150 });
 // window.__piayn (e2e): the children (a step sets made-up ones), the cards' drawing, the parent line
 expose("subagents", {

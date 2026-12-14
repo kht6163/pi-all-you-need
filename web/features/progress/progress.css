@@ -78,7 +78,8 @@
 .prog-call[data-state=done]{ color:var(--fg); }
 .prog-call[data-state=blocked]{ color:var(--danger); }
 /* (Stage 12.3c, D625; mock jobs desktop-1 / phone-chat) a message's job chips: a small pill, the colour on its mark only
-   (at work --live, ended --success, blocked --attn); the to-do line above the composer with two jobs or more */
+   (at work --live, ended --success, blocked --attn); the to-do line above the composer with two jobs or more (Stage
+   12.4a, D631: the jobs' cell of the line #run-line — its box is web/styles/shell.css .rl-cell) */
 .job-chips{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 4px; font-size:12px; color:var(--fg-muted); }
 .job-chip{ display:inline-flex; align-items:center; gap:5px; height:22px; max-width:min(260px, 100%); padding:0 9px; border-radius:999px; border:1px solid var(--border-strong); background:var(--surface); font:inherit; font-weight:600; color:var(--fg-muted); white-space:nowrap; cursor:pointer; }
 .job-chip > i{ flex:none; font-style:normal; font-weight:800; }
@@ -89,16 +90,12 @@
 .job-chip[data-state=blocked] > i{ color:var(--attn); }
 .job-chip:hover, .job-chip:focus-visible{ color:var(--fg); border-color:var(--fg-muted); }
 .prog-job{ color:var(--fg); font-weight:600; }
-.job-line{ display:flex; align-items:center; gap:6px; width:100%; min-height:36px; margin:0 0 6px; padding:0 12px; border:1px solid color-mix(in oklch, var(--live) 40%, transparent); border-radius:12px; background:color-mix(in oklch, var(--live) 7%, var(--surface)); font:inherit; font-size:13px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-align:left; cursor:pointer; }
-.job-line > i{ flex:none; font-style:normal; }
 .job-line-i{ color:var(--live); font-weight:800; }
 .job-line b{ color:var(--fg); font-weight:700; }
 .job-line-now{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .job-line-ch{ margin-left:auto; padding-left:4px; }
-.job-line:hover, .job-line:focus-visible{ color:var(--fg); }
 .job-line-short{ display:none; }
 @media (max-width: 599px){
-  .job-line{ min-height:42px; }
   .job-line > .job-line-long, .job-line-now > .job-line-long{ display:none; }
   .job-line-short{ display:inline; }
 }

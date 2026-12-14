@@ -4632,7 +4632,6 @@
     "sa.fromParent": "상위 세션에서",
     "sa.fromParentTitle": "이 서브에이전트가 일하는 세션 열기",
     "sa.msgCut": "앞부분만 보여요. 내보내기에 메시지 전체가 있어요",
-    "sa.chipWorking": "{count}개 중 {working}개 작업 중",
     "sa.parent": "서브에이전트 “{name}” · 시작한 세션: {title}",
     "sa.parentGone": "서브에이전트 “{name}”: 이것을 시작한 세션은 삭제됐어요",
     "sa.list": "서브에이전트",
@@ -4673,6 +4672,11 @@
     "lp.cmdCount": "{count, plural, other {명령 #개}}",
     "lp.shellTitle": "지금 도는 명령 — 입력창 위 막대의 중지로",
     "lp.bgTitle": "출력 보기",
+    "lp.bgCell": "백그라운드", // SHORT
+    "lp.bgAria": "{count, plural, other {백그라운드 작업 #개 실행 중}}",
+    "lp.agentsCell": "에이전트", // SHORT
+    "lp.working": "일하는 중 {count}", // SHORT
+    "lp.agentsAria": "에이전트 {count}개, {working}개 일하는 중",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

@@ -24,8 +24,9 @@ import { withCss } from "../../core/css.ts";
 const WorkChip = lazyPart(() => withCss("progress", import("./WorkChip.tsx")).then((m) => m.WorkChip));
 
 part("goal-chip", WorkChip);
-// (Stage 12.3c, D625) the to-do line above the composer with two jobs or more (order 10: after a phone's #lp-line, 0)
-part("composer.beforeQueue", JobLine, { order: 10, id: "job-line" });
+// (Stage 12.3c, D625) the to-do line above the composer with two jobs or more; (Stage 12.4a, D631) the first cell of the
+// line #run-line (order 10: before the background tasks' 20 and the agents' 30, web/features/subagents)
+part("composer.runLine", JobLine, { order: 10, id: "job-line" });
 contribute("sessionRow", { order: 32, Component: ProgMark });
 
 /** The progress tool's card (Stage 11.9r: and the todo tool's): its line first in the body (fillTool rebuilds the body: put back each time). */

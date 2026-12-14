@@ -102,8 +102,10 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <button id="jump-latest" className="jump-latest" type="button" aria-label={t("log.jumpLatest")} title={t("log.jumpLatest")} hidden><I n="arrow-down" /><span>{t("log.jumpLatestShort")}</span></button>
             {/* the open session's Ask cards (web/features/ask), what a Stop held and the queue (web/features/queue), plan mode's bar */}
             <HostPart id="ask-dock" className="ask-dock" hidden />
-            {/* (Stage 10.4m, D502) a phone's line of what runs (#lp-line: web/features/subagents) */}
-            <Place name="composer.beforeQueue" />
+            {/* (Stage 12.4a, D631) the line above the composer (its width and glass): its cells are place composer.runLine's
+                — the jobs (web/features/progress), the background tasks and the agents (web/features/subagents); with none
+                it shows nothing (shell.css .run-line:empty) */}
+            <div id="run-line" className="run-line glass" role="group" aria-label={t("lp.title")}><Place name="composer.runLine" /></div>
             <HostPart id="queue-bar" className="queue-bar" />
             <HostPart id="plan-bar" className="plan-bar" hidden />
             {/* Esc twice's hint and the notice line (web/features/composer) */}

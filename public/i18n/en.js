@@ -4609,7 +4609,6 @@
     "sa.fromParent": "From the parent session",
     "sa.fromParentTitle": "Open the session this subagent works for",
     "sa.msgCut": "Only the start is shown; Export has the whole message",
-    "sa.chipWorking": "{working} of {count} working",
     "sa.parent": "Subagent “{name}” of {title}",
     "sa.parentGone": "Subagent “{name}”; the session that started it was deleted",
     "sa.list": "Subagents",
@@ -4650,6 +4649,11 @@
     "lp.cmdCount": "{count, plural, one {# command} other {# commands}}",
     "lp.shellTitle": "The command running now — to Stop on the bar above the composer",
     "lp.bgTitle": "Show its output",
+    "lp.bgCell": "Background", // SHORT
+    "lp.bgAria": "{count, plural, one {# background task running} other {# background tasks running}}",
+    "lp.agentsCell": "Agents", // SHORT
+    "lp.working": "{count} working", // SHORT
+    "lp.agentsAria": "{count, plural, one {# agent} other {# agents}}, {working} working",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

@@ -38,7 +38,8 @@ registerTranscriptView("background", BgRow);
 expose("openBg", openBg); // (window.__piayn.openBg)
 
 // (Stage 10.4m, D502) no pill under the composer (#bg-pill): the open session's running tasks are rows of the third
-// column #lp and a phone's line #lp-line (web/features/subagents), a row opens its output here
+// column #lp and (Stage 12.4a, D631) the cell #bg-line of the line above the composer (web/features/subagents), which
+// open this panel
 
 // ---- a session row's mark, a folded project group's
 function bgMark(count: number): HTMLElement {

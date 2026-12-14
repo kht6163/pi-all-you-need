@@ -4,8 +4,8 @@
 // the area's body (Area.tsx Body: the counts, the rows) comes with the area's chunk. That chunk is asked for when this
 // module loads (the panel, the line and the cards need it too), so the sheet's first opening draws its rows at once and
 // its first row takes the focus (store.ts saSheetOpen).
-// (Stage 10.4m, D502) Again the third column #lp and a phone's line #lp-line (Panel, Line: index.ts registers them, drawn
-// when the area's chunk is here); the sheet lists the running commands too (Cmds), its body only with a linked session.
+// (Stage 10.4m, D502) Again the third column #lp (Panel) and (Stage 12.4a, D631; was a phone's line #lp-line) the cells of
+// the line #run-line (BgCell, AgentsCell): index.ts registers them, drawn when the area's chunk is here; the sheet lists the running commands too (Cmds), its body only with a linked session.
 import { createElement, useSyncExternalStore } from "react";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
@@ -32,9 +32,11 @@ export function AreaBody() {
   useStore(saStore, (x) => x.children);
   return m ? <>{createElement(m.SheetHead)}{hasSubagents() ? createElement(m.Body) : null}{createElement(m.Cmds)}</> : null;
 }
-/** (Stage 10.4m) The panel and the line (index.ts registers them): drawn when the area's chunk is here. */
+/** (Stage 10.4m) The panel; (Stage 12.4a, D631; was the phone's line #lp-line) the line #run-line's background and agents
+ *  cells (index.ts registers them): drawn when the area's chunk is here. */
 export const Panel = lazyPart(() => areaChunk.then((m) => m.Panel));
-export const Line = lazyPart(() => areaChunk.then((m) => m.Line));
+export const BgCell = lazyPart(() => areaChunk.then((m) => m.BgCell));
+export const AgentsCell = lazyPart(() => areaChunk.then((m) => m.AgentsCell));
 /** (Stage 10.0d, F26) The overview's Agents row (index.ts contributes it to slot "overview"; Stage 12.3d, D626: one row,
  *  was the group with every row): drawn when the area's chunk is here. */
 export const OvAgents = lazyPart(() => areaChunk.then((m) => m.OvLine));

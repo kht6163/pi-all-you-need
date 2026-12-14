@@ -146,7 +146,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const psid = await laterSession(ctx);
-      const none = `[document.getElementById("lp").hidden, document.getElementById("lp-line").hidden, !!document.getElementById("ov-agents"), document.getElementById("app").dataset.lp || ""]`;
+      const none = `[document.getElementById("lp").hidden, !document.getElementById("agents-line"), !!document.getElementById("ov-agents"), document.getElementById("app").dataset.lp || ""]`;
       expect(await page.eval(none)).toEqual([true, true, false, ""]);
       /** (Stage 10.4m) The preview's box in the middle of the screen (both ways, a pixel's rounding). */
       const middle = `(() => { const p = document.querySelector("#peek .peek-panel").getBoundingClientRect(); return [Math.abs((p.left + p.right) / 2 - innerWidth / 2) <= 1, Math.abs((p.top + p.bottom) / 2 - innerHeight / 2) <= 1]; })()`;
@@ -189,10 +189,11 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)}`, "Esc: closed");
         // (Stage 11.2e) a tap on the line's words (not its padding) opens the sheet, again and again (was: the line's
-        // onClick ran only for a press on the button itself, its words a part's portal beside it in React's tree)
+        // onClick ran only for a press on the button itself, its words a part's portal beside it in React's tree);
+        // (Stage 12.4a, D631) the line above the composer's agents cell (was #lp-line), its count's words
         for (let i = 0; i < 3; i++) {
-          const at = await page.eval<number[]>(`(() => { const b = document.querySelector("#lp-line .lp-line-text").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
-          expect(await page.eval(`document.elementFromPoint(${at[0]}, ${at[1]}).className`)).toBe("lp-line-text");
+          const at = await page.eval<number[]>(`(() => { const b = document.querySelector("#agents-line b").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+          expect(await page.eval(`document.elementFromPoint(${at[0]}, ${at[1]}).closest("button").id`)).toBe("agents-line");
           await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
           await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
           await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)}`, `the line's words tapped (${i + 1}): the sheet`);

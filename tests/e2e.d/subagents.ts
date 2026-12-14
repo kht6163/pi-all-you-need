@@ -84,7 +84,8 @@ export default [
       // child's row focused
       // (Stage 10.4m, D502) and again the third column with the child's row (a wide screen: no phone line)
       await page.until(`!document.getElementById("lp").hidden && document.querySelector('#lp #sa-rows .sa-row-link[data-peek="' + ${JSON.stringify(child)} + '"]')`, "the third column's row");
-      expect(await page.eval(`[getComputedStyle(document.getElementById("lp")).display, getComputedStyle(document.getElementById("lp-line")).display]`)).toEqual(["flex", "none"]);
+      // (Stage 12.4a, D631 ②-a) the column lists the child: no agents cell in the line above the composer
+      expect(await page.eval(`[getComputedStyle(document.getElementById("lp")).display, document.getElementById("agents-line")]`)).toEqual(["flex", null]);
       // (Stage 10.0x) with a frame forced between the commit that draws the row and React's passive effects (forcedFrame)
       await page.eval(`(${forcedFrame})(); __piayn.openSubagents()`);
       await page.until(`document.querySelector("#sa-tab #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the Agents tab, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length, window.__saFrame])`)}`); });

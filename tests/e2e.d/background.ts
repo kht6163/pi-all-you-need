@@ -218,6 +218,8 @@ export default [
       await submit(page, START("for i in $(seq 1 200); do echo col$i; sleep 0.1; done"));
       await page.until(`!document.getElementById("lp").hidden && document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the third column's row", 20000);
       await page.until(`getComputedStyle(document.getElementById("lp")).display === "flex" && document.getElementById("app").dataset.lp === "open"`, "the column open");
+      // (Stage 12.4a, D631 ②-a) the column lists the task: the line above the composer has no cell of it (no line at all)
+      expect(await page.eval(`[document.getElementById("bg-line"), getComputedStyle(document.getElementById("run-line")).display]`)).toEqual([null, "none"]);
       // the column on the right beside the composer
       expect(await page.eval(`(() => { const l = document.getElementById("lp").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.right <= l.left, document.getElementById("bg-pill"), document.querySelector('#lp .lp-cmd[data-kind="bg"] .lp-cmd-text').textContent.includes("echo col"), document.getElementById("lp-cmds-h").textContent]; })()`)).toEqual([true, null, true, await tr(page, "lp.cmds")]);
       // (Stage 10.4n) the "Commands" head (an h3) looks as the column's other group heads (li.sa-group in its #sa-rows:
@@ -234,14 +236,28 @@ export default [
       expect(await page.eval<string[][]>(heads)).toEqual([cmdsHead, groupHead]); // (a modal open over it: the same)
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
+      // (Stage 12.4a, D631) the line above the composer: the composer's own ends (±1 px) wherever it shows — 1280 with the
+      // right panel open (it takes the column: the task's cell is back), 1935, a phone (390: no column, short words)
+      const ends = `(() => { const l = document.getElementById("run-line").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [l.width > 100, Math.abs(l.left - f.left) <= 1, Math.abs(l.right - f.right) <= 1, getComputedStyle(document.querySelector("#bg-line .rl-long")).display !== "none"]; })()`; // (the last: the long words)
       try {
+        await viewport(page, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`!document.getElementById("aside").hidden && document.getElementById("bg-line")`, "1280, the right panel open: the line's task cell");
+        expect(await page.eval(ends)).toEqual([true, true, true, true]);
+        await viewport(page, { width: 1935, height: 900, deviceScaleFactor: 1, mobile: false });
+        await page.until(`innerWidth === 1935 && document.getElementById("bg-line")`, "1935: the cell");
+        expect(await page.eval(ends)).toEqual([true, true, true, true]);
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`document.getElementById("aside").hidden && !document.getElementById("bg-line")`, "the right panel closed: the column again, no cell");
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-        await page.until(`innerWidth === 390 && getComputedStyle(document.getElementById("lp-line")).display === "flex"`, "a phone's line");
-        expect(await page.eval(`document.querySelector("#lp-line .lp-line-text").textContent`)).toBe(await tr(page, "lp.cmdCount", { count: 1 }));
-        await page.eval(`document.getElementById("lp-line").click()`);
-        await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)} && document.querySelector('#lp-sheet .lp-cmd[data-kind="bg"]')`, "the sheet with the task");
+        await page.until(`innerWidth === 390 && document.getElementById("bg-line")`, "a phone's line");
+        expect(await page.eval(ends)).toEqual([true, true, true, false]);
+        expect(await page.eval(`[document.querySelector("#bg-line b").textContent, document.getElementById("bg-line").getBoundingClientRect().height >= 44]`)).toEqual(["1", true]);
+        // a press: the panel on this session's tasks, the row's preview its last lines
+        await page.eval(`document.getElementById("bg-line").click()`);
+        await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelector("#bg-list .bg-row")`, "the panel on the task", 10000);
         await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)}`, "the sheet closed");
+        await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
       } finally { await viewport(page, null); }
       await page.until(`innerWidth > 899`, "the desktop size");
       await postFromPage(page, `/api/sessions/${own}/background/stop`, { id: await page.eval<string>(`document.querySelector('#lp .lp-cmd[data-kind="bg"]').dataset.task`) });

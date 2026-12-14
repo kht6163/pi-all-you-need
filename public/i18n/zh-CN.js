@@ -4605,7 +4605,6 @@
     "sa.fromParent": "来自父会话",
     "sa.fromParentTitle": "打开此子代理为之工作的会话",
     "sa.msgCut": "只显示开头；导出中有完整消息",
-    "sa.chipWorking": "{count} 个中 {working} 个工作中",
     "sa.parent": "子代理“{name}” · 来自 {title}",
     "sa.parentGone": "子代理“{name}”：启动它的会话已删除",
     "sa.list": "子代理",
@@ -4646,6 +4645,11 @@
     "lp.cmdCount": "{count, plural, other {# 个命令}}",
     "lp.shellTitle": "正在运行的命令 — 转到输入框上方栏的停止",
     "lp.bgTitle": "查看输出",
+    "lp.bgCell": "后台", // SHORT
+    "lp.bgAria": "{count, plural, other {# 个后台任务运行中}}",
+    "lp.agentsCell": "代理", // SHORT
+    "lp.working": "{count} 个工作中", // SHORT
+    "lp.agentsAria": "{count} 个代理，{working} 个工作中",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

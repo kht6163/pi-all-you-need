@@ -183,7 +183,7 @@ describe("jobs in the chat (Stage 12.3c, D625)", () => {
     // the line above the composer: "2 jobs in progress"… — one at work, one done, now the job of my node now
     const host = document.createElement("div");
     document.body.append(host);
-    await W.partsIn("composer.beforeQueue", host);
+    await W.partsIn("composer.runLine", host); // (Stage 12.4a, D631: the first cell of the line #run-line)
     const line = () => host.querySelector<HTMLElement>("#job-line");
     expect(line()!.querySelector(".job-line-now")!.textContent).toBe(" · now Scroll follow 1/2");
     expect([line()!.querySelector(".job-line-long")!.textContent, line()!.getAttribute("aria-label")])

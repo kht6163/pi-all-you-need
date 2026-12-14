@@ -20,13 +20,13 @@ const IDS = [
   "login", "app", "sidebar", "side-close", "new", "new-pick", "search", "tag-filter-slot", "launch-btn", "search-kbd", "tag-filter",
   "side-view", "sessions", "settings-btn", "logout", "scrim", "menu", "proj-chip-host", "title-host", "title-input", "tb-pills",
   "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "top-more-host", "find", "log", "forked", "earlier", "earlier-btn",
-  "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
+  "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "run-line", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
   "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form", "attachments",
   "composer-box", "attach", "file-input", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
   "ctx-dialog", "viewer",
 ];
 const HOSTS = ["tag-filter-slot", "tag-filter", "side-view", "sessions", "proj-chip-host", "title-host", "tb-pills", "goal-chip", "sched-chip", "meter",
-  "changes-btn", "top-more-host", "find", "forked", "hist", "col", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
+  "changes-btn", "top-more-host", "find", "forked", "hist", "col", "ask-dock", "run-line", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
   "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "settings",
   "picker", "changes", "confirm", "ctx-dialog", "viewer", "login", "aside"];
 
@@ -64,7 +64,7 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     // (Stage 9.8d, D459) no suggestion chips (F1) nor key hint (F3); #setup-cta a text button (F2); the glass: the top bar, the
     // composer and the sidebar (their ancestors never a backdrop root); #aside the right panel (web/features/aside), hidden
     expect([document.querySelectorAll(".chips, .empty .chip-btn, .composer .hint").length, $("setup-cta").className]).toEqual([0, "btn setup-cta"]);
-    expect([".topbar", "#form", "#sidebar"].map((s) => document.querySelector(s)!.classList.contains("glass"))).toEqual([true, true, true]);
+    expect([".topbar", "#form", "#sidebar", "#run-line"].map((s) => document.querySelector(s)!.classList.contains("glass"))).toEqual([true, true, true, true]); // (Stage 12.4a, D631: the line above the composer, its cells place composer.runLine)
     expect([$("aside").hidden, $("aside").className, $("aside").parentElement!.id, $("aside").previousElementSibling!.className]).toEqual([true, "aside", "app", "main"]);
     // (Stage 8.7b) the @ popup's host: a span in the composer's wrap (before the form: IDS above)
     expect([$("mention-host").tagName, $("mention-host").className, !!$("mention-host").closest(".composer-wrap")]).toEqual(["SPAN", "host-part", true]);

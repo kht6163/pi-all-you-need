@@ -52,13 +52,21 @@ afterAll(() => { setPage(null); });
 W.keep(() => stores().session.setState({ sid: current }));
 await act(async () => { await import("../web/features/subagents/index.ts"); });
 // (Stage 8.9h, D438) the parts in their places, drawn for the whole file as the page keeps them: the parent line in the
-// log (its place log.afterForked), the panel at #app's end, the line in a box right before #queue-bar, the sheet
-const beforeQueue = document.createElement("span"), layers = document.createElement("div");
-bar.before(beforeQueue);
+// log (its place log.afterForked), the panel at #app's end, (Stage 12.4a, D631) the line #run-line's cells in its box
+// right before #queue-bar (web/core/Shell.tsx; place composer.runLine), the sheet
+const lineBox = document.createElement("div"), layers = document.createElement("div");
+bar.before(lineBox);
 document.body.append(layers);
 await W.partsKept("log.afterForked", log);
 await W.partsKept("app.end", app);
-await W.partsKept("composer.beforeQueue", beforeQueue);
+// (the frame as web/core/Shell.tsx draws it: a Place in the line's element, its cells plain children in their order)
+{
+  const { createElement: h } = await import("react");
+  const { part, Place } = await import("../web/core/places.tsx");
+  part("t-line", () => h("div", { id: "run-line", className: "run-line" }, h(Place, { name: "composer.runLine" })));
+  await W.partsKept("t-line", lineBox);
+}
+const runLine = lineBox.firstElementChild as HTMLElement;
 await W.partsKept("layers", layers);
 const S = await import("../web/features/subagents/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
@@ -140,9 +148,10 @@ describe("registrations (index.ts)", () => {
     // the parent line in the log (place log.afterForked: after #forked, a sibling of #col), the panel #app's last column,
     // the line before #queue-bar (place composer.beforeQueue); Stage 8.9h: their places, tests/web-app-root.test.tsx
     // (Stage 10.0d, F26) the overview's Agents group (slot "overview") and a phone's sheet; (Stage 10.4m, D502) again the
-    // third column #lp at #app's end and the line #lp-line right before #queue-bar, both hidden with nothing to list
-    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order]), Aside.tabs.map((x) => [x.name, x.order])])
-      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true, [["agents", 10]], [["overview", 10], ["agents", 30]]]); // (Stage 12.3d, D626: the right panel's Agents tab after Changes' 20)
+    // third column #lp at #app's end, hidden with nothing to list; (Stage 12.4a, D631; was a phone's line #lp-line) the
+    // line #run-line's background and agents cells (orders 20, 30: after the jobs' 10), none with nothing to list
+    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line"), slotList("place:composer.runLine").map((c) => [c.id, c.order]), runLine.children.length, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order]), Aside.tabs.map((x) => [x.name, x.order])])
+      .toEqual([true, "col forked sa-parent", true, "lp", true, null, [["bg-line", 20], ["agents-line", 30]], 0, true, [["agents", 10]], [["overview", 10], ["agents", 30]]]); // (Stage 12.3d, D626: the right panel's Agents tab after Changes' 20)
   });
 
   test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {
@@ -507,60 +516,85 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
   test("none without; the linked sessions: the panel (its title, its rows), the fold to a rail kept per browser with how many work; the Agents tab open: no rows of its own (one #sa-rows)", async () => {
     await fresh();
     await tasks([]);
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    expect([$("lp").hidden, $("agents-line"), app.dataset.lp]).toEqual([true, null, undefined]);
     await sync({ subagents: [kid("11", "working"), kid("12", "idle")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 1, max: 20 } } });
     await drawn(() => !!document.querySelector("#lp #sa-rows"));
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent, document.querySelectorAll("#lp #sa-rows .sa-row-link").length]).toEqual([false, false, S.saFolded() ? "closed" : "open", T("lp.title"), T("lp.title"), 3]);
+    // (Stage 12.4a, D631 ②-a) the line's agents cell only while the column does not list them (here: folded to its rail)
+    expect([$("lp").hidden, !!$("agents-line"), app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent, document.querySelectorAll("#lp #sa-rows .sa-row-link").length]).toEqual([false, S.saFolded(), S.saFolded() ? "closed" : "open", T("lp.title"), T("lp.title"), 3]);
     const A = await import("../web/features/subagents/Area.tsx");
     await act(async () => { A.saFold(false, false); });
-    expect([app.dataset.lp, $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["open", "true", "1"]);
+    expect([app.dataset.lp, $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").querySelector(".lp-badge")!.textContent, A.lpColumnShown(), $("agents-line"), runLine.children.length]).toEqual(["open", "true", "1", true, null, 0]);
     await act(async () => { $("lp-fold").click(); });
     expect([app.dataset.lp, localStorage.getItem("piayn.linkedPanel"), $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").title, document.activeElement === $("lp-fold")]).toEqual(["closed", "closed", "false", T("sa.panelShow"), true]);
+    // folded to its 64 px rail: the cell is back (3 live, 1 working; its button's name says so); a press: the right
+    // panel's Agents tab
+    expect([A.lpColumnShown(), $("agents-line")?.querySelector("b")?.textContent, $("agents-line")?.getAttribute("aria-label")]).toEqual([false, "3", `${T("lp.agentsAria", { count: 3, working: 1 })}. ${T("sa.lineTitle")}`]);
+    await act(async () => { fireEvent.click($("agents-line")); });
+    expect(Aside.asideOpen()).toBe("agents");
+    await act(async () => { Aside.closeAside(); });
     await act(async () => { $("lp-fold").click(); });
+    expect($("agents-line")).toBe(null);
+    // the Work map takes the column: the cell is back; closed, it goes again
+    const G = await import("../web/features/agent-graph/store.ts");
+    await act(async () => { G.agm.setState({ open: true }); });
+    expect([A.lpColumnShown(), !!$("agents-line")]).toEqual([false, true]);
+    await act(async () => { G.agm.setState({ open: false }); });
+    expect($("agents-line")).toBe(null);
     const v = await agentsTab();
     try {
       await act(async () => { Aside.openAside("agents"); }); // (Stage 12.3d: the Agents tab, not the overview, draws the body)
       expect([document.querySelectorAll("#sa-rows").length, !!v.box.querySelector("#sa-rows"), !!$("lp").querySelector("#sa-rows")]).toEqual([1, true, false]);
+      // (Stage 12.4a) the right panel open (any tab) takes the column: the cell is back
+      expect([A.lpColumnShown(), !!$("agents-line")]).toEqual([false, true]);
       await act(async () => { Aside.closeAside(); });
+      expect($("agents-line")).toBe(null);
       // (here the tab's box stays drawn; the app's tab is gone once closed)
       expect([document.querySelectorAll("#sa-rows").length, !!$("lp").querySelector("#sa-rows")]).toEqual([2, true]);
     } finally { await act(async () => { Aside.closeAside(); }); v.done(); } // (Stage 10.4m: the third column hears it)
     await act(async () => { hookFn("sessionClose", 159)(); });
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    expect([$("lp").hidden, runLine.children.length, app.dataset.lp]).toEqual([true, 0, undefined]);
   });
 
-  test("the running commands in one group: the agent's background tasks (a row opens its output) and a \"!cmd\" (its row: Stop), with no linked session too; the line counts them", async () => {
+  test("the running commands in one group: the agent's background tasks (a row opens its output) and a \"!cmd\" (its row: Stop), with no linked session too; (12.4a) the line's background cell counts the tasks while the column does not", async () => {
     await fresh();
     const stop = document.createElement("button");
     stop.id = "shell-stop";
     document.body.append(stop);
     W.fakeApi({});
+    const A = await import("../web/features/subagents/Area.tsx");
     try {
       await tasks([{ id: "bg1", command: "bun run dev", status: "running", startedAt: Date.now() - 65_000 }, { id: "bg2", command: "old", status: "exited" }]);
       await sync({ shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
       await drawn(() => !!document.querySelector("#lp #lp-cmds"));
       expect([$("lp").hidden, app.dataset.lp !== undefined, document.querySelector("#lp #sa-rows"), $("lp-cmds-h").textContent, [...document.querySelectorAll("#lp .lp-cmd")].map((r) => [(r as HTMLElement).dataset.kind, r.querySelector(".lp-cmd-text")!.textContent])])
         .toEqual([false, true, null, T("lp.cmds"), [["shell", "!sleep 30"], ["bg", "bun run dev"]]]);
-      expect([$("lp-line").hidden, $("lp-line").querySelector(".lp-line-text")!.textContent, $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual([false, T("lp.cmdCount", { count: 2 }), "2"]);
+      await act(async () => { A.saFold(false, false); });
+      expect([$("lp-fold").querySelector(".lp-badge")!.textContent, A.lpColumnShown(), $("bg-line")]).toEqual(["2", true, null]);
+      // (Stage 12.4a, D631) folded: the line's background cell — the agent's tasks (not the "!cmd": its bar has Stop), the
+      // oldest one's time in minutes (no agents: no agents cell)
+      await act(async () => { A.saFold(true, false); });
+      expect([$("bg-line")?.querySelector("b")?.textContent, $("bg-line")?.querySelector(".bg-line-time")?.textContent, $("bg-line")?.getAttribute("aria-label"), $("agents-line"), [...runLine.children].map((c) => c.id)])
+        .toEqual(["1", " · 1m", `${T("lp.bgAria", { count: 1 })}, 1m. ${T("sa.lineTitle")}`, null, ["bg-line"]]);
+      await act(async () => { A.saFold(false, false); });
       fireEvent.click(document.querySelector('#lp .lp-cmd[data-kind="shell"] button')!);
       expect(document.activeElement === stop).toBe(true);
       const m = await B();
       await act(async () => { fireEvent.click(document.querySelector('#lp .lp-cmd[data-kind="bg"] button')!); });
       expect([m.panel.getState().open, m.panel.getState().selected]).toEqual([true, "bg1"]);
       await act(async () => { m.closeBg(); });
-      // a phone's line opens the sheet with the commands
+      // (Stage 12.4a, D631) a phone: the cell is there (no column), a press opens the panel on this session's tasks
       const mm = g.matchMedia;
       g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
       try {
-        await act(async () => { $("lp-line").click(); });
-        await drawn(() => !!document.querySelector("#lp-sheet #lp-cmds"));
-        expect([$("lp-sheet").hidden, !!$("lp-sheet").querySelector("#lp-cmds"), !!$("lp").querySelector("#lp-cmds"), $("lp-sheet-title").textContent, $("lp-line").getAttribute("aria-expanded")]).toEqual([false, true, false, T("lp.title"), "true"]);
-        await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
+        await act(async () => { S.saStore.setState((s) => ({ fold: s.fold + 1 })); });
+        await act(async () => { fireEvent.click($("bg-line")); });
+        expect([m.panel.getState().open, m.panel.getState().view, m.panel.getState().selected]).toEqual([true, "session", null]);
+        await act(async () => { m.closeBg(); });
       } finally { g.matchMedia = mm; }
       // done: none
       await tasks([]);
       await sync({});
-      expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+      expect([$("lp").hidden, runLine.children.length, app.dataset.lp]).toEqual([true, 0, undefined]);
     } finally { stop.remove(); }
   });
 
@@ -580,15 +614,29 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
       await sync({ subagents: [kid("11", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 0, max: 20 } }, shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
       await drawn(() => !!document.querySelector("#lp #lp-cmds"));
       g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
-      await act(async () => { fireEvent.click($("lp-line")); });
+      await act(async () => { S.saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (Stage 12.4a: a phone, no column — the line's agents cell)
+      await act(async () => { fireEvent.click($("agents-line")); });
       await drawn(() => !!document.querySelector("#lp-sheet #lp-cmds"));
       expect([$("lp-sheet").hidden, $("lp-sheet-title").textContent, $("lp-sheet-title").querySelector("use")!.getAttribute("href")]).toEqual([false, T("lp.title"), "#i-activity"]);
       await act(async () => { fireEvent.click(document.querySelector('#lp-sheet .lp-cmd[data-kind="shell"] button')!); });
       expect([$("lp-sheet").hidden, document.activeElement === stop]).toEqual([true, true]);
-      await act(async () => { fireEvent.click($("lp-line")); });
+      await act(async () => { fireEvent.click($("agents-line")); });
       expect($("lp-sheet").hidden).toBe(false);
       await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
-      expect([$("lp-sheet").hidden, document.activeElement === $("lp-line")]).toEqual([true, true]);
+      expect([$("lp-sheet").hidden, document.activeElement === $("agents-line")]).toEqual([true, true]);
+      // (Stage 12.4a, D631) the line's cells in order: the jobs' (web/features/progress, drawn here as it registers it),
+      // the background tasks', the agents'; a cell with nothing goes
+      const { JobLine } = await import("../web/features/progress/JobChips.tsx");
+      const { part } = await import("../web/core/places.tsx");
+      const job = (id: string, state: string) => ({ id, name: `job ${id}`, state, done: 1, total: 2, lastAt: 1 });
+      await act(async () => { part("composer.runLine", JobLine, { order: 10, id: "job-line" }); });
+      await tasks([{ id: "bg1", command: "sleep 9", status: "running", startedAt: Date.now() - 1000 }]);
+      await act(async () => { stores().session.setState({ state: { progress: { jobs: [job("a", "doing"), job("b", "open")] } } } as never); });
+      expect([...runLine.children].map((c) => c.id)).toEqual(["job-line", "bg-line", "agents-line"]);
+      expect(runLine.querySelector("#bg-line .bg-line-time")?.textContent).toBe(" · <1m");
+      await act(async () => { stores().session.setState({ state: {} } as never); });
+      expect([...runLine.children].map((c) => c.id)).toEqual(["bg-line", "agents-line"]);
+      await tasks([]);
       g.matchMedia = mm;
       const A = await import("../web/features/subagents/Area.tsx");
       await act(async () => { A.saFold(true, false); });
@@ -606,28 +654,29 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
     // (Stage 11.7e, D585) subagents.css parsed (tests/helpers/sheet.ts): each rule's declarations under its condition
     const SA = "features/subagents/subagents.css", phone = { file: SA, wrap: "@media (max-width: 899px)" }, top = { file: SA };
     expect([
-      decls(".lp-ln:not([hidden])", phone)?.["min-height"],
+      // (Stage 12.4a, D631) the line #run-line and its cells (web/styles/shell.css; was #lp-line's .lp-ln)
+      [decls(".run-line", { file: "styles/shell.css", wrap: "@media (max-width: 899px)" })?.["min-height"], decls(".rl-cell", { file: "styles/parts.css", wrap: "@media (max-width: 899px)" })?.["min-height"]],
       decls(".lp-sheet .sa-row-more", phone),
       [".lp-sheet .lp-cmd-btn", ".lp-sheet .sa-board-link", ".lp-sheet .lp-body .sa-rows .sa-row-link"].map((s) => decls(s, phone)?.["min-height"]),
       decls(".lp-sheet .lp-body .sa-rows .sa-row-link", top)?.["padding-left"],
       decls(".lp-sheet .lp-cmd-btn", top),
       decls(".sa-rows .ln-detail", top)?.["-webkit-line-clamp"],
-    ]).toEqual(["44px", { width: "44px", height: "44px" }, ["44px", "44px", "44px"], "var(--s-4)", { "padding-left": "var(--s-4)" }, "1"]);
+    ]).toEqual([["44px", "44px"], { width: "44px", height: "44px" }, ["44px", "44px", "44px"], "var(--s-4)", { "padding-left": "var(--s-4)" }, "1"]);
     // (Stage 10.8e) the sheet's Close: on touch its area 44 x 44 around the button that still looks as before (an
     // absolutely placed ::before, Stage 10.6ae's way; a tablet's 36 px .icon-btn too)
     const touch = { file: SA, wrap: "@media (hover: none), (pointer: coarse)" };
     expect([decls("#sa-close", touch), decls("#sa-close::before", touch)]).toEqual([{ position: "relative" }, { content: '""', position: "absolute", inset: "calc(50% - 22px)" }]);
   });
 
-  test("the rules: the panel #app's last column (a rail folded; none under an open right panel), the line a phone's (no pill under the composer: Stage 10.4m); a preview a modal in the middle on every screen", () => {
+  test("the rules: the panel #app's last column (a rail folded; none under an open right panel), (12.4a) the line #run-line the composer's width, none when empty; a preview a modal in the middle on every screen", () => {
     // (Stage 11.7e, D585) parsed (tests/helpers/sheet.ts): the rules' declarations under their condition
     const SA = "features/subagents/subagents.css", wide = { file: SA, wrap: "@media (min-width: 900px)" };
     expect([
       /^var\(--sb-w\) minmax\(0,1fr\) var\(--lp-w/.test(decls(".app[data-lp]:has(> .lp-pn)", wide)?.["grid-template-columns"] ?? ""),
       !!decls('.app[data-lp="closed"]:has(> .lp-pn)', wide)?.["--lp-w"],
       decls(".app[data-lp]:has(> .lp-pn):has(> #aside:not([hidden]))", wide)?.["--lp-w"],
-      ["position", "display"].map((p) => decls(".lp-ln:not([hidden])", { file: SA, wrap: "@media (max-width: 899px)" })?.[p]),
-    ]).toEqual([true, true, "0px", ["relative", "flex"]]);
+      [decls(".run-line", { file: "styles/shell.css" })?.["max-width"], decls(".run-line", { file: "styles/shell.css" })?.margin, decls(".run-line:empty", { file: "styles/shell.css" })?.display, decls(".composer", { file: "styles/shell.css" })?.["max-width"]],
+    ]).toEqual([true, true, "0px", ["var(--col)", "0 auto 6px", "none", "var(--col)"]]);
     const PEEK = "features/peek/peek.css";
     expect([decls(".peek", { file: PEEK })?.["place-items"], cssRules(PEEK).some((r) => r.decls["place-items"] === "stretch end")]).toEqual(["center", false]);
   });

@@ -32,7 +32,7 @@ part("notice-host", Throws, { order: 15 });
 part("notice-host", Never as any, { order: 16 });
 hostPart("topbar.beforeSched", { tag: "button", id: "t-two", className: "pill", type: "button", hidden: true }, Text("two"), { order: 20 });
 hostPart("topbar.beforeSched", { tag: "button", id: "t-one", className: "pill", type: "button", hidden: true }, Text("one"), { order: 10 });
-// (Stage 11.2e) a host's own handler (the phone's #lp-line: onClick opens its sheet)
+// (Stage 11.2e) a host's own handler (then the phone's #lp-line: onClick opened its sheet)
 hostPart("topbar.beforeSched", { tag: "button", id: "t-press", className: "pill", type: "button", onClick: () => order.push("host") }, Text("press"), { order: 30 });
 part("layers", Text("sheet"));
 

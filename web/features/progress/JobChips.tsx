@@ -1,7 +1,7 @@
 // (Stage 12.3c, D625; design jobs-design §1, mock desktop-1 / phone-chat) The plan's jobs in the conversation: a
 // message's job chips (the log's user and answer views draw <JobChips> at their head) and the to-do line above the
-// composer ("● 2 jobs in progress · 3 done · now <job> 1/7 ›", only with two jobs or more; place composer.beforeQueue,
-// order 10: after a phone's #lp-line). A chip or the line opens the Work map (at the chip's job: ./jobs.ts openJob).
+// composer ("● 2 jobs in progress · 3 done · now <job> 1/7 ›", only with two jobs or more; Stage 12.4a, D631: the
+// first cell of the line #run-line, place composer.runLine order 10). A chip or the line opens the Work map (at the chip's job: ./jobs.ts openJob).
 // Names are the model's: text only; a chip's data-state takes a job state word only.
 import type { ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
@@ -49,7 +49,7 @@ export function JobLine(): ReactNode {
   const name = v.now ? v.now.name || t("todo.title") : "";
   const words = jobLineWords(t, v);
   return (
-    <button type="button" id="job-line" className="job-line" aria-label={`${words}. ${t("todo.jobOpen")}`} onClick={() => openJob(v.now?.id ?? "")}>
+    <button type="button" id="job-line" className="rl-cell job-line" aria-label={`${words}. ${t("todo.jobOpen")}`} onClick={() => openJob(v.now?.id ?? "")}>
       <i className="job-line-i" aria-hidden="true">●</i>
       <span className="job-line-long">{t("todo.jobsRun", { count: v.run })} · {t("todo.jobsDone", { count: v.done })}</span>
       <span className="job-line-short">{t("todo.jobsRunShort", { count: v.run })} · {t("todo.jobsDoneShort", { count: v.done })}</span>

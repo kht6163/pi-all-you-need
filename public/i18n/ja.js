@@ -4604,7 +4604,6 @@
     "sa.fromParent": "親セッションから",
     "sa.fromParentTitle": "このサブエージェントが働くセッションを開く",
     "sa.msgCut": "冒頭だけを表示しています。エクスポートにメッセージ全体があります",
-    "sa.chipWorking": "{count} 件中 {working} 件が作業中",
     "sa.parent": "サブエージェント「{name}」· 親: {title}",
     "sa.parentGone": "サブエージェント「{name}」: これを始めたセッションは削除されました",
     "sa.list": "サブエージェント",
@@ -4645,6 +4644,11 @@
     "lp.cmdCount": "{count, plural, other {コマンド #件}}",
     "lp.shellTitle": "実行中のコマンド — 入力欄の上のバーの停止へ",
     "lp.bgTitle": "出力を表示",
+    "lp.bgCell": "バックグラウンド", // SHORT
+    "lp.bgAria": "{count, plural, other {バックグラウンドタスク #件 実行中}}",
+    "lp.agentsCell": "エージェント", // SHORT
+    "lp.working": "作業中 {count}", // SHORT
+    "lp.agentsAria": "エージェント {count}件、{working}件 作業中",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

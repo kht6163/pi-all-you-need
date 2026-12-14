@@ -78,9 +78,9 @@
 .sa-done-more{ align-self:flex-start; margin:var(--s-2) 0 0; }
 /* (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d) the third column: a wide screen's panel #lp in #app's last column,
    floating and opaque as the right panel (#aside: a content layer), 280 px (folded: a 56 px rail with its button and how
-   many work); under an open right panel its column goes. A phone's line #lp-line above the composer (glass, as the
-   composer), opening the sheet. The running commands under the agents (.lp-cmds). */
-.lp-pn, .lp-ln{ display:none; }
+   many work); under an open right panel its column goes. The running commands under the agents (.lp-cmds). (Stage
+   12.4a, D631) No phone's line #lp-line: the line above the composer #run-line (web/styles/shell.css) has its cells. */
+.lp-pn{ display:none; }
 @media (min-width: 900px){
   .app[data-lp]:has(> .lp-pn){ grid-template-columns:var(--sb-w) minmax(0,1fr) var(--lp-w, 288px); }
   .app[data-lp].side-collapsed:has(> .lp-pn){ grid-template-columns:minmax(0,1fr) var(--lp-w, 288px); }
@@ -89,18 +89,15 @@
   .app[data-lp]:not(:has(> #aside:not([hidden]))) .lp-pn:not([hidden]){ display:flex; grid-column:-2; grid-row:1; flex-direction:column; min-width:0; min-height:0; margin:8px 8px 8px 0; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--shadow-sm, none); overflow:hidden; }
 }
 @media (max-width: 899px){
-  .lp-ln:not([hidden]){ position:relative; display:flex; align-items:center; gap:6px; width:fit-content; max-width:min(100%, var(--col)); margin:0 auto var(--s-2); min-height:44px; padding:4px var(--s-3); border:0; border-radius:var(--r-full); color:var(--fg); font-size:13px; text-align:left; }
-  /* (Stage 10.4y) a finger's: the line, the sheet's rows, a row's ⋯, the commands, the board's link (44 px) */
+  /* (Stage 10.4y) a finger's: the sheet's rows, a row's ⋯, the commands, the board's link (44 px) */
   .lp-sheet .sa-row-more{ width:44px; height:44px; }
   .lp-sheet .lp-cmd-btn, .lp-sheet .sa-board-link, .lp-sheet .lp-body .sa-rows .sa-row-link{ min-height:44px; }
 }
-.lp-li{ width:15px; height:15px; flex:none; color:var(--fg); }
-.lp-ln:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 /* (the panel's inside: its own class names, so its rules load with the area's chunk) */
 .lp-head{ display:flex; align-items:center; gap:var(--s-1); flex:none; height:var(--top-h); padding:0 var(--s-1) 0 var(--s-3); border-bottom:1px solid var(--border); }
 .lp-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:var(--fs-md); font-weight:600; }
 .lp-ti{ width:16px; height:16px; flex:none; color:var(--fg-muted); }
-.lp-title-text, .lp-line-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.lp-title-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .lp-fold{ position:relative; flex:none; }
 .lp-badge{ position:absolute; top:2px; right:0; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--fg-muted); color:var(--bg); font:600 10px/16px var(--font-sans); text-align:center; font-variant-numeric:tabular-nums; }
 .lp-badge[hidden], .app[data-lp="open"] .lp-badge{ display:none; }
@@ -119,9 +116,6 @@
 .lp-ci{ width:15px; height:15px; flex:none; color:var(--fg-muted); }
 .lp-cmd-text{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px/1.4 var(--font-mono); }
 .lp-cmd-time{ flex:none; font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
-.lp-li.lp-line-chev{ color:var(--fg-muted); }
-/* (Stage 5.8w, D318) a low screen (a phone's keyboard up): no line (the log keeps its room) */
-@media (max-width: 899px) and (max-height: 480px){ .lp-ln:not([hidden]){ display:none; } }
 /* the phone's sheet: from the bottom, at most 75% of the screen */
 .lp-sheet{ place-items:end center; padding:0; }
 .lp-sheet-panel{ width:100%; max-width:640px; max-height:min(75vh, 640px); max-height:min(75dvh, 640px); padding:0 0 env(safe-area-inset-bottom); gap:0; border-radius:var(--r-lg) var(--r-lg) 0 0; border-top-color:var(--border-strong); overflow:hidden; }

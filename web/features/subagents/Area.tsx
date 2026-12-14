@@ -6,8 +6,8 @@
 // session, its ⋯ is its session menu; the board's link at its end. A phone's sheet (#lp-sheet, LpSheet.tsx) draws the
 // same body (Subagents in the menus). A session with none: no group. ↑ ↓ move between the rows' links.
 // (Stage 10.4m, D502; the user, 2026-12-07: "as before, the right's third column") the third column again: a wide
-// screen's panel #lp (#app's last column; its button folds it to a rail with how many work) and a phone's line #lp-line
-// above the composer (the counts; it opens the sheet), each listing the same body and, under it, the running commands
+// screen's panel #lp (#app's last column; its button folds it to a rail with how many work; Stage 12.4a, D631: a phone's line
+// #lp-line went — the line #run-line's cells, below) and a phone's sheet, each listing the same body and, under it, the running commands
 // (Cmds: the agent's background tasks — a row opens its output in #bg-panel — and a "!cmd" — its row goes to Stop).
 // While the overview shows (its Agents group draws the body) the panel draws no body of its own (one #sa-rows).
 // (Stage 12.3d, D626; the user, 2026-12-14: "a tab of its own", "the finished ones apart") the right panel's Agents tab
@@ -18,8 +18,8 @@
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { asideOpen, openAside, subscribeAside } from "../aside/aside.ts";
-import { bg, openBg } from "../background/store.ts";
-import { useNow } from "../../core/tick.ts";
+import { bg, openBg, pillCount } from "../background/store.ts";
+import { clockNow, every, useNow } from "../../core/tick.ts";
 import { fmtElapsed } from "../../lib/core-tools.ts";
 import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
@@ -30,7 +30,7 @@ import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { agm, openAgentMap } from "../agent-graph/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
-import { LP_KEY, lpCmdCount, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
+import { LP_KEY, lpCmdCount, lpHas, openSubagents, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
 import { reportParts } from "../../lib/report-view.ts";
 
@@ -274,25 +274,72 @@ export function Panel({ host }: { host: HTMLElement }) {
   );
 }
 
-/** (Stage 10.4m) A phone's line above the composer (#lp-line, its host made by index.ts): the counts; it opens the sheet. */
-export function Line({ host }: { host: HTMLButtonElement }) {
-  const t = useT();
-  const children = useStore(saStore, (s) => s.children);
-  const open = useStore(sheetStore, (s) => s.open);
+// ---- (Stage 12.4a, D631; the user, 2026-12-14; mock composer-lines ②-a) the cells of the line above the composer
+// (#run-line, web/core/Shell.tsx; place composer.runLine): the open session's background tasks (#bg-line: how many run,
+// the oldest one's time — it opens #bg-panel on this session) and its agents (#agents-line: how many, how many work —
+// the right panel's Agents tab, a phone's sheet #lp-sheet). Each is left out while the third column #lp shows (it lists
+// the same: not twice); folded to its 64 px rail, under the right panel or the Work map, or on a phone it is back.
+const WIDE = "(min-width: 900px)";
+const wide = typeof matchMedia === "function" ? matchMedia(WIDE) : null;
+const onWide = (f: () => void) => { wide?.addEventListener("change", f); return () => wide?.removeEventListener("change", f); };
+const isWide = () => typeof matchMedia !== "function" || matchMedia(WIDE).matches;
+/** Whether the third column #lp shows its list now: a wide screen, something to list, not folded to its rail, no right
+ *  panel open (it takes the column, subagents.css) and no Work map (Panel hides it). */
+export function lpColumnShown(): boolean {
+  return isWide() && lpHas() && !saFolded() && asideOpen() === null && !agm.getState().open;
+}
+function useColumnShown(): boolean {
+  useStore(saStore, (s) => s.fold);
+  useStore(saStore, (s) => s.children);
   useStore(saStore, (s) => s.shell);
   useStore(bg, (d) => d.session);
+  useStore(agm, (s) => s.open);
+  useSyncExternalStore(subscribeAside, asideOpen);
+  useSyncExternalStore(onWide, isWide);
+  return lpColumnShown();
+}
+// a minute clock (the cell says minutes: it is not drawn again every second)
+let minuteNow = clockNow();
+const minute = every(60_000, () => { minuteNow = clockNow(); });
+const useMinute = () => useSyncExternalStore(minute.subscribe, () => minuteNow);
+/** A running time in whole minutes: "<1m", "4m", "1h 05m". */
+export function fmtMinutes(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  return m < 1 ? "<1m" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** The background tasks' cell (#bg-line): how many run in the open session and for how long the oldest has. */
+export function BgCell() {
+  const t = useT();
+  useStore(bg, (d) => d.session);
+  useStore(bg, (d) => d.counts);
+  const col = useColumnShown();
+  const now = useMinute();
+  const n = cur() ? pillCount(bg.getState(), cur()) : 0;
+  if (!n || col) return null;
+  const starts = lpTasks().map((x) => Number(x.startedAt)).filter((x) => x > 0);
+  const time = starts.length ? fmtMinutes(Math.max(now, clockNow()) - Math.min(...starts)) : "";
+  return (
+    <button type="button" id="bg-line" className="rl-cell bg-line" title={t("sa.lineTitle")} aria-label={`${t("lp.bgAria", { count: n })}${time ? `, ${time}` : ""}. ${t("sa.lineTitle")}`} onClick={() => openBg("session")}>
+      <Icon name="terminal" /><span className="rl-long">{t("lp.bgCell")} </span><b>{n}</b>{time ? <span className="bg-line-time">{` · ${time}`}</span> : null}<i className="rl-ch" aria-hidden="true">›</i>
+    </button>
+  );
+}
+
+/** The agents' cell (#agents-line): how many live linked sessions, how many work. */
+export function AgentsCell() {
+  const t = useT();
+  const children = useStore(saStore, (s) => s.children);
+  const col = useColumnShown();
   const n = cur() ? subagentCounts(children) : null;
-  const k = lpCmdCount();
-  const words = [n ? subagentGroupText(subagentGroupCounts(children)) || t("sa.chipWorking", { working: n.working, count: n.count }) : "", k ? t("lp.cmdCount", { count: k }) : ""].filter(Boolean).join(" · ");
-  useLayoutEffect(() => {
-    host.classList.add("lp-ln");
-    host.hidden = !words;
-    host.setAttribute("aria-expanded", String(open));
-    if (!words) return;
-    host.setAttribute("aria-label", `${t("lp.title")}: ${words}`);
-    host.title = t("sa.lineTitle");
-  }, [host, words, open, t]);
-  return <><Icon name={n ? saIcon(saTitleKey(children) !== "sa.list") : "terminal"} cls="lp-li" /><span className="lp-line-text">{words}</span><Icon name="chevron" cls="lp-li lp-line-chev" /></>;
+  if (!n || col) return null;
+  return (
+    <button type="button" id="agents-line" className="rl-cell agents-line" title={t("sa.lineTitle")} aria-label={`${t("lp.agentsAria", { count: n.count, working: n.working })}. ${t("sa.lineTitle")}`}
+      onClick={(e) => { e.currentTarget.focus(); openSubagents(); }}>
+      <Icon name={saIcon(saTitleKey(children) !== "sa.list")} /><span className="rl-long">{t("lp.agentsCell")} </span><b>{n.count}</b>
+      {n.working ? <span className="rl-long">{` · ${t("lp.working", { count: n.working })}`}</span> : null}<i className="rl-ch" aria-hidden="true">›</i>
+    </button>
+  );
 }
 
 /** How many are at work (saActive) and done. */

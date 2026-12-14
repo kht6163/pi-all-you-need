@@ -16,7 +16,7 @@ import { cssFiles, cssParts } from "../src/web-build.ts";
 import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 /** The frame: the app's columns, the sidebar's and top bar's boxes, the log, the composer's box, the empty view. */
-const FRAME_CLASSES = new Set(["app", "brand", "col", "composer", "composer-wrap", "drawer-open", "empty", "empty-sub", "host-part", "log", "log-drawn", "logo", "main", "scrim", "side-actions", "side-foot", "side-head", "sidebar", "topbar", "view-chat", "view-empty"]);
+const FRAME_CLASSES = new Set(["app", "brand", "col", "composer", "composer-wrap", "drawer-open", "empty", "empty-sub", "host-part", "log", "log-drawn", "logo", "main", "run-line", "scrim", "side-actions", "side-foot", "side-head", "sidebar", "topbar", "view-chat", "view-empty"]); // (run-line: Stage 12.4a, D631)
 /**
  * Rules of other owners that stay in shell.css for their place in the cascade (Stage 9.8b: moved to their feature's
  * file they would come after a rule they came before, of the same specificity, on the same element):

@@ -2274,7 +2274,11 @@ what it printed meanwhile (up to the same log size) shows once the host is back;
 server's stop end it there. One a stop could not reach (the host down) and one a crash left are killed the next time
 the host connects. A Windows host runs none (`background_remote`); while the host is not followed a task's silence
 does not count. The **실행 중** column's **명령** group shows them live (see Subagents and
-teams below; a row opens its output); settings > Extensions >
+teams below; a row opens its output), and the line above the message box has a **백그라운드** (Background) cell
+("Background 1 · 4m ›": how many run in this session and for how long the oldest has, in minutes) whenever that column
+does not show (a phone, the column folded to its rail, the right panel or the Work map open); it opens the Background
+panel on this session's tasks;
+settings > Extensions >
 Background sets how many may run at once per session (default 10), and the "No progress" card at the top of settings >
 Extensions how long a task may print nothing before it counts as making no progress and is stopped (default 60
 minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST /api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
@@ -2337,8 +2341,11 @@ messaged after its answer) is "queued". A session with subagents, team members, 
 has the **실행 중** (Running) area (Stage 10.4m, back from before 10.0d): on a wide screen a column on the right beside
 the chat (its button folds it to a narrow rail that shows how many work, and unfolds it; the browser keeps your
 choice in `localStorage` `piayn.linkedPanel`, and with none it starts folded below 1200 px; while the right panel is
-open it takes the column's place), on a phone a line above the message box ("1 working · 2 done · 2 commands ›") that
-opens the same list as a sheet from the bottom; with nothing at work neither shows. Under the agents its **명령**
+open it takes the column's place). The line above the message box (the message box's width; Stage 12.4a) has a cell
+for each of: the plan's jobs ("2 jobs in progress · now … ›", the Work map), the running background tasks (the
+Background panel) and the agents ("Agents 3 · 2 working ›", the right panel's **에이전트** tab; a phone: the same list
+as a sheet from the bottom); the background and agents cells show only while the column does not list them (a phone,
+folded to its rail, under the right panel or the Work map); a cell with nothing goes, and with none there is no line. Under the agents its **명령**
 (Commands) group lists the agent's running background tasks (a row opens its output) and a running `!cmd` (a row
 goes to Stop on the bar above the composer), each with how long it has run. It lists each one
 with its state and model, groups a workflow's nodes under its run and the team under its relay count (with Continue

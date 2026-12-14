@@ -339,3 +339,16 @@
   .ui-eye{ width:44px; height:44px; }
   .ui-check{ min-height:44px; }
 }
+/* (Stage 12.4a, D631) a cell of the line above the composer (web/styles/shell.css .run-line): a button of muted words, a
+   rule before the next one; the count bold, its › at its end; a phone 44 px high, below 600 px the long words go
+   (.rl-long; the job cell's own: web/features/progress/progress.css) */
+.rl-cell{ display:flex; flex:none; align-items:center; gap:6px; min-width:0; padding:0 12px; border:0; background:transparent; font:inherit; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-align:left; cursor:pointer; }
+.rl-cell + .rl-cell{ border-left:1px solid var(--border); }
+.rl-cell > i{ flex:none; font-style:normal; }
+.rl-cell b{ color:var(--fg); font-weight:700; }
+.rl-cell:hover, .rl-cell:focus-visible{ color:var(--fg); background:var(--hover); }
+.rl-cell:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
+.rl-cell > .i{ flex:none; width:14px; height:14px; }
+.rl-ch{ margin-left:auto; padding-left:2px; }
+@media (max-width: 899px){ .rl-cell{ min-height:44px; padding:0 10px; } }
+@media (max-width: 599px){ .rl-long{ display:none; } }
