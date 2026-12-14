@@ -41,7 +41,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { webBundle, webHashKnob } from "../src/web-build.ts";
-import { REPORTS } from "./test-report.ts";
+import { leftAtEnd, leftText, pruneCache, ramCacheEnv, REPORTS } from "./test-report.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** Where the junit reports go (scripts/test-report.ts: `bun run t`'s and `related --run`'s too). */
@@ -151,32 +151,8 @@ export function e2eShort(o: E2EOutcome, want: string[]): string {
   return "";
 }
 
-/** What is in `dir`, three levels down at most, `max` paths at most (relative to it). */
-export function listing(dir: string, max = 20): string[] {
-  const out: string[] = [];
-  const walk = (d: string, rel: string, depth: number) => {
-    let names: string[];
-    try { names = readdirSync(d).sort(); } catch { return; }
-    for (const n of names) {
-      if (out.length >= max) return;
-      out.push(rel + n);
-      if (depth < 3) walk(join(d, n), `${rel}${n}/`, depth + 1);
-    }
-  };
-  walk(dir, "", 1);
-  return out;
-}
-
-/**
- * What is left in `dir` at the end of a run: [] when it is empty, and still empty `againMs` later (a writer that comes
- * late). A folder that is not yet empty gets `waitMs` (a child still removing its own files).
- */
-export async function leftAtEnd(dir: string, waitMs = 5000, againMs = 1000): Promise<string[]> {
-  const until = Date.now() + waitMs;
-  while (listing(dir, 1).length && Date.now() < until) await Bun.sleep(100);
-  if (!listing(dir, 1).length) await Bun.sleep(againMs);
-  return listing(dir);
-}
+// (Stage 12.4c) listing, leftAtEnd: in scripts/test-report.ts now (`bun run t`, `related --run` check their TMPDIR too)
+export { leftAtEnd, listing } from "./test-report.ts";
 
 /**
  * Runs the steps one after the other in `cwd`: the first failure's exit code (0 when all passed) and the failed steps
@@ -222,7 +198,10 @@ if (import.meta.main) {
     for (const w of more) console.error(`web build with the e2e feature: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`);
     // (Stage 12.1k) the servers take its source hash (PIAYN_WEB_HASH, src/web-build.ts webHashKnob) instead of reading
     // every web source again each start
-    const env = web!.ok && web!.bundle ? { ...process.env, PIAYN_WEB_HASH: webHashKnob(ROOT, web!.bundle.hash) } : process.env;
+    const base = web!.ok && web!.bundle ? { ...process.env, PIAYN_WEB_HASH: webHashKnob(ROOT, web!.bundle.hash) } : process.env;
+    // (Stage 12.4c, D634) bun's transpiler cache in memory (scripts/test-report.ts ramCacheEnv), its stale entries pruned
+    const env = ramCacheEnv(base);
+    if (env !== base) pruneCache(env.BUN_RUNTIME_TRANSPILER_CACHE_PATH);
     const ran = await runSteps(steps(process.execPath, env, tmp), ROOT, keepGoing, (c) => { child = c; });
     code = ran.code;
     const failed = ran.failed;
@@ -237,7 +216,7 @@ if (import.meta.main) {
     if (code === 0) {
       const left = await leftAtEnd(tmp);
       if (left.length) {
-        console.error(`\nThe run's TMPDIR (${tmp}) is not empty at its end: a test or a child of it wrote there after its teardown.\n  ${left.join("\n  ")}`);
+        console.error(leftText(tmp, left));
         code = 1;
       }
     }

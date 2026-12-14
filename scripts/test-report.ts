@@ -6,7 +6,12 @@
 // failed files' parts of the run's output (their logs, the failing line, the assertion's diff) and the run's end. Each
 // run rewrites them (its own reports removed first; last-failures.txt emptied when it passed) and, when it failed, its
 // last line names that file. `bun run related --failed` reads every report there (lastFailed).
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// (Stage 12.4c, D634) Each run has TMPDIR a fresh folder under /tmp (tmpfs on Linux here), as `bun run test`'s steps
+// (scripts/test-run.ts), which must be empty at its end: before, these runs took the caller's TMPDIR — an agent's
+// <project>/.piayn/tmp/<session>, on the disk (one tests/supervise.test.ts run wrote 3.7 MB of test homes there). And
+// bun's runtime transpiler cache goes to /tmp too (ramCacheEnv): the whole suite rewrote about 2,000 of its entries
+// (78 MB, 89% of what a run wrote to the disk) in ~/.bun/install/cache/@t@ each time.
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cappedCommand, runPlan } from "./capped.ts";
 
@@ -66,6 +71,80 @@ export function failureText(out: string, files: string[]): string {
     `==== the run's end\n${end}`].join("\n\n");
 }
 
+/** What is in `dir`, three levels down at most, `max` paths at most (relative to it). */
+export function listing(dir: string, max = 20): string[] {
+  const out: string[] = [];
+  const walk = (d: string, rel: string, depth: number) => {
+    let names: string[];
+    try { names = readdirSync(d).sort(); } catch { return; }
+    for (const n of names) {
+      if (out.length >= max) return;
+      out.push(rel + n);
+      if (depth < 3) walk(join(d, n), `${rel}${n}/`, depth + 1);
+    }
+  };
+  walk(dir, "", 1);
+  return out;
+}
+
+/**
+ * What is left in `dir` at the end of a run: [] when it is empty, and still empty `againMs` later (a writer that comes
+ * late). A folder that is not yet empty gets `waitMs` (a child still removing its own files).
+ */
+export async function leftAtEnd(dir: string, waitMs = 5000, againMs = 1000): Promise<string[]> {
+  const until = Date.now() + waitMs;
+  while (listing(dir, 1).length && Date.now() < until) await Bun.sleep(100);
+  if (!listing(dir, 1).length) await Bun.sleep(againMs);
+  return listing(dir);
+}
+
+/** The line a run fails with when its TMPDIR is not empty at its end. */
+export const leftText = (tmp: string, left: string[]) =>
+  `\nThe run's TMPDIR (${tmp}) is not empty at its end: a test or a child of it wrote there after its teardown.\n  ${left.join("\n  ")}`;
+
+const TMPFS_MAGIC = 0x01021994;
+
+/**
+ * (Stage 12.4c, D634) The test runs' bun runtime transpiler cache: /tmp/piayn-bun-transpiler-<uid> when /tmp is a tmpfs
+ * (in memory: gone at a reboot, the next run fills it again — measured: a cold full run no slower, 181 s against 186
+ * warm; 54 MB of memory) and the folder is this
+ * user's own (made 700; a folder someone else made there is not used). Unchanged when the caller set
+ * BUN_RUNTIME_TRANSPILER_CACHE_PATH (the test servers' own, tests/helpers/server.ts TEST_TRANSPILER_CACHE) or /tmp is
+ * on a disk (a Mac, CI): bun's default then, ~/.bun/install/cache/@t@.
+ */
+export function ramCacheEnv(env: Record<string, string | undefined>, tmp = "/tmp"): Record<string, string | undefined> {
+  if (env.BUN_RUNTIME_TRANSPILER_CACHE_PATH !== undefined) return env;
+  const dir = join(tmp, `piayn-bun-transpiler-${process.getuid?.() ?? "u"}`);
+  try {
+    if (statfsSync(tmp).type !== TMPFS_MAGIC) return env;
+    try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    const s = lstatSync(dir);
+    if (!s.isDirectory() || s.uid !== process.getuid?.() || (s.mode & 0o077) !== 0) return env;
+  } catch {
+    return env;
+  }
+  return { ...env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: dir };
+}
+
+/**
+ * Removes the cache's entries not read for `days` (atime: tmpfs keeps relatime, so a read moves it at least daily):
+ * in memory, the entries of sources that changed since would otherwise stay until a reboot (the disk's @t@ had 1.7 GB
+ * of them after four months). Called by the whole suite's run once.
+ */
+export function pruneCache(dir: string | undefined, days = 3, now = Date.now()): number {
+  if (!dir) return 0;
+  let gone = 0;
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return 0; }
+  for (const n of names) {
+    try {
+      const s = lstatSync(join(dir, n));
+      if (s.isFile() && now - s.atimeMs > days * 86_400_000) { rmSync(join(dir, n), { force: true }); gone++; }
+    } catch { /* (gone meanwhile) */ }
+  }
+  return gone;
+}
+
 export type Run = { argv: string[]; env: Record<string, string | undefined> };
 
 /**
@@ -83,7 +162,17 @@ export async function runReported(prefix: string, runs: Run[], cwd?: string, dir
     // shortcut: a caller's own --reporter / --reporter-outfile goes to bun beside these: the report may then not be kept
     const argv = [...r.argv, "--reporter=junit", `--reporter-outfile=${join(dir, name)}`];
     let out = "";
-    const code = await runPlan(cappedCommand([process.execPath, ...argv], r.env), cwd, (s) => { show(s); out += s; });
+    const tmp = mkdtempSync("/tmp/p");
+    let code: number;
+    try {
+      code = await runPlan(cappedCommand([process.execPath, ...argv], { ...ramCacheEnv(r.env), TMPDIR: tmp }), cwd, (s) => { show(s); out += s; });
+      if (code === 0) {
+        const left = await leftAtEnd(tmp);
+        if (left.length) { show(`${leftText(tmp, left)}\n`); out += leftText(tmp, left); code = 1; }
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
     if (code === 0) continue;
     const xml = existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
     writeFileSync(failures, `$ bun ${argv.join(" ")}\n(exit ${code}, ${new Date().toISOString()}; cwd ${cwd ?? process.cwd()})\n\n${failureText(out, failedFiles(xml))}\n`);

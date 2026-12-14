@@ -3,9 +3,9 @@
 // test on a failing file it writes in its own folder (a tests/ of its own: the reports name files as bun does there).
 // Run: bun run t tests/test-report.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { failureText, FAILURES, lastFailed, reportName, runReported } from "../scripts/test-report.ts";
+import { failureText, FAILURES, lastFailed, pruneCache, ramCacheEnv, reportName, runReported } from "../scripts/test-report.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -64,5 +64,35 @@ describe("scripts/test-report.ts", () => {
 
     const ok = await runReported("last-t", [{ argv: ["test", "--parallel=2", "tests/a.test.ts"], env }], cwd, dir, () => {});
     expect([ok, readFileSync(join(dir, FAILURES), "utf8"), existsSync(join(dir, "last-t.xml")), lastFailed(dir)]).toEqual([0, "", true, ["tests/c.test.ts"]]);
+
+    // (Stage 12.4c, D634) each run in a fresh TMPDIR under /tmp (not the caller's), removed after it; one left not empty fails the run
+    writeFileSync(join(cwd, "tests", "d.test.ts"), `import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\n`
+      + `test("d", () => { console.log("TMPDIR=" + process.env.TMPDIR); writeFileSync(process.env.TMPDIR + "/left-by-d", ""); });\n`);
+    shown = "";
+    const left = await runReported("last-t", [{ argv: ["test", "--parallel=2", "tests/d.test.ts"], env: { ...env, TMPDIR: tmp } }], cwd, dir, (s) => { shown += s; });
+    const used = /TMPDIR=(\S+)/.exec(shown)?.[1] ?? "";
+    expect([left, used.startsWith("/tmp/p"), existsSync(used)]).toEqual([1, true, false]);
+    expect(shown).toContain(`The run's TMPDIR (${used}) is not empty at its end`);
+    expect(readFileSync(join(dir, FAILURES), "utf8")).toContain("left-by-d");
   }, 30_000);
+
+  test("ramCacheEnv: bun's transpiler cache in a 700 folder of this user's on a tmpfs; the caller's own kept; none on a disk or in a folder open to others; pruneCache removes entries not read for days", () => {
+    const tmpfs = (d: string) => statfsSync(d).type === 0x01021994;
+    const own = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "/x" };
+    expect(ramCacheEnv(own, tmp)).toBe(own);
+    if (!tmpfs(import.meta.dir)) expect(ramCacheEnv({ A: "1" }, import.meta.dir)).toEqual({ A: "1" }); // (the checkout: a disk)
+    if (tmpfs(tmp)) { // (this run's TMPDIR: /tmp, a tmpfs on Linux here; not on a Mac)
+      const ok = join(tmp, "ok"), open = join(tmp, "open"), name = `piayn-bun-transpiler-${process.getuid!()}`;
+      mkdirSync(ok); mkdirSync(join(open, name), { recursive: true, mode: 0o755 });
+      const e = ramCacheEnv({ A: "1" }, ok);
+      expect([e, statSync(join(ok, name)).mode & 0o777]).toEqual([{ A: "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(ok, name) }, 0o700]);
+      expect(ramCacheEnv({ A: "1" }, open)).toEqual({ A: "1" });
+    }
+    const c = join(tmp, "cache");
+    mkdirSync(c);
+    writeFileSync(join(c, "old.pile"), ""); writeFileSync(join(c, "new.pile"), "");
+    const day = 86_400_000, now = Date.now();
+    utimesSync(join(c, "old.pile"), (now - 4 * day) / 1000, now / 1000);
+    expect([pruneCache(c, 3, now), readdirSync(c), pruneCache(undefined), pruneCache(join(tmp, "none"))]).toEqual([1, ["new.pile"], 0, 0]);
+  });
 });
