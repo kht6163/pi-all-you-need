@@ -170,7 +170,7 @@ export default [
       await page.eval(`(() => { const d = document.createElement("div"); d.id = "e2e-glass"; d.style.setProperty("padding", "900px 0");
         const b = document.createElement("button"); b.className = "btn btn-primary"; b.id = "e2e-glass-face"; b.textContent = "face"; d.append(b); document.getElementById("col").append(d); })()`);
       const place = (at: string) => `(() => { const l = document.getElementById("log"), b = document.getElementById("e2e-glass-face").getBoundingClientRect(), lr = l.getBoundingClientRect();
-        l.scrollTop += b.top - (${at}); l.dispatchEvent(new Event("scroll")); })()`;
+        l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop += b.top - (${at}); l.dispatchEvent(new Event("scroll")); })()`; // (a reader's scroll: a wheel first, Stage 12.1u)
       const under = `document.getElementById("e2e-glass-face").classList.contains("under-glass")`;
       try {
         // half under the composer's glass

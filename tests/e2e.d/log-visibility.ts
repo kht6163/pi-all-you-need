@@ -5,9 +5,10 @@
 // puts a match far up in the log's middle (smooth, and with reduced motion); Load earlier keeps the place read, also
 // without scroll anchoring (iOS Safari). Stage 5.7q: the items are content-visibility auto (an item off screen has an
 // estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
-// every item drawn (no containment: #log.log-drawn).
+// every item drawn (no containment: #log.log-drawn). Stage 12.1u: at the end, many tool calls at once are followed (a desktop
+// and a phone), a person's wheel up still stops it; a step's made-up reader scroll starts with a wheel, as a person's does.
 import { expect } from "bun:test";
-import { freshSession, laterSession, osMedia, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, osMedia, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
 const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
@@ -60,6 +61,28 @@ const PARTS = `(() => { const log = document.getElementById("log"), lr = ${VIEW.
 const OFF_CENTER = (key: string) => `(() => { const l = ${VIEW}, n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
   return Math.round((n.top + n.height / 2) - (l.top + l.bottom) / 2) + 0; })()`; // (+ 0: a -0 does not come back by value — CDP gives undefined; Stage 9.8f)
 
+/**
+ * (Stage 12.1u) Many tool calls at once: states of a run growing by a call every 3 ms (faster than frames: a state comes
+ * between the log's scroll to its end and that scroll's event), then done (its group folds). Resolves with what the
+ * log's scroll events and every frame saw: frames or events not following, with Jump to latest shown, scroll events.
+ */
+const BURST = (n: number) => `new Promise((done) => { const l = document.getElementById("log"), j = document.getElementById("jump-latest"), seen = { off: 0, shown: 0, events: 0 };
+  const look = () => { if (!__piayn.stick) seen.off++; if (!j.hidden) seen.shown++; };
+  const onScroll = () => { seen.events++; look(); }; // (after the log's own listener)
+  l.addEventListener("scroll", onScroll);
+  let on = true; const f = () => { if (on) { look(); requestAnimationFrame(f); } }; requestAnimationFrame(f);
+  const st = (k, live) => { const items = ${ITEMS}; for (let i = 0; i < k; i++) items.push({ type: "tool", id: "lv" + i, name: "bash", args: { command: "seq " + i }, status: live && i === k - 1 ? "running" : "done", output: "line\\n".repeat(3 + (i % 5) * 4), entryId: 3000 + i });
+    if (!live) items.push({ type: "assistant", text: "done " + "word ".repeat(40), entryId: 3100 });
+    return { ...__piayn.lastState, items, busy: live, live: null, earlier: false, e2eLV: true }; };
+  let k = 0; const tick = () => { k++; __piayn.render(st(k, true)); if (k < ${n}) { setTimeout(tick, 3); return; }
+    setTimeout(() => { __piayn.render(st(k, false)); requestAnimationFrame(() => requestAnimationFrame(() => { on = false; l.removeEventListener("scroll", onScroll); done(seen); })); }, 100); };
+  tick(); })`;
+/** (Stage 12.1u) A person's wheel up over the log (three notches, Chrome's own input). */
+const wheelUp = async (page: E2ECtx["page"]) => {
+  const at = await page.eval<number[]>(`(() => { const b = document.getElementById("log").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+  for (let i = 0; i < 3; i++) await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at[0], y: at[1], deltaX: 0, deltaY: -400 });
+};
+
 export default [
   {
     name: "log visibility (Stage 5.7p): a long log opens at its end, an item that grows later is followed there (not right after a hand in the log), Jump to latest lands at the end",
@@ -96,8 +119,22 @@ export default [
       await page.eval(GROW);
       await page.eval(FRAMES);
       expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
+      // (Stage 12.1u) at the end, many tool calls at once: followed all along (no frame or scroll event off, Jump to latest
+      // never shown; before, the event of the log's scroll to its end, read after more calls came, stopped it), at the
+      // end once the group folds
+      const burst = async (what: string) => {
+        const seen = await page.eval<any>(BURST(24));
+        expect([what, seen.off, seen.shown, seen.events > 0]).toEqual([what, 0, 0, true]);
+        await page.until(END, `${what}: the log at its end after the burst, following`, 3000);
+      };
+      await burst("a desktop");
+      // a person's wheel up while the calls come: not following, Jump to latest shown, the log stays where it was put
+      await page.eval(`window.__e2eLVBurst = ${BURST(24)}`);
+      await wheelUp(page);
+      await page.eval(`window.__e2eLVBurst`);
+      expect([await page.eval<boolean>(`__piayn.stick || document.getElementById("jump-latest").hidden`), (await page.eval<any>(GAP)).gap > 300]).toEqual([false, true]);
       // scrolled to the top: not following; Jump to latest (smooth) lands at the end and follows again
-      await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
+      await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
       await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "Jump to latest shown");
       await page.eval(`document.getElementById("jump-latest").click()`);
       await page.until(`(() => { const l = document.getElementById("log"); return __piayn.stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "at the end, following, every item drawn no more", 5000);
@@ -109,8 +146,10 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
         await page.until(`innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px, touch");
+        await page.until(END, "a phone: the log at its end, following", 3000);
+        await burst("a phone");
         await page.eval(`document.activeElement && document.activeElement.blur()`);
-        await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
+        await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
         await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "a phone: Jump to latest shown");
         const at = await page.eval<number[]>(`(() => { const b = document.getElementById("jump-latest").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
         await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
@@ -145,7 +184,7 @@ export default [
       try {
         for (const reduce of [false, true]) {
           await osMedia(page, [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }]);
-          await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
+          await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
           await page.eval(FRAMES);
           await page.eval(go);
           await page.until(`document.querySelector('#col > [data-key="${key}"]').dataset.find === "1"`, "the match marked");
@@ -179,7 +218,7 @@ export default [
           await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400 && !document.getElementById("earlier-btn").hidden`, "the items and Load earlier");
           // read near item 100: scrolled there (not following), its place against the log's top noted once drawn
           await page.eval(`(() => { const l = document.getElementById("log"), n = document.querySelector('#col > [data-eid="1100"]');
-            l.scrollTop += n.getBoundingClientRect().top - l.getBoundingClientRect().top - 60; l.dispatchEvent(new Event("scroll")); })()`);
+            l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop += n.getBoundingClientRect().top - l.getBoundingClientRect().top - 60; l.dispatchEvent(new Event("scroll")); })()`);
           await page.eval(FRAMES);
           const top = `document.querySelector('#col > [data-eid="1100"]').getBoundingClientRect().top - document.getElementById("log").getBoundingClientRect().top`;
           const before = await page.eval<number>(top);
@@ -207,7 +246,7 @@ export default [
       await page.until(`document.querySelectorAll("#col > .tool-group").length >= 5 && !!document.querySelector("#col > details.reasoning")`, "every kind of row");
       // at the end, in the middle, at the top: in view, the same parts at the same places
       for (const at of ["end", "middle", "top"]) {
-        await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = ${at === "end" ? "l.scrollHeight" : at === "top" ? "0" : "l.scrollHeight / 2"}; l.dispatchEvent(new Event("scroll")); })()`);
+        await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = ${at === "end" ? "l.scrollHeight" : at === "top" ? "0" : "l.scrollHeight / 2"}; l.dispatchEvent(new Event("scroll")); })()`);
         await page.eval(FRAMES);
         const r = await page.eval<any>(PARTS);
         expect([at, r.same, r.plainCv, r.drawnCv]).toEqual([at, true, ["auto"], ["visible"]]);

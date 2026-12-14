@@ -245,6 +245,7 @@ describe("following the end (scroll.ts)", () => {
 
   test("a state follows the end while stick; a reader's scroll up stops it and shows Jump to latest; Jump to latest lands at the end and follows again", () => {
     W.stores();
+    scroll.logTouched.set(-Infinity);
     const b = logBox(1000);
     const RO = (globalThis as any).ResizeObserver;
     let watch: (() => void) | null = null;
@@ -262,10 +263,17 @@ describe("following the end (scroll.ts)", () => {
       frame();
       expect(b.log.scrollTop).toBe(900);
       // streaming: 50 grows, each with the state's scroll
+      const queued = frames.length; // (Stage 12.1u: and the frames that end the mark of our scroll)
       for (let i = 0; i < 50; i++) { b.grow(20); scroll.followEnd(); }
-      expect(frames.length).toBe(1);
+      expect(frames.length - queued).toBe(1);
       frame();
       expect(b.log.scrollTop).toBe(1900);
+      // (Stage 12.1u) that scroll's event comes after more states grew the log (many tool calls at once): it is ours, not
+      // a reader's — still following, no Jump to latest, the log at its end again
+      b.grow(300);
+      b.log.dispatchEvent(new Event("scroll"));
+      expect([stores().session.getState().stick, b.jump.hidden, b.log.scrollTop]).toEqual([true, true, 2200]);
+      b.grow(-300); b.log.scrollTop = 1900;
       // a reader's scroll up before the frame: it does not follow
       b.log.scrollTop = 1500; scroll.followEnd();
       act(() => { stores().session.setState({ stick: false }); });
@@ -274,7 +282,8 @@ describe("following the end (scroll.ts)", () => {
       b.log.scrollTop = 1900;
       act(() => { stores().session.setState({ stick: true }); });
     } finally { globalThis.requestAnimationFrame = raf; }
-    // the reader scrolls up
+    // the reader scrolls up (a wheel: whatever scroll of ours is still to come, this one is the reader's)
+    b.log.dispatchEvent(new Event("wheel"));
     b.log.scrollTop = 500;
     b.log.dispatchEvent(new Event("scroll"));
     expect([stores().session.getState().stick, b.jump.hidden]).toEqual([false, false]);
@@ -293,6 +302,20 @@ describe("following the end (scroll.ts)", () => {
     scroll.logTouched.set(-Infinity);
     watch!();
     expect(b.log.scrollTop).toBe(2050);
+    // (Stage 12.1u) a key typed in a box scrolls no log: the scroll event of ours stays ours; a key elsewhere (the log
+    // scrolled by keys) and a landing (Find, the context panel) make the next scroll the reader's
+    const stickJump = () => [stores().session.getState().stick, b.jump.hidden, b.log.scrollTop];
+    document.getElementById("text")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+    b.grow(300); b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([true, true, 2350]);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+    b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([false, false, 1000]);
+    b.jump.click(); b.log.classList.remove("log-drawn");
+    b.grow(50); watch!();
+    expect(stickJump()).toEqual([true, true, 2400]);
+    scroll.landLog((l) => { l.scrollTop = 100; }); b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([false, false, 100]);
     b.log.dispatchEvent(new Event("pointerdown"));
     expect(performance.now() - scroll.logTouched.get()).toBeLessThan(1000);
     act(() => { stores().session.setState({ sid: null }); });

@@ -231,7 +231,7 @@ export default [
       await page.until(`!document.getElementById("earlier-btn").hidden && document.querySelectorAll("#hist > [data-key]").length === 0`, "Load earlier, nothing loaded yet");
       // the window's first item read: its place against the log's top, then Load earlier
       const top = `(() => { const n = document.querySelector('#col [data-eid="${st.first}"]'); return n.getBoundingClientRect().top - document.getElementById("log").getBoundingClientRect().top; })()`;
-      await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop += ${top} - 40; l.dispatchEvent(new Event("scroll")); })()`);
+      await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop += ${top} - 40; l.dispatchEvent(new Event("scroll")); })()`); // (a reader's: a wheel first, Stage 12.1u)
       await page.eval(FRAMES);
       const before = await page.eval<number>(top);
       await page.eval(`document.getElementById("earlier-btn").click()`);

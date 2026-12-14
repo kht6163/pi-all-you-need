@@ -46,6 +46,7 @@ export default [
       try {
       await page.eval(`(() => { const log = document.getElementById("log"); log.style.overflowAnchor = "none";
         const c = document.querySelector('#col [data-key="t:b14"]'); c.__mark = 1;
+        log.dispatchEvent(new WheelEvent("wheel")); // (a reader's scroll: a wheel first, Stage 12.1u)
         log.scrollTop = log.scrollTop + c.getBoundingClientRect().top - log.getBoundingClientRect().top - 40;
         log.dispatchEvent(new Event("scroll")); })()`);
       expect(await page.eval<boolean>(`__piayn.stick`)).toBe(false);
