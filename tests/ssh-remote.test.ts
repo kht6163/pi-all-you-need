@@ -669,10 +669,15 @@ describe("a remote project", () => {
     srv = await startServer(srvOpts);
     c = client(srv.base);
     expect(await task(s2, t5)).toMatchObject({ status: "lost" });
-    // (nothing else uses the host: the start connects it for its lost tasks)
-    await poll("the last server's task killed by the sweep", () => procsWith(M).length === 0 && keepers().length === 0, { ms: 15_000 });
-    expect(await hostState()).toBe("ready");
-    await waitLog(srv, "background: 1 task(s) of a stopped server");
+    // (nothing else uses the host: the start connects it for its lost tasks). The sweep is a step of the host's probe and
+    // "ready" its end, steps later (a macOS host's keychain look among them): the wait is for "ready", then the sweep's
+    // line is before the probe's last one, and its signals have taken the task (Stage 12.3r: the processes gone did not
+    // mean the host ready — CI macos-a saw "connecting" there)
+    await poll("the host ready (its probe, the sweep in it, ended)", async () => (await hostState()) === "ready", { ms: 30_000 });
+    const swept = "background: 1 task(s) of a stopped server";
+    const log = await waitLog(srv, /background: 1 task\(s\) of a stopped server[^]*\[ssh devbox\] helper ready \(/);
+    expect(log.split(swept).length).toBe(2);
+    await poll("the last server's task killed by the sweep", () => procsWith(M).length === 0 && keepers().length === 0, { ms: 10_000 });
   }, 120_000);
 
   test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {
