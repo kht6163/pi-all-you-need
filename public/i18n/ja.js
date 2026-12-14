@@ -4618,6 +4618,15 @@
     "sa.verb": "依頼", // SHORT
     "sa.reportVerb": "報告", // SHORT
     "sa.ovGroup": "エージェント", // SHORT
+    // Stage 12.3d (D626): the overview's one row of the agents, the right panel's Agents tab (its segment, More)
+    "sa.ovCounts": "作業中 {active} · 完了 {done}",
+    "sa.ovNamesMore": "{names} ほか {count} 件",
+    "sa.segLabel": "表示するエージェント",
+    "sa.segActive": "作業中 {count}", // SHORT
+    "sa.segDone": "完了 {count}", // SHORT
+    "sa.noneActive": "いま作業中のエージェントはありません",
+    "sa.noneDone": "まだ終わったエージェントはありません",
+    "sa.doneMore": "さらに {count} 件", // SHORT
     "lp.title": "実行中", // SHORT
     "lp.cmds": "コマンド", // SHORT
     "lp.cmdCount": "{count, plural, other {コマンド #件}}",

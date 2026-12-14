@@ -7,7 +7,7 @@
 import { lazy, type ComponentType } from "react";
 import { chunk } from "../../core/chunk.ts";
 
-export type Tab = { name: string; label: () => string; Body: ComponentType; order: number };
+export type Tab = { name: string; label: () => string; Body: ComponentType; order: number; shown?: () => boolean };
 export const tabs: Tab[] = [];
 let open: string | null = null;
 let back: HTMLElement | null = null;
@@ -22,18 +22,26 @@ export const subscribeAside = (f: () => void) => { subs.add(f); return () => { s
  * Registers tab `name` (its label, its body's lazy module: default export) at `order`: ascending in the tab row, an
  * equal order keeps registration order (Stage 9.9b: the overview 10, Changes 20, as mockups d4 and d5); (Stage 9.9a,
  * D464) a tab with none comes after the ordered ones, in the order they were registered. A name registered twice throws.
+ * (Stage 12.3d, D626) `shown`: whether the tab is in the row now (none: always) — its feature calls asideRefresh() when
+ * that changes; the open tab stays in the row while it is open.
  */
-export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>, order?: number): void {
+export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>, order?: number, shown?: () => boolean): void {
   if (tabs.some((x) => x.name === name)) throw new Error(`aside tab ${name} registered twice`);
   let got: Promise<{ default: ComponentType<any> }> | null = null;
   const o = order ?? Infinity, at = tabs.findIndex((x) => x.order > o);
-  tabs.splice(at < 0 ? tabs.length : at, 0, { name, label, Body: lazy(() => (got ??= chunk(load()))), order: o });
+  tabs.splice(at < 0 ? tabs.length : at, 0, { name, label, Body: lazy(() => (got ??= chunk(load()))), order: o, ...(shown ? { shown } : {}) });
   changed();
 }
 
-/** Shows the panel on tab `name` (an unknown name: nothing). */
+/** (Stage 12.3d) The tabs in the row now: those shown, and the open one. */
+export const asideTabsShown = (): Tab[] => tabs.filter((x) => x.name === open || !x.shown || x.shown());
+/** (Stage 12.3d) A tab's `shown` may have changed: the row is drawn again. */
+export const asideRefresh = (): void => changed();
+
+/** Shows the panel on tab `name` (an unknown name, a tab not shown: nothing). */
 export function openAside(name: string): void {
-  if (!tabs.some((x) => x.name === name) || open === name) return;
+  const tab = tabs.find((x) => x.name === name);
+  if (!tab || open === name || (tab.shown && !tab.shown())) return;
   if (open === null && document.activeElement instanceof HTMLElement) back = document.activeElement;
   open = name;
   changed();

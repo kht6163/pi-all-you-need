@@ -10,7 +10,7 @@ import { createStore } from "zustand/vanilla";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
-import { asideOpen, openAside } from "../aside/aside.ts";
+import { asideOpen, asideRefresh, openAside } from "../aside/aside.ts";
 import { bg, pillCount } from "../background/store.ts";
 import { liveShown } from "../transcript/shown.ts";
 import { linkedProgressOf, subagentCounts, subagentGroupCounts, subagentGroupText, subagentList, subagentParent, subagentRunFold } from "../../lib/subagents.ts";
@@ -18,7 +18,7 @@ import { teamMembers, teamOf, teamParent } from "../../lib/teams.ts";
 
 
 /** A linked session of the open one (lib subagentList / teamMembers). */
-export type Child = { name: string; id: string; status: string; kind?: string; asked?: string; error?: string; model?: { provider: string; modelId: string }; toolset?: string };
+export type Child = { name: string; id: string; status: string; kind?: string; asked?: string; error?: string; model?: { provider: string; modelId: string }; toolset?: string; /** (Stage 12.3d) when it last answered (state.subagents answeredAt; a member: none) */ endedAt?: number };
 export type SaState = {
   children: Child[];
   /** Their progress by session id. */
@@ -54,6 +54,15 @@ const cur = (): string => stores().session.getState().sid || "";
 /** The open session has a live linked session. */
 export const hasSubagents = (): boolean => !!cur() && !!subagentCounts(get().children);
 
+let tabShown = false;
+/** The Agents tab is in the panel's row while the open session has a live linked session; with none left (a state, not
+ *  the gap while another session opens) an open Agents tab gives way to the overview. */
+function syncAgentsTab(fromState: boolean): void {
+  const has = hasSubagents();
+  if (fromState && !has && asideOpen() === "agents") openAside("overview");
+  if (has !== tabShown) { tabShown = has; asideRefresh(); }
+}
+
 const mobile = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
 /** (Stage 10.4m) How many commands run in the open session: its background tasks (web/features/background) and its "!cmd". */
 export const lpCmdCount = (): number => (cur() ? pillCount(bg.getState(), cur()) + (get().shell ? 1 : 0) : 0);
@@ -78,22 +87,23 @@ export function saSyncArea(): void {
 
 /** The first row's link (else `or`) takes the focus. */
 const focusFirst = (or: string) => ((document.querySelector("#sa-rows a[href]") || document.getElementById(or)) as HTMLElement | null)?.focus();
-/** The first row's link takes the focus once the overview (a lazy tab, its group a lazy part) has drawn it (a few frames
+/** The first row's link takes the focus once the Agents tab (a lazy tab, Stage 12.3d) has drawn it (a few frames
  *  at most) — unless the focus moved meanwhile out of the panel (a click elsewhere, a menu): then it stays there (the
  *  panel itself puts it on its tab when it opens). */
 function focusDrawn(was: Element | null = document.activeElement, tries = 120): void {
   const now = document.activeElement;
   if (now !== was && !(now && now.closest("#aside"))) return;
-  const a = document.querySelector<HTMLElement>("#ov-agents #sa-rows a[href]");
+  const a = document.querySelector<HTMLElement>("#sa-tab #sa-rows a[href]");
   a?.focus();
   if (a && document.activeElement === a) return; // (Stage 10.0x) took it: a row in a hidden panel cannot, the next frame tries again
-  if (tries > 0 && asideOpen() === "overview") requestAnimationFrame(() => focusDrawn(was, tries - 1));
+  if (tries > 0 && asideOpen() === "agents") requestAnimationFrame(() => focusDrawn(was, tries - 1));
 }
-/** The entries' "Subagents": the overview open on its Agents group, its first row focused; a phone's sheet. */
+/** The entries' "Subagents": the right panel's Agents tab (Stage 12.3d, D626; was the overview's group), its first row
+ *  focused; a phone's sheet. */
 export function openSubagents(): void {
   if (!hasSubagents()) return;
   if (mobile()) { saSheetOpen(); return; }
-  openAside("overview");
+  openAside("agents");
   focusDrawn();
 }
 /** A phone's sheet: the area's body in it while it shows. */
@@ -130,7 +140,9 @@ function setChanged(part: string, patch: Partial<SaState>, always = false): void
 /** The open session's state: its children (cards, the area) and, for a child, its parent's line. Drawn before it returns. */
 export function syncSubagents(state: unknown): void {
   const on = !!cur();
-  const children: Child[] = on ? [...subagentList(state), ...teamMembers(state)] : [];
+  const raw = on && state && Array.isArray((state as { subagents?: unknown }).subagents) ? (state as { subagents: any[] }).subagents : [];
+  const ended = new Map<string, number>(raw.filter((s) => s && Number.isSafeInteger(s.answeredAt) && s.answeredAt > 0).map((s) => [String(s.id), s.answeredAt]));
+  const children: Child[] = on ? [...subagentList(state).map((c: Child) => (ended.has(c.id) ? { ...c, endedAt: ended.get(c.id) } : c)), ...teamMembers(state)] : [];
   const progress = on ? linkedProgressOf(state) : {};
   const tm = on && state ? teamOf(state) : null;
   const run = on && state ? (state as { shell?: { running?: SaState["shell"] } }).shell?.running : null;
@@ -139,6 +151,7 @@ export function syncSubagents(state: unknown): void {
   syncCards(on ? state : null, false);
   saSyncArea();
   saSyncParent(state);
+  syncAgentsTab(true);
 }
 /** A session opened or closed: none yet. */
 export function saClear(): void {
@@ -146,10 +159,11 @@ export function saClear(): void {
   flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, shell: null, runs: {} }));
   saSyncArea();
   saSyncParent(null);
+  syncAgentsTab(false);
 }
 /** (window.__piayn) The children as they are; set: as given (a step's made-up ones). */
 export const saChildren = (): Child[] => get().children;
-export function setSaChildren(v: Child[]): void { flushSync(() => saStore.setState({ children: v })); }
+export function setSaChildren(v: Child[]): void { flushSync(() => saStore.setState({ children: v })); syncAgentsTab(false); }
 
 let saOwn = ""; // the child's own title the header took last ("<id>\n<title>"): a cached state never undoes a rename
 /**

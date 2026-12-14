@@ -23,7 +23,8 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { contribute } from "../../core/slots.ts";
-import { Line, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
+import { agentsTabChunk, Line, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
+import { asideTab } from "../aside/aside.ts";
 import { bg } from "../background/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import {
@@ -49,8 +50,11 @@ registerTranscriptView("subagent-report", SaReportRow);
 registerTranscriptView("subagent-message", SaMessageRow);
 // a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
 hostPart("log.afterForked", { tag: "div", id: "sa-parent", className: "col forked sa-parent", hidden: true }, ParentLine);
-// (Stage 10.0d, F26) the overview's Agents group (web/features/overview Body's slot), after its "now" group
+// (Stage 10.0d, F26) the overview's Agents group (web/features/overview Body's slot), after its "now" group; (Stage 12.3d,
+// D626) one row now — the rows are the right panel's Agents tab (order 30: after the overview's 10 and Changes' 20, so
+// those keep their places while it comes and goes; in the row only while the session has a live linked session)
 contribute("overview", { order: 10, id: "agents", Component: OvAgents });
+asideTab("agents", () => t("sa.ovGroup"), agentsTabChunk, 30, hasSubagents);
 // (Stage 10.4m, D502) the area again: the panel #app's last column, the line above the composer (their class names
 // .lp-pn / .lp-ln come with the area's chunk, so their rules load with it)
 hostPart("app.end", { tag: "aside", id: "lp", hidden: true }, Panel, { order: 40 });

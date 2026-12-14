@@ -119,7 +119,15 @@ async function overview() {
   const box = document.createElement("div");
   document.body.append(box);
   const r = W.render(createElement(Slot, { name: "overview", props: {} }), { container: box });
-  for (let i = 0; i < 200 && hasSa() && !box.querySelector("#sa-rows"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+  for (let i = 0; i < 200 && hasSa() && !box.querySelector("#ov-agents"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+  return { box, done: () => { r.unmount(); box.remove(); } };
+}
+/** (Stage 12.3d, D626) The right panel's Agents tab's body drawn in a box (as the panel draws it). */
+async function agentsTab() {
+  const A = await import("../web/features/subagents/Area.tsx");
+  const box = document.createElement("div");
+  document.body.append(box);
+  const r = W.render(createElement(A.AgentsTab), { container: box });
   return { box, done: () => { r.unmount(); box.remove(); } };
 }
 const hasSa = () => S.hasSubagents();
@@ -133,8 +141,8 @@ describe("registrations (index.ts)", () => {
     // the line before #queue-bar (place composer.beforeQueue); Stage 8.9h: their places, tests/web-app-root.test.tsx
     // (Stage 10.0d, F26) the overview's Agents group (slot "overview") and a phone's sheet; (Stage 10.4m, D502) again the
     // third column #lp at #app's end and the line #lp-line right before #queue-bar, both hidden with nothing to list
-    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order])])
-      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true, [["agents", 10]]]);
+    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order]), Aside.tabs.map((x) => [x.name, x.order])])
+      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true, [["agents", 10]], [["overview", 10], ["agents", 30]]]); // (Stage 12.3d, D626: the right panel's Agents tab after Changes' 20)
   });
 
   test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {
@@ -253,7 +261,7 @@ describe("the chat's cards", () => {
     await fresh();
     const kids = (status: string) => [kid("16", status, { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })];
     await sync({ subagents: kids("idle") });
-    const n = card("16", "looker"), v = await overview();
+    const n = card("16", "looker"), v = await agentsTab();
     const r = () => document.querySelector('#sa-rows a.sa-row-link[href="#16"]') as HTMLElement;
     expect([!!n.querySelector(".sa-model, .sa-ro"), r().querySelector(".sa-model")!.textContent, (r().querySelector(".sa-model") as HTMLElement).title, (r().querySelector(".sa-ro") as HTMLElement).title, r().querySelector(".sa-ro .sa-ro-text")!.textContent])
       .toEqual([false, "stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
@@ -340,61 +348,104 @@ describe("the chat's cards", () => {
   });
 });
 
-describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage 5.8v, D321)", () => {
+describe("the overview's Agents row and the right panel's Agents tab (Stage 12.3d, D626; the group of Stage 10.0d, D471, F26; the area of Stage 5.8v, D321)", () => {
 
-  test("the agents are the overview's group: none without live linked sessions; its head and count, the rows (groups, a working one's progress line, a failure's error, a deleted one's), the team's relay n/m and Continue, the board's link; Subagents opens the overview on its first row", async () => {
+  test("the overview has one row (none without live linked sessions): how many at work and done, the working ones' names, Open (the Agents tab); the tab is in the panel's row only with them; its segment At work | Done (At work first), the rows at work (groups, a working one's progress line, a failure's error, the paused team's relay n/m and Continue, its waiting member), the board's link; Subagents opens the tab on its first row", async () => {
     await fresh();
-    const v = await overview();
+    const v = await overview(), tab = await agentsTab();
+    const shownTabs = () => Aside.asideTabsShown().map((x) => x.name);
     try {
-      expect(v.box.querySelector("#ov-agents")).toBeNull();
+      expect([v.box.querySelector("#ov-agents"), shownTabs().includes("agents")]).toEqual([null, false]);
       await sync({
-        subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted")],
+        subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted"), kid("15", "working"), kid("16", "working"), kid("17", "queued", { asked: "wait" })],
         team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }], relay: { sent: 20, max: 20, paused: true } },
         linkedProgress: { 11: { turns: 3, tools: 5, since: Date.now() - 65_000, now: { tool: "bash", arg: "ls" } } },
       });
-      for (let i = 0; i < 200 && !v.box.querySelector("#sa-rows"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+      for (let i = 0; i < 200 && !v.box.querySelector("#ov-agents"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+      // the overview: one row in the overview's looks (no rows, no counts line, no board link)
       const g = v.box.querySelector("#ov-agents") as HTMLElement;
-      expect([g.tagName, g.className, g.getAttribute("aria-labelledby"), g.querySelector("h4.ov-h")!.firstChild!.textContent, g.querySelector("h4 .cnt")!.textContent, !!g.querySelector("#lp-body #sa-counts"), !!g.querySelector(".lnk.sa-board-link")]).toEqual(["SECTION", "ov-group sa-ov", "ov-h-agents", T("sa.ovGroup"), "4", true, true]);
-      // (Stage 10.1c) the head counts the rows under it (was the working ones: "1" over four rows), and a subagent that
-      // answered (idle) says the counts' word for it ("done"), as the transcript's group head does
+      expect([g.className, g.querySelector(".ov-k")!.textContent, g.querySelector(".ov-v")!.firstChild!.textContent, g.querySelector(".ov-v small")!.textContent, $("ov-agents-open").textContent, v.box.querySelectorAll(".ov-kv").length, !!v.box.querySelector("#sa-rows, #sa-counts, .sa-board-link")])
+        .toEqual(["ov-kv", T("sa.ovGroup"), T("sa.ovCounts", { active: 6, done: 1 }), T("sa.ovNamesMore", { names: "n11, n15", count: 1 }), T("overview.open"), 1, false]);
+      expect(shownTabs().includes("agents")).toBe(true);
+      await act(async () => { fireEvent.click($("ov-agents-open")); });
+      expect(Aside.asideOpen()).toBe("agents");
+      // the tab: the segment (a radio group, At work picked: some work), the rows at work
+      const seg = tab.box.querySelector('#sa-tab [role="radiogroup"]') as HTMLElement;
+      const radios = [...seg.querySelectorAll('[role="radio"]')] as HTMLElement[];
+      expect([seg.getAttribute("aria-label"), radios.map((r) => [r.textContent, r.getAttribute("aria-checked"), r.tabIndex]), !!tab.box.querySelector("#sa-counts"), !!tab.box.querySelector(".lnk.sa-board-link")])
+        .toEqual([T("sa.segLabel"), [[T("sa.segActive", { count: 6 }), "true", 0], [T("sa.segDone", { count: 1 }), "false", -1]], false, true]);
+      // (Stage 10.1c) a subagent that answered (idle) says the counts' word for it ("done"), as the transcript's group head does
       expect(T("sa.status.idle").toLowerCase()).toBe(T("sa.count.done", { count: 1 }).replace(/\s*1\s*/, "").toLowerCase());
-      const rows = [...g.querySelectorAll("#sa-rows > li")] as HTMLElement[];
-      expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
+      const rows = [...tab.box.querySelectorAll("#sa-rows > li")] as HTMLElement[];
+      expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
       const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;
       expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
-      expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[3]!.querySelector(".sa-row-link"), rows[3]!.querySelector(".sa-row-more"), !!rows[3]!.querySelector(".sa-badge")]).toEqual(["model said no", null, null, true]);
-      expect([rows[4]!.querySelector(".tm-relay-count")!.textContent, (rows[4]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[5]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
+      expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[5]!.querySelector(".ln-detail")!.textContent]).toEqual(["model said no", "wait"]);
+      expect([rows[6]!.querySelector(".tm-relay-count")!.textContent, (rows[6]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[7]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
       // (Stage 8.8r) Continue is web/features/teams teamResume: it posts for the page's open session
       pageStores().session.setState({ sid: "9" });
       W.fakeApi({ "/api/sessions/9/team": {} });
-      await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
+      await act(async () => { (rows[6]!.querySelector(".tm-resume") as HTMLElement).click(); });
       expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
-      expect($("sa-counts").textContent).toBe(W.lib.subagentGroupText(W.lib.subagentGroupCounts(S.saChildren())));
-      // Subagents (an entry): the overview opens, its first row focused; ↓ ↑ move between the rows' links
+      // Subagents (an entry): the tab, its first row focused; ↓ ↑ move between the rows' links
+      await act(async () => { Aside.openAside("overview"); });
       await act(async () => { S.openSubagents(); });
-      const links = [...g.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];
+      const links = [...tab.box.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];
       for (let i = 0; i < 50 && document.activeElement !== links[0]; i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
-      expect([Aside.asideOpen(), document.activeElement === links[0]]).toEqual(["overview", true]);
+      expect([Aside.asideOpen(), document.activeElement === links[0]]).toEqual(["agents", true]);
       fireEvent.keyDown(links[0]!, { key: "ArrowDown" });
       expect(document.activeElement === links[1]).toBe(true);
       fireEvent.keyDown(links[1]!, { key: "ArrowUp" });
       fireEvent.keyDown(links[0]!, { key: "ArrowUp" });
       expect(document.activeElement === links.at(-1)).toBe(true);
-      // a row's ⋯: the menu at it; the session closed: no group
+      // a row's ⋯: the menu at it
       fireEvent.click(rows[1]!.querySelector(".sa-row-more")!);
       expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "11", title: "n11" }, rows[1]!.querySelector(".sa-row-more")]]);
+      // the segment's arrows pick Done: the deleted one (a team member waits: "idle" is at work for a team)
+      radios[0]!.focus();
+      await act(async () => { fireEvent.keyDown(radios[0]!, { key: "ArrowRight" }); });
+      const done = [...tab.box.querySelectorAll("#sa-rows > li")] as HTMLElement[];
+      expect([seg.querySelector('[aria-checked="true"]')!.textContent, done.map((r) => [r.className, (r.querySelector(".sa-row-link") as HTMLElement | null)?.dataset.peekKind ?? "", !!r.querySelector(".sa-badge")])])
+        .toEqual([T("sa.segDone", { count: 1 }), [["sa-row", "", true]]]);
+      // a state with none left: the tab gives way to the overview and leaves the row; the session closed: no row
+      await sync({ subagents: [kid("13", "deleted")] });
+      expect([Aside.asideOpen(), shownTabs().includes("agents"), v.box.querySelector("#ov-agents")]).toEqual(["overview", false, null]);
       await act(async () => { hookFn("sessionClose", 159)(); });
       expect(v.box.querySelector("#ov-agents")).toBeNull();
-    } finally { await act(async () => { Aside.closeAside(); }); v.done(); } // (Stage 10.4m: the third column hears it)
+    } finally { await act(async () => { Aside.closeAside(); }); v.done(); tab.done(); } // (Stage 10.4m: the third column hears it)
   });
 
-  test("a phone: Subagents opens the sheet with the body (one layer, its row focused), the group's body leaves the overview meanwhile; a row's ⋯ closes it quietly and opens the menu at the top's ⋯; Esc closes it", async () => {
+  test("the Done segment: picked at first with none at work; the last to end first, a row's second line its last answer's first line (the state's reports; else what it was asked), 20 and More (the next ones, the first of them focused); At work with none says so", async () => {
+    await fresh();
+    const many = Array.from({ length: 25 }, (_, i) => kid(String(500 + i), i === 3 ? "stopped" : "idle", { asked: `TASK: job ${i}`, answeredAt: 1_000 + i }));
+    many[2] = { ...many[2]!, answeredAt: 9_000 }; // (ended last)
+    logItems = [{ type: "subagent-report", reports: [{ name: "n502", sessionId: "502", status: "answered" }], text: "[subagent n502 answered, no reply needed]\n<subagent-answer>\n\n## **Done**: all 3 fixed\nmore\n</subagent-answer>" }];
+    const tab = await agentsTab();
+    try {
+      await act(async () => { stores().session.setState({ state: { items: logItems } } as never); }); // (the open session's state: its reports)
+      await sync({ subagents: many });
+      const seg = () => [...tab.box.querySelectorAll('#sa-tab [role="radio"]')].map((r) => [r.textContent, r.getAttribute("aria-checked")]);
+      const ids = () => [...tab.box.querySelectorAll("#sa-rows .sa-row-link")].map((a) => a.getAttribute("href")!.slice(1));
+      expect(seg()).toEqual([[T("sa.segActive", { count: 0 }), "false"], [T("sa.segDone", { count: 25 }), "true"]]);
+      expect(ids()).toEqual(["502", ...Array.from({ length: 25 }, (_, i) => String(524 - i)).filter((x) => x !== "502").slice(0, 19)]);
+      const line = (id: string) => tab.box.querySelector(`#sa-rows a[href="#${id}"] .ln-detail`)!.textContent;
+      expect([line("502"), line("524")]).toEqual(["Done: all 3 fixed", "TASK: job 24"]);
+      const more = $("sa-done-more");
+      expect(more.textContent).toBe(T("sa.doneMore", { count: 5 }));
+      await act(async () => { fireEvent.click(more); await new Promise((f) => requestAnimationFrame(() => f(null))); });
+      expect([ids().length, ids().at(-1), document.getElementById("sa-done-more"), document.activeElement === tab.box.querySelectorAll("#sa-rows > li")[20]!.querySelector("a")]).toEqual([25, "500", null, true]);
+      await act(async () => { fireEvent.click(tab.box.querySelector('#sa-tab [role="radio"]')!); });
+      expect(tab.box.querySelector("#sa-rows .ln-empty")!.textContent).toBe(T("sa.noneActive"));
+    } finally { await act(async () => { stores().session.setState({ state: null } as never); }); tab.done(); }
+  });
+
+  test("a phone: Subagents opens the sheet with the body (one layer, its row focused), the Agents tab's body leaves it meanwhile; a row's ⋯ closes it quietly and opens the menu at the top's ⋯; Esc closes it", async () => {
     await fresh();
     const top = document.createElement("button");
     top.id = "top-more";
     document.body.append(top);
     await sync({ subagents: [kid("11", "working"), kid("12", "idle")] });
-    const v = await overview();
+    const v = await agentsTab();
     const mm = g.matchMedia;
     g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
     try {
@@ -453,7 +504,7 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
   /** The panel's body once the area's chunk drew it. */
   const drawn = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); };
 
-  test("none without; the linked sessions: the panel (its title, its rows), the fold to a rail kept per browser with how many work; the overview open: no rows of its own (one #sa-rows)", async () => {
+  test("none without; the linked sessions: the panel (its title, its rows), the fold to a rail kept per browser with how many work; the Agents tab open: no rows of its own (one #sa-rows)", async () => {
     await fresh();
     await tasks([]);
     expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
@@ -466,12 +517,12 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
     await act(async () => { $("lp-fold").click(); });
     expect([app.dataset.lp, localStorage.getItem("piayn.linkedPanel"), $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").title, document.activeElement === $("lp-fold")]).toEqual(["closed", "closed", "false", T("sa.panelShow"), true]);
     await act(async () => { $("lp-fold").click(); });
-    const v = await overview();
+    const v = await agentsTab();
     try {
-      await act(async () => { Aside.openAside("overview"); });
+      await act(async () => { Aside.openAside("agents"); }); // (Stage 12.3d: the Agents tab, not the overview, draws the body)
       expect([document.querySelectorAll("#sa-rows").length, !!v.box.querySelector("#sa-rows"), !!$("lp").querySelector("#sa-rows")]).toEqual([1, true, false]);
       await act(async () => { Aside.closeAside(); });
-      // (here the slot's box stays drawn; the app's overview tab is gone once closed)
+      // (here the tab's box stays drawn; the app's tab is gone once closed)
       expect([document.querySelectorAll("#sa-rows").length, !!$("lp").querySelector("#sa-rows")]).toEqual([2, true]);
     } finally { await act(async () => { Aside.closeAside(); }); v.done(); } // (Stage 10.4m: the third column hears it)
     await act(async () => { hookFn("sessionClose", 159)(); });

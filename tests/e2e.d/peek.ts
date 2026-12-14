@@ -155,7 +155,7 @@ export default [
       await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the card, the report");
       // a wide screen: Subagents opens the overview (beside the chat: the composer left of it) on its group, the row focused
       await page.eval(`__piayn.openSubagents()`);
-      await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's group, its row focused");
+      await page.until(`document.querySelector("#sa-tab #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the Agents tab, its row focused");
       // (Stage 10.4m) the third column gives way to the open right panel: no column, no rows of its own (one #sa-rows)
       expect(await page.eval(`(() => { const a = document.getElementById("aside").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.width > 200 && f.right <= a.left, !!document.getElementById("app").dataset.lp, getComputedStyle(document.getElementById("lp")).display, document.querySelectorAll("#sa-rows").length]; })()`)).toEqual([true, true, "none", 1]);
       // a row's preview: a modal in the middle (Stage 10.4m, D502), one layer

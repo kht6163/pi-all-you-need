@@ -184,18 +184,32 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     await act(async () => { closeAside(); });
   });
 
-  test("(OV2) the panel's tabs by their order: Overview (10) first, a tab with none after the ordered ones in the order they came", async () => {
-    const { asideTab } = await import("../web/features/aside/aside.ts");
+  test("(OV2) the panel's tabs by their order: Overview (10) first, a tab with none after the ordered ones in the order they came; (Stage 12.3d, D626) a tab with `shown` only while it says so (it cannot be opened meanwhile), kept while open", async () => {
+    const { asideTab, asideTabsShown, asideRefresh, openAside } = await import("../web/features/aside/aside.ts");
     const C = () => null;
+    let on = false;
     try {
       await act(async () => {
         asideTab("zz-later", () => "z", async () => ({ default: C }));
         asideTab("zz-mid", () => "m", async () => ({ default: C }), 20);
         asideTab("zz-first", () => "f", async () => ({ default: C }), 5);
+        asideTab("zz-when", () => "w", async () => ({ default: C }), 30, () => on);
       });
-      expect(tabs.map((x) => x.name)).toEqual(["zz-first", "overview", "zz-mid", "zz-later"]);
+      expect(tabs.map((x) => x.name)).toEqual(["zz-first", "overview", "zz-mid", "zz-when", "zz-later"]);
+      expect(asideTabsShown().map((x) => x.name)).toEqual(["zz-first", "overview", "zz-mid", "zz-later"]);
+      await act(async () => { openAside("zz-when"); });
+      expect(asideOpen()).toBe(null);
+      on = true;
+      await act(async () => { asideRefresh(); openAside("zz-when"); });
+      await W.waitFor(() => expect(document.querySelector("#aside-tab-zz-when[aria-selected=true]")).not.toBeNull());
+      on = false;
+      await act(async () => { asideRefresh(); });
+      expect([asideOpen(), !!document.getElementById("aside-tab-zz-when"), asideTabsShown().map((x) => x.name).includes("zz-when")]).toEqual(["zz-when", true, true]);
+      await act(async () => { closeAside(); });
+      expect(asideTabsShown().map((x) => x.name).includes("zz-when")).toBe(false);
     } finally {
-      for (const n of ["zz-later", "zz-mid", "zz-first"]) { const i = tabs.findIndex((x) => x.name === n); if (i >= 0) tabs.splice(i, 1); }
+      await act(async () => { closeAside(); });
+      for (const n of ["zz-later", "zz-mid", "zz-first", "zz-when"]) { const i = tabs.findIndex((x) => x.name === n); if (i >= 0) tabs.splice(i, 1); }
     }
   });
 

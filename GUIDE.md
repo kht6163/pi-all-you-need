@@ -1555,7 +1555,7 @@ lines at most, the whole on hover), its result (two lines) and, when the server 
 files, commits, tests and feedback. The cards are one tab stop: the arrows move between them, Home and End, `]` and
 `[` to the next and previous card that needs attention; a screen reader hears a card's new state. On a desktop it is a pane right of the conversation (the right
 panel, Overview / Changes, stays right of it): the top bar's Work map button (its icon and the name, the icon alone in a narrow top bar) opens and closes it, as do a workflow card's
-Graph, the overview's map icon and the Agents group's link. Drag its left edge (or focus it and press ← →) to size it;
+Graph, the overview's map icon and the Agents tab's link. Drag its left edge (or focus it and press ← →) to size it;
 the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel
 open too and no room for the three, the one opened earlier closes. It opens by itself when a session's to-do plan with
 open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). Narrow, it shows a
@@ -2328,15 +2328,23 @@ tools), for 3 min" (its answers and the calls they made since its run started; a
 messaged after its answer) is "queued". A session with subagents, team members, workflow nodes or commands at work
 has the **실행 중** (Running) area (Stage 10.4m, back from before 10.0d): on a wide screen a column on the right beside
 the chat (its button folds it to a narrow rail that shows how many work, and unfolds it; the browser keeps your
-choice in `localStorage` `piayn.linkedPanel`, and with none it starts folded below 1200 px; while the overview is open
-it takes the column's place), on a phone a line above the message box ("1 working · 2 done · 2 commands ›") that
+choice in `localStorage` `piayn.linkedPanel`, and with none it starts folded below 1200 px; while the right panel is
+open it takes the column's place), on a phone a line above the message box ("1 working · 2 done · 2 commands ›") that
 opens the same list as a sheet from the bottom; with nothing at work neither shows. Under the agents its **명령**
 (Commands) group lists the agent's running background tasks (a row opens its output) and a running `!cmd` (a row
 goes to Stop on the bar above the composer), each with how long it has run. It lists each one
 with its state and model, groups a workflow's nodes under its run and the team under its relay count (with Continue
 when paused), and gives a working one the line "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each
 second), a failed one its error, the others what they were asked; a row's link previews that session, its ⋯ opens its
-session menu, and the session menu's, the project menu's and the launcher's Subagents open the area. In the chat each
+session menu, and the session menu's, the project menu's and the launcher's Subagents open the right panel's
+**에이전트** (Agents) tab (a phone: the sheet).
+The right panel's **에이전트** tab (Stage 12.3d, after **개요** and **변경**; only while the session has a subagent, team
+member or workflow node) lists the same rows split by a segment **작업 중 n | 완료 n**: at work are those working, queued,
+failed (they need a look) and a team's members (an idle member waits for the next message); done are the answered,
+stopped and deleted ones, the last to finish first, 20 at a time with **n개 더 보기**. It opens on 작업 중 (on 완료 when
+none works; ← → move between the two). A finished row's second line is the first line of its last answer when the
+conversation still holds that report, else what it was asked. The overview keeps one row of them: **에이전트 · 작업 중
+3 · 완료 42**, the names of the first working ones under it, and **열기**, which opens the tab. In the chat each
 start stays as a small card (its name, state, Open and ⋯); cards spawned together get their counts ("1 working · 2
 done") on the first one, and a group of more than five folds its finished cards behind "+K done" (working, queued and
 failed ones always show). A card's Open

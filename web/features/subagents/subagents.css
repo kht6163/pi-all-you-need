@@ -63,12 +63,19 @@
 .lp-sheet .sa-board-link{ margin-left:var(--s-4); }
 .lp-body .sa-rows{ flex:none; overflow:visible; margin:0; padding:0; }
 .lp-body .sa-rows .sa-progress{ font-size:12px; } /* (Stage 10.2c: one line, what it does now cut short — a wrapped line began with its dot) */
-.sa-ov .ov-h .cnt{ margin-left:6px; }
-.sa-ov .sa-counts{ padding:0 0 4px; }
-.sa-ov .sa-rows .sa-group{ padding:8px 0 2px; font-weight:500; }
-.sa-ov .sa-rows .sa-row{ box-shadow:inset 0 -1px 0 var(--border); }
-.sa-ov .sa-rows .sa-row-link{ min-height:32px; padding:6px 2px; font-size:var(--fs-md); }
-.sa-ov .sa-board-link{ margin:8px 0 0; }
+/* (Stage 12.3d, D626) the right panel's Agents tab #sa-tab (was the overview's group .sa-ov, which is one row now): the
+   segment At work n | Done n, the rows as the overview's, More under the finished ones */
+.sa-tab{ padding:var(--s-3) var(--s-4) var(--s-4); }
+.sa-seg{ display:flex; width:fit-content; max-width:100%; gap:2px; padding:2px; margin-bottom:var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); }
+.sa-seg .seg-btn{ border-radius:calc(var(--r-md) - 2px); padding:4px 12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sa-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+@media (pointer: coarse){ .sa-seg .seg-btn{ min-height:44px; } }
+.sa-tab .sa-rows .sa-group{ padding:8px 0 2px; font-weight:500; }
+.sa-tab .sa-rows .sa-row{ box-shadow:inset 0 -1px 0 var(--border); }
+.sa-tab .sa-rows .sa-row-link{ min-height:32px; padding:6px 2px; font-size:var(--fs-md); }
+.sa-tab .sa-rows .ln-empty{ list-style:none; padding:var(--s-3) 0; color:var(--fg-muted); }
+.sa-tab .sa-board-link{ margin:8px 0 0; }
+.sa-done-more{ align-self:flex-start; margin:var(--s-2) 0 0; }
 /* (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d) the third column: a wide screen's panel #lp in #app's last column,
    floating and opaque as the right panel (#aside: a content layer), 280 px (folded: a 56 px rail with its button and how
    many work); under an open right panel its column goes. A phone's line #lp-line above the composer (glass, as the

@@ -35,8 +35,11 @@ export function AreaBody() {
 /** (Stage 10.4m) The panel and the line (index.ts registers them): drawn when the area's chunk is here. */
 export const Panel = lazyPart(() => areaChunk.then((m) => m.Panel));
 export const Line = lazyPart(() => areaChunk.then((m) => m.Line));
-/** (Stage 10.0d, F26) The overview's Agents group (index.ts contributes it to slot "overview"): drawn when the area's chunk is here. */
-export const OvAgents = lazyPart(() => areaChunk.then((m) => m.OvGroup));
+/** (Stage 10.0d, F26) The overview's Agents row (index.ts contributes it to slot "overview"; Stage 12.3d, D626: one row,
+ *  was the group with every row): drawn when the area's chunk is here. */
+export const OvAgents = lazyPart(() => areaChunk.then((m) => m.OvLine));
+/** (Stage 12.3d, D626) The right panel's Agents tab's body (index.ts registers the tab): the area's chunk. */
+export const agentsTabChunk = () => areaChunk.then((m) => ({ default: m.AgentsTab }));
 
 /** A phone's sheet of the area (#lp-sheet). */
 export function LpSheet() {

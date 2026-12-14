@@ -4646,6 +4646,15 @@
     "sa.verb": "맡김", // SHORT
     "sa.reportVerb": "보고", // SHORT
     "sa.ovGroup": "에이전트", // SHORT
+    // Stage 12.3d (D626): the overview's one row of the agents, the right panel's Agents tab (its segment, More)
+    "sa.ovCounts": "작업 중 {active} · 완료 {done}",
+    "sa.ovNamesMore": "{names} 외 {count}개",
+    "sa.segLabel": "보일 에이전트",
+    "sa.segActive": "작업 중 {count}", // SHORT
+    "sa.segDone": "완료 {count}", // SHORT
+    "sa.noneActive": "지금 작업 중인 에이전트가 없어요",
+    "sa.noneDone": "아직 끝난 에이전트가 없어요",
+    "sa.doneMore": "{count}개 더 보기", // SHORT
     "lp.title": "실행 중", // SHORT
     "lp.cmds": "명령", // SHORT
     "lp.cmdCount": "{count, plural, other {명령 #개}}",

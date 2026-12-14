@@ -1,6 +1,6 @@
 // The open session's subagents, team members and workflow nodes (Stage 5.8v, D321: the area; Stage 10.0d, D471, F26:
 // the overview's "Agents" group — was a third column #lp and a phone's line #lp-line). The overview's tab (web/features/
-// overview, its slot "overview") draws OvGroup: the counts, the rows (#sa-rows: one group per kind — a workflow's nodes
+// overview, its slot "overview") drew OvGroup (Stage 12.3d: the Agents tab AgentsTab, below): the counts, the rows (#sa-rows: one group per kind — a workflow's nodes
 // under its run; the team's with its relay count n/m and, paused, Continue), each with its state and, working, its
 // progress line (5.2c: turn, what it does, its time ticking), the model and read-only chips; a row's link previews its
 // session, its ⋯ is its session menu; the board's link at its end. A phone's sheet (#lp-sheet, LpSheet.tsx) draws the
@@ -10,9 +10,14 @@
 // above the composer (the counts; it opens the sheet), each listing the same body and, under it, the running commands
 // (Cmds: the agent's background tasks — a row opens its output in #bg-panel — and a "!cmd" — its row goes to Stop).
 // While the overview shows (its Agents group draws the body) the panel draws no body of its own (one #sa-rows).
-import { useLayoutEffect, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+// (Stage 12.3d, D626; the user, 2026-12-14: "a tab of its own", "the finished ones apart") the right panel's Agents tab
+// (AgentsTab, #sa-tab): a segment At work n | Done n over the rows (at work: working, queued, failed; done: answered,
+// stopped, deleted — the finished ones the last to end first, 20 and More), a row's second line what it does now or its
+// last answer's first line; the overview keeps one row of it (OvLine: the counts, the working ones' names, Open). Now the
+// tab, not the overview, is where the panel leaves its body out.
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { asideOpen, subscribeAside } from "../aside/aside.ts";
+import { asideOpen, openAside, subscribeAside } from "../aside/aside.ts";
 import { bg, openBg } from "../background/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { fmtElapsed } from "../../lib/core-tools.ts";
@@ -20,21 +25,56 @@ import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { Icon } from "../../ui/controls.tsx";
+import { Icon, UiSeg } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { agm, openAgentMap } from "../agent-graph/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
 import { LP_KEY, lpCmdCount, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
+import { reportParts } from "../../lib/report-view.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
 
-function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }) {
+// ---- (Stage 12.3d, D626) the right panel's Agents tab: at work and finished apart (here, in the area's chunk: not in
+// the first JS)
+/** Whether a linked session is not finished: at work, waiting to start, or failed (it needs a look) — a team member
+ *  unless deleted (idle is "waiting" for one: the team goes on); else it is done (answered, stopped, deleted). */
+export const saActive = (c: Child): boolean => (saTeam(c) ? c.status !== "deleted" : c.status === "working" || c.status === "queued" || c.status === "failed");
+/** The finished ones, the last to end first (those with no end time after, the last spawned first). */
+export function saDoneList(children: Child[]): Child[] {
+  return children.map((c, i) => ({ c, i })).filter(({ c }) => !saActive(c))
+    .sort((a, b) => (b.c.endedAt ?? 0) - (a.c.endedAt ?? 0) || b.i - a.i).map(({ c }) => c);
+}
+/** The first line of an answer, as a row's second line: no Markdown head marks, at most 200 characters. */
+function firstLine(s: string): string {
+  for (const raw of s.split("\n")) {
+    const l = raw.replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)*/, "").replace(/\*\*|__|`/g, "").trim();
+    if (l) return l.length > 200 ? `${l.slice(0, 199)}…` : l;
+  }
+  return "";
+}
+/** Each linked session's last answer (the state's report items, lib reportParts): its first line, by session id. The
+ *  state holds the last rows only: an older answer is not there (the row says what it was asked then). */
+export function saResultsOf(state: unknown): Record<string, string> {
+  const items = state && Array.isArray((state as { items?: unknown }).items) ? (state as { items: any[] }).items : [];
+  const out: Record<string, string> = {};
+  for (const it of items) {
+    if (!it || it.type !== "subagent-report") continue;
+    for (const p of reportParts(it.text || "", it.reports, it.clipped === true) || []) {
+      const line = p.kind === "answer" && p.sessionId ? firstLine(String(p.body || "")) : "";
+      if (line) out[p.sessionId] = line;
+    }
+  }
+  return out;
+}
+
+function Row({ s, inRun, progress, result }: { s: Child; inRun: boolean; progress: any; result?: string }) {
   const t = useT();
   const team = saTeam(s);
   const prog = s.status === "working" ? progress || null : null;
-  const detail = s.status === "failed" && s.error ? s.error : s.asked || "";
+  // (Stage 12.3d, D626) a finished one's last answer (its first line) before what it was asked
+  const detail = s.status === "failed" && s.error ? s.error : (!saActive(s) && result) || s.asked || "";
   const body = (
     <span className="ln-text">
       <span className="ln-label">{s.name}</span>
@@ -66,19 +106,27 @@ function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }
   );
 }
 
-/** The area's body: the counts, the rows, the link to every session's subagents (also in a phone's sheet, LpSheet.tsx). */
-export function Body() {
+/** The area's body: the counts, the rows, the link to every session's subagents (also in a phone's sheet, LpSheet.tsx).
+ *  (Stage 12.3d) The Agents tab's: `list` the rows it draws (else all), `flat` in that order with no group heads (the
+ *  finished ones), no counts (`counts` false: the segment says them), `empty` its words with none. */
+export function Body({ list, flat, counts: withCounts = true, empty, after }: { list?: Child[]; flat?: boolean; counts?: boolean; empty?: string; after?: ReactNode } = {}) {
   const t = useT();
-  const children = useStore(saStore, (s) => s.children);
+  const all = useStore(saStore, (s) => s.children);
   const progress = useStore(saStore, (s) => s.progress);
+  const sstate = useStore(stores().session, (s) => s.state);
+  const results = useMemo(() => saResultsOf(sstate), [sstate]); // (the open session's state: its reports)
   const relay = useStore(saStore, (s) => s.relay);
   useStore(wf, (s) => s.runs);
-  const wfg = wfListGroups(children, t); // (Stage 5.2l: a workflow's nodes, grouped by run)
+  const children = list ?? all;
+  const wfg = wfListGroups(all, t); // (Stage 5.2l: a workflow's nodes, grouped by run)
   const inRun = new Set(wfg.flatMap((g) => g.ids));
-  const subs = children.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = children.filter(saTeam);
-  const key = saTitleKey(children);
-  const counts = subagentGroupText(subagentGroupCounts(children));
-  const row = (s: Child) => <Row s={s} inRun={inRun.has(s.id)} progress={progress[s.id]} key={`${s.kind || "sub"}:${s.id}`} />;
+  const shown = new Set(children);
+  const subs = flat ? children : children.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = flat ? [] : children.filter(saTeam);
+  const runs = flat ? [] : wfg.map((g) => ({ head: g.head, rows: all.filter((s) => g.ids.includes(s.id) && shown.has(s)) })).filter((g) => g.rows.length);
+  const teamHead = !flat && !!relay?.paused && all.some(saTeam); // (a paused team's head: its Continue)
+  const key = saTitleKey(all);
+  const counts = withCounts ? subagentGroupText(subagentGroupCounts(children)) : "";
+  const row = (s: Child) => <Row s={s} inRun={inRun.has(s.id)} progress={progress[s.id]} result={results[s.id]} key={`${s.kind || "sub"}:${s.id}`} />;
   // the arrows move between the rows' links (in the panel and in the sheet)
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229 || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -90,13 +138,14 @@ export function Body() {
   };
   return (
     <div className="lp-body" id="lp-body" onKeyDown={keys}>
-      <p className="sa-counts" id="sa-counts" hidden={!counts}>{counts}</p>
+      {withCounts ? <p className="sa-counts" id="sa-counts" hidden={!counts}>{counts}</p> : null}
       <ul className="ln-list sa-rows" id="sa-rows" aria-label={t(key === "sa.list" ? "sa.listLabel" : "team.listLabel")}>
         {/* one group per kind when both are there (Stage 3.3g); a workflow's nodes under its run (Stage 5.2l) */}
-        {subs.length && (team.length || wfg.length) ? <li className="sa-group">{t("sa.group")}</li> : null}
+        {subs.length && (team.length || runs.length || teamHead) ? <li className="sa-group">{t("sa.group")}</li> : null}
         {subs.map(row)}
-        {wfg.flatMap((g) => [<li className="sa-group wf-group" key={`wf:${g.head}`}>{g.head}</li>, ...children.filter((s) => g.ids.includes(s.id)).map(row)])}
-        {team.length ? (
+        {runs.flatMap((g) => [<li className="sa-group wf-group" key={`wf:${g.head}`}>{g.head}</li>, ...g.rows.map(row)])}
+        {/* (Stage 12.3d) a paused team's head (its Continue) also with none of its members at work */}
+        {team.length || teamHead ? (
           <li className="sa-group tm-group">
             <span>{t("team.group")}</span>
             {relay ? <span className="tm-relay-count" data-paused={relay.paused ? "true" : undefined}>{t("team.relay", { sent: relay.sent, max: relay.max })}</span> : null}
@@ -104,8 +153,9 @@ export function Body() {
           </li>
         ) : null}
         {team.map(row)}
-        {children.length ? null : <li className="ln-empty">{t("sa.none")}</li>}
+        {children.length ? null : <li className="ln-empty">{empty ?? t("sa.none")}</li>}
       </ul>
+      {after}
       {/* (Stage 3.8i) every session's subagents: the board (web/features/running) */}
       <button className="lnk sa-board-link" id="sa-board-link" type="button" onClick={() => { saSheetClose(false); openBoard(); }}>
         <span className="sa-board-text">{t("sb.listLink")}</span>
@@ -195,7 +245,7 @@ export function Panel({ host }: { host: HTMLElement }) {
   const children = useStore(saStore, (s) => s.children);
   useStore(saStore, (s) => s.fold);
   const sheet = useStore(sheetStore, (s) => s.open);
-  const over = useSyncExternalStore(subscribeAside, () => asideOpen() === "overview");
+  const over = useSyncExternalStore(subscribeAside, () => asideOpen() === "agents"); // (Stage 12.3d: the tab draws the body)
   const working = useWorking();
   const map = useStore(agm, (s) => s.open); // (Stage 12.0c, D610) the agent map's pane takes this column while open
   const agents = !!(cur() && subagentCounts(children));
@@ -245,17 +295,58 @@ export function Line({ host }: { host: HTMLButtonElement }) {
   return <><Icon name={n ? saIcon(saTitleKey(children) !== "sa.list") : "terminal"} cls="lp-li" /><span className="lp-line-text">{words}</span><Icon name="chevron" cls="lp-li lp-line-chev" /></>;
 }
 
-/** (Stage 10.0d, F26) The overview's "Agents" group: its head (how many rows: Stage 10.1c), the body; none without a live one. */
-export function OvGroup() {
+/** How many are at work (saActive) and done. */
+const split = (children: Child[]) => ({ active: children.filter(saActive), done: saDoneList(children) });
+
+/** (Stage 12.3d, D626; was Stage 10.0d's group with every row) The overview's one row of the agents (its rows' looks,
+ *  web/features/overview Body Row: #ov-agents, its button #ov-agents-open): how many work and are done, the working
+ *  ones' names (two at most), Open (the Agents tab); none without a live one. */
+export function OvLine() {
+  const t = useT();
+  const children = useStore(saStore, (s) => s.children);
+  if (!cur() || !subagentCounts(children)) return null;
+  const { active, done } = split(children);
+  const names = active.filter((s) => s.status === "working").map((s) => s.name);
+  const sub = names.length > 2 ? t("sa.ovNamesMore", { names: names.slice(0, 2).join(", "), count: names.length - 2 }) : names.join(", ");
+  return (
+    <div className="ov-group sa-ov">
+      <div className="ov-kv" id="ov-agents">
+        <span className="ov-k">{t("sa.ovGroup")}</span>
+        <span className="ov-v">{t("sa.ovCounts", { active: active.length, done: done.length })}{sub ? <small>{sub}</small> : null}</span>
+        <span className="ov-acts"><button id="ov-agents-open" type="button" className="btn btn-sm ov-a" onClick={() => openAside("agents")}>{t("overview.open")}</button></span>
+      </div>
+    </div>
+  );
+}
+
+/** How many finished rows the Done segment shows at first, and each More adds. */
+export const DONE_PAGE = 20;
+/** (Stage 12.3d, D626) The right panel's Agents tab (#sa-tab): the segment At work n | Done n (at first At work, Done
+ *  with none at work), the rows of the one picked; Done the last to end first, DONE_PAGE of them and More. While a
+ *  phone's sheet shows the body, nothing (one #sa-rows). */
+export function AgentsTab() {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
   const sheet = useStore(sheetStore, (s) => s.open);
-  const n = cur() ? subagentCounts(children) : null;
-  if (!n) return null;
+  const [pick, setPick] = useState<"active" | "done" | null>(null);
+  const [limit, setLimit] = useState(DONE_PAGE);
+  const { active, done } = split(children);
+  const seg = pick ?? (active.length ? "active" : "done");
+  const more = seg === "done" ? done.length - limit : 0;
+  // More: the next rows, the first of them focused (the button may go: none left)
+  const showMore = () => {
+    const at = limit;
+    setLimit(limit + DONE_PAGE);
+    requestAnimationFrame(() => document.querySelectorAll<HTMLElement>("#sa-tab #sa-rows > li")[at]?.querySelector<HTMLElement>("a[href]")?.focus());
+  };
   return (
-    <section className="ov-group sa-ov" id="ov-agents" aria-labelledby="ov-h-agents">
-      <h4 id="ov-h-agents" className="ov-h">{t("sa.ovGroup")}<span className="cnt">{children.length}</span></h4>
-      {sheet ? null : <Body />}
-    </section>
+    <div className="sa-tab" id="sa-tab">
+      <UiSeg uiKey="sa-seg" cls="sa-seg" label={t("sa.segLabel")} value={seg} onPick={(v) => setPick(v)}
+        choices={[["active", t("sa.segActive", { count: active.length })], ["done", t("sa.segDone", { count: done.length })]]} />
+      {sheet ? null : seg === "active"
+        ? <Body list={active} counts={false} empty={t("sa.noneActive")} />
+        : <Body list={done.slice(0, limit)} flat counts={false} empty={t("sa.noneDone")}
+          after={more > 0 ? <button id="sa-done-more" type="button" className="btn btn-sm sa-done-more" onClick={showMore}>{t("sa.doneMore", { count: Math.min(more, DONE_PAGE) })}</button> : null} />}
+    </div>
   );
 }

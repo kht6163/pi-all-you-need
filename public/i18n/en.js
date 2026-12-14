@@ -4623,6 +4623,15 @@
     "sa.verb": "Asked", // SHORT
     "sa.reportVerb": "Report", // SHORT
     "sa.ovGroup": "Agents", // SHORT
+    // Stage 12.3d (D626): the overview's one row of the agents, the right panel's Agents tab (its segment, More)
+    "sa.ovCounts": "{active} at work · {done} done",
+    "sa.ovNamesMore": "{names} and {count} more",
+    "sa.segLabel": "Agents to show",
+    "sa.segActive": "At work {count}", // SHORT
+    "sa.segDone": "Done {count}", // SHORT
+    "sa.noneActive": "No agent is at work now",
+    "sa.noneDone": "No agent has finished yet",
+    "sa.doneMore": "Show {count} more", // SHORT
     "lp.title": "Running", // SHORT
     "lp.cmds": "Commands", // SHORT
     "lp.cmdCount": "{count, plural, one {# command} other {# commands}}",

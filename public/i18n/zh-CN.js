@@ -4619,6 +4619,15 @@
     "sa.verb": "委派", // SHORT
     "sa.reportVerb": "报告", // SHORT
     "sa.ovGroup": "代理", // SHORT
+    // Stage 12.3d (D626): the overview's one row of the agents, the right panel's Agents tab (its segment, More)
+    "sa.ovCounts": "进行中 {active} · 已完成 {done}",
+    "sa.ovNamesMore": "{names} 等 {count} 个",
+    "sa.segLabel": "显示的智能体",
+    "sa.segActive": "进行中 {count}", // SHORT
+    "sa.segDone": "已完成 {count}", // SHORT
+    "sa.noneActive": "现在没有进行中的智能体",
+    "sa.noneDone": "还没有已结束的智能体",
+    "sa.doneMore": "再显示 {count} 个", // SHORT
     "lp.title": "运行中", // SHORT
     "lp.cmds": "命令", // SHORT
     "lp.cmdCount": "{count, plural, other {# 个命令}}",

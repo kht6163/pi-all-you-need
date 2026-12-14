@@ -51,7 +51,7 @@ const forcedFrame = `() => {
   window.__saFrame = { forced: -1, hidden: null };
   window.requestAnimationFrame = (f) => { queued.push(f); return raf.call(window, (t) => { const i = queued.indexOf(f); if (i >= 0) { queued.splice(i, 1); f(t); } }); };
   const mo = new MutationObserver(() => {
-    if (!document.querySelector("#ov-agents #sa-rows a[href]")) return;
+    if (!document.querySelector("#sa-tab #sa-rows a[href]")) return;
     mo.disconnect();
     window.requestAnimationFrame = raf;
     window.__saFrame = { forced: queued.length, hidden: aside.hidden };
@@ -87,11 +87,11 @@ export default [
       expect(await page.eval(`[getComputedStyle(document.getElementById("lp")).display, getComputedStyle(document.getElementById("lp-line")).display]`)).toEqual(["flex", "none"]);
       // (Stage 10.0x) with a frame forced between the commit that draws the row and React's passive effects (forcedFrame)
       await page.eval(`(${forcedFrame})(); __piayn.openSubagents()`);
-      await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's Agents group, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length, window.__saFrame])`)}`); });
+      await page.until(`document.querySelector("#sa-tab #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the Agents tab, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length, window.__saFrame])`)}`); });
       expect(await page.eval(`window.__saFrame.forced > 0`)).toBe(true); // the frame came while focusDrawn waited
       expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek]`)).toEqual([1, child]);
       await goChild(page, `document.querySelector("#sa-rows .sa-row-link")`);
-      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && !document.getElementById("ov-agents") && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
+      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && !document.getElementById("ov-agents") && !document.getElementById("aside-tab-agents") && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
       expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${psid}`);
       await page.until(`document.getElementById("title").textContent === "e2e-helper"`, "the child's name in the header (not its first message)");
       // the parent line's ⋯: the open child's session menu (Esc closes it, the focus back on the ⋯)
@@ -262,9 +262,9 @@ export default [
       // the time ticks by itself (text only: the line is the same node)
       const line = await page.eval<string>(`(window.__e2eSaLine = ${row}.querySelector(".sa-progress"), ${row}.querySelector(".sa-progress-elapsed").textContent)`);
       await page.until(`${row}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${row}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
-      // the group says the counts, its head how many rows (Stage 10.1c: was how many work)
-      const both = await page.eval(counts([["working", 1], ["done", 1]]));
-      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#ov-h-agents .cnt").textContent]`)).toEqual([both, "2"]);
+      // (Stage 12.3d, D626) the Agents tab's segment says the counts: one at work, one done (was the overview group's head)
+      expect(await page.eval(`[...document.querySelectorAll("#sa-tab .sa-seg .seg-btn")].map((b) => [b.textContent, b.getAttribute("aria-checked")])`))
+        .toEqual(await page.eval(`[[PiaynI18n.t("sa.segActive", { count: 1 }), "true"], [PiaynI18n.t("sa.segDone", { count: 1 }), "false"]]`));
       // stopped: no line, the counts follow
       expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
       await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");

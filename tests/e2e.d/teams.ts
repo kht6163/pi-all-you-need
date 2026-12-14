@@ -45,7 +45,7 @@ export default [
       // relay count, the member's row; its link previews the member, Go to session opens it
       await page.eval(`__piayn.openSubagents()`);
       await page.until(`document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");
-      expect(await page.eval(`document.querySelector("#ov-h-agents").firstChild.textContent`)).toBe(await page.eval(`PiaynI18n.t("sa.ovGroup")`));
+      expect(await page.eval(`document.getElementById("aside-tab-agents").getAttribute("aria-selected") === "true" && document.getElementById("aside-tab-agents").textContent`)).toBe(await page.eval(`PiaynI18n.t("sa.ovGroup")`)); // (Stage 12.3d: the Agents tab)
       await page.eval(`document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link').click()`);
       await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the member's preview");
       await page.eval(`document.getElementById("peek-go").click()`);

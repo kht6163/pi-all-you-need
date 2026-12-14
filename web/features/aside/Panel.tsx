@@ -2,12 +2,13 @@
 import { Suspense, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { useT } from "../../core/i18n.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { asideOpen, asideVersion, closeAside, openAside, showAside, subscribeAside, tabs } from "./aside.ts";
+import { asideOpen, asideTabsShown, asideVersion, closeAside, openAside, showAside, subscribeAside } from "./aside.ts";
 
 /** #aside's part: the tab row (role tablist) and the open tab's body. */
 export default function AsidePanel({ host }: { host: HTMLElement }) {
   useSyncExternalStore(subscribeAside, asideVersion);
   const t = useT();
+  const tabs = asideTabsShown(); // (Stage 12.3d, D626: a tab may be left out, the agents' with none)
   const cur = tabs.find((x) => x.name === asideOpen());
   const row = useRef<HTMLDivElement>(null);
   // (Stage 10.0x) in the commit that draws the panel, not after it: a first opening's commit (Panel's chunk fetched,
