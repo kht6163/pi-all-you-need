@@ -1545,9 +1545,18 @@ characters to every session's prompt; off, progress comes from the checklists in
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
 **Work map** (Stage 11.9y as the agent map; a pane since Stage 12.0c; named Work map in every language since Stage
-12.2a): the open session's to-do plan as a graph (levels top to bottom by
-what waits for what, an arrow per wait), a workflow run a step handed work to under that step, the other runs, the
-other agents (those no step names) and the ended workflows (one folded group); a linked session's card previews it.
+12.2a): the open session's to-do plan (its To-do band, or a band per job), a workflow run a step handed work to under
+that step, the other runs, the other agents (those no step names) and the ended workflows (one folded group); a linked
+session's card previews it. Inside a band (Stage 12.4b) the steps are grouped by what links them: first **Tasks**, the
+open steps that wait for nothing and that nothing waits for, a row each; then a **Chain** box per set of linked steps,
+each its own small graph top to bottom (an arrow per wait; the box's head says its most urgent state and the chain in
+words, `a +3 → b → c`), the chains needing attention first, then those at work, then those waiting; a chain card's
+last line says what it waits for (open ones first, done ones with ✓, `+n` when they do not fit) and what waits for it.
+Done and dropped steps are folded: a chain's done first steps behind `✓ Done n ▸` at its head's right, the done tasks
+and the chains all done behind one `✓ Done n ▸` line under the band, the dropped ones (and their links) behind
+`Dropped n ▸`. They open on a click and fold again when the map opens again. The map's structure words (Chain, Tasks,
+Done, Dropped, To-do, List / Graph, Working now, All / Active, …) are English in every language; the state words and
+the sentences follow the language.
 Above them a summary line counts the cards by state (working, waiting their turn, needs a check, blocked, failed, done
 of the plan, with a bar; a chip goes to its first card, again to the next) and a Working now box lists what works now
 with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one
@@ -1560,8 +1569,8 @@ panel, Overview / Changes, stays right of it): the top bar's Work map button (it
 Graph, the overview's map icon and the Agents tab's link. Drag its left edge (or focus it and press ← →) to size it;
 the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel
 open too and no room for the three, the one opened earlier closes. It opens by itself when a session's to-do plan with
-open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). Narrow, it shows a
-list ("← t1, t2"), wide enough a graph (List | Graph). On a phone (Stage 12.0d) the top bar has a [Chat | Work map]
+open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). List | Graph
+switches between the graphs and the same groups as lists by level. On a phone (Stage 12.0d) the top bar has a [Chat | Work map]
 switch while the session has a plan, a workflow run or other agents: Work map shows the map in the conversation's place
 (the top bar stays), Chat, Back or Esc return. It never switches by itself: when the plan changes while the
 conversation shows, Work map gets a dot until you look. The ways in (the overview's map icon, a workflow card's Graph, the

@@ -6,7 +6,7 @@
 // unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapOpenTodo, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapOpenTodo, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey, todoGroups, groupsOrder, flowText, todoRels } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -144,6 +144,45 @@ describe("the bands", () => {
     const nodes = mapTodo(mka());
     expect(todoWaits(nodes.find((n) => n.id === "t6")!, nodes)).toEqual(["t5", "t7"]);
     expect(todoWaits(nodes.find((n) => n.id === "t2")!, nodes)).toEqual([]);
+  });
+  // (Stage 12.4b, D632; mock amap-layout 2nd) old code: no todoGroups (one graph of the whole band by level)
+  test("todoGroups: the dropped out first with their edges, the linked ones a chain (most urgent first, its done head), the others tasks or done, a chain all done apart; the drawn order; a card's links", () => {
+    const plan = { progress: { done: 0, total: 0, source: "todo", steps: [], nodes: [
+      node("a1", "doing"), node("a2", "done"), node("rel", "dropped"),
+      node("ci1", "open", { after: ["rel"] }), node("ci2", "open", { after: ["rel"] }),
+      node("f1", "done"), node("f2", "done"), node("f4", "doing"), node("r3", "open", { after: ["f1", "f2", "f4"] }), node("n6", "open", { after: ["r3"] }),
+      node("d1", "done"), node("d2", "done", { after: ["d1"] }),
+      node("w1", "blocked"), node("w2", "open", { after: ["w1", "zz"] }),
+    ] } };
+    const cards = agentMap(plan).todo;
+    const g = todoGroups(cards);
+    expect(g).toEqual({
+      tasks: ["a1", "ci1", "ci2"], done: ["a2"], dropped: ["rel"],
+      // (w's chain blocked: before f's at work though later in the plan)
+      chains: [
+        { ids: ["w1", "w2"], state: "blocked", flow: [["w1"], ["w2"]], head: [] },
+        { ids: ["f1", "f2", "f4", "r3", "n6"], state: "doing", flow: [["f1", "f2", "f4"], ["r3"], ["n6"]], head: ["f1", "f2"] },
+      ],
+      doneChains: [{ ids: ["d1", "d2"], state: "done", flow: [["d1"], ["d2"]], head: [] }],
+    });
+    expect(JSON.stringify(todoGroups(cards))).toBe(JSON.stringify(g));
+    // a done node after an open one is not in the head; a chain's flow as words (three or more on a level: "a +n")
+    const later = agentMap({ progress: { ...plan.progress, nodes: [node("x1", "open"), node("x2", "done", { after: ["x1"] }), node("x3", "done")] } }).todo;
+    expect([todoGroups(later).chains[0]!.head, flowText(g.chains[1]!.flow), flowText([["a", "b"], ["c"]])]).toEqual([[], "f1 +2 → r3 → n6", "a · b → c"]);
+    // the drawn order (every fold open): tasks, the chains by level, the done, the done chains, the dropped; a chain node's level
+    const o = groupsOrder(cards);
+    expect([o.ids.slice(0, 5), new Set(o.ids.slice(5, 10)), o.ids.slice(10), o.level]).toEqual([
+      ["a1", "ci1", "ci2", "w1", "w2"], new Set(["f1", "f2", "f4", "r3", "n6"]), ["a2", "d1", "d2", "rel"],
+      { w1: 1, w2: 2, f1: 1, f2: 1, f4: 1, r3: 2, n6: 3, d1: 1, d2: 2 },
+    ]);
+    expect(o.ids.indexOf("r3")).toBeGreaterThan(o.ids.indexOf("f4"));
+    // a card's links: the open ones first, then the done; what waits for it; a dropped one in neither
+    const at = (id: string) => cards.find((c) => c.node.id === id)!.node;
+    expect([todoRels(at("r3"), cards), todoRels(at("ci1"), cards), todoRels(at("f1"), cards)]).toEqual([
+      { waits: [{ id: "f4", done: false }, { id: "f1", done: true }, { id: "f2", done: true }], next: ["n6"] },
+      { waits: [], next: [] },
+      { waits: [], next: ["r3"] },
+    ]);
   });
 });
 

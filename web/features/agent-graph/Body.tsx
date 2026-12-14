@@ -30,6 +30,13 @@
 // "Ended jobs n" folded to a line (unfolded by the person: kept by a key with when it ended, so a reopened job unfolds);
 // a job's head: its state pill, name, done of total, owners, last activity, Show in chat (./jump.ts), a bar; inside, its
 // cards' graph (its nodes only) and the runs its nodes handed work to. One job or none: as before.
+// (Stage 12.4b, D632; mock .wt/notes/12.3/mocks/amap-layout, 2nd) A to-do band (the plan's, a job's) is drawn by what
+// links its nodes (lib todoGroups): Tasks (the open nodes linked to none, a row each), a Chain box per linked set (its
+// own small graph, no level heads, its links in words on each card; the most urgent first; its done head folded at its
+// head's right), then "✓ Done n" (the done tasks, the chains all done) and "Dropped n" folded lines. The folds are this
+// pane's state only (never kept). The detail's ↑ ↓, the keys and a summary chip follow that order (a card behind a fold:
+// the fold opens). The list view: the same groups. The map's structure words are English in every language (D632);
+// the state words (the pills, the summary chips) stay translated.
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -39,7 +46,7 @@ import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentNowText, subagentGroupCounts, subagentGroupText, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
 import { wfHead, wfNodeLine } from "../../lib/workflows.ts";
-import { MAP_CATS, agState, agentMap, cardWord, jobOfKey, jobsShown, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoWaits, GRAPH_WIDTH, type AgentMap, type JobPick, type MapCat, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type TodoCard } from "../../lib/agent-graph.ts";
+import { MAP_CATS, agState, agentMap, cardWord, flowText, groupsOrder, groupState, jobOfKey, jobsShown, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoGroups, todoRels, todoWaits, BOX_CHAIN, GRAPH_WIDTH, type AgentMap, type Box as LayBox, type JobPick, type MapCat, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type TodoCard, type TodoChain } from "../../lib/agent-graph.ts";
 import { fmtClock } from "../../lib/core-sessions.ts";
 import { jumpToEntry } from "./jump.ts";
 import { wf } from "../workflows/store.ts";
@@ -78,7 +85,8 @@ const Third = ({ text }: { text: string }) => {
   return <span className="amap-l3" title={text}>{m ? <><b>{m[1]}</b>{text.slice(m[1].length)}</> : text}</span>;
 };
 
-type Graph = { key: string; label: string; nodes: { id: string; deps: string[] }[]; card: (id: string) => ReactNode; colHead: (n: number, ids: string[]) => string; hot?: Set<string> };
+/** `colHead`: a level's head line (none: no head lines — a chain's small graph, Stage 12.4b); `box`: the layout's sizes. */
+type Graph = { key: string; label: string; nodes: { id: string; deps: string[] }[]; card: (id: string) => ReactNode; colHead?: (n: number, ids: string[]) => string; hot?: Set<string>; box?: LayBox };
 
 /** One band's cards: placed top to bottom for the band's width and the cards' measured heights (graph) or flowing by level (list). */
 function Cards({ g, graph }: { g: Graph; graph: boolean }) {
@@ -113,7 +121,7 @@ function Cards({ g, graph }: { g: Graph; graph: boolean }) {
     for (const s of el.querySelectorAll<HTMLElement>("[data-k]")) ro.observe(s);
     return () => ro.disconnect();
   }, [graph, shape]);
-  const lay = useMemo(() => layoutGraph(g.nodes, width || GRAPH_WIDTH, undefined, heights), [shape, width, JSON.stringify(heights)]);
+  const lay = useMemo(() => layoutGraph(g.nodes, width || GRAPH_WIDTH, g.box, heights), [shape, width, JSON.stringify(heights), g.box]);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -149,7 +157,7 @@ function Cards({ g, graph }: { g: Graph; graph: boolean }) {
         <ol className="amap-cols" aria-label={g.label}>
           {lay.levels.map((c, i) => (
             <li className="amap-col" key={i}>
-              <p className="amap-col-h" data-col={i + 1}>{g.colHead(i + 1, c)}</p>
+              {g.colHead ? <p className="amap-col-h" data-col={i + 1}>{g.colHead(i + 1, c)}</p> : null}
               <ul className="amap-col-cards">{c.map((id) => <li className="amap-slot" data-k={id} key={id}>{g.card(id)}</li>)}</ul>
             </li>
           ))}
@@ -223,11 +231,97 @@ function todoFacts(t: T, c: TodoCard, plan: TodoCard[], prog: Record<string, Map
   return { n, o, w, waits, word, child, rn, run, sid, p, rnLine, time, chip, fb, label, peekName };
 }
 
-function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, reopened }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; graph: boolean; folded?: boolean; onFold?: () => void; asking: string[]; reopened?: number }) {
+type Rels = ReturnType<typeof todoRels>;
+/**
+ * (Stage 12.4b, D632; the mock's line B) A chain card's links: "Waiting a · b ✓ → c" — the open ones first, the done
+ * ones with ✓, then what waits for it. Too wide for its card: hidden in turn (the done ones from the end, the → ones
+ * after the first, the word as "←", the open ones after the first), "+n" saying how many (green: all done; their ids
+ * its title).
+ */
+function RelLine({ rel }: { rel: Rels }) {
   const t = useT();
-  const { n, o, w, waits, word, child, rn, run, p, rnLine, time, chip, fb, label } = todoFacts(t, c, plan, prog, fbs, now);
+  const el = useRef<HTMLSpanElement | null>(null);
+  const word = t("todo.live.waiting");
+  const fit = () => {
+    const box = el.current;
+    if (!box) return;
+    const more = box.querySelector<HTMLElement>(".amap-rel-more"), k = box.querySelector<HTMLElement>(".amap-rel-k");
+    const ws = [...box.querySelectorAll<HTMLElement>(".amap-rel-w")], fs = [...box.querySelectorAll<HTMLElement>(".amap-rel-f")];
+    for (const x of [...ws, ...fs]) x.hidden = false;
+    if (more) more.hidden = true;
+    if (k) { k.textContent = word; k.removeAttribute("title"); }
+    const done = ws.filter((x) => x.classList.contains("amap-rel-w--done")), open = ws.filter((x) => !done.includes(x));
+    const order: (HTMLElement | "short")[] = [...done.slice(open.length ? 0 : 1).reverse(), ...fs.slice(1).reverse(), "short", ...open.slice(1).reverse()];
+    const hid: HTMLElement[] = [];
+    for (const x of order) {
+      if (box.scrollWidth <= box.clientWidth + 1) break;
+      if (x === "short") { if (k) { k.textContent = "←"; k.title = word; } continue; }
+      x.hidden = true;
+      hid.push(x);
+      if (more) {
+        more.hidden = false;
+        more.textContent = `+${hid.length}`;
+        more.classList.toggle("amap-rel-more--done", hid.every((h) => done.includes(h)));
+        more.title = hid.map((h) => h.dataset.id).join(", ");
+      }
+    }
+  };
+  useLayoutEffect(fit);
+  useEffect(() => {
+    const box = el.current;
+    if (!box || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  if (!rel.waits.length && !rel.next.length) return null;
+  return (
+    <span className="amap-rel" ref={el}>
+      {rel.waits.length ? <span className="amap-rel-k">{word}</span> : null}
+      {rel.waits.map((x, i) => <span key={x.id} data-id={x.id} className={x.done ? "amap-rel-w amap-rel-w--done" : "amap-rel-w"}>{`${i ? "· " : ""}${x.id}${x.done ? "✓" : ""}`}</span>)}
+      <span className="amap-rel-more" hidden />
+      {rel.next.map((id, i) => <span key={id} data-id={id} className="amap-rel-f">{`${i ? "· " : "→ "}${id}`}</span>)}
+    </span>
+  );
+}
+
+/** Beside a to-do card or row: the fold of the run its node handed work to (▸ / ▾), Retry for a failed workflow node. */
+function TodoExtras({ c, folded, onFold, asking }: { c: TodoCard; folded?: boolean; onFold?: () => void; asking: string[] }) {
+  const t = useT();
+  const o = c.owner, rn = o.kind === "workflow" && o.run ? o.node : undefined, run = o.kind === "workflow" ? o.run : undefined;
+  return (
+    <>
+      {onFold ? <button className="amap-fold" type="button" aria-expanded={!folded} aria-label={t(folded ? "ag.unfold" : "ag.fold")} title={t(folded ? "ag.unfold" : "ag.fold")} onClick={onFold}><span aria-hidden="true">{folded ? "▸" : "▾"}</span></button> : null}
+      {rn && run && rn.retryable && (rn.state === "failed" || rn.state === "stopped") ? (
+        <button className="chip-btn amap-retry" type="button" disabled={asking.includes(run.id) || asking.includes(`${run.id}/${rn.id}`)} onClick={() => void wfAsk(run, "retry", [rn.id])}>{t("wf.retry")}</button>
+      ) : null}
+    </>
+  );
+}
+
+/** (Stage 12.4b, D632) A task's row (a node linked to no other, a done or dropped one unfolded): the pill, the id, the title, the owner, the time — one button as a card is. */
+function TodoRowView({ c, plan, prog, fbs, now, folded, onFold, asking }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; folded?: boolean; onFold?: () => void; asking: string[] }) {
+  const t = useT();
+  const { n, w, word, time, chip, label, rn } = todoFacts(t, c, plan, prog, fbs, now);
+  return (
+    <>
+      <Box cls={`amap-t amap-row ${amapCls(w)}`} label={label} k={`todo/${n.id}`}>
+        <Pill w={w} word={word} />
+        <span className="amap-row-t" title={`${n.id} ${n.title}`}><span className="amap-id">{n.id}</span> {n.title}</span>
+        {rn?.branch ? <BranchChip b={rn.branch} /> : null}
+        {chip}
+        {time ? <span className="amap-row-tm">{time}</span> : null}
+      </Box>
+      <TodoExtras c={c} folded={folded} onFold={onFold} asking={asking} />
+    </>
+  );
+}
+
+function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, reopened, rel }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; graph: boolean; folded?: boolean; onFold?: () => void; asking: string[]; reopened?: number; rel?: Rels }) {
+  const t = useT();
+  const { n, o, w, waits, word, child, rn, p, rnLine, time, chip, fb, label } = todoFacts(t, c, plan, prog, fbs, now);
   const third = [
-    waits.length && (!graph || c.live === "waiting") ? t("ag.needs", { ids: waits.join(", ") }) : "",
+    !rel && waits.length && (!graph || c.live === "waiting") ? t("ag.needs", { ids: waits.join(", ") }) : "",
     n.note || "",
     p && child?.status === "working" && !c.turn ? subagentNowText(p.now, child.asked) : "",
     p?.todo ? `☑ ${p.todo.done}/${p.todo.total}` : "",
@@ -240,11 +334,9 @@ function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, 
         <span className="amap-tt" title={`${n.id} ${n.title}`}><span className="amap-id">{n.id}</span> {n.title}</span>
         {third ? <Third text={third} /> : null}
         <Badges p={p} fb={fb} reopened={reopened} extra={rn?.branch ? <BranchChip b={rn.branch} /> : undefined} />
+        {rel ? <RelLine rel={rel} /> : null}
       </Box>
-      {onFold ? <button className="amap-fold" type="button" aria-expanded={!folded} onClick={onFold}>{t(folded ? "ag.unfold" : "ag.fold")}</button> : null}
-      {rn && run && rn.retryable && (rn.state === "failed" || rn.state === "stopped") ? (
-        <button className="chip-btn amap-retry" type="button" disabled={asking.includes(run.id) || asking.includes(`${run.id}/${rn.id}`)} onClick={() => void wfAsk(run, "retry", [rn.id])}>{t("wf.retry")}</button>
-      ) : null}
+      <TodoExtras c={c} folded={folded} onFold={onFold} asking={asking} />
     </>
   );
 }
@@ -333,10 +425,11 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
     // (Stage 12.3b, D625) its band: its job's cards (a plan of one job: the plan)
     const band = jobs?.find((j) => j.todo.includes(c))?.todo ?? m.todo;
     const f = todoFacts(t, c, band, prog, fbs, now);
-    const order = bandOrder(band.map((x) => ({ id: x.node.id, deps: x.node.after ?? [] })), (id) => `todo/${id}`);
-    const lv = layoutGraph(band.map((x) => ({ id: x.node.id, deps: x.node.after ?? [] })), GRAPH_WIDTH).levels.findIndex((l) => l.includes(c.node.id));
+    // (Stage 12.4b, D632) its band's cards in the order drawn (its groups, every fold open), its level in its chain
+    const drawn = groupsOrder(band);
+    const order = drawn.ids.map((id) => `todo/${id}`);
     return {
-      k, work: `todo:${c.node.id}`, id: c.node.id, title: c.node.title, w: f.w, word: f.word, time: f.time, chip: f.chip, waits: f.waits, level: lv + 1, order,
+      k, work: `todo:${c.node.id}`, id: c.node.id, title: c.node.title, w: f.w, word: f.word, time: f.time, chip: f.chip, waits: f.waits, level: drawn.level[c.node.id] ?? 0, order,
       ...(f.sid ? { sid: f.sid, peekName: f.peekName, peekKind: f.o.kind } : {}), p: f.p, fb: f.fb, mine: f.o.kind === "me", ...(reo[c.node.id] ? { reopened: reo[c.node.id] } : {}),
       ...(f.rn?.model ? { model: f.rn.model.slice(f.rn.model.lastIndexOf("/") + 1) } : {}), ...(f.rn?.toolset ? { toolset: f.rn.toolset } : {}), ...childMeta(state, f.child?.id),
       ...(f.rn && f.run && f.rn.retryable && (f.rn.state === "failed" || f.rn.state === "stopped") ? { retry: { run: f.run, node: f.rn.id } } : {}),
@@ -408,7 +501,7 @@ function Summary({ keys, done, total, onGo, checks, answers }: { keys: Record<Ma
 /** (Stage 12.2a, D621) The "working now" box: a row per card at work (then those waiting their turn); a click goes to the card. */
 // ---- (Stage 12.3b, D625; design jobs §1) the jobs: a filter, a band per job
 const JOB_WORD: Record<MapJobState, string> = { failed: "todo.live.failed", reported: "todo.live.reported", blocked: "todo.live.blocked", doing: "todo.live.doing", waiting: "todo.live.waiting", done: "todo.live.done" };
-const jobName = (t: T, j: MapJob): string => j.name || t("todo.title");
+const jobName = (t: T, j: MapJob): string => j.name || t("ag.todo");
 
 /** The filter's chips: all, the jobs not ended, a chip per job (in the map's order: the jobs needing attention and at work first). */
 function JobFilter({ jobs, pick, onPick }: { jobs: MapJob[]; pick: JobPick; onPick: (p: JobPick) => void }) {
@@ -557,6 +650,28 @@ export function AgBody() {
     write(PICK_KEY, JSON.stringify(next));
   };
   const wantJob = useStore(agm, (s) => s.job);
+  // (Stage 12.4b, D632) the groups' folds a person opened (a chain's done head, the done and dropped lines, a done
+  // chain): this pane's only — never kept (opened again, or another session: all folded)
+  const [opened, setOpened] = useState<{ sid: string; k: Record<string, true> }>({ sid: "", k: {} });
+  const isOpen = (k: string) => opened.sid === sid && !!opened.k[k];
+  const toggle = (k: string) => setOpened((o) => { const n = o.sid === sid ? { ...o.k } : {}; if (n[k]) delete n[k]; else n[k] = true; return { sid, k: n }; });
+  const openFolds = (ks: string[]) => setOpened((o) => ({ sid, k: { ...(o.sid === sid ? o.k : {}), ...Object.fromEntries(ks.map((k) => [k, true as const])) } }));
+  /** A to-do card's band (its job's, else the plan's) and that band's key. */
+  const bandOf = (id: string): { cs: TodoCard[]; bk: string } => {
+    const j = jobs?.find((x) => x.todo.some((c) => c.node.id === id));
+    return j ? { cs: j.todo, bk: `job:${j.id || "-"}` } : { cs: m.todo, bk: "todo" };
+  };
+  /** The folds a card is behind (to open before going to it): [] when it shows. */
+  const foldPath = (k: string): string[] => {
+    if (!k.startsWith("todo/")) return [];
+    const id = k.slice(5), { cs, bk } = bandOf(id), g = todoGroups(cs);
+    if (g.done.includes(id)) return [`${bk}:done`];
+    if (g.dropped.includes(id)) return [`${bk}:drop`];
+    const dc = g.doneChains.find((c) => c.ids.includes(id));
+    if (dc) return [`${bk}:done`, `${bk}:dc:${dc.ids[0]}`];
+    const ch = g.chains.find((c) => c.head.includes(id));
+    return ch ? [`${bk}:ch:${ch.ids[0]}`] : [];
+  };
   const pick = (v: "list" | "graph") => { setView(v); write(VIEW_KEY, v); };
   const follow = mapFollow(m);
   const cards = () => [...(body.current?.querySelectorAll<HTMLElement>("[data-f]") ?? [])];
@@ -581,12 +696,16 @@ export function AgBody() {
   // (Stage 12.2f) a card's detail: the graph's scroll kept for the way back; back, the graph as it was and the focus on
   // the card (the last one the detail showed: ↑ ↓ step through its band); another session: the graph
   const kept = useRef({ top: 0, shown: "", sid });
+  /** (Stage 12.4b) a card to focus once the folds opened for it show it. */
+  const pending = useRef("");
   const openD = (k: string) => { if (body.current) kept.current.top = body.current.scrollTop; setCur(k); openDetail(k); };
   useLayoutEffect(() => {
     if (detail) { kept.current.shown = detail; setCur(detail); return; }
     const k = kept.current.shown;
     if (!k) return;
     kept.current.shown = "";
+    // (Stage 12.4b) a card the detail stepped to behind a fold: the fold opens and the focus goes there once it shows
+    if (!card(k) && foldPath(k).length) { pending.current = k; openFolds(foldPath(k)); }
     const back = () => {
       const el = body.current;
       if (!el) return;
@@ -637,15 +756,20 @@ export function AgBody() {
     const f = cur && ks.includes(cur) ? cur : ks[0] || "";
     if (f !== first) setFirst(f);
   });
-  // a summary chip: its group's first card in the drawn order, again the next
+  // a summary chip: its group's first card in the drawn order, again the next (Stage 12.4b: then those behind a fold —
+  // the fold opens, the focus goes there once it shows)
   const turn = useRef<{ cat: string; i: number }>({ cat: "", i: -1 });
+  useLayoutEffect(() => { const k = pending.current, el = k ? card(k) : undefined; if (el) { pending.current = ""; goFocus(el); } });
   const goCat = (cat: MapCat) => {
-    const want = new Set(catKeys[cat]);
-    const els = cards().filter((x) => want.has(x.dataset.f!));
-    if (!els.length) return;
-    const i = turn.current.cat === cat ? (turn.current.i + 1) % els.length : 0;
+    const want = catKeys[cat];
+    const shownKs = cards().map((x) => x.dataset.f!).filter((k) => want.includes(k));
+    const ks = [...shownKs, ...want.filter((k) => !shownKs.includes(k) && foldPath(k).length)];
+    if (!ks.length) return;
+    const i = turn.current.cat === cat ? (turn.current.i + 1) % ks.length : 0;
     turn.current = { cat, i };
-    goFocus(els[i]);
+    const el = card(ks[i]!);
+    if (el) goFocus(el);
+    else { pending.current = ks[i]!; openFolds(foldPath(ks[i]!)); }
   };
   // the keys of the cards (one tab stop): ↑ ↓ between levels (the nearest card above or below in the band), ← → within
   // a level, Home / End, ] / [ the next / previous card needing attention
@@ -660,14 +784,15 @@ export function AgBody() {
       const hot = (x: HTMLElement) => ATTN.has(mapCat(/amap-n--([\w-]+)/.exec(x.className)?.[1] ?? ""));
       to = e.key === "]" ? all.slice(i + 1).find(hot) : all.slice(0, i).reverse().find(hot);
     } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      const row = [...(at.closest(".amap-col-cards, .amap-flow")?.querySelectorAll<HTMLElement>("[data-f]") ?? [])];
+      const row = [...(at.closest(".amap-col-cards, .amap-flow, .amap-rows")?.querySelectorAll<HTMLElement>("[data-f]") ?? [])];
       to = row[row.indexOf(at) + (e.key === "ArrowRight" ? 1 : -1)];
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const down = e.key === "ArrowDown", r = at.getBoundingClientRect();
-      const mine = [...(at.closest(".amap-cards, .amap-flow")?.querySelectorAll<HTMLElement>("[data-f]") ?? [])].filter((x) => x !== at);
+      // (Stage 12.4b) the nearest in its box (a chain's graph, the tasks' rows), else the next in the drawn order
+      const mine = [...(at.closest(".amap-cards, .amap-flow, .amap-rows")?.querySelectorAll<HTMLElement>("[data-f]") ?? [])].filter((x) => x !== at);
       const near = mine.map((x) => ({ x, b: x.getBoundingClientRect() })).filter(({ b }) => (down ? b.top >= r.bottom - 1 : b.bottom <= r.top + 1) && b.height > 0)
         .sort((a, b) => Math.abs(down ? a.b.top - r.bottom : r.top - a.b.bottom) - Math.abs(down ? b.b.top - r.bottom : r.top - b.b.bottom) || Math.abs(a.b.left + a.b.width / 2 - r.left - r.width / 2) - Math.abs(b.b.left + b.b.width / 2 - r.left - r.width / 2));
-      to = r.height > 0 ? near[0]?.x : all[i + (down ? 1 : -1)];
+      to = (r.height > 0 ? near[0]?.x : undefined) ?? all[i + (down ? 1 : -1)];
     } else return;
     e.preventDefault();
     goFocus(to);
@@ -709,33 +834,94 @@ export function AgBody() {
   };
   const counts = [t("todo.done", { done: m.count.done, total: m.count.total }), m.count.handed ? t("todo.handed", { count: m.count.handed }) : "", m.count.check ? t("todo.check", { count: m.count.check }) : ""].filter(Boolean).join(" · ");
   const ended = new Set(["completed", "failed", "cancelled"]);
-  const level = (n: number, ids: string[]) => t("ag.level", { n, done: ids.filter((id) => m.todo.find((c) => c.node.id === id)?.live === "done").length, total: ids.length });
   const something = many || m.agents.length || m.ended.length;
-  // a to-do band's inside: its cards (one job's, or the plan's) and under them the runs its nodes handed work to
-  const todoBand = (cs: TodoCard[], key: string, label: string) => (
-    <>
-      <Cards graph={graph} g={{
-        key, label, nodes: cs.map((c) => ({ id: c.node.id, deps: c.node.after ?? [] })), colHead: level,
-        hot: new Set(cs.filter((c) => c.live === "doing" || (c.live === "delegated" && !c.turn)).map((c) => c.node.id)),
-        card: (id) => {
-          const c = cs.find((x) => x.node.id === id)!, r = m.under[id];
-          const key = `under:${id}`, dflt = !!r && ended.has(r.status);
-          return <TodoCardView c={c} plan={cs} prog={prog} fbs={fbs} now={now} graph={graph} asking={asking} reopened={reo[id]} {...(r ? { folded: !(want === r.id) && folded(key, dflt), onFold: () => fold(key, dflt) } : {})} />;
-        },
-      }} />
+  // (Stage 12.4b, D632; mock amap-layout 2nd) a to-do band's inside (one job's, or the plan's), by what is linked:
+  // Tasks (the open nodes linked to none, a row each), the chains (a box each, its own small graph, the most urgent
+  // first; its done head folded at its head's right), then the folded lines — Done n (the done tasks, the chains all
+  // done) and Dropped n (out before the grouping, their edges too) — and under them the runs its nodes handed work to.
+  // A fold opens for this pane only (`opened`: closed again when the pane opens again).
+  const todoBand = (cs: TodoCard[], bk: string) => {
+    const g = todoGroups(cs), by = new Map(cs.map((c) => [c.node.id, c]));
+    const under = (id: string) => {
+      const r = m.under[id], key = `under:${id}`, dflt = !!r && ended.has(r.status);
+      return r ? { folded: !(want === r.id) && folded(key, dflt), onFold: () => fold(key, dflt) } : {};
+    };
+    const row = (id: string) => <li className="amap-slot amap-rowslot" key={id}><TodoRowView c={by.get(id)!} plan={cs} prog={prog} fbs={fbs} now={now} asking={asking} {...under(id)} /></li>;
+    const tog = (k: string, body: ReactNode, cls = "") => (
+      <button type="button" className={`amap-end${cls}`} aria-expanded={isOpen(k)} onClick={() => toggle(k)}>
+        <span className="amap-tog-i" aria-hidden="true">{isOpen(k) ? "▾" : "▸"}</span>{body}
+      </button>
+    );
+    const chainBox = (ch: TodoChain) => {
+      const fk = `${bk}:ch:${ch.ids[0]}`, all = ch.state === "done" || isOpen(fk);
+      const ids = all ? ch.ids : ch.ids.filter((id) => !ch.head.includes(id)), flow = flowText(ch.flow);
+      return (
+        <section className={`amap-g amap-chain amap-g--${ch.state}`} data-chain={ch.ids[0]} key={ch.ids[0]}>
+          <div className="amap-g-h">
+            <Pill w={ch.state} word={t(JOB_WORD[ch.state])} />
+            <span className="amap-g-t">{t("ag.chain")}</span>
+            <span className="amap-g-flow" title={flow}>{flow}</span>
+            {ch.head.length && ch.state !== "done" ? tog(fk, <><span className="amap-end-ok" aria-hidden="true">✓</span>{t("ag.doneN", { count: ch.head.length })}</>, " amap-g-more") : null}
+          </div>
+          <Cards graph={graph} g={{
+            key: `${bk}:c:${ch.ids[0]}`, label: `${t("ag.chain")} ${flow}`, box: BOX_CHAIN, nodes: ids.map((id) => ({ id, deps: by.get(id)!.node.after ?? [] })),
+            hot: new Set(ids.filter((id) => { const c = by.get(id)!; return c.live === "doing" || (c.live === "delegated" && !c.turn); })),
+            card: (id) => <TodoCardView c={by.get(id)!} plan={cs} prog={prog} fbs={fbs} now={now} graph={graph} asking={asking} reopened={reo[id]} rel={todoRels(by.get(id)!.node, cs)} {...under(id)} />,
+          }} />
+        </section>
+      );
+    };
+    const tasksState = groupState(g.tasks.map((id) => by.get(id)!));
+    const ends = g.done.length + g.doneChains.length;
+    return (
+      <>
+        {g.tasks.length ? (
+          <section className={`amap-g amap-tasks amap-g--${tasksState}`} data-group="tasks">
+            <div className="amap-g-h">
+              <Pill w={tasksState} word={t(JOB_WORD[tasksState])} />
+              <span className="amap-g-t">{t("ag.tasks")}</span>
+              <span className="amap-g-hint">{t("ag.tasksHint")}</span>
+              <span className="amap-g-n">{g.tasks.length}</span>
+            </div>
+            <ul className="amap-rows" aria-label={t("ag.tasks")}>{g.tasks.map(row)}</ul>
+          </section>
+        ) : null}
+        {g.chains.map(chainBox)}
+        {ends || g.dropped.length ? (
+          <div className="amap-ends">
+            {ends ? tog(`${bk}:done`, <><span className="amap-end-ok" aria-hidden="true">✓</span>{t("ag.doneN", { count: g.done.length + g.doneChains.reduce((a, c) => a + c.ids.length, 0) })}</>) : null}
+            {g.dropped.length ? tog(`${bk}:drop`, t("ag.droppedN", { count: g.dropped.length })) : null}
+          </div>
+        ) : null}
+        {ends && isOpen(`${bk}:done`) ? (
+          <div className="amap-end-in" data-end="done">
+            {g.done.length ? <ul className="amap-rows" aria-label={t("ag.doneN", { count: g.done.length })}>{g.done.map(row)}</ul> : null}
+            {g.doneChains.map((ch) => {
+              const k = `${bk}:dc:${ch.ids[0]}`;
+              return (
+                <div className="amap-dchain" key={ch.ids[0]}>
+                  {tog(k, <><span className="amap-end-ok" aria-hidden="true">✓</span><b>{t("ag.chain")}</b><span className="amap-g-flow">{flowText(ch.flow)}</span><span className="amap-end-n">{ch.ids.length}</span></>, " amap-end--chain")}
+                  {isOpen(k) ? chainBox(ch) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {g.dropped.length && isOpen(`${bk}:drop`) ? <div className="amap-end-in" data-end="dropped"><ul className="amap-rows" aria-label={t("ag.droppedN", { count: g.dropped.length })}>{g.dropped.map(row)}</ul></div> : null}
       {cs.filter((c) => m.under[c.node.id]).map((c) => {
         const r = m.under[c.node.id]!, key = `under:${c.node.id}`, dflt = ended.has(r.status);
         return !(want === r.id) && folded(key, dflt) ? null : runBand(r, `run:${r.id}`, t("ag.under", { id: c.node.id, run: t("wf.card", { name: r.name || r.id }) }), false, true);
       })}
-    </>
-  );
+      </>
+    );
+  };
   // (Stage 12.3b) a job's band (an ended job folded by itself; its run opened for: unfolded) and whether the bands
   // outside the jobs show (not while the filter shows one job)
   const jobBand = (j: MapJob) => {
     const f = !j.archived && folded(j.fold, j.ended);
     return (
       <JobBand key={j.key} j={j} sid={sid} folded={f} onFold={() => setFold(j.fold, !f)}>
-        {j.todo.length ? todoBand(j.todo, `job:${j.id || "-"}`, jobName(t, j)) : null}
+        {j.todo.length ? todoBand(j.todo, `job:${j.id || "-"}`) : null}
       </JobBand>
     );
   };
@@ -769,8 +955,8 @@ export function AgBody() {
         {rows.length ? <NowBox rows={rows} prog={prog} now={now} onGo={openD} /> : null}
         <Roving.Provider value={first}><Open.Provider value={openD}>
           {!jobs && m.todo.length ? (
-            <Band id="todo" title={t("todo.title")} words={counts} folded={folded("todo", false)} onFold={() => fold("todo", false)}>
-              {todoBand(m.todo, "todo", t("todo.title"))}
+            <Band id="todo" title={t("ag.todo")} words={counts} folded={folded("todo", false)} onFold={() => fold("todo", false)}>
+              {todoBand(m.todo, "todo")}
             </Band>
           ) : null}
           {jobs && shown ? (

@@ -122,8 +122,43 @@
 .amap-bd .amap-by{ margin-left:0; max-width:100%; }
 .amap-b-fb{ color:var(--attn); font-weight:600; }
 .amap-b-ok{ color:var(--success); font-weight:600; }
-/* Fold and Retry: under the card, in its slot (the slot's measured height holds them) */
-.amap-fold{ margin:4px 0 0 4px; min-height:24px; font-size:12px; color:var(--fg-muted); text-decoration:underline; text-underline-offset:2px; }
+/* Fold (▸ / ▾) and Retry: under the card, in its slot (the slot's measured height holds them) */
+.amap-fold{ margin:4px 0 0 4px; min-width:24px; min-height:24px; font-size:12px; color:var(--fg-muted); border-radius:var(--r-sm); }
+.amap-fold:hover{ background:var(--hover); color:var(--fg); }
+
+/* (Stage 12.4b, D632; mock .wt/notes/12.3/mocks/amap-layout, 2nd) a to-do band's groups: Tasks (rows), the chains (a
+   box each with its small graph), the folded lines (Done n, Dropped n: small, muted, a count only). A group's state
+   colours its left edge and its pill (--c, the job rules above). A chain card's line of links (B) under a dotted rule. */
+.amap-g{ margin:0 0 var(--s-3); border:1px solid var(--border); border-left:4px solid var(--c, var(--border-strong)); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }
+.amap-g-h{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:40px; padding:6px 12px; border-bottom:1px solid var(--border); border-radius:11px 11px 0 0; background:var(--surface); font-size:13px; }
+.amap-g-h > .amap-st{ --stt:var(--c, var(--fg-muted)); }
+.amap-g-t{ font-weight:700; font-size:14px; }
+.amap-g-hint{ min-width:0; color:var(--fg-muted); font-size:12px; }
+.amap-g-n{ margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; }
+.amap-g-flow{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); }
+.amap-g-more{ margin-left:auto; }
+.amap-g > .amap-graph{ margin:var(--s-3) var(--s-3) var(--s-2); } /* (a margin: the graph measures its clientWidth) */
+.amap-rows{ list-style:none; margin:0; padding:var(--s-2); display:flex; flex-direction:column; gap:4px; }
+.amap-row.amap-n{ flex-direction:row; align-items:center; gap:4px 10px; min-height:44px; padding:6px 10px 6px 13px; }
+.amap-row .amap-by{ margin-left:0; max-width:14em; }
+.amap-row-t{ flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.amap-row-tm{ color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.amap-ends{ display:flex; flex-wrap:wrap; gap:0 12px; margin:0 0 var(--s-2); }
+.amap-end{ display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 6px; border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.amap-end:hover{ background:var(--hover); color:var(--fg-muted); }
+.amap-end:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+.amap-end-ok{ color:color-mix(in oklch, var(--success) 70%, transparent); }
+.amap-end-in{ margin:0 0 var(--s-3); }
+.amap-end-in > .amap-rows{ padding:0 0 var(--s-1); }
+.amap-end--chain{ display:flex; width:100%; }
+.amap-end--chain b{ font-weight:600; }
+.amap-end-n{ margin-left:auto; }
+.amap-dchain > .amap-g{ margin-top:var(--s-1); }
+.amap-rel{ display:flex; align-items:baseline; gap:4px; min-width:0; padding-top:6px; border-top:1px dashed color-mix(in oklch, var(--fg) 16%, transparent); font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; }
+.amap-rel-w, .amap-rel-f{ flex:none; font-family:var(--font-mono); font-weight:600; color:var(--fg); }
+.amap-rel-w--done{ font-weight:400; color:var(--fg-muted); }
+.amap-rel-more{ flex:none; padding:0 5px; border-radius:var(--r-full); background:var(--surface-2); font-weight:600; }
+.amap-rel-more--done{ color:var(--success); }
 .amap-retry{ margin:6px 0 0 4px; height:26px; padding:0 10px; font-size:12px; }
 
 
@@ -168,7 +203,12 @@
   .amap-body{ padding:var(--s-2) var(--s-3) var(--s-4); }
   .amap-band--sub{ margin-left:var(--s-1); padding-left:var(--s-2); }
   .amap-sum-b{ height:32px; }
-  .amap-fold, .amap-retry{ min-height:44px; }
+  .amap-fold, .amap-retry{ min-height:44px; min-width:44px; }
+  .amap-end{ min-height:44px; }
+  .amap-row.amap-n{ flex-wrap:wrap; }
+  .amap-row .amap-row-t{ order:9; flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .amap-row .amap-by{ margin-left:auto; }
+  .amap-g > .amap-graph{ margin:var(--s-2); }
 }
 
 /* (Stage 12.2f, D621; design 12.2 §3.4–§3.6) a card's detail, in the graph's place (Detail.tsx): its head (← Work map,
@@ -275,10 +315,10 @@
 .amap-jf-b > .amap-pi, .amap-jf-b > .amap-pd{ color:var(--c); }
 .amap-jf-n{ min-width:0; max-width:16em; overflow:hidden; text-overflow:ellipsis; }
 .amap-jf-c{ font-weight:600; }
-.amap-jf-b--doing, .amap-job--doing{ --c:var(--live); }
-.amap-jf-b--done, .amap-job--done{ --c:var(--success); }
-.amap-jf-b--reported, .amap-jf-b--blocked, .amap-job--reported, .amap-job--blocked{ --c:var(--attn); }
-.amap-jf-b--failed, .amap-job--failed{ --c:var(--danger); }
+.amap-jf-b--doing, .amap-job--doing, .amap-g--doing{ --c:var(--live); }
+.amap-jf-b--done, .amap-job--done, .amap-g--done{ --c:var(--success); }
+.amap-jf-b--reported, .amap-jf-b--blocked, .amap-job--reported, .amap-job--blocked, .amap-g--reported, .amap-g--blocked{ --c:var(--attn); }
+.amap-jf-b--failed, .amap-job--failed, .amap-g--failed{ --c:var(--danger); }
 .amap-job-hid{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:0 0 var(--s-3); font-size:13px; color:var(--fg-muted); }
 .amap-job-all, .amap-job-go{ min-height:24px; color:var(--fg); font-weight:600; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
 .amap-job{ margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }

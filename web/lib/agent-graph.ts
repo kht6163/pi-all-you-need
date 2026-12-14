@@ -410,6 +410,8 @@ export type Layout = {
  */
 export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number; lane: number };
 export const BOX: Box = { w: 240, h: 116, gapX: 12, gapY: 12, levelGap: 36, head: 24, lane: 22 };
+/** (Stage 12.4b, D632) A chain's small graph: no level head lines (its edges say the order). */
+export const BOX_CHAIN: Box = { ...BOX, head: 0 };
 /** The band's width when it is not measured (a test without layout; the first drawing): a 480 px pane's inside. */
 export const GRAPH_WIDTH = 446;
 
@@ -510,6 +512,98 @@ export function todoWaits(n: TodoNode, plan: readonly TodoNode[]): string[] {
   const s = new Map(plan.map((x) => [x.id, x.state]));
   return (n.after ?? []).filter((id) => s.has(id) && s.get(id) !== "done" && s.get(id) !== "dropped");
 }
+// ---- (Stage 12.4b, D632; mock .wt/notes/12.3/mocks/amap-layout, 2nd) a to-do band's groups: what is linked drawn together
+/** A chain: nodes linked by `after` (either way); its ids in the plan's order, its state, its levels' ids (flow), its done head (the done nodes all of whose waits are done too, folded). */
+export type TodoChain = { ids: string[]; state: MapJobState; flow: string[][]; head: string[] };
+/**
+ * A band's groups in the order drawn: Tasks (the open nodes linked to none), the chains (most urgent first), then the
+ * folded lines — done (the done nodes linked to none, then the chains all done) and dropped.
+ */
+export type TodoGroups = { tasks: string[]; chains: TodoChain[]; done: string[]; doneChains: TodoChain[]; dropped: string[] };
+const URGENT: Record<MapJobState, number> = { failed: 0, reported: 0, blocked: 0, doing: 1, waiting: 2, done: 3 };
+/** A group's word (as a job's, mapJobs): a failed, to-check or blocked card first, else at work, waiting; all done: done. */
+export function groupState(cs: readonly TodoCard[]): MapJobState {
+  const open = cs.filter((c) => c.live !== "done" && c.live !== "dropped");
+  const has = (w: TodoLive) => open.some((c) => c.live === w);
+  return !open.length ? "done" : has("failed") ? "failed" : has("reported") ? "reported" : has("blocked") ? "blocked" : has("doing") || has("delegated") ? "doing" : "waiting";
+}
+/**
+ * A band's groups (design: the mock's rules 1–5): the dropped nodes out first (with every edge through them), the rest
+ * joined by `after` within the band (union-find, either way); a node linked to none is a task (open) or done; two or
+ * more linked are a chain — all done: a done chain; else its done head folded and the chains sorted most urgent first
+ * (failed, to check, blocked; at work; waiting), then by the plan's order. The same input gives the same groups.
+ */
+export function todoGroups(cards: readonly TodoCard[]): TodoGroups {
+  const dropped = cards.filter((c) => c.live === "dropped").map((c) => c.node.id);
+  const kept = cards.filter((c) => c.live !== "dropped");
+  const at = new Map(kept.map((c, i) => [c.node.id, i]));
+  const up = kept.map((_, i) => i);
+  const root = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]!]!; i = up[i]!; } return i; };
+  const linked = new Set<number>();
+  kept.forEach((c, i) => {
+    for (const d of c.node.after ?? []) {
+      const j = at.get(d);
+      if (j === undefined || j === i) continue;
+      linked.add(i); linked.add(j);
+      up[root(i)] = root(j);
+    }
+  });
+  const comps = new Map<number, TodoCard[]>();
+  kept.forEach((c, i) => { if (linked.has(i)) { const r = root(i); comps.set(r, [...(comps.get(r) ?? []), c]); } });
+  const tasks: string[] = [], done: string[] = [], chains: (TodoChain & { first: number })[] = [], doneChains: TodoChain[] = [];
+  kept.forEach((c, i) => { if (!linked.has(i)) (c.live === "done" ? done : tasks).push(c.node.id); });
+  for (const cs of [...comps.values()].sort((a, b) => at.get(a[0]!.node.id)! - at.get(b[0]!.node.id)!)) {
+    const ids = cs.map((c) => c.node.id), inChain = new Set(ids);
+    const rank = todoRanks(cs.map((c) => ({ id: c.node.id, after: (c.node.after ?? []).filter((d) => inChain.has(d)) })));
+    const flow: string[][] = [];
+    for (const id of ids) (flow[rank[id]! - 1] ??= []).push(id);
+    const state = groupState(cs);
+    const chain = { ids, state, flow: flow.filter(Boolean), head: [] as string[] };
+    if (state === "done") { doneChains.push(chain); continue; }
+    // the done head: a done node whose waits (in the chain) are all in the head, by level
+    const head = new Set<string>();
+    for (const id of [...ids].sort((a, b) => rank[a]! - rank[b]!)) {
+      const c = cs.find((x) => x.node.id === id)!;
+      if (c.live === "done" && (c.node.after ?? []).filter((d) => inChain.has(d)).every((d) => head.has(d))) head.add(id);
+    }
+    chains.push({ ...chain, head: ids.filter((id) => head.has(id)), first: at.get(ids[0]!)! });
+  }
+  chains.sort((a, b) => URGENT[a.state] - URGENT[b.state] || a.first - b.first);
+  return { tasks, chains: chains.map(({ first: _, ...c }) => c), done, doneChains, dropped };
+}
+/** A chain's flow as words: its levels by " → ", a level of three or more as its first and "+n" ("a +3 → b → c"). */
+export const flowText = (flow: readonly string[][]): string => flow.map((l) => (l.length >= 3 ? `${l[0]} +${l.length - 1}` : l.join(" · "))).join(" → ");
+/**
+ * The order a band's cards are drawn in with every fold open (a detail's ↑ ↓ and its level): the tasks, each chain's
+ * levels (a small graph's order), the done tasks, the done chains, the dropped; `level`: a chain node's level in its
+ * chain (a task, a dropped one: none).
+ */
+export function groupsOrder(cards: readonly TodoCard[], g: TodoGroups = todoGroups(cards)): { ids: string[]; level: Record<string, number> } {
+  const by = new Map(cards.map((c) => [c.node.id, c]));
+  const ids: string[] = [...g.tasks], level: Record<string, number> = {};
+  const chain = (ch: TodoChain) => {
+    const lay = layoutGraph(ch.ids.map((id) => ({ id, deps: by.get(id)!.node.after ?? [] })), GRAPH_WIDTH, BOX_CHAIN);
+    lay.levels.forEach((l, i) => { for (const id of l) { ids.push(id); level[id] = i + 1; } });
+  };
+  g.chains.forEach(chain);
+  ids.push(...g.done);
+  g.doneChains.forEach(chain);
+  ids.push(...g.dropped);
+  return { ids, level };
+}
+/**
+ * (the mock's line B) A chain card's links within its band, the dropped left out: what it waits for — the open ones
+ * first, then the done ones — and what waits for it.
+ */
+export function todoRels(n: TodoNode, band: readonly TodoCard[]): { waits: { id: string; done: boolean }[]; next: string[] } {
+  const live = new Map(band.map((c) => [c.node.id, c.live]));
+  const ws = (n.after ?? []).filter((d) => d !== n.id && live.has(d) && live.get(d) !== "dropped");
+  return {
+    waits: [...ws.filter((d) => live.get(d) !== "done").map((id) => ({ id, done: false })), ...ws.filter((d) => live.get(d) === "done").map((id) => ({ id, done: true }))],
+    next: band.filter((c) => c.live !== "dropped" && c.node.id !== n.id && (c.node.after ?? []).includes(n.id)).map((c) => c.node.id),
+  };
+}
+
 /** What the map follows while it shows: the first to-do card at work (mine doing, handed off), else a run's oldest running node ("<run>/<node>"). */
 export function mapFollow(m: AgentMap): string {
   const t = m.todo.find((c) => c.live === "doing" || (c.live === "delegated" && !c.turn));

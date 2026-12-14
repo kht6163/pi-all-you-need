@@ -241,8 +241,9 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
         // (Stage 12.2a, D621; design 12.2 §3.1) the Work map's states a person looks at: needs a check, blocked, a
         // feedback waiting for its answer (Stage 12.2f: the detail's feedback state word too; Stage 12.2g: the log's
         // feedback card, waiting for its answer, and its state word; Stage 12.3b, D625: a job needing a check or blocked —
-        // its filter chip and its band's pill) — its stylesheet only
-        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb|d-fbst|fr|fr-st b|jf-b--(reported|blocked)|job--(reported|blocked))$/.test(x.trim()))) continue;
+        // its filter chip and its band's pill; Stage 12.4b, D632: a task group's or a chain's, needing a check or blocked —
+        // its edge and its pill) — its stylesheet only
+        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb|d-fbst|fr|fr-st b|jf-b--(reported|blocked)|job--(reported|blocked)|g--(reported|blocked))$/.test(x.trim()))) continue;
         // (Stage 12.3c, D625) a blocked job's mark on its chip in the log (the Work map's blocked, the same state)
         if (f.endsWith(join("progress", "progress.css")) && sel === ".job-chip[data-state=blocked] > i") continue;
         out.push(`${relative(ROOT, f)}: ${sel}`);

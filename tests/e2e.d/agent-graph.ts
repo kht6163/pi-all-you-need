@@ -8,7 +8,7 @@
 // return); a language switch redraws the words; Esc closes it. The run is cancelled at the end. (Stage 12.2a, D621) At
 // both widths no card over another and no title over three lines; the states in colour (a handed-off card in --live).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const MAP = `document.getElementById("amap-map")`;
 const SHOWN = `${MAP} && !${MAP}.hidden`;
@@ -43,6 +43,12 @@ export default [
       try {
         await page.eval(`${wfCard}.querySelector(".wf-graph").click()`);
         await page.until(`${SHOWN} && ${layers(0)} && ${CARD("todo/t2")} && ${CARD(`${run}/b`)}`, "the map with the plan and the run");
+        // (Stage 12.4b, D632) the band by what is linked: Tasks (t3, linked to none) above the chain t1 → t2, whose done
+        // head (t1) is folded at its head's right until opened
+        const GROUP = (sel: string) => `document.querySelector('#amap-map [data-band="todo"] ${sel}')`;
+        expect(await page.eval<unknown[]>(`[${GROUP("[data-group=tasks]")}.getBoundingClientRect().bottom <= ${GROUP("[data-chain=t1]")}.getBoundingClientRect().top, !!${CARD("todo/t1")}, ${GROUP(".amap-g-more")}.textContent]`)).toEqual([true, false, "▸✓Done 1"]);
+        await page.eval(`${GROUP(".amap-g-more")}.click()`);
+        await page.until(`${CARD("todo/t1")}`, "the chain's done head opened");
         // (D610) a column of #app right of the conversation; its edge: ← widens it by 16 (kept in this browser)
         expect(await page.eval<boolean>(`${MAP}.parentElement.id === "app" && ${MAP}.getBoundingClientRect().left >= document.querySelector(".main").getBoundingClientRect().right - 1`)).toBe(true);
         const w0 = await page.eval<number>(`Math.round(${MAP}.getBoundingClientRect().width)`);
@@ -52,7 +58,7 @@ export default [
         expect(await page.eval<string[]>(`[...document.querySelectorAll("#amap-map [data-band]")].map((b) => b.dataset.band)`)).toEqual(["todo", `run:${run}`]);
         await page.until(`${Y("todo/t2")} > ${Y("todo/t1")} && ${Y(`${run}/b`)} > ${Y(`${run}/a`)} && ${FITS}`, "t2 under t1, b under a, every band inside the pane");
         expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path.amap-e").length`)).toBe(1);
-        expect(await page.eval<string[]>(`[${CARD("todo/t3")}.className, ${CARD("todo/t1")}.className]`)).toEqual(["amap-n amap-t amap-n--delegated", "amap-n amap-t amap-n--done"]);
+        expect(await page.eval<string[]>(`[${CARD("todo/t3")}.className, ${CARD("todo/t1")}.className]`)).toEqual(["amap-n amap-t amap-row amap-n--delegated", "amap-n amap-t amap-n--done"]);
         // (Stage 12.2a, D621) no card over another, no title over three lines; the states in colour: t3 handed off in
         // --live (its stripe and its pill), t1 done in another, t2 waiting in a third
         expect(await page.eval<string[]>(LOOKS)).toEqual([]);
@@ -96,7 +102,8 @@ export default [
         } finally {
           await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
         }
-        expect(await page.eval<string>(`document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent`)).toBe(await tr(page, "todo.title"));
+        // (Stage 12.4b) the map's structure words in English in every language: the band, the groups, the view buttons
+        expect(await page.eval<string[]>(`[document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent, ...[...document.querySelectorAll("#amap-map .amap-g-t, #amap-map .amap-seg-b")].map((n) => n.textContent)]`)).toEqual(["To-do", "List", "Graph", "Tasks", "Chain"]);
         await page.eval(`${MAP}.focus()`);
         await page.key("Escape", "Escape", 27);
         await page.until(`${MAP}.hidden && ${layers(0)} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "false"`, "the map closed");
@@ -126,7 +133,7 @@ export default [
         // (D610, auto.ts agmState). Not clicked: the top bar's button shows a moment before that opening (76 ms at CPU x6),
         // so "not shown yet, click" could land after it and close the pane as the person did (merge line, load 14, 5dd5febd)
         await page.until(`${SHOWN} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "true" && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the pane opened by itself with the two jobs' bands");
-        expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 2]);
+        expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 1]); // (Stage 12.4b: w1, the chain's done head, folded)
         await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
         // the job at work: its pill in --live (the state's colour, as a card's), the ended one's mark in another
         const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);

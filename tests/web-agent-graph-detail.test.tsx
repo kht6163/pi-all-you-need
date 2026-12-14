@@ -286,6 +286,8 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     const empty = { ...first, asked: undefined, decisions: [], timeline: [], earlier: 0, changes: { files: [], filesTotal: 0, commits: [] } };
     const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
     await open(s);
+    // (Stage 12.4b) t1 done: its chain's done head, folded until opened
+    await act(async () => { $("#amap-map .amap-g-more")!.click(); });
     await settle(() => card("todo/t1").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
     expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-warn")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent])

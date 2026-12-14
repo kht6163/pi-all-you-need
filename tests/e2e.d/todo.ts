@@ -49,6 +49,10 @@ export default [
       // it; Esc closes it, the focus on the top bar's map button (Map went with the overview)
       await page.eval(`(() => { const b = document.getElementById("ov-progress-map"); b.focus(); b.click(); })()`);
       await page.until(`${MAP} && !${MAP}.hidden && ${layers(0)} && !!${CARD("todo/t2")} && ${MAP}.contains(document.activeElement) && document.getElementById("aside").hidden`, "the agent map, focused, the overview closed");
+      // (Stage 12.4b, D632) t1 done: the chain's done head, folded at its head's right until opened
+      expect(await page.eval<boolean>(`!${CARD("todo/t1")}`)).toBe(true);
+      await page.eval(`${MAP}.querySelector(".amap-g-more").click()`);
+      await page.until(`!!${CARD("todo/t1")}`, "the chain's done head opened");
       expect(await page.eval<boolean>(`${CARD("todo/t2")}.getBoundingClientRect().top > ${CARD("todo/t1")}.getBoundingClientRect().top`)).toBe(true);
       await page.key("Escape", "Escape", 27);
       await page.until(`${MAP}.hidden && document.activeElement === document.getElementById("amap-btn") && !document.getElementById("app").classList.contains("amap-on")`, "the map closed, its button focused");
