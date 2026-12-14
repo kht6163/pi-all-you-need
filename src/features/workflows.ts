@@ -13,15 +13,21 @@
  *   stopped and cancelled one) start again; 404 no_such_workflow / no_such_node, 409 node_not_retryable, 400 bad_workflow.
  * - POST /api/sessions/<id>/workflows/<run>/cancel {nodes?: [ids]} -> 200 {ok, text}: those nodes (none: the run);
  *   404 no_such_workflow / no_such_node, 409 workflow_ended, 400 bad_workflow.
- * A person's retry and cancel are told in the run's next report ("retried by the user: lint"). Sending more to a node is
- * done in its own session (Open), not here.
+ * - (Stage 12.2e, D623) POST /api/sessions/<id>/workflows/<run>/send {node, text, requestId, when?, redo?, tellParent?,
+ *   to?} -> 202 as POST /api/sessions/<id>/feedback with key wf:<run>:<node> (src/features/feedback.ts): a person's
+ *   feedback on that node — at work: steered in (when "after": after its current work); ended (completed, failed,
+ *   stopped) with no node after it that used its result: run again in its own session, a new attempt. 409
+ *   feedback_node_not_started / feedback_node_held / feedback_node_cancelled / feedback_node_redo_only /
+ *   node_has_dependents (the page offers to send it to this session's agent: to "main").
+ * A person's retry, cancel and feedback are told in the run's next report ("retried by the user: lint").
  */
 import { context, getSession, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
 import { maskClip } from "../mask.ts";
 import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
 import { deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
-import { Refusal, refusalReply, refuse } from "../refusal.ts";
+import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
+import { FEEDBACK_BODY_MAX, feedbackPoster } from "./feedback.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { NUM_ID } from "../ids.ts";
 
@@ -32,7 +38,7 @@ export type WorkflowRouteDeps = {
   closeStreamsOf: (id: string) => void;
 };
 
-const RUN_SUB = /^wf\d{1,9}(?:\/(?:retry|cancel))?$/;
+const RUN_SUB = /^wf\d{1,9}(?:\/(?:retry|cancel|send))?$/;
 const listeners: ((parentId: string) => void)[] = [];
 /** (Stage 5.2l) Called whenever a session's workflows moved on (src/features/priority.ts: failed nodes once a run is over). */
 export function onWorkflowsChanged(fn: (parentId: string) => void): void { listeners.push(fn); }
@@ -55,7 +61,8 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
       return workflows.length ? { workflows } : {};
     },
   });
-  sessionRoute("workflows", { sub: RUN_SUB, subRequired: true }, async ({ req, smallJson, conv, sub }) => {
+  const post = feedbackPoster({ json, log, agent });
+  sessionRoute("workflows", { sub: RUN_SUB, subRequired: true }, async ({ req, smallJson, conv, sub, id, gone }) => {
     const [rid, verb] = String(sub).split("/") as [string, string | undefined];
     if (req.method === "GET" && verb === undefined) {
       const { doc, defs } = await docs(conv.id);
@@ -66,6 +73,13 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
       return json(200, { run, briefs });
     }
     if (req.method !== "POST" || verb === undefined) return undefined;
+    if (verb === "send") {
+      // (Stage 12.2e, D623) a person's feedback on one node: the feedback route's with key wf:<run>:<node>
+      const { body, error } = await smallJson(FEEDBACK_BODY_MAX);
+      if (error) return error;
+      const node = isJsonObject(body) && typeof body.node === "string" ? body.node : "";
+      return post({ conv, id, gone, body: isJsonObject(body) ? { ...body, key: `wf:${rid}:${node}` } : body });
+    }
     const { body, error } = await smallJson(8192);
     if (error) return error;
     const r = verb === "retry" ? await agent.workflows.retry(conv, rid, body?.nodes) : await agent.workflows.cancel(conv, rid, body?.nodes);

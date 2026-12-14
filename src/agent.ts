@@ -50,7 +50,7 @@ import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { endScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWrite, scratchWrite, WorkflowDoc, type NodeWorktreeDeps } from "./workflows.ts";
+import { blockedWrite, scratchWrite, WorkflowDoc, type NodeWorktreeDeps, type PersonSend } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, SubagentsDoc, type StallNews } from "./subagents.ts";
 import { createFeedback, type FeedbackAsk } from "./feedback.ts"; // a person's Work map feedback (Stage 12.2d, D623)
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
@@ -1636,7 +1636,11 @@ export async function openAgent(opts: AgentOptions) {
     /** The stall watch's news for a subagent's parent (Stage 5.0g, D265, src/features/stall-watch.ts; subagents.ts tellStalled). */
     tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
     /** A person's retry and cancel of a workflow (Stage 5.2h, D276, src/features/workflows.ts; src/workflows.ts). */
-    workflows: { retry: (conv: any, run: string, nodes: unknown) => subagents.workflows.retry(conv, context, run, nodes), cancel: (conv: any, run: string, nodes: unknown) => subagents.workflows.cancel(conv, context, run, nodes) },
+    workflows: {
+      retry: (conv: any, run: string, nodes: unknown) => subagents.workflows.retry(conv, context, run, nodes), cancel: (conv: any, run: string, nodes: unknown) => subagents.workflows.cancel(conv, context, run, nodes),
+      /** (Stage 12.2e, D623) A person's feedback on a node (src/features/feedback.ts; src/workflows.ts send, PersonSend). */
+      send: (conv: any, run: string, node: string, person: PersonSend) => subagents.workflows.send(conv, context, run, node, person),
+    },
     /**
      * (Stage 12.2d, D623, src/features/feedback.ts) A person's feedback: `start` (src/feedback.ts) and `reopen`, a done or
      * dropped to-do node reopened by a person's redo (src/todo.ts reopenTodo, its row and push as the todo tool's).

@@ -32,6 +32,7 @@ import { defineDoc, defineTask, LiveDoc, SubmissionSettled, type JsonObject } fr
 import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
+import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FEEDBACK_OPEN, noteFeedbackChanged, type FeedbackAsk } from "./feedback-doc.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
@@ -93,6 +94,13 @@ export type WorkflowNode = {
   branch?: string;
   /** (Stage 12.0g) A retry's: the earlier attempt's session, whose worktree the new one takes over. */
   wtFrom?: string;
+  /**
+   * (Stage 12.2e, D623) A person's feedback the node runs again on (send's person way): its item in the parent's
+   * FeedbackDoc, the attempt that answers it, the request id its message goes out with (a person's, D332) and that
+   * message's entry data (until it starts). Ended with the attempt (record), or by the scheduler's pass when that
+   * attempt will not answer it (cancelled, skipped, amended).
+   */
+  feedback?: { id: number; attempt: number; mark: string; entry?: JsonObject };
 };
 export type WorkflowRun = {
   name?: string;
@@ -415,6 +423,17 @@ export function runHead(rid: string, run: WorkflowRun): string {
 /** What a node task reports: as the subagents' reporter's outcomes (src/subagents.ts reportOf). */
 export type NodeOutcome = { status: "answered" | "failed" | "stopped"; why?: string; answer?: string; answerId?: number; modelFailed?: boolean };
 
+/**
+ * (Stage 12.2e, D623) A person's feedback on a node through send (src/features/feedback.ts): what it asks (the target is
+ * filled in here: the node's current session), whether an ended node may run again (redo), and how a node at work gets
+ * it (src/feedback.ts start: a follower sends it — a steer, or after its current work — and follows its answer).
+ */
+export type PersonSend = {
+  ask: Omit<FeedbackAsk, "target" | "reopened">;
+  redo: boolean;
+  steer: (ask: FeedbackAsk) => Promise<{ ok: true; item: { id: number }; again?: true } | { ok: false; refusal: Refusal }>;
+};
+
 export type WorkflowDeps = {
   /** agent.ts SessionMeta. */
   meta: any;
@@ -497,6 +516,24 @@ const wakeDoc = async (tx: any, parentId: any, doc: WorkflowsState): Promise<{ l
   if (typeof key === "string") await tx.signal(doc.scheduler, WorkflowWake, key, {});
   return { live: !!t, woke: typeof key === "string" };
 };
+/** A node's states in which the attempt a person's feedback runs on may still answer it. */
+const FEEDBACK_LIVE: readonly NodeState[] = ["pending", "queued", "running", "held"];
+/**
+ * (Stage 12.2e, D623) The person's feedbacks nodes ran again on that their attempt will not answer (cancelled, skipped,
+ * or another attempt since: an amend, a retry), ended in the parent's FeedbackDoc (inside commit `tx`, before its first
+ * table write: the scheduler's pass). Whether one was.
+ */
+const sweepFeedback = async (tx: any, parentId: any, doc: WorkflowsState): Promise<boolean> => {
+  let any = false;
+  for (const run of Object.values(doc.runs)) for (const n of Object.values(run.nodes)) {
+    const f = n.feedback;
+    if (!f || (n.attempt === f.attempt && FEEDBACK_LIVE.includes(n.state))) continue;
+    await endFeedback(tx, parentId, f.id, n.sessionId ?? "", n.attempt !== f.attempt ? { state: "withdrawn" } : { state: "stopped", why: `the node was ${n.state}` });
+    delete n.feedback;
+    any = true;
+  }
+  return any;
+};
 /**
  * (Stage 10.4g, D495) Wakes parent `parentId`'s scheduler, if it has one (inside commit `tx`, before its first table
  * write): a child's record marked deleted or back (src/features/subagents.ts), plan mode changed (src/features/plan.ts),
@@ -510,7 +547,8 @@ export async function wakeWorkflows(tx: any, parentId: any): Promise<boolean> {
 
 /** The node task's input. */
 /** (Stage 12.0g, D615) pid: the project; wt: a worktree node's — the folder its worktree comes from, a retry's earlier session. */
-type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[]; pid?: string; wt?: { from: string; take?: string } };
+/** (Stage 12.2e, D623) feedback: the person's feedback this attempt answers (its item id) and its message's entry. */
+type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[]; pid?: string; wt?: { from: string; take?: string }; feedback?: { id: number; entry: Record<string, unknown> } };
 // (Stage 6.1o, D343) A node task made from 6.1o on starts at "send": its brief goes out with a notify keyed by its request
 // id and the task sleeps on it (src/durable-wait.ts sleepFor; no invocation while the node works). "settle" reads what
 // woke it; a person's Stop held the brief: the node is held and the task sleeps on the held brief's request id in "held",
@@ -645,7 +683,7 @@ export function createWorkflows(deps: WorkflowDeps) {
   const record = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome & { why?: string }) => {
     const parentId = runtime.conversationId;
     const now = Date.now();
-    let wrote = false;
+    let wrote = false, fed = false;
     await runtime.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
       const sa: SubagentsState = await tx.doc(deps.subagentsDoc, parentId);
@@ -667,11 +705,18 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (o.answerId !== undefined && !rec.reported.includes(o.answerId)) rec.reported = [...rec.reported, o.answerId].slice(-50);
         if (o.status === "failed") rec.error = n.error; else delete rec.error;
       }
+      // (Stage 12.2e, D623) the person's feedback this attempt answered (its table read before wakeDoc's)
+      if (input.feedback && n.feedback?.id === input.feedback.id) {
+        await endFeedback(tx, parentId, input.feedback.id, input.sessionId, o.status === "answered" ? { state: "answered", answer: o.answer ?? "", ...(o.answerId !== undefined ? { entryId: o.answerId } : {}) } : o.status === "stopped" ? { state: "stopped" } : { state: "failed", why: oneLine(o.why ?? "it failed", MAX_ERROR) });
+        delete n.feedback;
+        fed = true;
+      }
       await wakeDoc(tx, parentId, doc);
       wrote = true;
       return terminal;
     }, context);
     if (wrote) changed(parentId);
+    if (fed) noteFeedbackChanged(parentId);
     if (o.status === "failed") deps.log(`session ${parentId}: workflow ${input.run} node ${input.node} (session ${input.sessionId}) failed: ${maskClip(o.why ?? "", 200)}`);
   };
   /** The node at work again (a held brief the person sent): running, the run follows. */
@@ -776,7 +821,9 @@ export function createWorkflows(deps: WorkflowDeps) {
         // (beside the send, not before it: the brief goes out as soon as it did; a failure is logged only)
         const made = place ? makeScratch(place, runtime.conversationId, input.run, input.node) : undefined;
         let subId: string | undefined;
-        try { subId = await deps.send(input.sessionId, text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } }, { notify: notifyFor(runtime, input.requestId) }); }
+        // (Stage 12.2e) run again on a person's feedback: its message is the feedback's card in the node's session
+        const entry = input.feedback ? { kind: FEEDBACK_ENTRY_KIND, data: input.feedback.entry } : { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } };
+        try { subId = await deps.send(input.sessionId, text, input.requestId, signal, entry, { notify: notifyFor(runtime, input.requestId) }); }
         catch (e: any) { await made; return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
         await made;
         if (subId === undefined) return settle(runtime, context, input, { status: "stopped", why: "its session was deleted" }, place);
@@ -821,7 +868,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         const pconv: any = await deps.harness().conversation(Number(parentId), context).catch(() => undefined);
         const pagent: any = pconv ? await pconv.agent(context).catch(() => undefined) : undefined;
         const cwd = typeof pagent?.cwd === "string" ? pagent.cwd : undefined;
-        let touched = false;
+        let touched = false, fed = false;
         const started: string[] = [];
         await runtime.commit(async (tx: any) => {
           const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
@@ -831,6 +878,7 @@ export function createWorkflows(deps: WorkflowDeps) {
           if (!meta.createdAt || meta.deletedAt) { delete doc.scheduler; return terminal; }
           const before = JSON.stringify(doc.runs);
           const admit = scheduleRuns(doc.runs, defs.runs, { planOn: meta.plan?.on === true, now: Date.now(), overlap: writesOverlap });
+          if (await sweepFeedback(tx, parentId, doc)) fed = true;
           // the reports due (table reads: before any table write)
           const reports: PendingReport[] = [];
           for (const rid of runOrder(Object.keys(doc.runs))) {
@@ -860,10 +908,14 @@ export function createWorkflows(deps: WorkflowDeps) {
             const footer = nodeFooter(rid, id, nd.dependsOn ?? [], wt && cwd ? (rel) => P.join(cwd, ...rel.split("/")) : undefined);
             const more = { pid, ...(wt ? { wt } : {}) };
             if (n.sessionId && n.revive !== undefined) {
-              // a revived node (send to a finished one, Stage 5.2h): the same child, the message as its work
+              // a revived node (send to a finished one, Stage 5.2h): the same child, the message as its work; (Stage
+              // 12.2e, D623) a person's feedback: under its request id (a person's), its card, its item ended by record
               const text = n.revive;
               delete n.revive;
-              await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [], ...more }, BACKGROUND(parentId));
+              const fb = n.feedback?.attempt === n.attempt ? n.feedback : undefined;
+              const person = fb ? { requestId: fb.mark, feedback: { id: fb.id, entry: fb.entry ?? {} } } : { requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}` };
+              if (fb) delete fb.entry;
+              await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, deps: nd.dependsOn ?? [], ...person, ...more }, BACKGROUND(parentId));
               const rec = own(sa.agents, name);
               if (rec) { rec.asked = maskClip(text.trim(), 300, { exec: true }); rec.askedAt = now; }
               started.push(name);
@@ -902,6 +954,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         }, context);
         if (started.length) deps.log(`session ${parentId}: workflow nodes started: ${started.join(", ")}`);
         if (touched) changed(parentId);
+        if (fed) noteFeedbackChanged(parentId);
       },
       // (Stage 10.4g) a scheduler made before, waiting: it admits now
       wait: (_task, runtime, context) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "admit" } }), context),
@@ -927,6 +980,8 @@ export function createWorkflows(deps: WorkflowDeps) {
   const convIo = (conv: any, context: any): Io => ({ parentId: conv.id, commit: (fn) => conv.commit(fn, context), snapshot: (doc, id) => deps.harness().snapshot(doc, id, context).catch(() => undefined) });
   /** An operation's result: done (its text for the model), or refused with a code (the routes' status). */
   type OpResult = { ok: true; text: string } | { ok: false; refusal: Refusal };
+  /** (Stage 12.2e) send's, a person's: the feedback it made (its id, how it goes; again: a retry of the same request). */
+  type SendResult = OpResult & { made?: { id: number; delivery: "steer" | "followUp" | "rerun"; again?: true } };
   const done = (text: string): OpResult => ({ ok: true, text });
   const no = (refusal: Refusal): OpResult => ({ ok: false, refusal });
   const noRun = (rid: string) => no(refuse(Refusal, "no_such_workflow", `no_such_workflow: no workflow ${String(rid).slice(0, 40)} (op status lists them).`, { status: 404 }));
@@ -1166,10 +1221,12 @@ export function createWorkflows(deps: WorkflowDeps) {
    * revived in its own session with the message as its work, unless a node after it already started
    * (node_has_dependents: amend it instead). A node that just finished is waited for a moment, then revived.
    */
-  const send = async (io: Io, rid: string, id: unknown, message: unknown, steerId: string, context: any): Promise<OpResult> => {
+  const send = async (io: Io, rid: string, id: unknown, message: unknown, steerId: string, context: any, person?: PersonSend): Promise<SendResult> => {
     if (typeof id !== "string" || !id) return no(refuse(Refusal, "bad_workflow", "send needs node and message.", { status: 400 }));
     if (typeof message !== "string" || !message.trim()) return no(refuse(Refusal, "bad_workflow", "send needs a message.", { status: 400 }));
     if (message.length > 100_000) return no(refuse(Refusal, "bad_workflow", "The message is longer than 100000 characters; send less.", { status: 400 }));
+    // (Stage 12.2e, D623) a person's refusals have codes of their own (the page says each; the alternative: this session's agent)
+    const at409 = (params?: Record<string, string>) => ({ status: 409, ...(person && params ? { params } : {}) });
     for (let look = 0; look < 2; look++) {
       const doc: WorkflowsState | undefined = await io.snapshot(WorkflowDoc, io.parentId);
       const run = own(doc?.runs, rid);
@@ -1179,6 +1236,15 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (n.state === "running" && n.sessionId) {
         const live: any = await io.snapshot(LiveDoc, Number(n.sessionId));
         if (live?.run !== undefined) {
+          if (person) {
+            // a person's: its follower sends it (a steer, or after the current work) and follows the answer (src/feedback.ts)
+            const r = await person.steer({ ...person.ask, target: { workflow: rid, node: id, sessionId: n.sessionId }, reopened: false });
+            if (!r.ok) return r;
+            if (!r.again && person.ask.tellParent) {
+              await io.commit(async (tx: any) => { const r2 = own((await tx.doc(WorkflowDoc, io.parentId) as WorkflowsState).runs, rid); if (r2) note(r2, `node ${id} took the user's feedback at work`); });
+            }
+            return { ...done(`Sent to node ${id} of ${rid}: it takes it ${person.ask.when === "after" ? "after its current work" : "at its next pause"}.`), made: { id: r.item.id, delivery: person.ask.when === "after" ? "followUp" : "steer", ...(r.again ? { again: true as const } : {}) } };
+          }
           try {
             await deps.send(n.sessionId, message, steerId, undefined, { kind: deps.messageKind, data: { fromId: String(io.parentId) } });
           } catch (e: any) {
@@ -1199,10 +1265,14 @@ export function createWorkflows(deps: WorkflowDeps) {
         }
         continue;
       }
-      if (n.state === "held") return no(refuse(Refusal, "node_not_retryable", `The user stopped node ${id}: its brief waits in its session, held, until the user sends or withdraws it.`, { status: 409 }));
-      if (n.state === "pending" || n.state === "queued") return no(refuse(Refusal, "node_not_retryable", `Node ${id} has not started yet: amend its brief instead.`, { status: 409 }));
-      if (n.state === "cancelled" || n.state === "skipped") return no(refuse(Refusal, "node_not_retryable", `Node ${id} was ${n.state}: retry it instead.`, { status: 409 }));
-      let out: OpResult = noRun(rid);
+      if (n.state === "held") return no(refuse(Refusal, person ? "feedback_node_held" : "node_not_retryable", `The user stopped node ${id}: its brief waits in its session, held, until the user sends or withdraws it.`, at409()));
+      if (n.state === "pending" || n.state === "queued") return no(refuse(Refusal, person ? "feedback_node_not_started" : "node_not_retryable", `Node ${id} has not started yet: amend its brief instead.`, at409()));
+      if (n.state === "cancelled" || n.state === "skipped") return no(refuse(Refusal, person ? "feedback_node_cancelled" : "node_not_retryable", `Node ${id} was ${n.state}: retry it instead.`, at409({ state: n.state })));
+      // (a person's: run again in its own session only — an opinion alone would start a run the workflow does not follow)
+      if (person && !person.redo) return no(refuse(Refusal, "feedback_node_redo_only", `Node ${id} has ended: feedback on it runs it again.`, at409()));
+      if (person && !n.sessionId) return no(refuse(Refusal, "feedback_node_cancelled", `Node ${id} has no session to run again in: retry it instead.`, at409({ state: n.state })));
+      let out: SendResult = noRun(rid);
+      let fed = false, made: SendResult["made"];
       await io.commit(async (tx: any) => {
         const doc2: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
         const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, io.parentId);
@@ -1210,15 +1280,32 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (!r2 || !d || !m) return;
         if (m.state !== n.state || m.attempt !== n.attempt) { out = no(refuse(Refusal, "node_not_retryable", `Node ${id} changed meanwhile (${m.state}): look at op status and send again.`, { status: 409 })); return; }
         if (usedAfter(r2, d.def, id)) { out = no(refuse(Refusal, "node_has_dependents", `node_has_dependents: nodes after ${id} already used its result. Amend the workflow instead (the changed node and those after it run again).`, { status: 409 })); return; }
+        // (Stage 12.2e, D623) a person's: its item in the parent's FeedbackDoc first (a table read before poke's), its card after
+        let card: { kind: string; data: JsonObject } | undefined, fb: WorkflowNode["feedback"], text = message;
+        if (person) {
+          const got = await addFeedback(tx, io.parentId, { ...person.ask, target: { workflow: rid, node: id, sessionId: m.sessionId! }, reopened: true }, undefined, true);
+          if ("refuse" in got) { out = no(refuse(Refusal, "feedback_too_many", `${FEEDBACK_OPEN} feedbacks wait for their answers here: wait for them first`, { status: 409, params: { max: FEEDBACK_OPEN } })); return; }
+          if (got.again) { out = { ...done(`Node ${id} of ${rid} runs again on that feedback already.`), made: { id: got.item.id, delivery: "rerun", again: true } }; return; }
+          made = { id: got.item.id, delivery: "rerun" };
+          if (m.feedback) await endFeedback(tx, io.parentId, m.feedback.id, m.sessionId ?? "", { state: "withdrawn" });
+          card = got.card;
+          text = got.send.modelText;
+          fb = { id: got.item.id, attempt: m.attempt + 1, mark: person.ask.mark, entry: got.send.entry as JsonObject };
+          fed = true;
+        }
         await poke(tx, io.parentId, doc2);
         const now = Date.now();
         restart(m, now);
-        m.revive = message;
+        m.revive = text;
+        if (fb) { m.feedback = fb; if (person!.ask.tellParent) note(r2, `node ${id} ran again on the user's feedback`); }
         for (const x of downstream(graphOf(d.def), [id])) if (x !== id && r2.nodes[x]?.state === "skipped") restart(r2.nodes[x]!, now);
         reopen(r2);
-        out = done(`Node ${id} of ${rid} starts again in its session (${m.sessionId ? `session ${m.sessionId}` : "a new one"}) with your message as its work. The run's report comes by itself.`);
+        if (card) await tx.appendEntry(io.parentId, card);
+        const said = `Node ${id} of ${rid} starts again in its session (${m.sessionId ? `session ${m.sessionId}` : "a new one"}) with your message as its work. The run's report comes by itself.`;
+        out = { ...done(said), ...(made ? { made } : {}) };
       });
       if (out.ok) changed(io.parentId);
+      if (fed) noteFeedbackChanged(io.parentId);
       return out;
     }
     return no(refuse(Refusal, "node_not_retryable", `Node ${id} is finishing: look at op status in a moment.`, { status: 409 }));
@@ -1324,6 +1411,8 @@ export function createWorkflows(deps: WorkflowDeps) {
   const byPerson = {
     retry: (conv: any, context: any, rid: string, nodes: unknown) => retry(convIo(conv, context), rid, nodes, "user"),
     cancel: (conv: any, context: any, rid: string, nodes: unknown) => cancel(convIo(conv, context), rid, nodes, "user"),
+    /** (Stage 12.2e, D623) A person's feedback on node `node` (src/features/feedback.ts): the op's send under a person's request id. */
+    send: (conv: any, context: any, rid: string, node: string, person: PersonSend) => send(convIo(conv, context), rid, node, person.ask.text, person.ask.mark, context, person),
   };
   return { tasks: [Scheduler, NodeTask], act, byPerson, Scheduler, NodeTask };
 }

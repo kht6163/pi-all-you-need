@@ -14,7 +14,7 @@ import { FIX_PATCH, NODE_BRIEF, nodeCounts, nodeFooter, nodeLine, scheduleRuns, 
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, send, stateOf, tool, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -375,6 +375,77 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
     await quiet(c, parent);
     expect(wfReports(await state(parent)).length).toBe(3);
   }, 90_000);
+});
+
+// (Stage 12.2e, D623) a person's feedback on a node: POST …/workflows/<run>/send (the feedback route's, key
+// wf:<run>:<node>) — the op's send under a person's request id, followed in the parent's FeedbackDoc
+describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
+  let n = 0;
+  const fb = (parent: string, body: Record<string, unknown>) => c.post(`/api/sessions/${parent}/workflows/wf1/send`, { requestId: `wf-p${++n}`, ...body });
+  const code = (r: { status: number; j: any }) => [r.status, r.j.code];
+  const items = async (parent: string) => (await c.get(`/api/sessions/${parent}/feedback`)).j.items as any[];
+  const ended = (parent: string, fid: number) => poll(`feedback ${fid} of ${parent} ended`, async () => (await items(parent)).find((i) => i.id === fid && i.state !== "sent" && i.state !== "held"), { ms: 30_000 });
+  const node = (s: any, id: string) => s.workflows?.find((r: any) => r.id === "wf1")?.nodes.find((x: any) => x.id === id);
+
+  test("at work: steered in, its answer followed; ended: run again in its session as a new attempt, unless a node after it used its result; the report says so; to the main agent instead", async () => {
+    const parent = await newSession(c);
+    const work = gate(folder(), "person-a");
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
+    const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
+    await until(a, (s) => s.busy);
+    expect(code(await fb(parent, { node: "b", text: "x" }))).toEqual([409, "feedback_node_not_started"]);
+    expect(code(await fb(parent, { node: "zz", text: "x" }))).toEqual([404, "feedback_no_node"]);
+    // at work: its follower steers it in (a person's request id, D332); the node's answer is the feedback's
+    let r = await fb(parent, { node: "a", text: "also say hi" });
+    expect([r.status, r.j.key, r.j.delivery, r.j.target]).toEqual([202, "wf:wf1:a", "steer", { kind: "workflow", name: "a", run: "wf1", sessionId: a }]);
+    work.open();
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    expect(wfReports(st)[0]).toContain("(node a took the user's feedback at work)");
+    let it = await ended(parent, r.j.id);
+    expect([it.state, it.target, it.answer.sessionId]).toEqual(["answered", { kind: "workflow", name: "a", run: "wf1", sessionId: a }, a]);
+    expect((await state(a)).items.filter((x: any) => x.type === "feedback").map((x: any) => [x.text, x.fromId])).toEqual([["also say hi", parent]]);
+    expect(st.items.filter((x: any) => x.type === "feedback").map((x: any) => x.to)).toEqual([{ kind: "workflow", name: "a", run: "wf1", sessionId: a }]);
+    // a's result is in use by b; an ended node takes feedback only to run again
+    expect(code(await fb(parent, { node: "a", text: "again" }))).toEqual([409, "node_has_dependents"]);
+    expect(code(await fb(parent, { node: "solo", text: "x", redo: false }))).toEqual([409, "feedback_node_redo_only"]);
+    // solo ended with none after it: a new attempt in its own session, the feedback its work
+    const solo = kid(st, "wf1-solo").id;
+    r = await fb(parent, { node: "solo", text: "one more thing" });
+    expect([r.status, r.j.delivery, r.j.reopened, r.j.target]).toEqual([202, "rerun", true, { kind: "workflow", name: "solo", run: "wf1", sessionId: solo }]);
+    expect((await fb(parent, { node: "solo", text: "one more thing", requestId: `wf-p${n}` })).j).toMatchObject({ id: r.j.id, again: true });
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(wfReports(st)[1]).toContain("- solo: stub reply: [piayn] The user's feedback on the work you were given (workflow wf1 node solo): one more thing");
+    expect(wfReports(st)[1]).toContain("(node solo ran again on the user's feedback)");
+    expect([node(st, "solo").attempt, node(st, "solo").sessionId, kid(st, "wf1-solo").id]).toEqual([2, solo, solo]);
+    it = await ended(parent, r.j.id);
+    expect([it.state, it.reopened, it.answer.text.startsWith("stub reply: [piayn] The user's feedback on the work you were given (workflow wf1 node solo)")]).toEqual(["answered", true, true]);
+    expect((await state(solo)).items.filter((x: any) => x.type === "feedback").map((x: any) => [x.text, x.reopened])).toEqual([["one more thing", true]]);
+    // the alternative a refusal offers: this session's agent, told the node and run
+    r = await c.post(`/api/sessions/${parent}/feedback`, { key: "wf:wf1:a", text: "rethink a", to: "main", requestId: "wf-main" });
+    expect([r.status, r.j.target, r.j.toMain]).toEqual([202, { kind: "me", sessionId: parent }, true]);
+    it = await ended(parent, r.j.id);
+    expect(it.answer.text).toStartWith("stub reply: [piayn] The user's feedback on workflow wf1 node a, sent to you instead: rethink a");
+  }, 90_000);
+
+  test("a to-do node handed to a node follows it (D614): its feedback runs that node again and reopens the step; cancelled before it starts, the feedback ends stopped", async () => {
+    const parent = await newSession(c);
+    await call(parent, wf("start", { nodes: [{ id: "w", brief: "write it", writes: ["scratch/**"] }] }));
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    await tool(c, parent, "todo", { set: [{ id: "t", title: "write", by: { workflow: "wf1", node: "w" }, state: "done" }, { id: "u", title: "whole", by: { workflow: "wf1" } }] });
+    expect(code(await c.post(`/api/sessions/${parent}/feedback`, { key: "todo:u", text: "x", requestId: "td0" }))).toEqual([409, "feedback_workflow_run"]);
+    // (plan mode holds a writing node: it waits, not started, until the cancel)
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
+    const r = await c.post(`/api/sessions/${parent}/feedback`, { key: "todo:t", text: "write it again", requestId: "td1" });
+    expect([r.status, r.j.delivery, r.j.target.kind, r.j.target.name]).toEqual([202, "rerun", "workflow", "w"]);
+    let st = await until(parent, (s) => node(s, "w")?.waitsFor === "plan" && s);
+    expect((st.progress?.nodes ?? []).find((x: any) => x.id === "t")?.state).toBe("open");
+    expect((await c.post(`/api/sessions/${parent}/workflows/wf1/cancel`, { nodes: ["w"] })).status).toBe(200);
+    const it = await ended(parent, r.j.id);
+    expect([it.key, it.state, it.why]).toEqual(["todo:t", "stopped", "the node was cancelled"]);
+    st = await until(parent, (s) => s.feedback?.["todo:t"] && s);
+    expect(st.feedback["todo:t"]).toEqual({ open: 0, answered: 0 });
+    expect(code(await c.post(`/api/sessions/${parent}/feedback`, { key: "todo:t", text: "x", requestId: "td2" }))).toEqual([409, "feedback_node_cancelled"]);
+  }, 60_000);
 });
 
 describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the section, deletes, a person's Stop", () => {

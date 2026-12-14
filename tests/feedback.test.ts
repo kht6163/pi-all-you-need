@@ -42,6 +42,9 @@ describe("the pure parts", () => {
     expect(feedbackModelText({ mine: true, node: { id: "a", title: "read" }, text: "check X too" })).toBe(`[piayn] The user's feedback on your to-do step a "read": check X too\n[piayn] If it changes the step, update your plan (todo).`);
     expect(feedbackModelText({ mine: false, node: { id: "a", title: "read" }, text: "t", reopened: true })).toBe(`[piayn] The user's feedback on the work you were given (step a "read"): t\n[piayn] The user reopened it: do it again.`);
     expect(feedbackModelText({ mine: false, text: "t" })).toBe("[piayn] The user's feedback on the work you were given: t");
+    // (Stage 12.2e) a workflow's node; this session's agent told of feedback on work someone else has
+    expect(feedbackModelText({ mine: false, workflow: { run: "wf2", node: "lint" }, text: "t", reopened: true })).toBe("[piayn] The user's feedback on the work you were given (workflow wf2 node lint): t\n[piayn] The user reopened it: do it again.");
+    expect(feedbackModelText({ mine: true, about: "workflow wf2 node lint", text: "t" })).toBe("[piayn] The user's feedback on workflow wf2 node lint, sent to you instead: t\n[piayn] Act on it: update your plan (todo), pass it on, or amend or retry that work.");
     const it = (key: string, state: FeedbackItem["state"]) => ({ key, state }) as FeedbackItem;
     expect(feedbackCounts({ next: 9, items: [it("todo:a", "sent"), it("todo:a", "held"), it("todo:a", "answered"), it("todo:b", "failed"), it("todo:b", "withdrawn")] }))
       .toEqual({ "todo:a": { open: 2, answered: 1 }, "todo:b": { open: 0, answered: 0, failed: 1 } });
@@ -94,8 +97,11 @@ describe("the session's own step", () => {
 
   test("refusals", async () => {
     const codes = async (body: Record<string, unknown>) => { const r = await post(s, body); return [r.status, r.j.code]; };
-    expect(await codes({ key: "wf:wf1:lint", text: "x" })).toEqual([409, "feedback_workflow_later"]);
-    expect(await codes({ key: "todo:f", text: "x" })).toEqual([409, "feedback_workflow_later"]);
+    // (Stage 12.2e) a workflow's node: none here (no such run), a to-do node handed to a run not started
+    expect(await codes({ key: "wf:wf1:lint", text: "x" })).toEqual([404, "feedback_no_node"]);
+    expect(await codes({ key: "wf:lint", text: "x" })).toEqual([400, "feedback_bad_key"]);
+    expect(await codes({ key: "todo:f", text: "x" })).toEqual([409, "feedback_no_owner"]);
+    expect(await codes({ key: "todo:a", text: "x", to: "elsewhere" })).toEqual([400, "feedback_bad_body"]);
     expect(await codes({ key: "todo:e", text: "x" })).toEqual([409, "feedback_no_owner"]);
     expect(await codes({ key: "todo:zz", text: "x" })).toEqual([404, "feedback_no_node"]);
     expect(await codes({ key: "agent:subagent:99999", text: "x" })).toEqual([404, "feedback_no_node"]);
@@ -170,6 +176,12 @@ describe("a subagent", () => {
     expect((await c.post(`/api/sessions/${kid}/delete`, {})).status).toBe(200);
     const g = await post(p, { key: "todo:k", text: "x" });
     expect([g.status, g.j.code, g.j.params]).toEqual([409, "feedback_target_gone", { name: "kid" }]);
+    // (Stage 12.2e) the alternative: to this session's agent, told what it is about; nothing reopened
+    const m = await post(p, { key: "todo:k", text: "pick it up yourself", to: "main" });
+    expect([m.status, m.j.target, m.j.toMain, m.j.reopened]).toEqual([202, { kind: "me", sessionId: p }, true, undefined]);
+    const it = await settled(p, m.j.id);
+    expect([it.key, it.toMain, it.target]).toEqual(["todo:k", true, { kind: "me" }]);
+    expect(it.answer.text).toStartWith(`stub reply: [piayn] The user's feedback on your to-do step k "build" (handed to subagent kid), sent to you instead: pick it up yourself`);
   }, 30_000);
 });
 

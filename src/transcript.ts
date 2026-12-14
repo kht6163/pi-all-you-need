@@ -291,7 +291,8 @@ entryViews.register(SUBAGENT_MESSAGE_KIND, {
 // (item "feedback": what the person wrote, not the frame its model reads; fromId: the parent's session when it came from
 // there); in the parent, when another session got it, a display-only card (to: {kind, name, sessionId}). Both: feedback
 // (its id in the parent's FeedbackDoc), step and title (the to-do node), reopened (a person's redo reopened it).
-const FEEDBACK_TO = ["subagent", "team"];
+// (Stage 12.2e) A workflow's node gets it too: to {kind "workflow", name: the node, run, sessionId}.
+const FEEDBACK_TO = ["subagent", "team", "workflow"];
 entryViews.register(FEEDBACK_ENTRY_KIND, {
   view: (entry, { items, message, src }) => {
     const d = entry.data ?? {};
@@ -303,7 +304,7 @@ entryViews.register(FEEDBACK_ENTRY_KIND, {
     if (message) { items.push({ ...base, ...(NUM_ID.test(String(d.fromId ?? "")) ? { fromId: String(d.fromId) } : {}), ...src }); return; }
     const to = d.to ?? {};
     if (!FEEDBACK_TO.includes(to.kind) || !NUM_ID.test(String(to.sessionId ?? ""))) return;
-    items.push({ ...base, to: { kind: to.kind, name: String(to.name ?? "").slice(0, 40), sessionId: String(to.sessionId) }, ...stamp(entry, d) });
+    items.push({ ...base, to: { kind: to.kind, name: String(to.name ?? "").slice(0, 40), sessionId: String(to.sessionId), ...(to.kind === "workflow" && /^wf\d{1,9}$/.test(String(to.run ?? "")) ? { run: String(to.run) } : {}) }, ...stamp(entry, d) });
   },
 });
 // PiP's reports (Stage 3.3h, src/pip.ts): the batched report message in PiP's conversation (item "pip-report": which
