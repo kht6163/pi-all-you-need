@@ -188,26 +188,14 @@ async function onlySection(base: { render: (input: any) => unknown }, input: any
 }
 
 /**
- * Tools code mode "on" leaves to scripts (Stage 4.1j, D198): not offered to the model (agent.ts selectionChange's
- * modelTools.remove), so their schemas are not in every request (about 3,500 characters), and named in the `codemode`
- * section with one line each. Scripts call them as before (callable). Names: src/lsp/tool.ts LSP_TOOL, LSP_RENAME_TOOL,
- * src/background.ts BACKGROUND_TOOL (tests/codemode.test.ts checks them).
- */
-export const SCRIPT_ONLY_TOOLS: Readonly<Record<string, string>> = {
-  background: "start a long-running command (a server, a watcher) in the background; list, read its output or stop it later",
-  lsp: "ask the project's language server: definition, implementation, references, hover, symbols, diagnostics",
-  lsp_rename: "rename a symbol across the project through its language server",
-};
-/** The line before them (Stage 11.0e, D555: how to look their arguments up, api(), is the codemode tool's description's). */
-export const SCRIPT_ONLY_HEAD = "These tools are for scripts only:";
-
-/**
  * The `codemode` section (Stage 4.1i, D197, after pi-pocket (MIT) 0.27.0's one-line section): pi-durable's lists every
  * tool scripts can call (since Stage 11.0e, D555: by name, its namespaces one line each). With code mode only, that list
  * is how the model knows the tools: kept, with a first line (Stage 4.7o, D227: onlySection). With code mode on, the same
  * tools are offered to the model directly with their schemas, so the list said them twice: the section is one line
  * instead, followed by pi-durable's list of the callable tools that are NOT offered directly (none in a plain session;
- * deferred ones it leaves out itself).
+ * deferred ones it leaves out itself). (Stage 4.1j, D198 left background, lsp and lsp_rename to scripts with code mode
+ * on, a line each here; Stage 12.3q, D630 offers them directly again: the model did not think of a tool it saw as one
+ * line, and waited on CI with a foreground bash.)
  */
 async function codemodeSectionFor(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
   const offered: any[] = input?.agent?.tools ?? [];
@@ -219,14 +207,8 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
   const callableNames = new Set(callable.map((t: any) => String(t?.name)));
   const script = [...new Set([...names].filter((n) => n !== CODEMODE_TOOL_NAME && !n.startsWith(INTERNAL_PREFIX) && callableNames.has(n)).map(toCodemodeIdentifier))];
   const rest = callable.filter((t: any) => !names.has(String(t?.name)));
-  // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, not their declarations
-  const short = rest.filter((t: any) => Object.hasOwn(SCRIPT_ONLY_TOOLS, String(t?.name)) && t?.deferred !== true);
-  const others = rest.filter((t: any) => !short.includes(t));
-  const more = others.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: others, extensions: listedExtensions(input.agent.extensions, others) } })) as string | undefined) : undefined;
-  const parts = [codemodeOnSection(script)];
-  if (short.length) parts.push([SCRIPT_ONLY_HEAD, ...short.map((t: any) => `- tools.${t.name}: ${SCRIPT_ONLY_TOOLS[t.name]}`)].join("\n"));
-  if (more) parts.push(more);
-  return parts.join("\n\n");
+  const more = rest.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: rest, extensions: listedExtensions(input.agent.extensions, rest) } })) as string | undefined) : undefined;
+  return more ? `${codemodeOnSection(script)}\n\n${more}` : codemodeOnSection(script);
 }
 
 /**

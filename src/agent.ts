@@ -5,13 +5,13 @@ import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { AGY_EXTENSION, AGY_GUIDE, AGY_TOOL, createAntigravityTool, type AgyToolDeps } from "./agy-tool.ts"; // the antigravity tool (Stage 9.5j, D451)
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
-import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
-import { createLspTools, LSP_EXTENSION, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
+import { BACKGROUND_EXTENSION, BACKGROUND_TOOL, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
+import { createLspTools, LSP_EXTENSION, LSP_RENAME_TOOL, LSP_TOOL, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool, keepOutput } from "./bash-tool.ts";
 import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
 import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
-import { CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { tierRequest } from "./fast.ts";
 import { containsKnownSecretDeep, createMaskMemo, cutTail, errLine, lineCut, maskClip, maskAll, maskExec, maskExecDeep, type MaskMemo } from "./mask.ts";
@@ -1592,16 +1592,16 @@ export async function openAgent(opts: AgentOptions) {
    * default selection plus code mode and MCP; modelTools for "only": codemode and the tools scripts cannot call
    * (onlyModelTools, Stage 4.7o, D227). `modeChanged` false (only MCP to add):
    * no modelTools key, so the deferred tools tool_search loaded (modelTools.add) stay.
-   * The tools offered (Stage 4.1j, D198; `tools`, else modeChanged writes them): "on" leaves SCRIPT_ONLY_TOOLS to scripts
-   * (modelTools.remove); the deferred archify tool is loaded (modelTools.add) once the session has sent /skill:archify
-   * (`tools.archify`), with the deferred tools `tools.cur` offers now (tool_search's loads) kept.
+   * The tools offered (Stage 4.1j, D198; `tools`, else modeChanged writes them): the deferred archify tool is loaded
+   * (modelTools.add) once the session has sent /skill:archify (`tools.archify`), with the deferred tools `tools.cur`
+   * offers now (tool_search's loads) kept; off and on the same (Stage 12.3q, D630: on no longer removes any).
    */
   const selectionChange = (mode: EffectiveCodeMode, pid?: string, modeChanged = true, tools?: { cur?: any; archify?: boolean }): Record<string, unknown> => {
     const mcp = mcpSelection(pid);
     const add = [...(mode === "off" ? [] : [codemode.extension as any]), ...mcp];
     if (!modeChanged && !tools) return { extensions: { add } };
     if (mode === "only") return { extensions: { add }, modelTools: onlyModelTools(tools?.archify === true) };
-    const modelTools = offeredFilter(mode, tools?.cur, tools?.archify === true);
+    const modelTools = offeredFilter(tools?.cur, tools?.archify === true);
     if (mode === "off") return { extensions: mcp.length ? { add } : null, modelTools };
     return { extensions: { add }, modelTools };
   };
@@ -1744,25 +1744,31 @@ export function onlyModelTools(archify: boolean): { name: string }[] {
   return [CODEMODE_TOOL_NAME, ...ONLY_KEPT_TOOLS, ...(archify ? [ARCHIFY_TOOL] : [])].map((name) => ({ name }));
 }
 /**
- * The offered-tools filter (pi-durable modelTools) for code mode off / on (Stage 4.1j, D198): "on" removes
- * SCRIPT_ONLY_TOOLS (scripts still call them); `add` keeps the deferred tools `cur` offers now (tool_search's loads) and
- * loads archify once the session has sent /skill:archify. null: pi-durable's default (every tool but deferred ones).
+ * The offered-tools filter (pi-durable modelTools) for code mode off / on (Stage 4.1j, D198): `add` keeps the deferred
+ * tools `cur` offers now (tool_search's loads) and loads archify once the session has sent /skill:archify. null:
+ * pi-durable's default (every tool but deferred ones). (Stage 12.3q, D630: "on" removed background, lsp and lsp_rename
+ * until then, for scripts only.)
  */
-export function offeredFilter(mode: "off" | "on", cur: any, archify: boolean): { remove?: { name: string }[]; add: { name: string }[] } | null {
+export function offeredFilter(cur: any, archify: boolean): { add: { name: string }[] } | null {
   const add: { name: string }[] = (cur?.tools ?? []).filter((t: any) => t?.deferred === true && t?.name !== ARCHIFY_TOOL).map((t: any) => ({ name: String(t.name) }));
   if (archify) add.push({ name: ARCHIFY_TOOL });
-  if (mode === "off") return add.length ? { add } : null;
-  return { remove: Object.keys(SCRIPT_ONLY_TOOLS).map((name) => ({ name })), add };
+  return add.length ? { add } : null;
 }
 /**
- * Whether `cur` offers its tools as offeredFilter (onlyModelTools for "only") would for `mode`: "on" offers none of
- * SCRIPT_ONLY_TOOLS, and a session that sent /skill:archify is offered archify when it is installed (not waiting in
- * `deferred`).
+ * The tools code mode "on" left to scripts from Stage 4.1j (D198) to 12.3q (D630): a session that stored that filter
+ * (modelTools.remove) has them callable but not offered; offeredAsWanted sees it, so its next send writes the filter
+ * again, without the removal.
+ */
+const ONCE_SCRIPT_ONLY: readonly string[] = [BACKGROUND_TOOL, LSP_TOOL, LSP_RENAME_TOOL];
+/**
+ * Whether `cur` offers its tools as offeredFilter (onlyModelTools for "only") would for `mode`: off and on offer every
+ * installed one of ONCE_SCRIPT_ONLY, and a session that sent /skill:archify is offered archify when it is installed (not
+ * waiting in `deferred`).
  */
 export function offeredAsWanted(cur: any, mode: EffectiveCodeMode, archify: boolean): boolean {
   if (mode === "only") return !(archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL));
   const offered = new Set<string>((cur?.tools ?? []).map((t: any) => String(t?.name)));
-  if (mode === "on" && Object.keys(SCRIPT_ONLY_TOOLS).some((n) => offered.has(n))) return false;
+  if ((cur?.callable ?? []).some((t: any) => ONCE_SCRIPT_ONLY.includes(String(t?.name)) && !offered.has(String(t?.name)))) return false;
   if (archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL)) return false;
   return true;
 }

@@ -136,7 +136,7 @@ const diagLine = (r: Resolved, path: string, d: any) => `${shown(r.t, path)}:${N
 export function createLspTools(deps: LspToolDeps) {
   const lsp = defineTool({
     name: LSP_TOOL,
-    description: "Ask the project's language server (TypeScript / JavaScript, Python, Rust) about code by meaning, not text: where a name is defined or implemented, every reference to it, its type and docs (hover), a file's symbols, symbols across the workspace, and a file's errors and warnings (diagnostics). Give the file (path), and for a position the 1-based line and the symbol as written on it. Prefer this over grep to follow a name across files or to check a file for type errors after editing it.",
+    description: "Ask the project's language server (TypeScript / JavaScript, Python, Rust) about code by meaning, not text: where a name is defined or implemented, every reference to it, its type and docs (hover), a file's symbols, symbols across the workspace, and a file's errors and warnings (diagnostics). Give the file (path), and for a position the 1-based line and the symbol as written on it. Use it before grep or read to find where a name is defined or implemented, its references or its type in these languages (grep is for text, strings and other languages), and to check a file for type errors after editing it.",
     parameters: Type.Object({
       action: Type.Union(ACTIONS.map((a) => Type.Literal(a)), { description: "What to ask." }),
       path: Type.String({ description: "The file (absolute, or relative to your working folder). For workspace_symbols, any file of the language to search in." }),
@@ -145,7 +145,7 @@ export function createLspTools(deps: LspToolDeps) {
       query: Type.Optional(Type.String({ description: "workspace_symbols: the name (or part of it) to look for." })),
     }),
     replay: "safe",
-    // (Stage 4.1j, D198: scripts call it too; with code mode on it is for scripts only, src/codemode.ts SCRIPT_ONLY_TOOLS)
+    // (Stage 4.1j, D198: scripts call it too; Stage 12.3q, D630: offered directly with code mode on again)
     execute: async (args: any, api: any, context: any) => {
       const action = (ACTIONS as readonly string[]).includes(args?.action) ? String(args.action) : undefined;
       if (!action) return fail(`action is one of ${ACTIONS.join(", ")}.`);
@@ -204,7 +204,7 @@ export function createLspTools(deps: LspToolDeps) {
 
   const rename = defineTool({
     name: LSP_RENAME_TOOL,
-    description: "Rename a symbol everywhere it is used, through the project's language server (TypeScript / JavaScript, Python, Rust): safer than search and replace, as only the references the server resolves change. Give the file, the 1-based line and the symbol as written on it, and the new name. Every change must be inside the project, or nothing is changed.",
+    description: "Rename a symbol everywhere it is used, through the project's language server (TypeScript / JavaScript, Python, Rust): safer than search and replace, as only the references the server resolves change. Give the file, the 1-based line and the symbol as written on it, and the new name. Every change must be inside the project, or nothing is changed. Use it, not edits by hand, to rename in these languages.",
     parameters: Type.Object({
       path: Type.String({ description: "The file (absolute, or relative to your working folder)." }),
       line: Type.Integer({ description: "The 1-based line of the symbol." }),

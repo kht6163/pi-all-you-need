@@ -32,7 +32,7 @@ async function mark(ctx: E2ECtx, tag: string): Promise<{ wait: string; put: () =
   return { wait: `i=0; while [ ! -e '${file}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; rm -f '${file}'`, put: () => writeFileSync(file, "") };
 }
 
-// (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
+// (a codemode script starts it: code mode on, the default; Stage 12.3q, D630 offers it to the model directly too)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
 /** The ticks the output view shows now (the highest n of "tick<n>"). */
 const TICKS = `Math.max(0, ...[...(document.getElementById("bg-pre").textContent.matchAll(/tick(\\d+)/g))].map((m) => Number(m[1])))`;

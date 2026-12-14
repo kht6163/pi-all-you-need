@@ -56,8 +56,8 @@ beforeAll(async () => {
   git(root, "init", "-q"); git(root, "add", "-A"); git(root, "commit", "-q", "-m", "first");
   root = realpathSync(root);
   rust = rustRelease(tmp);
-  // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, they are for scripts
-  // only: Stage 4.1j, D198)
+  // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, too since Stage 12.3q,
+  // D630; for scripts only from Stage 4.1j, D198)
   packages = lspFixture(tmp);
   srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(packages), ...rust.env, PIAYN_STUB_SECRET: SECRET, PATH: NO_CARGO_PATH }, args: ["--code-mode", "off"] });
   c = client(srv.base);

@@ -53,8 +53,10 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * description and schema +224; the section's sentence on one job per request +154): tool todo 1,668, section todo 942,
  * 13,163 measured; the limit raised with it, TOKENS_MAX too. Stage 12.1v (D624, the user's decision of 2026-12-14:
  * section session_tmp, the session's temporary folder — 63 characters (81 when its path is too long for TMPDIR), 92
- * (110) with tags): 13,255 measured; the limit raised with it, TOKENS_MAX too. */
-const LIMIT_OFF = 13_350;
+ * (110) with tags): 13,255 measured; the limit raised with it, TOKENS_MAX too. Stage 12.3q (D630, the user's decision of
+ * 2026-12-14: lsp "use it before grep or read" +119, lsp_rename "not edits by hand" +57, background "a long one you would
+ * only wait on goes here, not in bash" +104): 13,535 measured; the limit raised with it. */
+const LIMIT_OFF = 13_650;
 /**
  * (Stage 11.0e, D555) Code mode off's first request, every item but cwd (its folder's path), in characters as
  * STUB_PROMPT_SIZES counts them: measured on main 02067616 (Pi packages 1.8.0) and the same after 1.9.0 and the code mode
@@ -63,7 +65,7 @@ const LIMIT_OFF = 13_350;
  */
 const OFF_SIZES = {
   sections: { preamble: 476, todo: 942 /* Stage 12.3a, D625: +154, one job per request */ },
-  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3799 /* Stage 12.1r, D618: +27, read-only does not block MCP tools */, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655, todo: 1668 /* Stage 12.2b, D622: +114, decision; Stage 12.3a, D625: +224, jobs */ },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3799 /* Stage 12.1r, D618: +27, read-only does not block MCP tools */, ask: 970, lsp: 1550, lsp_rename: 840, background: 1759 /* Stage 12.3q, D630: +119, +57, +104 */, todo: 1668 /* Stage 12.2b, D622: +114, decision; Stage 12.3a, D625: +224, jobs */ },
 };
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
@@ -80,8 +82,11 @@ const OFF_SIZES = {
  * script-only head without what that description says (566, -198): 8,553; the limit lowered with it. Stage 11.9r
  * (D598, D599, as off: +2,030): 10,595; the limit raised with it. Stage 12.2b (D622, as off: +114): 10,871 measured;
  * the limit raised with it. Stage 12.3a (D625, as off: +378): 11,249 measured; the limit raised with it. Stage 12.1v
- * (D624, as off: +92): 11,341 measured; the limit raised with it. */
-const LIMIT_ON = 11_450;
+ * (D624, as off: +92): 11,341 measured; the limit raised with it. Stage 12.3q (D630, the user's decision of 2026-12-14,
+ * D198 reversed: background, lsp and lsp_rename offered directly again, their schemas as off's 4,149, the section's
+ * script-only lines -316; the model did not reach for a tool it saw as one line): 15,174 measured, about 5,520 real
+ * tokens; the limit raised with it, TOKENS_MAX too. */
+const LIMIT_ON = 15_300;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
  * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
@@ -107,8 +112,8 @@ const LIMIT_ONLY = 9_450;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5); Stage 11.9r
  * (D598: the todo tool and section on by default, +2,030 off and on): about 4,600. Stage 12.2b (D622: the todo tool's
  * decision, +114): about 4,690. Stage 12.3a (D625: jobs, +378): about 4,820. Stage 12.1v (D624: session_tmp, +92):
- * about 4,850. */
-const TOKENS_MAX = 13_350;
+ * about 4,850. Stage 12.3q (D630: background, lsp and lsp_rename offered with code mode on, +3,833): about 5,560. */
+const TOKENS_MAX = 15_300;
 const tokens = (chars: number) => Math.round(chars / 2.75);
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 type Mode = "off" | "on" | "only";
@@ -157,8 +162,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
   expect([off.sizes.system, on.sizes.system]).toEqual([0, 0]); // (all of the prompt is in sections)
   expect(Object.keys(off.sizes.tools)).not.toContain("codemode");
   expect(Object.keys(on.sizes.tools)).toContain("codemode");
-  // (Stage 4.1j, D198) archify waits for /skill:archify; with code mode on, lsp, lsp_rename and background are for scripts
-  expect(["archify", "background", "lsp", "lsp_rename"].map((n) => [n in off.sizes.tools, n in on.sizes.tools])).toEqual([[false, false], [true, false], [true, false], [true, false]]);
+  // (Stage 4.1j, D198) archify waits for /skill:archify; (Stage 12.3q, D630) lsp, lsp_rename and background offered in
+  // off and on alike (D198 left them to scripts in on), with the same schemas
+  expect(["archify", "background", "lsp", "lsp_rename"].map((n) => [n in off.sizes.tools, n in on.sizes.tools])).toEqual([[false, false], [true, true], [true, true], [true, true]]);
+  expect([on.sizes.tools.background, on.sizes.tools.lsp, on.sizes.tools.lsp_rename]).toEqual([OFF_SIZES.tools.background, OFF_SIZES.tools.lsp, OFF_SIZES.tools.lsp_rename]);
   expect(off.total <= LIMIT_OFF ? "" : over("code mode off", off, LIMIT_OFF)).toBe("");
   expect(on.total <= LIMIT_ON ? "" : over("code mode on", on, LIMIT_ON)).toBe("");
 }, 60_000);
@@ -175,9 +182,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * tool team 3,822, 13,088; the limit 100 over it again. Stage 11.9r (D598, D599: the todo tool and section on by
  * default, as on +2,042): about 15,130; the limit raised with it. Stage 12.2b (D622, as on: +114): 15,406 measured; the
  * limit raised with it. Stage 12.3a (D625, as on: +378): 15,784 measured; the limit raised with it. Stage 12.1v
- * (D624, as on: +92): 15,876 measured; the limit raised with it.
+ * (D624, as on: +92): 15,876 measured; the limit raised with it. Stage 12.3q (D630, as on: +3,833): 19,709 measured;
+ * the limit raised with it.
  */
-const LIMIT_TEAMS = 16_000;
+const LIMIT_TEAMS = 19_850;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const on = await measure(S.on);
@@ -188,7 +196,7 @@ test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's secti
   expect(teams.total <= LIMIT_TEAMS ? "" : over("teams on", teams, LIMIT_TEAMS)).toBe("");
 }, 60_000);
 
-test("code mode on: a script calls the tools left to scripts (background, lsp, lsp_rename), which the model is not offered (Stage 4.1j, D198)", async () => {
+test("code mode on: the model calls background directly and a script calls background, lsp, lsp_rename (Stage 12.3q, D630; for scripts only from Stage 4.1j, D198)", async () => {
   const c = client(S.on.base);
   const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
   const [t] = await runTools(c, id, 'STUB_CODE:return await tools.background({ action: "list" })');
@@ -197,7 +205,7 @@ test("code mode on: a script calls the tools left to scripts (background, lsp, l
   const [k] = await runTools(c, id, "STUB_CODE:return JSON.stringify([typeof tools.lsp, typeof tools.lsp_rename])");
   expect(String(k.output)).toContain('["function","function"]');
   const [d] = await runTools(c, id, 'STUB_TOOL:background {"action":"list"}');
-  expect(String(d.output)).toContain("Tool background is not available");
+  expect([d.name, d.status, String(d.output)]).toEqual(["background", "done", expect.stringContaining("No background tasks")]);
 }, 60_000);
 
 /** At most this many characters in a new session's first request for the todo tool and its section (Stage 11.9r, D598; measured: see the log; Stage 12.2b, D622: decision, off +2,232, on +2,244; Stage 12.3a, D625: jobs, off +2,610, on +2,622, only +948). */

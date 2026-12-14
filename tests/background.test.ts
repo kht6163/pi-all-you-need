@@ -19,7 +19,7 @@ import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
-/** Code mode off: the stub model calls the tool directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198). */
+/** Code mode off: the stub model calls the tool directly (with code mode on, the default, too since Stage 12.3q, D630; for scripts only from Stage 4.1j, D198). */
 const CODE_OFF = ["--code-mode", "off"];
 const tmp = tmpHome("piayn-bg-");
 const SECRET = "bg-secret-value-0123456789abcdef";
