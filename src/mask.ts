@@ -939,10 +939,13 @@ function safeCutAt(text: string, off: number, floor: number): number {
     if (limit <= 0) return 0;
     const lo = Math.max(0, floor - 1);
     // The last space, \n or \t at or before i, plus one; 0 if none (before 12.1m the largest of three lastIndexOf, which
-    // take a position past the end as the last character and a negative one as 0). Nothing below lo is read: the answer
-    // would be below floor.
+    // take a position past the end as the last character). Nothing below lo is read: the answer would be below floor.
+    // (Stage 12.3l) Before position 0 there is none: lastIndexOf takes a negative position as 0, so an occurrence at 0
+    // of a secret that starts with whitespace cut after that whitespace, and the rest of the secret, masked on its
+    // own, did not match and streamed out (a block or held bash output starting with such a secret).
     const wsBefore = (i: number) => {
-        for (let j = Math.min(Math.max(i, 0), total - 1); j >= lo; j--) if (isWsCode(text.charCodeAt(j - off))) return j + 1;
+        if (i < 0) return 0;
+        for (let j = Math.min(i, total - 1); j >= lo; j--) if (isWsCode(text.charCodeAt(j - off))) return j + 1;
         return 0;
     };
     let cut = wsBefore(limit);

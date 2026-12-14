@@ -1035,7 +1035,7 @@ logs a warning naming where it came from (never the value).
   output with no whitespace for `STREAM_HOLD_MAX` = 64 KiB is released except a short tail (see the token section
   above), so a stream holds at most 64 KiB + one chunk and output keeps flowing (256 MiB of key-like lines with no
   END: held ≤ ~200 characters, RSS flat, ~0.5 s; 64 MiB without whitespace: held ≤ 64 KiB, first output after
-  128 KiB). 1 MiB of prose in 64-character steps: ~0.7 s through `StreamingPrefix`, ~30-50 ms through `StreamMasker`.
+  128 KiB). 1 MiB of prose in 64-character steps: ~30 ms through `StreamingPrefix` (told each delta), ~30-50 ms through `StreamMasker`.
 - Streamed text and thinking hold back up to the last 128 characters (cut at whitespace) until more arrives or the
   stream ends, so a known secret split across chunks is still caught. The hold-back is at least the longest known
   secret minus one, and the cut never falls inside a known secret, so secrets that contain whitespace (a `Bearer …`

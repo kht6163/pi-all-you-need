@@ -221,7 +221,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const M = (await import(`../src/mask.ts?eq-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts"); // a known set of its own
     const known: string[] = [];
     const add = (s: string) => { expect(M.registerSecret(s)).toBe(true); known.push(s); };
-    const SECRETS = ["eq-plain-secret-0123456789", "Bearer eq-header-value-998877665544", "eq tab\tand space secret 42", " eq-leading-space-secret-77", "eq-\u{1F511}-surrogate-\u{1D11E}-secret-99", `eq-long ${"L".repeat(150)} secret`];
+    const SECRETS = ["eq-plain-secret-0123456789", "Bearer eq-header-value-998877665544", "eq tab\tand space secret 42", " eq-leading-space-secret-77", "eq-\u{1F511}-surrogate-\u{1D11E}-secret-99", `eq-long ${"L".repeat(150)} secret`, "\teq-leading-tab-secret-88"];
     for (const s of SECRETS) add(s);
     const LATER = [`eq-later ${"m".repeat(200)} secret`, `eq-latest\n${"n".repeat(260)}\nsecret`]; // longer than all before
     let seed = 12101;
@@ -238,12 +238,12 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const mask = M.maskExec;
     const counts = { steps: 0, notExtension: 0, ahead: 0, behind: 0, registered: 0 };
     for (let round = 0; round < 40; round++) {
-      // Starts with a secret that starts with whitespace. The pre-12.1m cut has a quirk there that 12.1m keeps (output
-      // the same): lastIndexOf at the negative position -1 looks at index 0, so the cut lands after that whitespace and
-      // the rest of the secret is masked on its own (not matched): maskedStreamingPrefix of the whole text differs.
+      // Starts with a secret that starts with whitespace (space or tab). Before 12.3l the cut went to after that
+      // whitespace (lastIndexOf at the negative position -1 looks at index 0) and the rest of the secret streamed out
+      // unmasked; the reference has the same fix, and the definition below must hold in these rounds too.
       const leading = round % 10 === 3;
       let learned = false;
-      let text = leading ? SECRETS[3]! : "";
+      let text = leading ? `${SECRETS[round % 20 === 3 ? 3 : 6]}${"x".repeat(200)}` : ""; // no other whitespace past the hold-back
       while (text.length < (round % 4 === 0 ? 20000 : 3000)) text += piece();
       const ref = oldStreamingPrefix(mask, known, M.HOLD_BACK), whole = new M.StreamingPrefix(mask), told = new M.StreamingPrefix(mask);
       const check = (cur: string, added?: string) => {
@@ -251,7 +251,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
         expect(whole.get(cur)).toBe(want);
         expect(told.get(cur, added)).toBe(want);
         // The definition; not after a value is learned mid-round: its earlier occurrences may be out already (old and new).
-        if (!leading && !learned) expect(M.maskedStreamingPrefix(cur, mask)).toBe(want);
+        if (!learned) expect(M.maskedStreamingPrefix(cur, mask)).toBe(want);
         expect(whole.held).toBe(ref.held);
         expect(told.held).toBe(ref.held);
         counts.steps++;
@@ -344,6 +344,11 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const th = { type: "thinking", thinking: "" }, tx = { type: "text", text: "" };
     const m: any = { role: "assistant", content: [th, tx], stopReason: "stop" };
     const plan: { block: 0 | 1; delta: string; lag: number }[] = [];
+    // (Stage 12.3l) Both blocks start with a secret that starts with whitespace, then no whitespace past the hold-back:
+    // before, the cut went to after that space and the rest of the secret streamed out unmasked in the next partials.
+    const lead = " models-lead-secret-97531";
+    registerSecret(lead);
+    for (const block of [0, 1] as const) plan.push({ block, delta: `${lead}${"z".repeat(150)}`, lag: 0 });
     for (let total = 0; total < 24000;) {
       const size = [1 + Math.floor(rnd() * 30), 64, 170, 300][Math.floor(rnd() * 4)]!, lag = Math.floor(rnd() * 5);
       for (let k = 3 + Math.floor(rnd() * 20); k > 0; k--) {
@@ -382,12 +387,16 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
   });
 });
 
-/** (Stage 12.1m) StreamingPrefix as it was before 12.1m (src/mask.ts at d51e5248), over an explicit list of known values. */
+/**
+ * (Stage 12.1m) StreamingPrefix as it was before 12.1m (src/mask.ts at d51e5248), over an explicit list of known values,
+ * with 12.3l's fix: no whitespace before position 0 (lastIndexOf takes -1 as 0, which let a block that starts with a
+ * whitespace-led secret release that whitespace alone and then the rest of the secret unmasked).
+ */
 function oldStreamingPrefix(mask: (s: string) => string, known: string[], HOLD_BACK: number) {
   const safeCut = (text: string) => {
     const limit = text.length - Math.max(HOLD_BACK, Math.max(0, ...known.map((s) => s.length)) - 1);
     if (limit <= 0) return 0;
-    const wsBefore = (i: number) => Math.max(text.lastIndexOf(" ", i), text.lastIndexOf("\n", i), text.lastIndexOf("\t", i)) + 1;
+    const wsBefore = (i: number) => i < 0 ? 0 : Math.max(text.lastIndexOf(" ", i), text.lastIndexOf("\n", i), text.lastIndexOf("\t", i)) + 1;
     let cut = wsBefore(limit);
     for (let prev = -1; cut > 0 && cut !== prev;) {
       prev = cut;
@@ -415,9 +424,12 @@ function oldStreamingPrefix(mask: (s: string) => string, known: string[], HOLD_B
 
 
 describe("Stage 1.6 review 3 (whitespace secrets in streams)", () => {
-  const WS_SECRETS = ["Bearer ws-secret-token-0123456789abcdef", "correct horse battery staple 9f8e7d", "tab\tseparated\tsecret-value-42", "two line\nsecret value-77x"];
-  const buildText = (rnd: () => number) => {
-    let t = "";
+  // (Stage 12.3l) The last three start with whitespace (space, tab, CRLF); some texts start with one of them (a block's or
+  // bash output's first characters): before 12.3l the cut went to after that whitespace and the rest of the secret was
+  // released unmasked (StreamingPrefix, and StreamMasker once its held text started with one).
+  const WS_SECRETS = ["Bearer ws-secret-token-0123456789abcdef", "correct horse battery staple 9f8e7d", "tab\tseparated\tsecret-value-42", "two line\nsecret value-77x", " lead space secret-5150x", "\tlead-tab-secret-6060", "\r\nlead-crlf-secret-7070"];
+  const buildText = (rnd: () => number, start = "") => {
+    let t = start;
     for (let i = 0; i < 40; i++) {
       const r = rnd();
       if (r < 0.2) t += WS_SECRETS[Math.floor(rnd() * WS_SECRETS.length)];
@@ -434,7 +446,7 @@ describe("Stage 1.6 review 3 (whitespace secrets in streams)", () => {
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     let checked = 0;
     for (let round = 0; round < 60; round++) {
-      const text = buildText(rnd);
+      const text = buildText(rnd, round % 5 === 0 ? WS_SECRETS[4 + ((round / 5) % 3)]! : "");
       const full = maskExec(text);
       for (const sec of WS_SECRETS) expect(full).not.toContain(sec);
       // what a correct prefix may show: only what the fully masked text shows (prefix-only fragments are not secrets)
@@ -468,6 +480,16 @@ describe("Stage 1.6 review 3 (whitespace secrets in streams)", () => {
       }
     }
     expect(checked).toBeGreaterThan(5000);
+    // (Stage 12.3l) Bash output: a release cut right before a whitespace-led secret leaves the held text starting with
+    // it; the next cut must not split off that whitespace (before: " " released, then the rest unmasked).
+    const out = `${"words ".repeat(30)}${WS_SECRETS[4]}${"y".repeat(200)} end`;
+    for (const size of [1, 7, 64]) {
+      const chunks: string[] = [];
+      const m = new StreamMasker((x) => chunks.push(x));
+      for (let i = 0; i < out.length; i += size) m.push(out.slice(i, i + size));
+      m.flush();
+      expect(chunks.join("")).toBe(maskExec(out));
+    }
   }, 120000);
   test("F-1: a Bearer header value split right at the space never shows up in a model stream (maskingModels)", async () => {
     const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
