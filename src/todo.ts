@@ -47,7 +47,7 @@ import { ProgressDoc, stepText, type ProgressLists } from "./progress.ts";
 import { Type } from "./schema.ts";
 import {
   TODO_AFTER, TODO_DECISION, TODO_DECISIONS, TODO_HISTORY, TODO_ID, TODO_JOB_NAME, TODO_JOBS, TODO_NODES, TODO_NOTE, TODO_NOTES, TODO_STATES, TODO_TITLE,
-  todoByName, todoCount, todoJobs, todoMine, todoNow, todoOrder,
+  todoByName, todoCount, todoCounted, todoJobs, todoMine, todoNow, todoOrder,
   type TodoBy, type TodoJob, type TodoNode, type TodoPlan, type TodoState,
 } from "./shared/todo.ts";
 
@@ -392,8 +392,9 @@ export function applyTodoCall(was: readonly TodoNode[] | { nodes?: readonly Todo
  * With none of mine ready (Stage 12.0f, D614): my next one and what it waits for (whose, when it is someone else's);
  * `handed`: the nodes a doing mark left as they are (handed to someone: they follow their owner).
  */
-export function todoReply(nodes: readonly TodoNode[] | undefined, warn: readonly string[] = [], handed: readonly string[] = [], touched: readonly TodoJobTouch[] = []): string {
-  if (!nodes?.length) return "Plan cleared.";
+export function todoReply(all: readonly TodoNode[] | undefined, warn: readonly string[] = [], handed: readonly string[] = [], touched: readonly TodoJobTouch[] = [], jobs?: readonly TodoJob[]): string {
+  if (!all?.length) return "Plan cleared.";
+  const nodes = openOf(all, jobs);
   const c = todoCount(nodes);
   const others = nodes.filter((n) => !todoMine(n) && (n.state === "open" || n.state === "doing")).length;
   const mine = todoNow(nodes, {});
@@ -427,10 +428,22 @@ function handedBy(nodes: readonly TodoNode[], handed: readonly string[]): Map<st
   return out;
 }
 
-/** todo({}): the plan, one line a node in column order (id, state, title, owner, what it waits for, note). */
+/**
+ * (Stage 12.3k, D628) The nodes the answers and the card count: the open jobs' (todoCounted), or every node once all
+ * ended ("Every node is done." as before: a plan with named jobs is no longer cleared, so it can be one).
+ */
+function openOf(nodes: readonly TodoNode[], jobs: readonly TodoJob[] | undefined): readonly TodoNode[] {
+  const open = todoCounted(nodes, jobs);
+  return open.length ? open : nodes;
+}
+
+/**
+ * todo({}): the plan, one line a node in column order (id, state, title, owner, what it waits for, note). (Stage 12.3k,
+ * D628) An ended job is its head line alone (its name and numbers): it stays in the plan, its nodes not listed again.
+ */
 export function todoList(nodes: readonly TodoNode[] | undefined, jobs?: readonly TodoJob[]): string {
   if (!nodes?.length) return "There is no plan: set one with todo {set: [{id, title, job, after?, by?}]}.";
-  const c = todoCount(nodes);
+  const c = todoCount(openOf(nodes, jobs));
   const line = (n: TodoNode) => {
     const by = todoByName(n.by), kind = !n.by || "me" in n.by ? "" : "subagent" in n.by ? "subagent" : "team" in n.by ? "team member" : "workflow";
     return `- ${n.id} [${n.state}] "${n.title}"${by ? ` by ${kind} ${by}` : ""}${n.after?.length ? ` after ${n.after.join(", ")}` : ""}${n.note ? ` — ${n.note}` : ""}`;
@@ -441,15 +454,17 @@ export function todoList(nodes: readonly TodoNode[] | undefined, jobs?: readonly
   const known = new Set(views.map((v) => v.id));
   const out = [`Plan ${c.done}/${c.total}, ${views.length} jobs:`];
   for (const v of views) {
-    out.push(`${v.id ? `Job "${v.name}"` : "No job"} ${v.done}/${v.total}${v.archived ? " (ended; its nodes archived)" : v.state === "done" ? " (ended)" : ""}${v.archived ? "" : ":"}`);
-    if (!v.archived) out.push(...todoOrder(nodes.filter((n) => (v.id ? n.job === v.id : !n.job || !known.has(n.job)))).map(line));
+    const ended = v.archived || v.state === "done";
+    out.push(`${v.id ? `Job "${v.name}"` : "No job"} ${v.done}/${v.total}${v.archived ? " (ended; its nodes archived)" : v.state === "done" ? " (ended)" : ""}${ended ? "" : ":"}`);
+    if (!ended) out.push(...todoOrder(nodes.filter((n) => (v.id ? n.job === v.id : !n.job || !known.has(n.job)))).map(line));
   }
   return out.join("\n");
 }
 
 /** A plan's card numbers (the tool card's line, as the progress tool's: {done, total, blocked?, now?}), or null for none. */
-export function todoCardOf(nodes: readonly TodoNode[] | undefined): { done: number; total: number; blocked?: number; now?: string } | null {
-  if (!nodes?.length) return null;
+export function todoCardOf(all: readonly TodoNode[] | undefined, jobs?: readonly TodoJob[]): { done: number; total: number; blocked?: number; now?: string } | null {
+  if (!all?.length) return null;
+  const nodes = openOf(all, jobs);
   const c = todoCount(nodes);
   if (!(c.total > 0)) return null;
   const now = todoNow(nodes);
@@ -531,7 +546,7 @@ export function createTodoTool(deps: TodoToolDeps) {
       if (r.changed) deps.changed(String(cid));
       const nodes = r.nodes ?? undefined;
       const jobs = list ? undefined : todoCardJobs(nodes, r.jobs, r.touched);
-      return text(list ? todoList(nodes, r.jobs) : todoReply(nodes, r.warn, r.handed, r.touched), { details: { progress: todoCardOf(nodes), todo: true, ...(jobs ? { jobs } : {}) } });
+      return text(list ? todoList(nodes, r.jobs) : todoReply(nodes, r.warn, r.handed, r.touched, r.jobs), { details: { progress: todoCardOf(nodes, r.jobs), todo: true, ...(jobs ? { jobs } : {}) } });
     },
   });
 }

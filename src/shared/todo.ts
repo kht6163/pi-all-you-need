@@ -193,6 +193,18 @@ export function todoCount(nodes: readonly Pick<TodoNode, "state">[]): { done: nu
 }
 /** Whether a plan has open work (an open, doing or blocked node). */
 export const todoOpen = (nodes: readonly Pick<TodoNode, "state">[] | undefined): boolean => !!nodes?.some((n) => n.state === "open" || n.state === "doing" || n.state === "blocked");
+/**
+ * (Stage 12.3k, D628) The nodes a plan's numbers count (the list row, the state's, the tool's answer and card): with
+ * named jobs, those of the jobs still open (the unnamed nodes as one job, as todoJobs) — an ended job stays in the plan
+ * until the node limit archives it, out of the numbers; none when every job ended. Without named jobs, every node.
+ */
+export function todoCounted<T extends Pick<TodoNode, "state" | "job">>(nodes: readonly T[], jobs?: readonly Pick<TodoJob, "id">[]): T[] {
+  if (!jobs?.length) return [...nodes];
+  const known = new Set(jobs.map((j) => j.id));
+  const group = (n: T): string => (n.job && known.has(n.job) ? n.job : "");
+  const open = new Set(nodes.filter((n) => todoOpen([n])).map(group));
+  return nodes.filter((n) => open.has(group(n)));
+}
 
 /** (Stage 12.3a, D625) A job as the screen reads it: its numbers, a state of its stored nodes, when it moved last. */
 export type TodoJobView = {

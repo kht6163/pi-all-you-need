@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { agState, agentMap, TODO_SYMBOL, todoWaits, type AgentMap, type TodoCard } from "../../lib/agent-graph.ts";
+import { agState, agentMap, mapOpenTodo, TODO_SYMBOL, todoWaits, type AgentMap, type TodoCard } from "../../lib/agent-graph.ts";
 import { todoOrder } from "../../../src/shared/todo.ts";
 
 /** The plan of `state` as the popover draws it, or null with no to-do nodes (an older list: the steps instead). */
@@ -37,8 +37,9 @@ function Owner({ c }: { c: TodoCard }): ReactNode {
 
 export function TodoNodes({ m }: { m: AgentMap }): ReactNode {
   const t = useT();
-  const plan = m.todo.map((c) => c.node);
-  const cards = todoOrder(plan).map((n) => m.todo.find((c) => c.node === n)!);
+  // (Stage 12.3k, D628) the open jobs' nodes, as the head's numbers (an ended job is the Work map's line)
+  const open = mapOpenTodo(m), plan = open.map((c) => c.node);
+  const cards = todoOrder(plan).map((n) => open.find((c) => c.node === n)!);
   return (
     <ol className="pp-nodes">
       {cards.map((c) => {

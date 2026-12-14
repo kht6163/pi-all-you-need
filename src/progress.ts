@@ -29,7 +29,7 @@
 import { createHash } from "node:crypto";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { maskClip } from "./mask.ts";
-import { todoByName, todoCount, todoJobs, todoNow, todoOrder, TODO_JOB_NAME, TODO_JOBS, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoJob, type TodoJobView, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
+import { todoByName, todoCount, todoCounted, todoJobs, todoNow, todoOrder, TODO_JOB_NAME, TODO_JOBS, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoJob, type TodoJobView, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
 import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { TodoNudge } from "./work-gate.ts";
@@ -135,7 +135,8 @@ export const messageText = (content: unknown): string => typeof content === "str
 export const toolNodes = (list: StepList): TodoNode[] => list.steps.map((s, i) => ({ id: `t${i + 1}`, title: s.text, state: s.state }));
 /** A todo plan as a list: its nodes in column order, dropped ones out of the counts and steps, doing as open. */
 export function todoStepList(plan: TodoPlan): StepList & { nodes: TodoNode[]; jobs?: TodoJob[] } {
-  const c = todoCount(plan.nodes);
+  // (Stage 12.3k, D628) the numbers: the open jobs' nodes when it has named ones (0/0 once every job ended: no row)
+  const c = todoCount(todoCounted(plan.nodes, plan.jobs));
   const steps = todoOrder(plan.nodes).filter((n) => n.state !== "dropped").map((n) => ({ text: n.title, state: (n.state === "doing" ? "open" : n.state) as StepState }));
   return { steps: steps.slice(0, STEPS_KEPT), total: c.total, done: c.done, blocked: c.blocked, key: plan.key, at: plan.at, nodes: plan.nodes, ...(plan.jobs?.length ? { jobs: plan.jobs } : {}) };
 }
@@ -172,8 +173,12 @@ export function nowStep(steps: readonly Step[]): { text: string; blocked?: true 
 
 /** Every step done: what a person's next message clears. */
 export const allDone = (list: Pick<Checklist, "done" | "total"> | undefined): boolean => !!list && list.total > 0 && list.done === list.total;
-/** (Stage 11.9r) A todo plan whose every node is done or dropped (one at least): what a person's next message clears. */
-export const todoAllDone = (plan: Pick<TodoPlan, "nodes"> | undefined): boolean => !!plan?.nodes?.length && plan.nodes.every((n) => n.state === "done" || n.state === "dropped");
+/**
+ * (Stage 11.9r) A todo plan whose every node is done or dropped (one at least): what a person's next message clears.
+ * (Stage 12.3k, D628: D292 in part) Not one with named jobs: it stays, its ended jobs folded on the screen, until the
+ * node and job limits archive and drop the oldest ended (src/todo.ts applyTodoCall).
+ */
+export const todoAllDone = (plan: Pick<TodoPlan, "nodes" | "jobs"> | undefined): boolean => !!plan?.nodes?.length && !plan.jobs?.length && plan.nodes.every((n) => n.state === "done" || n.state === "dropped");
 
 /**
  * (Stage 11.9r) A todo node as the session state carries it: title cut to STEP_SHOWN, note to TODO_NOTE_SHOWN.
@@ -202,7 +207,9 @@ export const todoNodeView = (n: TodoNode): TodoNodeView => {
  */
 export type ProgressState = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true; source: ListSource; steps: Step[]; nodes?: TodoNodeView[]; jobs?: TodoJobView[] };
 export function progressState(list: ShownList | undefined): { progress?: ProgressState } {
-  if (!list || !(list.total > 0)) return {};
+  // (Stage 12.3k, D628) a plan whose every named job ended is kept: its nodes and jobs still go (the Work map), with
+  // 0/0 for numbers (the web's progressOf reads none: no row, no overview row — as a cleared one)
+  if (!list || !(list.total > 0 || (list.nodes?.length && list.jobs?.length))) return {};
   const steps = list.steps.slice(0, STEPS_KEPT).map((s) => ({ text: stepText(s.text, STEP_SHOWN), state: s.state }));
   const mine = list.nodes ? todoNowText(list.nodes) : undefined;
   // (a plan: its node now, else only blocked ones left — or waiting behind them — the first blocked one)
@@ -221,7 +228,7 @@ function jobsOf(list: ShownList): { jobs?: TodoJobView[] } {
 export type RunningProgress = { done: number; total: number; blocked?: number; now?: string; nowBlocked?: true };
 export function runningProgress(doc: ProgressLists | undefined): RunningProgress | undefined {
   const p = progressState(shownList(doc)).progress;
-  if (!p) return undefined;
+  if (!p || !(p.total > 0)) return undefined;
   const { steps: _s, source: _src, nodes: _n, jobs: _j, ...rest } = p;
   return rest;
 }

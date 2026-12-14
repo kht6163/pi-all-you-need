@@ -414,7 +414,7 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
     expect(todoReply(r.nodes!, r.warn, [], r.touched)).toMatch(/New job "New"\. Ended job "Old" archived \(the plan's 50-node limit\)\.$/);
     const views = todoJobs(planOf(r));
     expect(views.map((v) => [v.id, v.state, v.done, v.total, v.archived ?? false])).toEqual([["j1", "done", 20, 20, true], ["j2", "done", 19, 19, false], ["j3", "open", 0, 15, false]]);
-    expect(todoList(r.nodes!, r.jobs).split("\n").slice(0, 3)).toEqual(["Plan 19/34, 3 jobs:", 'Job "Old" 20/20 (ended; its nodes archived)', 'Job "Mid" 19/19 (ended):']);
+    expect(todoList(r.nodes!, r.jobs).split("\n").slice(0, 3)).toEqual(["Plan 0/15, 3 jobs:", 'Job "Old" 20/20 (ended; its nodes archived)', 'Job "Mid" 19/19 (ended)']); // (Stage 12.3k: the open jobs' numbers, an ended job one line)
     // its name again: the job takes nodes (no longer archived)
     const back = call(applyTodoCall(planOf(r), { add: [{ id: "o-redo", title: "redo", job: "old" }] }, T3));
     expect(back.jobs![0]).toEqual({ id: "j1", name: "Old", at: T0, ...(back.jobs![0]!.from ? { from: back.jobs![0]!.from } : {}) });
@@ -444,7 +444,8 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
     // a plan without jobs: no jobs field, the list as before
     expect(progressState(shownList({ todo: todoPlanOf([{ id: "a", title: "a", state: "open" }], 1) })).progress).not.toHaveProperty("jobs");
     expect(todoJobs({ nodes: p.nodes!.map(({ job: _j, ...n }) => n) })).toEqual([]);
-    expect(todoList(p.nodes!, p.jobs)).toBe('Plan 1/4, 3 jobs:\nNo job 0/1:\n- u [doing] "tidy"\nJob "MCP blocked" 0/2:\n- m1 [open] "find the MCP fault"\n- m2 [blocked] "fix it" after m1\nJob "Scroll follow" 1/1 (ended):\n- s1 [done] "follow the end"');
+    // (Stage 12.3k, D628) an ended job is its head line alone; the numbers are the open jobs'
+    expect(todoList(p.nodes!, p.jobs)).toBe('Plan 0/3, 3 jobs:\nNo job 0/1:\n- u [doing] "tidy"\nJob "MCP blocked" 0/2:\n- m1 [open] "find the MCP fault"\n- m2 [blocked] "fix it" after m1\nJob "Scroll follow" 1/1 (ended)');
     // the card: the jobs this call changed, with their numbers (the chips' source); none without
     expect(todoCardJobs(p.nodes!, p.jobs, p.touched)).toEqual([{ id: "j1", name: "MCP blocked", done: 0, total: 2 }, { id: "j2", name: "Scroll follow", done: 1, total: 1 }]);
     expect(todoCardJobs(two.nodes!, two.jobs, undefined)).toBeUndefined();
@@ -452,5 +453,27 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
     expect(progressCall({ progress: { done: 0, total: 2 }, jobs: [{ id: "j1", name: `MCP ${SECRET}`, done: 0, total: 2, new: true }, { id: "x", name: "bad", done: 0, total: 1 }, { id: "j2", name: "n", done: 3, total: 1 }] }))
       .toEqual({ done: 0, total: 2, jobs: [{ id: "j1", name: "MCP [REDACTED]", done: 0, total: 2, new: true }] });
     expect(progressCall({ progress: { done: 0, total: 2 } })).toEqual({ done: 0, total: 2 });
+  });
+
+  test("(Stage 12.3k, D628) an ended job stays in the plan out of the numbers: the row, the state's, the answers and the card count the open jobs; all ended: no row, the plan kept", () => {
+    const p = call(applyTodoCall(planOf(two), { add: [{ id: "u", title: "tidy", state: "doing" }], done: ["s1"], blocked: ["m2"] }, T1));
+    const plan = { todo: todoPlanOf(p.nodes!, T1, p.jobs) };
+    const st = progressState(shownList(plan)).progress!;
+    expect([st.done, st.total, st.blocked, st.nodes!.length]).toEqual([0, 3, 1, 4]);
+    expect(progressRow(shownList(plan))).toEqual({ done: 0, total: 3, blocked: 1, now: "tidy" });
+    expect(runningProgress(plan)).toEqual({ done: 0, total: 3, blocked: 1, now: "tidy" });
+    expect(todoCardOf(p.nodes!, p.jobs)).toEqual({ done: 0, total: 3, blocked: 1, now: "tidy" });
+    expect(todoReply(p.nodes!, [], [], [], p.jobs)).toBe('Plan 0/3, 1 blocked. Next for you: u "tidy".');
+    // every job ended: what a person's next message no longer clears (todoAllDone), no row, the state's nodes and jobs still
+    const end = call(applyTodoCall(planOf(p), { done: ["u", "m1", "m2"] }, T2));
+    const kept = { todo: todoPlanOf(end.nodes!, T2, end.jobs) };
+    expect([todoAllDone(kept.todo), progressRow(shownList(kept)), runningProgress(kept)]).toEqual([false, undefined, undefined]);
+    const ks = progressState(shownList(kept)).progress!;
+    expect([ks.done, ks.total, ks.source, ks.nodes!.length, ks.jobs!.map((j) => j.state)]).toEqual([0, 0, "todo", 4, ["done", "done", "done"]]);
+    expect([todoReply(end.nodes!, [], [], [], end.jobs), todoCardOf(end.nodes!, end.jobs)]).toEqual(["Plan 4/4. Every node is done.", { done: 4, total: 4 }]);
+    expect(todoList(end.nodes!, end.jobs)).toBe('Plan 4/4, 3 jobs:\nNo job 1/1 (ended)\nJob "MCP blocked" 2/2 (ended)\nJob "Scroll follow" 1/1 (ended)');
+    // without named jobs: every node counts, and all done is cleared as before (D292)
+    const plain = { todo: todoPlanOf(end.nodes!.map(({ job: _j, ...n }) => n), T2) };
+    expect([todoAllDone(plain.todo), progressRow(shownList(plain))]).toEqual([true, { done: 4, total: 4 }]);
   });
 });

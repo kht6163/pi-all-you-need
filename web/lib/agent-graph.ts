@@ -12,7 +12,7 @@
 // middle. Before, the levels were columns left to right (D607), the graph only in a pane of 420 px or more and a list
 // under it (D610): a 480 px pane cut the third column. Only numbers go into an edge's path; a state goes into a class
 // only through the allowed words (agState, D589).
-import { TODO_AFTER, TODO_ID, TODO_JOB_NAME, TODO_JOBS, TODO_NODES, TODO_STATES, todoCount, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
+import { TODO_AFTER, TODO_ID, TODO_JOB_NAME, TODO_JOBS, TODO_NODES, TODO_STATES, todoCount, todoCounted, todoLive, todoMine, todoOwner, todoRanks, type TodoBy, type TodoChild, type TodoLive, type TodoNode, type TodoRun, type TodoRunNode, type TodoState, type TodoWho } from "../../src/shared/todo.ts";
 import { subagentProgress } from "./subagents";
 import { teamMembers } from "./teams";
 import { workflowRuns } from "./workflows-first";
@@ -237,14 +237,26 @@ const workRuns = (m: AgentMap): MapRun[] => [...Object.values(m.under), ...m.liv
  * The summary line: each group's card keys (a to-do card's todo/<id>, a run node's <run>/<node>, an agent's agent/<id>;
  * the ended runs not counted) and done of total — the plan's when there is one, else the working runs' nodes.
  */
+/**
+ * (Stage 12.3k, D628) A plan with named jobs keeps its ended ones (no longer cleared by the person's next message): the
+ * cards of the jobs still open (the unnamed ones as one job; src/shared/todo.ts todoCounted), or all of them once every
+ * job ended. What the summary line and the overview's popover count and list.
+ */
+export function mapOpenTodo(m: AgentMap): TodoCard[] {
+  const ids = [...new Set(m.todo.map((c) => c.node.job).filter((j): j is string => !!j))].map((id) => ({ id }));
+  const open = new Set(todoCounted(m.todo.map((c) => c.node), ids).map((n) => n.id));
+  return open.size && open.size < m.todo.length ? m.todo.filter((c) => open.has(c.node.id)) : m.todo;
+}
 export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<MapCat, string[]>; done: number; total: number } {
   const keys = Object.fromEntries(MAP_CATS.map((c) => [c, [] as string[]])) as Record<MapCat, string[]>;
   const add = (word: string, k: string) => { const c = mapCat(word); if (c) keys[c].push(k); };
-  for (const c of m.todo) add(cardWord(c), `todo/${c.node.id}`);
+  // (Stage 12.3k, D628) the line counts the open jobs' cards (each ended job has its own line below)
+  const todo = mapOpenTodo(m);
+  for (const c of todo) add(cardWord(c), `todo/${c.node.id}`);
   const runs = workRuns(m);
   for (const r of runs) for (const n of r.nodes) add(n.state, `${r.id}/${n.id}`);
   for (const c of m.agents) add(prog[c.id]?.stalled ? "stalled" : c.status, `agent/${c.id}`);
-  if (m.todo.length) return { keys, done: m.count.done, total: m.count.total };
+  if (m.todo.length) { const c = todo === m.todo ? m.count : todoCount(todo.map((x) => x.node)); return { keys, done: c.done, total: c.total }; }
   const ns = runs.flatMap((r) => r.nodes).filter((n) => n.state !== "cancelled" && n.state !== "skipped");
   return { keys, done: ns.filter((n) => n.state === "completed").length, total: ns.length };
 }

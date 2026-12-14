@@ -58,6 +58,9 @@ describe("plan first (the stub model)", () => {
     expect(existsSync(join(dir, "b3.txt"))).toBe(true);
     s = await run(steps(write("c1.txt"), write("c2.txt")));
     expect(tools(s).slice(-2).map((t: any) => t.status)).toEqual(["done", "done"]);
+    // (D292) a plan without named jobs, every node done: the person's next message (the messages route notes it) clears it
+    await A.notePersonMessage(String(c.id));
+    expect((await agent.harness.snapshot(ProgressDoc, c.id, ctx) as any)?.todo).toBeUndefined();
   });
 
   test("(Stage 12.3a, D625) a job a call makes keeps the entry of the person's message that opened the turn; the card names the jobs it changed", async () => {
@@ -71,6 +74,15 @@ describe("plan first (the stub model)", () => {
     expect(doc.todo.jobs).toEqual([{ id: "j1", name: "Scroll follow", at: expect.any(Number), from: String(person.id), endedAt: expect.any(Number) }]);
     // the card (src/transcript.ts: progressCall of its details): the jobs it changed, the source of the conversation's chips
     expect(tools(s).at(-1).progress).toEqual({ done: 1, total: 1, jobs: [{ id: "j1", name: "Scroll follow", done: 1, total: 1, new: true }] });
+    // (Stage 12.3k, D628) every job ended: the list row has no numbers (it counts the open jobs); the person's next message
+    // keeps the plan (the limits archive it)
+    const rowOf = async () => (await A.listSessions(agent, { all: true })).find((r: any) => String(r.id) === String(own.id));
+    expect(await rowOf()).toBeDefined();
+    expect((await rowOf())?.progress).toBeUndefined();
+    await A.notePersonMessage(String(own.id));
+    const kept: any = await agent.harness.snapshot(ProgressDoc, own.id, ctx);
+    expect([kept?.todo?.nodes?.map((n: any) => `${n.id}:${n.job}:${n.state}`), kept?.todo?.jobs?.map((j: any) => j.id)]).toEqual([["j:j1:done"], ["j1"]]);
+    expect((await rowOf())?.progress).toBeUndefined();
   });
 
   test("a code mode script is one call, judged before it starts", async () => {

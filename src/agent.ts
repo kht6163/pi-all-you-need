@@ -1047,7 +1047,8 @@ export async function openAgent(opts: AgentOptions) {
         let changed = !was;
         if (allDone(d.answer)) { delete d.answer; changed = true; }
         if (allDone(d.tool)) { delete d.tool; changed = true; }
-        if (todoAllDone(d.todo)) { delete d.todo; changed = true; } // (Stage 11.9r: the todo plan the same way, D292)
+        // (Stage 11.9r: the todo plan the same way, D292; 12.3k, D628: not one with named jobs — the limits archive it)
+        if (todoAllDone(d.todo)) { delete d.todo; changed = true; }
         return changed;
       });
     });

@@ -6,7 +6,7 @@
 // unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapOpenTodo, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -269,6 +269,11 @@ describe("the jobs", () => {
   test("the filter: all, the jobs not ended, one job (a key no job has any more: all)", () => {
     const s = jobsState(), js = mapJobs(s, agentMap(s))!;
     expect([jobsShown(js, "all").hidden, jobsShown(js, "live").shown.map((j) => j.id), jobsShown(js, "live").hidden]).toEqual([0, ["j2", "j1", ""], 2]);
+    // (Stage 12.3k, D628) the summary line and the overview's popover: the open jobs' cards (j3 ended: its own line); all ended: every card
+    const m = agentMap(s), sum = mapSummary(m);
+    expect([sum.done, sum.total, mapOpenTodo(m).map((c) => c.node.id).join(","), sum.keys.done]).toEqual([1, 6, "u1,w1,w2,w3,s1,s2", ["todo/w1"]]);
+    const ended = { progress: { source: "todo", nodes: [node("a", "done", { job: "j1" }), node("b", "done", { job: "j2" })] } }, em = agentMap(ended);
+    expect([mapSummary(em).done, mapSummary(em).total, mapOpenTodo(em).length]).toEqual([2, 2, 2]);
     expect([jobsShown(js, "j1@10").shown.map((j) => j.id), jobsShown(js, "j1@10").hidden, jobsShown(js, "j1@999").pick]).toEqual([["j1"], 4, "all"]);
   });
   test("a job's graph: its nodes only, no edge to another job's node (an after across jobs is left out)", () => {
