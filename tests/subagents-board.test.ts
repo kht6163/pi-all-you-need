@@ -6,7 +6,7 @@
 // failure needs someone again, refusals). In-process agent; links and records are written into the docs directly
 // (src/subagents.ts makes them through the tool, tests/subagents.test.ts). Run:
 //   bun test tests/subagents-board.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
@@ -20,6 +20,8 @@ import { childNeedsYou, SubagentsDoc } from "../src/subagents.ts";
 import { WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-board-");

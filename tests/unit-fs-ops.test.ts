@@ -19,7 +19,7 @@ import { refuse } from "../src/refusal.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
-setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-fs-ops-");

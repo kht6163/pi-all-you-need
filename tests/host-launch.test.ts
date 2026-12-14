@@ -6,7 +6,7 @@
 // Archify and design on the host are asserted in their own files since Stage 7.8e). (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
 // has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIFY_GIT_ENV, archifyRunEnv } from "../src/archify.ts";
@@ -18,6 +18,8 @@ import { gitIn } from "./helpers/git-remote.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");

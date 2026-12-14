@@ -5,7 +5,7 @@
 // parses it), and the --model pin reported (pinned: true; saving still allowed). Also agent.ts modelProblem, the
 // linkedModels option's "cannot be used now" check. Two stub servers (one pinned) started once; ProviderStore directly
 // for the restart and the parser. Run: bun test tests/subagent-models.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelProblem } from "../src/agent.ts";
@@ -13,6 +13,8 @@ import { MAX_SUBAGENT_MODELS, ProviderError, ProviderStore, readSubagentModels }
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 

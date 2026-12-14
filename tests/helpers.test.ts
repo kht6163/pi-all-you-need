@@ -21,7 +21,7 @@
 // HOME and login session (Stage 6.3a–6.3b: hostHomeEnv, NO_SESSION, serverEnv) and testHostRunner (Stage 6.3d; testHostSandbox until 6.6t).
 // Run:
 //   bun test tests/helpers.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,6 +41,8 @@ import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { CLOSE_MS, findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_MAIN_WEIGHT, E2E_MAIN_WEIGHT_LINUX, E2E_WEIGHT_NEW, E2E_WEIGHTS, E2E_WEIGHTS_LINUX, e2eModuleName, e2eShare, e2eWeightTable, e2eWeights } from "./helpers/e2e-suite.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 

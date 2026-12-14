@@ -20,7 +20,7 @@
 // - (Stage 6.5j, D354) projects that hold gh's config folder and $PIAYN_HOME (with its data/push) no longer stop a push;
 //   gh's config with an http_unix_socket still does (409 gh_unsafe_config).
 // Run: bun test tests/push-http.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
@@ -31,6 +31,8 @@ import { poll } from "./helpers/poll.ts";
 import { branchOf, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-push-http-");

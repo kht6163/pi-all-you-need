@@ -3,12 +3,14 @@
 // the list, normalized; refusals; rows carry them; `event: tags` on the list's feed), off again (no tags on rows, 409,
 // the stored tags kept), a fork copies them, and they survive a server restart.
 // Run: bun test tests/session-tags.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { MAX_TAG_CHARS, MAX_TAGS, normalizeTags, tagsField, TagsInvalid } from "../src/session-tags.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 

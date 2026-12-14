@@ -3,7 +3,7 @@
 // /api/me `update` and SSE `update`. Offline: tests/helpers/fake-github.ts on 127.0.0.1 only (PIAYN_UPDATE_SOURCE on a
 // stub server); the real GitHub API is never asked, and a test server without that value checks nothing (NO_UPDATE).
 // Run: bun run t tests/update.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -15,6 +15,8 @@ import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts
 import { client } from "./helpers/http.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { serverEnv, startServer, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-update-");

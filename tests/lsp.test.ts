@@ -6,7 +6,7 @@
 // a crash and a person's restart, Settings > LSP's list, the switch, plan mode's rule, applyEdits.
 // Run:
 //   bun test tests/lsp.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -23,6 +23,8 @@ import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
 import { hostPath } from "../src/platform/path-env.ts";
 import { utf8Locale } from "../src/platform/index.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-lsp-");

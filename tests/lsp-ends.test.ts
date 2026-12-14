@@ -6,10 +6,12 @@
 //    new one (they stayed open for the server's whole life, each one more for it to check after every edit).
 // Run:
 //   bun run t tests/lsp-ends.test.ts
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { LspClient } from "../src/lsp/client.ts";
 import { LspInstance, MAX_OPEN_DOCS } from "../src/lsp/manager.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const def: any = { id: "fake", name: "fake-ls", exts: {}, bundled: false, binary: "rust-analyzer", start: () => ({ argv: ["fake-ls"], init: {} }) };

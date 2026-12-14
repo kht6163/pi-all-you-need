@@ -4,7 +4,7 @@
 // list is the committed fixture tests/fixtures/models-dev-mini.json served by a loopback Bun.serve; nothing reaches
 // models.dev. The agent-level test proves pi-durable stores the priced usage.cost in pi.usage (the ledger reads it).
 // Run: bun test tests/prices.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
@@ -15,6 +15,8 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { viewState } from "../src/durable-views.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-prices-");

@@ -6,7 +6,7 @@
 // (busy, another root session busy, uncommitted changes, invalid names, unknown / existing / in-use branches, no git),
 // the transcript notes and the model's view of them (STUB_NOTES), the branch pill's state over SSE, masking.
 // Run: bun test tests/branches.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
@@ -15,6 +15,8 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 

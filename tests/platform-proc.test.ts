@@ -5,7 +5,7 @@
 // computer's ps output for processes started under `env -i` (no other environment in them). Run:
 //   bun test tests/platform-proc.test.ts
 import { randomBytes } from "node:crypto";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostOs, psBin } from "../src/platform/index.ts";
@@ -21,6 +21,8 @@ import { reapFiles } from "../src/reap.ts";
 import { endTree, parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 const FIX = join(import.meta.dir, "fixtures", "ps");
 const fixture = (name: string) => readFileSync(join(FIX, name), "utf8");

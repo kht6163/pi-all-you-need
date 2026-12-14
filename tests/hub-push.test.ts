@@ -6,7 +6,7 @@
 // a client that gets it whole (a ?delta stream's push is cut from the state, src/state-cursor.ts pushMessage); "07" and
 // "7" open one hub; a hub its last client left pushes no more (src/session-hub.ts, with a fake view and head).
 // Run: bun test tests/hub-push.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Head } from "../src/branch.ts";
@@ -17,6 +17,8 @@ import { gate } from "./helpers/gate.ts";
 import { client, send, sseEvents, sseState, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-hub-push-");

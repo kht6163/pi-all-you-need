@@ -144,8 +144,13 @@ describe("Stage 11.7k: no empty test (D587)", () => {
 // paused(n, ms) (a request hold's). The limit: the test's / it's / hook's own (a number or { timeout }), else the file's
 // setDefaultTimeout, else bun's 5 s; an e2e step's `timeout`, else E2E_STEP_MS (E2E_SLOW is on both sides: read as 1).
 // Numbers are read when they are literals, arithmetic, a const of the file (declared once) or an `export const` of
-// tests/helpers; anything else (a parameter, a cap left to the helper's default) is not judged. One cap at a time: the
+// tests/helpers; anything else (a parameter, an options object with a spread) is not judged. One cap at a time: the
 // sum of a test's waits is not checked.
+// (Stage 12.3y) A cap left out is the helper's default (poll's 10 s in bun's 5 s was the commonest miss): read from
+// tests/helpers' source (waitDefaults) — a parameter's default (`ms = 10_000`), an option's `o.ms ?? POLL_MS`, or the
+// options handed on whole to another wait (`poll(…, { ...o })`: that wait's). until / paused have several definitions
+// (a page's, a stream's, sseState's): the ones whose parameters fit the call (count; a function or a value where the
+// definition, or its type, says so) are asked, and the cap is judged only when they all give the same.
 /** The waits of tests/helpers: their file (tests/helpers/<from>.ts), the cap's argument place, its key in an options object there. */
 const WAITS: Record<string, { from: string; at: number; key?: string }> = {
   poll: { from: "poll", at: 2, key: "ms" }, steady: { from: "poll", at: 2 },
@@ -153,7 +158,7 @@ const WAITS: Record<string, { from: string; at: number; key?: string }> = {
   waitFor: { from: "mcp", at: 1 }, waitLog: { from: "server", at: 2 },
   seenSettled: { from: "e2e", at: 2 }, manifestFetched: { from: "e2e", at: 1 }, viewport: { from: "e2e", at: 2, key: "ms" }, serverActivity: { from: "e2e", at: 1 },
 };
-const WAIT_METHODS: Record<string, { at: number; key?: string }> = { until: { at: 2 }, paused: { at: 1 } };
+const WAIT_METHODS: Record<string, { at: number; key?: string }> = { until: { at: 2 }, paused: { at: 1 } }; // (`at`: when no definition was read)
 /** bun's default limit of a test and a hook; an e2e step's (tests/helpers/e2e.ts E2E_STEP_MS, checked below). */
 const BUN_MS = 5000, STEP_MS = 20_000;
 
@@ -198,8 +203,81 @@ function helperNumbers(helpers: Map<string, string>): Map<string, number> {
   return out;
 }
 
-/** The waits of `src` (named `file`) whose cap is at or past the limit of the test, hook or e2e step they run in: "<file>:<line>: <wait> <cap> ms >= <limit> ms (<whose>)". */
-function slowWaits(file: string, src: string, helpers: ReadonlyMap<string, number>): string[] {
+/** What an argument or a parameter is: a function, a value, or either (not known). */
+type Kind = "fn" | "value" | "any";
+/** A definition of a wait method: its parameters' kinds, the cap's place (the last parameter with a number default) and that default. */
+type MethodDef = { kinds: Kind[]; cap: number; ms: number };
+/** The waits' default caps (Stage 12.3y): WAITS name -> ms (absent: none, or not read); WAIT_METHODS name -> its definitions. */
+type Defaults = { fns: ReadonlyMap<string, number>; methods: ReadonlyMap<string, readonly MethodDef[]> };
+const NO_DEFAULTS: Defaults = { fns: new Map(), methods: new Map() };
+const isFn = (e: ts.Node): e is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(e) || ts.isFunctionExpression(e);
+
+/** The default caps tests/helpers' files (path -> text) declare for WAITS and WAIT_METHODS; `nums`: their export consts. */
+function waitDefaults(helpers: Map<string, string>, nums: ReadonlyMap<string, number>): Defaults {
+  const files = new Map([...helpers].map(([f, src]) => [f, parse(f, src)] as const));
+  const fnOf = (name: string): ts.FunctionLikeDeclaration | null => {
+    const sf = files.get(`tests/helpers/${WAITS[name]!.from}.ts`);
+    for (const s of sf?.statements ?? []) {
+      if (ts.isFunctionDeclaration(s) && s.name?.text === name && s.body) return s; // (the implementation, not an overload)
+      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer && isFn(d.initializer)) return d.initializer;
+    }
+    return null;
+  };
+  const named = (q: ts.ObjectLiteralElementLike, k: string) => (ts.isPropertyAssignment(q) || ts.isShorthandPropertyAssignment(q)) && ts.isIdentifier(q.name) && q.name.text === k;
+  const fnDefault = (name: string, depth = 0): number | null => {
+    const w = WAITS[name]!, f = fnOf(name), p = f?.parameters[w.at];
+    if (!f || !p || depth > 5) return null;
+    const num = numbers(f.getSourceFile(), nums);
+    if (!w.key) return p.initializer ? num(p.initializer) : null;
+    if (!ts.isIdentifier(p.name)) return null;
+    const o = p.name.text;
+    let out: number | null = null;
+    const look = (n: ts.Node): void => {
+      if (out !== null) return;
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression) && n.left.expression.text === o && n.left.name.text === w.key) {
+        out = num(n.right); // (poll: o.ms ?? POLL_MS)
+        return;
+      }
+      const to = ts.isCallExpression(n) && ts.isIdentifier(n.expression) && WAITS[n.expression.text]?.key === w.key ? n.expression.text : null;
+      const a = to && ts.isCallExpression(n) ? n.arguments[WAITS[to]!.at] : undefined;
+      if (to && a && ts.isObjectLiteralExpression(a) && a.properties.some((q) => ts.isSpreadAssignment(q) && ts.isIdentifier(q.expression) && q.expression.text === o) && !a.properties.some((q) => named(q, w.key!))) {
+        out = fnDefault(to, depth + 1); // (pollState: poll(…, { last, ...o }))
+        return;
+      }
+      n.forEachChild(look);
+    };
+    if (f.body) look(f.body);
+    return out;
+  };
+  const fns = new Map<string, number>();
+  for (const name of Object.keys(WAITS)) { const v = fnDefault(name); if (v !== null) fns.set(name, v); }
+
+  const kindOf = (p: ts.ParameterDeclaration): Kind => p.type ? (ts.isFunctionTypeNode(p.type) ? "fn" : "value") : p.initializer ? (isFn(p.initializer) ? "fn" : "value") : "any";
+  const sigs = new Map<string, Kind[][]>(), methods = new Map<string, MethodDef[]>();
+  for (const sf of files.values()) {
+    const num = numbers(sf, nums);
+    const visit = (n: ts.Node): void => {
+      const name = (ts.isPropertySignature(n) || ts.isMethodSignature(n) || ts.isMethodDeclaration(n) || ts.isPropertyAssignment(n) || ts.isVariableDeclaration(n)) && ts.isIdentifier(n.name) && WAIT_METHODS[n.name.text] ? n.name.text : null;
+      if (name && ts.isPropertySignature(n) && n.type && ts.isFunctionTypeNode(n.type)) sigs.set(name, [...sigs.get(name) ?? [], n.type.parameters.map(kindOf)]);
+      if (name && ts.isMethodSignature(n)) sigs.set(name, [...sigs.get(name) ?? [], n.parameters.map(kindOf)]);
+      const f = !name ? null : ts.isMethodDeclaration(n) && n.body ? n : (ts.isPropertyAssignment(n) || ts.isVariableDeclaration(n)) && n.initializer && isFn(n.initializer) ? n.initializer : null;
+      if (name && f) {
+        const ms = f.parameters.map((p) => p.initializer ? num(p.initializer) : null), cap = ms.map((v, i) => v === null ? -1 : i).reduce((a, b) => Math.max(a, b), -1);
+        if (cap >= 0) methods.set(name, [...methods.get(name) ?? [], { kinds: f.parameters.map(kindOf), cap, ms: ms[cap]! }]);
+      }
+      n.forEachChild(visit);
+    };
+    visit(sf);
+  }
+  for (const [name, defs] of methods) for (const d of defs) { // (an untyped definition, e.g. the page's until in an object of type Page: the kinds of the one type of that length)
+    const s = (sigs.get(name) ?? []).filter((k) => k.length === d.kinds.length);
+    if (s.length === 1) d.kinds = d.kinds.map((k, i) => k === "any" ? s[0]![i]! : k);
+  }
+  return { fns, methods };
+}
+
+/** The waits of `src` (named `file`) whose cap — given, or the helper's default from `defaults` — is at or past the limit of the test, hook or e2e step they run in: "<file>:<line>: <wait> <cap> ms[ (default)] >= <limit> ms (<whose>)". */
+function slowWaits(file: string, src: string, helpers: ReadonlyMap<string, number>, defaults: Defaults = NO_DEFAULTS): string[] {
   const sf = parse(file, src), num = numbers(sf, helpers);
   const local = new Map<string, string>(); // (a local name -> the helper's)
   for (const s of sf.statements) {
@@ -245,16 +323,36 @@ function slowWaits(file: string, src: string, helpers: ReadonlyMap<string, numbe
     }
     return null;
   };
+  const argKind = (a: ts.Expression): Kind => isFn(a) ? "fn"
+    : ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a) || ts.isTemplateExpression(a) || ts.isNumericLiteral(a) || ts.isObjectLiteralExpression(a) ? "value" : "any";
+  /** A wait call's cap: [ms, whether it is the default], or null when not read. */
+  const capOf = (n: ts.CallExpression): [number, boolean] | null => {
+    const e = n.expression;
+    if (n.arguments.some(ts.isSpreadElement)) return null;
+    if (ts.isIdentifier(e) && local.has(e.text)) {
+      const name = local.get(e.text)!, w = WAITS[name]!, arg = n.arguments[w.at], dflt = defaults.fns.get(name);
+      if (!arg) return dflt === undefined ? null : [dflt, true];
+      if (!w.key) { const v = num(arg); return v === null ? null : [v, false]; }
+      if (!ts.isObjectLiteralExpression(arg)) return null; // (a variable: not known)
+      const p = prop(arg, w.key);
+      if (!p && arg.properties.some((q) => !ts.isPropertyAssignment(q))) return null; // ({ ms }, { ...o }: not known)
+      const v = p ? num(p.initializer) : dflt ?? null;
+      return v === null ? null : [v, !p];
+    }
+    if (!ts.isPropertyAccessExpression(e) || !WAIT_METHODS[e.name.text]) return null;
+    const defs = defaults.methods.get(e.name.text);
+    if (!defs?.length) { const arg = n.arguments[WAIT_METHODS[e.name.text]!.at], v = arg ? num(arg) : null; return v === null ? null : [v, false]; }
+    const fit = defs.filter((d) => n.arguments.length <= d.kinds.length && n.arguments.every((a, i) => { const k = argKind(a), p = d.kinds[i]!; return k === "any" || p === "any" || k === p; }));
+    const caps = fit.map((d): [number | null, boolean] => n.arguments[d.cap] ? [num(n.arguments[d.cap]!), false] : [d.ms, true]);
+    const [v, dflt] = caps[0] ?? [null, false];
+    return v !== null && caps.every(([c, k]) => c === v && k === dflt) ? [v, dflt] : null;
+  };
   const out: string[] = [];
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
-      const e = n.expression;
-      const w = ts.isIdentifier(e) && local.has(e.text) ? { name: e.text, ...WAITS[local.get(e.text)!]! }
-        : ts.isPropertyAccessExpression(e) && WAIT_METHODS[e.name.text] ? { name: `.${e.name.text}`, ...WAIT_METHODS[e.name.text]! } : null;
-      let arg = w ? n.arguments[w.at] : undefined;
-      if (arg && w?.key) arg = ts.isObjectLiteralExpression(arg) ? prop(arg, w.key)?.initializer : undefined;
-      const cap = arg ? num(arg) : null, lim = cap === null ? null : limitOf(n);
-      if (w && cap !== null && lim && cap >= lim.ms) out.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${w.name} ${cap} ms >= ${lim.ms} ms (${lim.of})`);
+      const e = n.expression, cap = capOf(n), lim = cap === null ? null : limitOf(n);
+      const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? `.${e.name.text}` : "";
+      if (cap && lim && cap[0] >= lim.ms) out.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${name} ${cap[0]} ms${cap[1] ? " (default)" : ""} >= ${lim.ms} ms (${lim.of})`);
     }
     n.forEachChild(visit);
   };
@@ -291,14 +389,47 @@ describe("Stage 12.3x: a wait's cap is under its test's time limit", () => {
     expect(slowWaits("x.test.ts", src.replace("LIMIT", "SLOW_MS"), new Map([["SLOW_MS", 9000]])).map((l) => l.split(": ")[1])).toContain("poll 9000 ms >= 9000 ms (test)"); // (a helper's const)
   });
 
+  test("(Stage 12.3y) a cap left out: the helper's default, read from its source (a parameter's default, o.ms ?? X, options handed on); until / paused by the definitions that fit", () => {
+    const fix = new Map([
+      ["tests/helpers/poll.ts", "export const POLL_MS = 10_000;\nexport async function poll(what, fn, o = {}) { const ms = o.ms ?? POLL_MS; }\nexport async function steady(what, fn, ms: number) {}"],
+      ["tests/helpers/http.ts", 'import { poll } from "./poll.ts";\nexport async function pollState(c, id, pick, o = {}) { return poll(o.what ?? "x", f, { last: 1, ...o }); }\nexport async function sseState(base, id, pred = () => true, ms = 10_000) { const until = async (want: (st: any) => unknown, cap = 10_000) => {}; }'],
+      ["tests/helpers/server.ts", "export function waitLog(s, want, ms = 10_000) {}"],
+      ["tests/helpers/mcp.ts", 'export const waitFor = (pred, ms = 6000, what = "x") => poll(what, pred, { ms });'],
+      ["tests/helpers/browser.ts", "type Page = { until: (expr: string, what: string, ms?: number) => Promise<void> };\nconst page: Page = { async until(expr, what, ms = 8000) {} };\nconst paused = async (n = 1, ms = 8000) => {};"],
+    ]);
+    const d = waitDefaults(fix, helperNumbers(fix));
+    expect(Object.fromEntries(d.fns)).toEqual({ poll: 10_000, pollState: 10_000, sseState: 10_000, waitLog: 10_000, waitFor: 6000 }); // (steady's is required)
+    const src = [
+      'import { poll } from "./helpers/poll.ts";',
+      'import { pollState } from "./helpers/http.ts";',
+      'import { waitLog } from "../helpers/server.ts";',
+      'import { waitFor as wf } from "./helpers/mcp.ts";',
+      'test("add", async () => { await poll("ready", f); });', // (tests/ssh-routes' shape with the cap left out: poll's 10 s in bun's 5 s)
+      'test("a", async () => { await pollState(c, id, p, { what: "x" }); await waitLog(s, "x"); await wf(f); }, 10_000);',
+      'test("b", async () => { await page.until("x", "y"); await hold.paused(); await poll("x", f, { ms }); await poll("x", f, o); await poll("x", f, { ...o }); }, 8000);',
+      'test("c", async () => { await stream.until((st) => st.ok); await stream.until((st) => st.ok, 5000); }, 9000);', // (sseState's stream: a function first, so not a page's)
+      'test("d", async () => { await x.until(want); }, 9000);', // (a page's 8 s or a stream's 10 s: not judged)
+    ].join("\n");
+    expect(slowWaits("x.test.ts", src, new Map())).toEqual([]); // (the rule before 12.3y: a cap left out is not judged)
+    expect(slowWaits("x.test.ts", src, new Map(), d).map((l) => l.split(": ")[1])).toEqual(["poll 10000 ms (default) >= 5000 ms (bun's default)",
+      "pollState 10000 ms (default) >= 10000 ms (test)", "waitLog 10000 ms (default) >= 10000 ms (test)",
+      ".until 8000 ms (default) >= 8000 ms (test)", ".paused 8000 ms (default) >= 8000 ms (test)", ".until 10000 ms (default) >= 9000 ms (test)"]);
+    expect(slowWaits("x.test.ts", `setDefaultTimeout(20_000);\n${src}`, new Map(), d)).toHaveLength(5); // (the file's limit is past poll's default)
+  });
+
   test("every wait under tests/ has a cap under its limit", () => {
     const sources = new Map(readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => [`tests/helpers/${f}`, readFileSync(join(ROOT, "tests", "helpers", f), "utf8")]));
-    const helpers = helperNumbers(sources);
+    const helpers = helperNumbers(sources), defaults = waitDefaults(sources, helpers);
     expect([helpers.get("POLL_MS"), helpers.get("E2E_STEP_MS")]).toEqual([10_000, STEP_MS]); // (the helpers are read; a step's default is E2E_STEP_MS)
+    // (Stage 12.3y: every wait's default is read — steady's cap is required; poll's and pollState's are POLL_MS; until has
+    // the page's two (browser.ts, e2e.ts guardPage) and two streams' definitions, paused the request hold's)
+    expect(Object.keys(WAITS).filter((k) => !defaults.fns.has(k))).toEqual(["steady"]);
+    expect([defaults.fns.get("poll"), defaults.fns.get("pollState")]).toEqual([helpers.get("POLL_MS")!, helpers.get("POLL_MS")!]);
+    expect([defaults.methods.get("until")?.length, defaults.methods.get("paused")?.length]).toEqual([4, 1]);
     const waits = /\b(poll|waitLog|waitFor|until)\(/;
     const files = tsFiles("tests").filter((f) => !f.startsWith("tests/helpers/"));
     const read = files.map((f) => [f, readFileSync(join(ROOT, f), "utf8")] as const);
     expect(read.filter(([, s]) => waits.test(s)).length).toBeGreaterThan(200); // (the tree is read)
-    expect(read.flatMap(([f, s]) => slowWaits(f, s, helpers))).toEqual([]);
+    expect(read.flatMap(([f, s]) => slowWaits(f, s, helpers, defaults))).toEqual([]);
   }, TREE_LINT_MS);
 });

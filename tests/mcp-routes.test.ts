@@ -9,7 +9,7 @@
 // server like any local program, D348;)
 // and no secret value, URL path or query in any answer or log line. Run:
 //   bun test tests/mcp-routes.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchHash } from "../src/mcp/config.ts";
@@ -17,6 +17,8 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, sseEvents, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-routes-");

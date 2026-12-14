@@ -5,12 +5,14 @@
 // a session always needs a project (400 project_required). The server runs with PIAYN_STUB=1 on 127.0.0.1 (random
 // port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-http.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, sh, tool, waitReply } from "./helpers/http.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 
