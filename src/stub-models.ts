@@ -61,7 +61,9 @@
 //                         paced as STUB_LONG: a streamed answer after the wait, Stage 3.9y); json.hold (an absolute path,
 //                         Stage 9.3f): that cleared answer streams its first half of words at once, then waits for that
 //                         file (tests/helpers/gate.ts) or a stop as STUB_HOLD does, then the rest: a test sees the
-//                         partial answer by a flag instead of a clock (stubLimitHoldOf)
+//                         partial answer by a flag instead of a clock (stubLimitHoldOf); json.clear (an absolute path,
+//                         Stage 12.3p): the limit is also over once that file exists (a test clears it by a flag, not by
+//                         racing json.until against how soon the first request reaches the stub)
 //   anything else      -> "stub reply: <the input>"
 
 import { existsSync } from "node:fs";
@@ -227,7 +229,7 @@ function stubReply(context: any, options?: any) {
     try { o = JSON.parse(limit[1]!); } catch { /* a broken directive: no limit */ }
     const now = Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0);
     const words = Math.min(Math.max(0, Math.floor(Number(o.words) || 0)), 2000);
-    if (!(Number(o.until) > now)) return fauxAssistantMessage(`stub reply: limit cleared${Array.from({ length: words }, (_, i) => ` w${i + 1}`).join("")}`);
+    if (!stubLimitOn(o)) return fauxAssistantMessage(`stub reply: limit cleared${Array.from({ length: words }, (_, i) => ` w${i + 1}`).join("")}`);
     const status = Number(o.status) || 429;
     const headers = o.headers && typeof o.headers === "object" ? o.headers : { "retry-after": String(Math.ceil((Number(o.until) - now) / 1000)) };
     try { void options?.onResponse?.({ status, headers }, undefined); } catch { /* the stub's response is all the same */ }
@@ -310,6 +312,11 @@ function flagOrStop(flag: string, signal: AbortSignal | undefined): Promise<void
     look();
   });
 }
+/** Whether a "STUB_LIMIT:<json>" limit is still on: the harness clock before json.until and json.clear (Stage 12.3p) not there. */
+function stubLimitOn(o: any): boolean {
+  if (typeof o.clear === "string" && o.clear.startsWith("/") && existsSync(o.clear)) return false;
+  return Number(o.until) > Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0);
+}
 /** (Stage 9.3f) A cleared "STUB_LIMIT:<json>" request with json.hold (an absolute path): its file, what streams at once
  * and the rest after the file; undefined: no hold, or the limit is still on (the faux reply answers it). */
 function stubLimitHoldOf(context: any): { flag: string; head: string; tail: string } | undefined {
@@ -318,7 +325,7 @@ function stubLimitHoldOf(context: any): { flag: string; head: string; tail: stri
   let o: any = {};
   try { o = JSON.parse(m[1]!); } catch { return undefined; }
   if (typeof o.hold !== "string" || !o.hold.startsWith("/")) return undefined;
-  if (Number(o.until) > Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0)) return undefined;
+  if (stubLimitOn(o)) return undefined;
   const words = Array.from({ length: Math.min(Math.max(0, Math.floor(Number(o.words) || 0)), 2000) }, (_, i) => ` w${i + 1}`);
   const half = Math.ceil(words.length / 2);
   return { flag: o.hold, head: `stub reply: limit cleared${words.slice(0, half).join("")}`, tail: words.slice(half).join("") };

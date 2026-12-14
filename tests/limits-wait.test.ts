@@ -9,6 +9,9 @@
 // GET /api/limits/seen, limits.json and the log.
 // Stage 9.3f: the streamed answer after a wait is held by a gate (STUB_LIMIT's json.hold) until the test saw it partial,
 // instead of a paced stub answer the test's poll had to catch (0.8 s at 150 tokens a second).
+// Stage 12.3p: a limit that has to clear is cleared by a gate (STUB_LIMIT's json.clear) the test opens once it saw the wait,
+// not by a json.until 300 ms (1200 ms) ahead: on a slow runner (CI macOS) the first request reached the stub after that
+// time, was answered at once, and the wait the test polled for never came.
 //   bun test tests/limits-wait.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -88,16 +91,18 @@ describe("waiting out a limit", () => {
   // itself" was its own session and wait)
   test("a 429 with retry-after waits (shown in /state and the list), then continues by itself; the answer after the wait streams (partial text live before the run ends), with no note", async () => {
     const id = await newSession(c);
-    const g = gate(tmp, "after-wait");
-    const r = await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 1200, words: 120, hold: g.flag }) });
+    const g = gate(tmp, "after-wait"), cleared = gate(tmp, "after-wait-clear");
+    // the provider says a second; the limit is on until the test saw the wait (cleared), the gate's next try goes through
+    const r = await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 10 * 60_000, clear: cleared.flag, headers: { "retry-after": "1" }, words: 120, hold: g.flag }) });
     expect(r.status).toBe(202);
-    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
+    const st = await poll("the wait", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
     expect(st.busy).toBe(true);
     expect(st.limit).toMatchObject({ provider: "piayn-stub", name: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
     expect(st.limit.until).toBeGreaterThan(st.limit.since);
     const row = (await c.get(`/api/sessions?projectId=${TEST_PROJECT}`)).j;
     const rows = Array.isArray(row) ? row : row.sessions ?? [];
     expect(rows.find((x: any) => String(x.id) === id)?.limited).toBe(true);
+    cleared.open();
     const got = await watchAnswer(id, words(120), g);
     expect(got.state.limit).toBeUndefined();
     expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).waiters).toEqual([]);
@@ -110,10 +115,12 @@ describe("waiting out a limit", () => {
 
   test("Retry now: the waiting run sends within a slice (not at the gate's time)", async () => {
     const id = await newSession(c);
-    // the provider says 20 minutes, but it clears after 300 ms: only Retry now finds out early
-    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 300, headers: { "retry-after": "1200" } }) });
-    await poll("the condition", async () => (await stateOf(c, id)).limit);
-    await Bun.sleep(350);
+    const cleared = gate(tmp, "retry-now-clear");
+    // the provider says 20 minutes, but it clears once the test saw the wait: only Retry now finds out early
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 20 * 60_000, clear: cleared.flag, headers: { "retry-after": "1200" } }) });
+    const first = await poll("the wait", async () => (await stateOf(c, id)).limit);
+    expect(first.until - Date.now()).toBeGreaterThan(15 * 60_000); // the gate's time is the provider's 20 minutes
+    cleared.open();
     const at = Date.now();
     expect((await c.post(`/api/sessions/${id}/limit`, {})).status).toBe(200);
     await waitReply(c, id, "stub reply: limit cleared", 10_000);
