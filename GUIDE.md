@@ -2277,7 +2277,7 @@ does not count. The **실행 중** column's **명령** group shows them live (se
 teams below; a row opens its output), and the line above the message box has a **백그라운드** (Background) cell
 ("Background 1 · 4m ›": how many run in this session and for how long the oldest has, in minutes) whenever that column
 does not show (a phone, the column folded to its rail, the right panel or the Work map open); it opens the Background
-panel on this session's tasks;
+panel on this session's tasks, whose rows each preview the last two lines of their output (live while they print);
 settings > Extensions >
 Background sets how many may run at once per session (default 10), and the "No progress" card at the top of settings >
 Extensions how long a task may print nothing before it counts as making no progress and is stopped (default 60

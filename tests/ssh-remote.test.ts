@@ -607,7 +607,7 @@ describe("a remote project", () => {
     const t1 = idOf(await bg(s1, { action: "start", command: `printf 'tmp=%s\\n' "$TMPDIR"; echo "${SECRET}"; pwd; exit 4`, notify: false }));
     expect(t1).not.toBe("");
     await poll("the first task's end", async () => (await task(s1, t1))?.status === "exited", { ms: 15_000 });
-    expect(await task(s1, t1)).toMatchObject({ status: "exited", code: 4 });
+    expect(await task(s1, t1)).toMatchObject({ status: "exited", code: 4, tail: ["[REDACTED]", root] }); // (Stage 12.4a, D631: the list's last lines, masked)
     expect(await output(s1, t1)).toBe(`tmp=${tb.output}\n[REDACTED]\n${root}\n`);
     expect(tb.output).toBe(aliasOf(s1));
     // a long one: its group (bash and the sleep it started) on the host; a person's stop ends all of it

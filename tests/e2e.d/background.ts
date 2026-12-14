@@ -255,7 +255,7 @@ export default [
         expect(await page.eval(`[document.querySelector("#bg-line b").textContent, document.getElementById("bg-line").getBoundingClientRect().height >= 44]`)).toEqual(["1", true]);
         // a press: the panel on this session's tasks, the row's preview its last lines
         await page.eval(`document.getElementById("bg-line").click()`);
-        await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelector("#bg-list .bg-row")`, "the panel on the task", 10000);
+        await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && /col\\d/.test((document.querySelector("#bg-list .bg-row-tail") || {}).textContent || "")`, "the panel, the row's preview", 10000);
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
       } finally { await viewport(page, null); }

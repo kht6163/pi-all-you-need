@@ -123,7 +123,7 @@ export type BgRecord = {
   projectId?: string;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
-export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string; heavy?: true; waiting?: true };
+export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string; heavy?: true; waiting?: true; /** (Stage 12.4a, D631) the lists' only: bgPreview */ tail?: string[] };
 
 // ---- kinds of task (Stage 9.5i, D451) ------------------------------------------------------------------------------
 /** A kind's name and a starter's key. */
@@ -238,6 +238,26 @@ export function bgTail(text: string, max: number): { text: string; clipped: bool
   if (t.length <= max) return { text: t, clipped: false };
   const cut = clipMasked(t, max, { end: true }), nl = cut.indexOf("\n");
   return { text: nl >= 0 && nl < cut.length - 1 ? cut.slice(nl + 1) : cut, clipped: true };
+}
+
+/** (Stage 12.4a, D631) How many of the output's last lines a list row previews, and the most characters of each. */
+export const BG_PREVIEW_LINES = 2, BG_PREVIEW_CHARS = 160;
+/** The bytes of the log's end a preview reads. */
+export const BG_PREVIEW_BYTES = 4096;
+/**
+ * (Stage 12.4a, D631; mock composer-lines ④) A list row's preview of `masked` (the end of a task's output, display-masked
+ * by the caller): its last BG_PREVIEW_LINES lines that say something — a line a carriage return rewrote (a progress bar)
+ * as it shows last, no terminal control characters — each cut to BG_PREVIEW_CHARS with "…" (a mask marker whole).
+ */
+export function bgPreview(masked: string): string[] {
+  const out: string[] = [];
+  for (const raw of masked.split("\n").reverse()) {
+    const l = raw.split("\r").filter((x) => x.trim()).pop()?.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\s+$/, "") ?? "";
+    if (!l.trim()) continue;
+    out.unshift(clipMasked(l, BG_PREVIEW_CHARS, { more: "…" }));
+    if (out.length >= BG_PREVIEW_LINES) break;
+  }
+  return out;
 }
 
 /**

@@ -29,6 +29,9 @@
 .bg-row-text{ display:flex; flex-direction:column; gap:2px; min-width:0; flex:1; }
 .bg-row-cmd{ font:13px/1.4 var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bg-row-meta{ font-size:12px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* (Stage 12.4a, D631; mock composer-lines ④) a row's preview: its output's last two lines, fixed width, each cut with … */
+.bg-row-tail{ display:flex; flex-direction:column; margin-top:4px; padding:4px 6px; border:1px solid var(--border); border-radius:var(--r-sm); background:var(--bg); font:11.5px/1.45 var(--font-mono); color:var(--fg-muted); min-width:0; }
+.bg-row-tail > span{ white-space:pre; overflow:hidden; text-overflow:ellipsis; }
 .bg-dot{ width:8px; height:8px; margin-top:6px; border-radius:50%; flex:none; background:var(--fg-subtle); }
 [data-tone="running"] > .bg-row-main .bg-dot{ background:var(--fg-muted); animation:bg-pulse 1.6s ease-in-out infinite; }
 [data-tone="done"] > .bg-row-main .bg-dot{ background:var(--success, var(--fg-muted)); }

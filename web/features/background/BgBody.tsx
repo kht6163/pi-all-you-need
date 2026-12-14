@@ -39,16 +39,30 @@ function choose(task: Task): void {
   if (phone()) requestAnimationFrame(() => document.getElementById("bg-pre")?.focus({ preventScroll: true }));
 }
 
+/** (Stage 12.4a, D631) A row's preview: the last two lines of `text` that say something (a line a carriage return
+ *  rewrote as it shows last), each at most 300 characters (the row cuts it with …). */
+export function bgPreviewLines(text = ""): string[] {
+  const out: string[] = [];
+  for (const raw of text.split("\n").reverse()) {
+    const l = raw.split("\r").filter((x) => x.trim()).pop() ?? "";
+    if (l.trim()) out.unshift(l.trimEnd().slice(0, 300));
+    if (out.length >= 2) break;
+  }
+  return out;
+}
+
 function Row({ task, all, selected }: { task: Task; all: boolean; selected: boolean }) {
   const t = useT();
   const b = bgBadge(task);
   const p = useStore(panel, (x) => x);
+  const tail = bgPreviewLines(p.tails?.[task.id]);
   const stop = useRef<HTMLButtonElement>(null);
   return (
     <div className="bg-row" data-tone={b.tone} data-selected={selected ? "1" : undefined}>
       <button className="bg-row-main" type="button" data-bg-key={`open:${task.id}`} aria-pressed={selected ? "true" : "false"} onClick={() => choose(task)}>
         <span className="bg-dot" />
-        <span className="bg-row-text"><code className="bg-row-cmd" title={task.command || ""}>{task.command || ""}</code><span className="bg-row-meta">{meta(task, all, t)}</span></span>
+        <span className="bg-row-text"><code className="bg-row-cmd" title={task.command || ""}>{task.command || ""}</code><span className="bg-row-meta">{meta(task, all, t)}</span>
+          {tail.length ? <span className="bg-row-tail">{tail.map((l, i) => <span key={i}>{l}</span>)}</span> : null}</span>
       </button>
       {task.kind === "antigravity" ? (
         <button className="btn btn-outline btn-sm bg-agy-open" type="button" data-bg-key={`agy:${task.id}`} onClick={() => openAgyRun(String((all ? task.sessionId : p.sid) ?? ""), task.id)}><span>{t("agy.run.open")}</span></button>

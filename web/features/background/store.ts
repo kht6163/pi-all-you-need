@@ -16,6 +16,9 @@ export type Buf = { from: number; to: number; text: string; trimmed: boolean };
 export type BgPanel = SheetState & {
   view: "session" | "all"; sid: string | null; tasks: Task[]; all: Task[]; selected: string | null; want: string | null;
   buf: Buf | null; loading: boolean; again: boolean; queue: unknown[]; follow: boolean; msg: string;
+  /** (Stage 12.4a, D631) The list rows' previews: each task's output end (the lists' tail, then its bg-output pieces), by
+   *  task id (./requests.ts bgTailPiece). */
+  tails?: Record<string, string>;
   /** Bumped when the output must be drawn whole again (a new buffer); `add`: the text a piece appended. */
   draw: { n: number; full: boolean };
 };
@@ -29,7 +32,7 @@ export const loggedOut = (err: unknown) => err instanceof Error && err.message =
 export const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e?.code, e?.message, e?.params); };
 const cur = () => page.currentSession() || "";
 
-type Req = Pick<typeof import("./requests.ts"), "bgLoadCounts" | "bgLoadAll" | "bgLoadSession" | "bgLoadView" | "bgLoadOutput" | "bgPiece" | "bgStop" | "redrawExtensions" | "bgSaveLimit">;
+type Req = Pick<typeof import("./requests.ts"), "bgLoadCounts" | "bgLoadAll" | "bgLoadSession" | "bgLoadView" | "bgLoadOutput" | "bgPiece" | "bgTailPiece" | "bgStop" | "redrawExtensions" | "bgSaveLimit">;
 let req: Req | null = null;
 /** ./requests.ts, as it loads. */
 export const plugRequests = (m: Req): void => { req = m; };
@@ -102,6 +105,7 @@ export function onBgOutput(ev: { data: unknown }): void {
   let d: { id?: string; task?: string };
   try { d = JSON.parse(String(ev.data)); } catch { return; }
   const p = panel.getState();
+  if (p.open && d && d.id === p.sid) withReq((m) => m.bgTailPiece(d)); // (Stage 12.4a, D631: its row's preview)
   if (!p.open || !d || d.id !== p.sid || d.task !== p.selected) return;
   if (p.loading || !p.buf) { const queue = [...p.queue, d]; if (queue.length > 400) queue.shift(); panel.setState({ queue }); return; }
   withReq((m) => m.bgPiece(d)); // (a buffer is ./requests.ts's: it is here, so this runs now)

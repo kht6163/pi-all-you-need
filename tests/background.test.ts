@@ -283,7 +283,8 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     expect(card.text.startsWith(`[background] Task ${tid} exited with code 3 after `)).toBe(true);
     // the stub answered the message (a turn of its own)
     expect(st.items.some((i: any) => i.type === "assistant" && String(i.text).startsWith(`stub reply: [background] Task ${tid}`))).toBe(true);
-    expect(await task(tid)).toMatchObject({ status: "exited", code: 3, notify: true });
+    // (Stage 12.4a, D631) the list's row: its output's last two lines
+    expect(await task(tid)).toMatchObject({ status: "exited", code: 3, notify: true, tail: [P, "last"] });
     expect(await call({ action: "output", id: tid })).toBe(`${tid}: exited with code 3, after ${/after (\S+(?: \S+)?)\./.exec(card.text)![1]}.\nfirst\n${P}\nlast\n`);
     expect(await call({ action: "output", id: tid })).toContain("Nothing new since the last read.");
     expect(await call({ action: "list" })).toContain(`${tid}: exited with code 3, after`);
@@ -310,7 +311,10 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
       // the running list, the state's count, the output for people (the end, masked)
       const all = (await c.get("/api/background")).j;
       expect(all.running.some((t: any) => t.id === tid && t.sessionId === id && t.status === "running")).toBe(true);
+      // (Stage 12.4a, D631) each list's row: the output's last two lines, display-masked; the state's: none (no log read)
+      expect([all.running.find((t: any) => t.id === tid).tail, (await task(tid, id)).tail]).toEqual([["tick6", "token [REDACTED]"], ["tick6", "token [REDACTED]"]]);
       expect((await state(id)).background).toMatchObject({ running: 1 });
+      expect((await state(id)).background.tasks.find((t: any) => t.id === tid).tail).toBeUndefined();
       const out = (await c.get(`/api/sessions/${id}/background/${tid}`)).j;
       expect(out.text).toContain("tick6\ntoken [REDACTED]\n");
       expect(out.from).toBe(0);

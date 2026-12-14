@@ -55,7 +55,8 @@
  * tool (plan.ts: it is not in ALWAYS_ALLOWED), as the other tool guards do.
  *
  * Routes:
- *  - GET /api/sessions/<id>/background -> {enabled, limit, tasks: [view]}; GET .../background/<task>[?from=<byte>] -> the
+ *  - GET /api/sessions/<id>/background -> {enabled, limit, tasks: [view + tail]} (Stage 12.4a, D631: tail, the output's
+ *    last two lines display-masked, src/background.ts bgPreview — in the lists only, also "Running now"'s); GET .../background/<task>[?from=<byte>] -> the
  *    output for people (display-masked): the end of it (BG_DISPLAY_TAIL, from a line) or from a byte on -> {task, from,
  *    to, start, text, skipped}; POST .../background/stop {id} -> {ok, task} (a person's stop: Stage 4.9l, D256, the
  *    agent is told "was stopped by a person" when the task was started with notify; the tool's stop tells nothing).
@@ -72,7 +73,7 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_PREVIEW_BYTES, bgPreview, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
@@ -647,6 +648,11 @@ export class BackgroundTasks {
     if (lines.length > READ_LINES + 1) { const cut = lines.slice(0, lines.length - READ_LINES - 1).join("\n") + "\n"; skipped += Buffer.byteLength(cut); text = text.slice(cut.length); }
     return { r, text, skipped };
   }
+  /** (Stage 12.4a, D631) A list's view of `r`: its view and its output's last lines (bgPreview; display-masked). A
+   *  remote task's (Stage 12.3m, D629) log is kept here too. */
+  listView(r: BgRecord): BgView {
+    return { ...this.view(r), tail: bgPreview(maskAll(this.logOf(r.id).read(0, BG_PREVIEW_BYTES, true).text)) };
+  }
   /** For people: the end of the output, or from a byte on (display-masked). */
   output(r: BgRecord, from?: number): { from: number; to: number; start: number; text: string; skipped: number } {
     const log = this.logOf(r.id);
@@ -723,7 +729,9 @@ export type BackgroundRouteDeps = {
 };
 
 export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks, registerState, refreshState, notify, notifySession }: BackgroundRouteDeps): void {
-  const views = (sid: string) => tasks.of(sid).reverse().map((r) => tasks.view(r));
+  // (Stage 12.4a, D631) the lists' with each task's last lines (tasks.listView); the state's without (it is sent again on
+  // every change of a task's: no log read then)
+  const views = (sid: string, list = false) => tasks.of(sid).reverse().map((r) => (list ? tasks.listView(r) : tasks.view(r)));
   registerState("background", {
     order: 63, hub: true,
     load: async (conv) => {
@@ -744,7 +752,7 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
   sessionRoute("background", { sub: /^(?:stop|bg[a-z0-9]{1,20})$/ }, async ({ req, url, smallJson, conv, id, sub }) => {
     const sid = String(conv.id);
     if (req.method === "GET") {
-      if (sub === undefined) return json(200, { enabled: tasks.enabled(), limit: tasks.limit, tasks: views(sid) });
+      if (sub === undefined) return json(200, { enabled: tasks.enabled(), limit: tasks.limit, tasks: views(sid, true) });
       if (sub === "stop") return;
       const r = tasks.find(sid, sub);
       if (!r) return json(...refusalReply(refuse(Refusal, "no_such_task", "no such background task", { status: 404 }), "none"));
@@ -765,7 +773,7 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
 
   route("/api/background", {}, async ({ req, smallJson }) => {
     if (req.method === "GET") {
-      const running = tasks.running().sort((a, b) => a.startedAt - b.startedAt).map((r) => ({ sessionId: r.sid, ...tasks.view(r) }));
+      const running = tasks.running().sort((a, b) => a.startedAt - b.startedAt).map((r) => ({ sessionId: r.sid, ...tasks.listView(r) }));
       return json(200, { enabled: tasks.enabled(), limit: tasks.limit, quietMinutes: tasks.quietMinutes, heavy: tasks.heavy, running });
     }
     if (req.method !== "POST") return json(405, { error: "method not allowed" });

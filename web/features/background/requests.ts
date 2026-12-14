@@ -42,7 +42,7 @@ export async function bgLoadCounts(): Promise<void> {
     const next = countsTaken(r, ask, h);
     if (!next) return;
     bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null, heavy: r.heavy ?? null } });
-    if (panel.getState().open && panel.getState().view === "all") panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
+    if (panel.getState().open && panel.getState().view === "all") panel.setState({ all: tailsOf(Array.isArray(r.running) ? r.running : []) });
     countsChanged(next);
   } catch {}
 }
@@ -54,7 +54,7 @@ export async function bgLoadAll(): Promise<void> {
     const next = countsTaken(r, ask, h);
     if (!next) return; // (a newer answer is shown)
     bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null, heavy: r.heavy ?? null } });
-    panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
+    panel.setState({ all: tailsOf(Array.isArray(r.running) ? r.running : []) });
     countsChanged(next);
   } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
 }
@@ -66,7 +66,8 @@ export async function bgLoadSession(): Promise<void> {
     const r = (await api(`/api/sessions/${sid}/background`)) as { tasks?: Task[]; enabled?: boolean; limit?: number };
     if (!panel.getState().open || panel.getState().sid !== sid) return;
     bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
-    if (fresh()) panel.setState({ tasks: Array.isArray(r.tasks) ? r.tasks : [] });
+    const list = tailsOf(Array.isArray(r.tasks) ? r.tasks : []); // (the previews also when a newer state keeps its tasks)
+    if (fresh()) panel.setState({ tasks: list });
   } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
 }
 /** The panel's list for its view ("all": every session's, else the session's). */
@@ -97,6 +98,25 @@ export async function bgLoadOutput(fromEnd?: boolean): Promise<void> {
   } finally {
     if (panel.getState().open) { const again = panel.getState().again; panel.setState({ loading: false, again: false }); if (again) void bgLoadOutput(true); }
   }
+}
+// ---- (Stage 12.4a, D631; mock composer-lines ④) a list row's preview: the output's last lines
+/** How many characters of a task's output end the panel keeps for its row. */
+const TAIL_KEEP = 2000;
+/** `list` (a list's answer): each task's tail (the server's last lines, display-masked) kept for its row; the list. Its
+ *  last line is taken as whole: a piece after it starts a new line (rarely a line half written then; two lines run
+ *  together would be the worse slip). */
+function tailsOf(list: Task[]): Task[] {
+  const tails = { ...panel.getState().tails };
+  for (const k of list) if (k && Array.isArray(k.tail)) tails[k.id] = k.tail.filter((l) => typeof l === "string").map((l) => `${l}\n`).join("");
+  panel.setState({ tails });
+  return list;
+}
+/** A `bg-output` piece of any of the open session's tasks: its row's preview goes on (./store.ts onBgOutput). */
+export function bgTailPiece(piece: unknown): void {
+  const d = piece as { task?: unknown; text?: unknown } | null;
+  if (!d || typeof d.task !== "string" || typeof d.text !== "string" || !d.text) return;
+  const tails = panel.getState().tails ?? {}, was = tails[d.task];
+  panel.setState({ tails: { ...tails, [d.task]: `${was ?? ""}${d.text}`.slice(-TAIL_KEEP) } });
 }
 /** One `bg-output` piece of the chosen task: appended, or the rest read again after a gap. */
 export function bgPiece(piece: unknown): void {
@@ -147,4 +167,4 @@ export async function bgSaveLimit(n: number, d: number, key: "limit" | "heavy" =
   }
 }
 
-plugRequests({ bgLoadCounts, bgLoadAll, bgLoadSession, bgLoadView, bgLoadOutput, bgPiece, bgStop, redrawExtensions, bgSaveLimit });
+plugRequests({ bgLoadCounts, bgLoadAll, bgLoadSession, bgLoadView, bgLoadOutput, bgPiece, bgTailPiece, bgStop, redrawExtensions, bgSaveLimit });

@@ -143,13 +143,14 @@ describe("background tasks (React)", () => {
     page.current = "5";
   });
 
-  test("the panel: a layer, Close focused; the session's rows (tone, command, meta, Stop); a choice shows the output, its pieces appended live, a gap read again; Stop posts", async () => {
+  test("the panel: a layer, Close focused; the session's rows (tone, command, meta, Stop; Stage 12.4a: the output's last two lines, live); a choice shows the output, its pieces appended live, a gap read again; Stop posts", async () => {
     act(() => { page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
-    const held = holdApi((p) => (p === "/api/sessions/5/background" ? { tasks: [task("a")], enabled: true, limit: 4 } : undefined));
+    const held = holdApi((p) => (p === "/api/sessions/5/background" ? { tasks: [{ ...task("a"), tail: ["old 1", "old 2"] }], enabled: true, limit: 4 } : undefined));
+    const tail = () => [...document.querySelectorAll("#bg-list .bg-row-tail > span")].map((s) => s.textContent);
     await act(async () => { S.openBg("session"); });
     await waitFor(() => expect(document.activeElement?.id).toBe("bg-close"));
     expect([page.layers.map(([k]) => k), app.inert, q("#bg-list .bg-row").dataset.tone, q("#bg-list .bg-row-cmd").textContent]).toEqual([["background"], true, "running", "cmd a"]);
-    expect(q("#bg-list .bg-row-meta").textContent!.includes("pid 42")).toBe(true);
+    expect([q("#bg-list .bg-row-meta").textContent!.includes("pid 42"), tail()]).toEqual([true, ["old 1", "old 2"]]);
     await act(async () => { q("#bg-list .bg-row-main").click(); });
     expect([held.at(-1)!.path, $("bg-out").hidden, q("#bg-pre").textContent]).toEqual(["/api/sessions/5/background/a", false, tt("bg.loading")]);
     // a piece while it reads: kept, applied after
@@ -157,7 +158,11 @@ describe("background tasks (React)", () => {
     await act(async () => { held.at(-1)!.go({ from: 0, to: 6, text: "tick1\n" }); });
     expect([q("#bg-pre").textContent, $("bg-panel").dataset.detail]).toEqual(["tick1\ntick2\n", "1"]);
     act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "a", from: 12, to: 18, text: "tick3\n" })); });
-    expect(q("#bg-pre").textContent).toBe("tick1\ntick2\ntick3\n");
+    // the row's preview follows its pieces (a list's last line taken as whole)
+    expect([q("#bg-pre").textContent, tail()]).toEqual(["tick1\ntick2\ntick3\n", ["tick2", "tick3"]]);
+    // (its lines: a line a carriage return rewrote as it shows last, blank ones skipped, 300 characters at most)
+    const { bgPreviewLines } = await import("../web/features/background/BgBody.tsx");
+    expect([bgPreviewLines("a\nb\r50%\r100%\n\n  \n"), bgPreviewLines(""), bgPreviewLines("x".repeat(400))[0]!.length]).toEqual([["a", "100%"], [], 300]);
     // another task's piece: nothing; a gap: read again from the end
     act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "z", from: 18, to: 20, text: "xx" })); });
     act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "a", from: 30, to: 36, text: "tick9\n" })); });
@@ -178,14 +183,14 @@ describe("background tasks (React)", () => {
     expect([$("bg-panel").hidden, app.inert, page.layers.length]).toEqual([true, false, 0]);
   });
 
-  test("(Stage 11.6c, RV2 #9) the session's list asked before a newer state, landing after it: the state's tasks stay", async () => {
+  test("(Stage 11.6c, RV2 #9) the session's list asked before a newer state, landing after it: the state's tasks stay (Stage 12.4a: its rows' previews taken)", async () => {
     act(() => { page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
     const held = holdApi();
     await act(async () => { S.openBg("session"); });
     await waitFor(() => expect(held.some((x) => x.path === "/api/sessions/5/background")).toBe(true));
     act(() => { page.fns.get("state")!({ background: { running: 0, tasks: [task("a", { status: "done" })] } }); });
-    await act(async () => { held.find((x) => x.path === "/api/sessions/5/background")!.go({ tasks: [task("a")], enabled: true, limit: 4 }); });
-    expect([S.panel.getState().tasks.map((k) => k.status), S.bg.getState().info]).toEqual([["done"], { enabled: true, limit: 4 }]);
+    await act(async () => { held.find((x) => x.path === "/api/sessions/5/background")!.go({ tasks: [{ ...task("a"), tail: ["last"] }], enabled: true, limit: 4 }); });
+    expect([S.panel.getState().tasks.map((k) => k.status), S.bg.getState().info, [...document.querySelectorAll("#bg-list .bg-row-tail > span")].map((s) => s.textContent)]).toEqual([["done"], { enabled: true, limit: 4 }, ["last"]]);
     close();
   });
 
