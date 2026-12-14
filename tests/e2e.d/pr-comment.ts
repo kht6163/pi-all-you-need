@@ -11,8 +11,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { E2E_SLOW, freshSession, postFromPage, shown, tr, type E2EStep } from "../helpers/e2e.ts";
-import { poll } from "../helpers/poll.ts";
+import { freshSession, postFromPage, seenSettled, shown, tr, type E2EStep } from "../helpers/e2e.ts";
 
 /** The fragment server's gh: the fake (as tests/e2e.d/pr-watch.ts gives it: the same values), no gh config folder. */
 export const serverEnv = { PIAYN_GH: join(import.meta.dir, "..", "fixtures", "fake-gh"), GH_CONFIG_DIR: "/nonexistent/piayn-e2e-gh" };
@@ -97,13 +96,8 @@ export default [
       // app.d/changes.js refreshChangeCount) answered first: removing the project kills that look's git, answered 500
       // ("git status failed: "), a console error that failed the next module's first step (push; wave 6.5 and here)
       await page.until(`!(__piayn.lastState && __piayn.lastState.busy) && __piayn.changeLooks.size === 0`, "the session idle, the page's Changes count done");
-      // (Stage 12.3i) and the page's look at its last run end held by the server: the open session sees the run end its
-      // `sessions` event brings (100 ms after the run's state; web/features/sidebar/marks.ts seeOpen) and POSTs /seen; a
-      // delete landing while that POST is on its way answers it 404, a console error (3 merge runs, 12.1r–12.3d). The
-      // server's row (not the page's: its endedAt can still be the run before) has seenAt = endedAt once that POST landed
-      const sid = made.sid;
-      await poll("the server holding the page's look at the last run end", async () => ((await (await fetch(`${ctx.fragSrv.base}/api/sessions`)).json()) as any).sessions?.find((r: any) => r.id === sid),
-        { ok: (r: any) => !!r && !r.busy && typeof r.endedAt === "number" && r.seenAt === r.endedAt, ms: 10_000 * E2E_SLOW, every: 50 });
+      // (Stage 12.3i) and the page's look at its last run end held by the server (its /seen POST; 3 merge runs, 12.1r–12.3d)
+      await seenSettled(ctx.fragSrv, made.sid);
       const H = { origin: ctx.fragSrv.base, "content-type": "application/json" };
       expect((await fetch(`${ctx.fragSrv.base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);
       expect((await fetch(`${ctx.fragSrv.base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);

@@ -126,7 +126,10 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     removal the page's requests for those sessions are answered: the page is on a session elsewhere and
     `changeLooks.size === 0` (a session opening counts its changes with git in its folder, and the page opens the list's
     first row on its own once its session goes; removing the project kills that git: 404 or 409, a console error).
-    Examples: `pr-comment.ts` (Stage 6.6l), `worktree-later.ts` (Stage 6.9o).
+    Examples: `pr-comment.ts` (Stage 6.6l), `worktree-later.ts` (Stage 6.9o). A session the page has open whose run
+    just ended: first `seenSettled(server, sid)` (tests/helpers/e2e.ts) while it is still open — the page POSTs /seen
+    for that run end, and a delete landing before it answers 404, a console error. Examples: `pr-comment.ts`,
+    `ssh.ts`, `mcp-remote.ts` (Stage 12.3i, 12.3u).
 12. **A size change goes through `viewport(page, size)`** (`null`: the window's own size again; Stage 5.9a).
     After `Emulation.setDeviceMetricsOverride` `innerWidth` is new at once, but the resize event and the app's media
     query listeners (app.js `mobile` "change" closes the drawer and the menus) run at the next rendering update, which

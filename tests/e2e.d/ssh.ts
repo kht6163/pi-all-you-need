@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, layers, postFromPage, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, seenSettled, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { removedAtEnd } from "../helpers/env.ts";
 import { fakeSsh, sshEnv } from "../helpers/ssh.ts";
 
@@ -256,6 +256,11 @@ export default [
       fake.fail("");
       const base = ctx.fragSrv.base;
       const H = { origin: base, "content-type": "application/json" };
+      // (Stage 12.3u) the page's look at the remote session's last run end held first: the run ended while the step before
+      // had Settings over it, so the page POSTs /seen when Settings closes, just before this; a delete landing while that
+      // POST is on its way answers it 404, a console error. Not waited for, the removals still run (a host left behind
+      // would fail the first step next time); thrown at the end
+      const settled = made.sid ? await seenSettled(base, made.sid).then(() => "", (e: any) => String(e?.message ?? e)) : "";
       if (made.sid) expect((await fetch(`${base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);
       if (made.pid) expect((await fetch(`${base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);
       for (const h of await hostsOf(ctx)) expect((await fetch(`${base}/api/ssh/hosts/${h.id}/remove`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);
@@ -263,6 +268,7 @@ export default [
       Object.assign(made, { hostId: undefined, pid: undefined, sid: undefined });
       // nothing uses the fake any more (no host, the switch off): its folder goes (the server keeps only its path)
       rmSync(FAKE_ROOT, { recursive: true, force: true });
+      expect(settled).toBe("");
     },
   },
 ] satisfies E2EStep[];

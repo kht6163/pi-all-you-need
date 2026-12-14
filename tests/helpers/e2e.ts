@@ -296,6 +296,21 @@ export async function laterSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
 }
 
 /**
+ * (Stage 12.3i, 12.3u) Before the test process deletes a session the page has open and whose run just ended: the page's
+ * look at that run end held by the server. The open session sees the end its `sessions` event brings (100 ms after the
+ * run's state, src/activity.ts PUSH_DELAY_MS; or when Settings, which covers it, closes: web/features/sidebar/marks.ts
+ * seeOpen) and POSTs /seen; a delete landing while that POST is on its way answers it 404, a console error
+ * (pr-comment's, ssh's and mcp-remote's cleanup). Waits until the server's list row is idle with seenAt === endedAt.
+ * The server's row, not the page's: the page's endedAt can still be the run before while the last end's event is under
+ * way. Call it while the session is still open and shown (no Settings over it): a page that left it never looks.
+ */
+export async function seenSettled(server: Srv | string, sid: string, ms = 10_000): Promise<void> {
+  const base = typeof server === "string" ? server : server.base;
+  await poll(`the server holding the page's look at session ${sid}'s last run end`, async () => ((await (await fetch(`${base}/api/sessions`)).json()) as any).sessions?.find((r: any) => r.id === sid) ?? null,
+    { ok: (r: any) => !!r && !r.busy && typeof r.endedAt === "number" && r.seenAt === r.endedAt, ms: ms * E2E_SLOW, every: 50 });
+}
+
+/**
  * What a module step gets on top of its own timeout (runStep's deadline): bun's timeout of a module step is its timeout
  * + this (tests/helpers/e2e-suite.ts), so a failed step's report (at most 3 s) ends before the next step starts, and a
  * module's first step after a failure has the time for recoverAfterFailure before its own run.

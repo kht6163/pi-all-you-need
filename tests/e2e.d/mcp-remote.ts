@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { freshSession, leave, postFromPage, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, seenSettled, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { client } from "../helpers/http.ts";
 import { FAKE_MCP, fakeMcpHttp, MCP_TEST_BUN } from "../helpers/mcp.ts";
 import { poll } from "../helpers/poll.ts";
@@ -233,6 +233,10 @@ export default [
       await attempt("the page", async () => {
         await page.eval(`localStorage.setItem("piayn.mcp.scope", ""); if (!document.getElementById("settings").hidden) document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
+        // (Stage 12.3u) the page's look at the remote session's last run end (the step before's) held by the server before
+        // the page leaves it: the page POSTs /seen when that end's `sessions` event comes (100 ms after the run's state),
+        // and the delete below landing while that POST is on its way answers it 404, a console error
+        if (made.sid) await attempt("the page's look at the run end", () => seenSettled(base, made.sid!));
         if (made.home && made.sid) {
           await page.eval(`location.hash = "#${made.home}"`);
           await page.until(`${shown} === ${JSON.stringify(made.home)} && !(__piayn.lastState && __piayn.lastState.busy) && __piayn.changeLooks.size === 0`, "step 1's session, the page's looks answered");
