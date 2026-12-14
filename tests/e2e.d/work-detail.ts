@@ -4,8 +4,11 @@
 // over it (Esc closes the preview only); Esc shows the graph with the focus on t2; Enter shows it again and ← Work map
 // the graph; at 390 px the detail is one history step more (Back: the graph, the map screen stays). No console error
 // (runStep's check).
+// Stage 12.2g (D623): a person's feedback from the detail's box, the fake model all the way: sent to the subagent
+// (idle: a new run), taken, answered — the detail's list says answered with its words, the card's badge "answered", the
+// log's feedback card (the parent's: → t2 (worker)) answered; the box at the pane's foot inside it, a phone's too.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const MAP = `document.getElementById("amap-map")`;
 const SHOWN = `${MAP} && !${MAP}.hidden`;
@@ -53,6 +56,44 @@ export default [
         expect(await page.eval<boolean>(`(() => { const b = document.querySelector("#amap-map .amap-d-body"); return b.scrollWidth <= b.clientWidth + 1; })()`)).toBe(true);
         await page.eval(`history.back()`);
         await page.until(`${SHOWN} && !${DETAIL("todo/t2")} && ${CARD("todo/t2")} && ${layers(1)}`, "the graph again (Back), the map screen stays");
+      } finally {
+        await viewport(page, null);
+        await page.eval(`${MAP} && !${MAP}.hidden && document.getElementById("amap-btn")?.click()`);
+      }
+    },
+  },
+  {
+    name: "work-detail (Stage 12.2g, D623): feedback from the detail's box — sent, taken, answered; the card's badge, the log's card; a phone's box",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await submit(page, tool("subagent", { action: "spawn", name: "worker", message: "look around" }));
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the subagent spawned");
+      await submit(page, tool("todo", { set: [{ id: "t1", title: "look around", state: "doing" }, { id: "t2", title: "run the check", state: "doing", after: ["t1"], by: { subagent: "worker" } }] }));
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
+      try {
+        await page.until(`${SHOWN} && ${CARD("todo/t2")}`, "the map opened by itself, t2's card");
+        await page.eval(`${CARD("todo/t2")}.click()`);
+        await page.until(`${DETAIL("todo/t2")} && document.getElementById("amap-f-text")`, "t2's detail with its feedback box");
+        // the box at the pane's foot, inside it; Tell the main agent on
+        expect(await page.eval<unknown[]>(`(() => { const f = document.querySelector("#amap-map .amap-f").getBoundingClientRect(), m = ${MAP}.getBoundingClientRect(); return [f.right <= m.right + 1, f.left >= m.left - 1, Math.abs(f.bottom - m.bottom) <= 2, document.querySelector("#amap-map .amap-f-tell input").checked]; })()`)).toEqual([true, true, true, true]);
+        await page.eval(setValue("#amap-f-text", "please also check the edge case"));
+        await page.eval(`document.querySelector("#amap-map .amap-f-send").click()`);
+        // sent → taken → answered (the subagent's new run, the stub's words)
+        await page.until(`document.querySelector('#amap-map [data-part="feedback"] .amap-d-fb--answered .amap-d-ans')?.textContent.length > 0`, "the feedback answered in the detail's list");
+        expect(await page.eval<unknown[]>(`[document.getElementById("amap-f-text").value, document.querySelector('#amap-map [data-part="feedback"] .amap-d-pre').textContent, document.querySelectorAll('#amap-map [data-part="feedback"] .amap-d-fb').length]`))
+          .toEqual(["", "please also check the edge case", 1]);
+        // the log's card (the parent's: the subagent got it) and, back in the graph, t2's badge
+        await page.until(`document.querySelector("#log .amap-fr.amap-fr--answered")`, "the log's feedback card, answered");
+        await page.eval(`document.querySelector("#amap-map .amap-d-back").click()`);
+        await page.until(`${CARD("todo/t2")}?.querySelector(".amap-b-ok")`, "t2's badge: answered");
+        await page.until(`!__piayn.busy && !__piayn.sending`, "the main agent told (its run over)");
+        // a phone: the box inside the screen
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390`, what: "the map screen on the phone" });
+        await page.eval(`${CARD("todo/t2")}.click()`);
+        await page.until(`${DETAIL("todo/t2")} && document.getElementById("amap-f-text")`, "the phone's detail with its box");
+        expect(await page.eval<unknown[]>(`(() => { const f = document.querySelector("#amap-map .amap-f").getBoundingClientRect(); return [f.right <= innerWidth + 1, f.bottom <= innerHeight + 1, document.querySelector("#amap-map .amap-f-send").getBoundingClientRect().height >= 44]; })()`)).toEqual([true, true, true]);
       } finally {
         await viewport(page, null);
         await page.eval(`${MAP} && !${MAP}.hidden && document.getElementById("amap-btn")?.click()`);

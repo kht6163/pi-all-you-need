@@ -15,7 +15,12 @@
 // each state of the session), one request at a time and none closer than detailPace.ms; the calls merged by id, the
 // last 40 kept. GET …/feedback?key=<key> (Stage 12.2d) when it shows and when its feedback counts change. Hidden (back
 // to the graph, the pane closed): no request. Esc: back to the graph (before the pane's Esc, which closes the pane).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+// (Stage 12.2g, D623) At its foot the feedback box (Feedback.tsx, a lazy chunk of its own; sent: the list asks again);
+// an answer in the list has "View in conversation" (this session's: the log scrolled to it; a child's: its preview);
+// the answers shown are this browser's seen ones (auto.ts markAnswersSeen: the summary's count).
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { chunk } from "../../core/chunk.ts";
+import { page } from "../../core/page-ref.ts";
 import { api } from "../../core/api.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
@@ -24,9 +29,12 @@ import { fmtClock } from "../../lib/core-sessions.ts";
 import { errText, fmtTokens } from "../../lib/core-models.ts";
 import { agState, type MapFeedback, type MapProgress, type MapRun } from "../../lib/agent-graph.ts";
 import { wfAsk } from "../workflows/ask.ts";
-import { desktop, subWide } from "./auto.ts";
+import { desktop, markAnswersSeen, subWide } from "./auto.ts";
 import { Pill } from "./Body.tsx";
 import { closeAgentMap, quoteFeedback } from "./store.ts";
+
+/** (Stage 12.2g) The feedback box: a lazy chunk of its own. */
+const FeedbackBox = lazy(() => chunk(import("./Feedback.tsx")).then((m) => ({ default: m.FeedbackBox })));
 
 /** What the body knows of the card from the state (Body.tsx detailOf). */
 export type DetailTarget = {
@@ -50,7 +58,7 @@ type Work = {
   asked?: { text: string; at?: number }; decisions: Decision[]; timeline: Call[]; earlier: number; cursor: number;
   changes: { files: { path: string; added: number; removed: number }[]; filesTotal: number; commits: { hash: string; subject: string; at?: number }[]; tests?: { pass: number; fail: number; at?: number; command: string } };
 };
-type Fb = { id: number; at: number; text: string; state: string; target: { kind: string; name?: string }; takenAt?: number; takenAfter?: string; answer?: { text: string; at: number }; why?: string; endedAt?: number };
+type Fb = { id: number; at: number; text: string; state: string; target: { kind: string; name?: string; sessionId?: string }; takenAt?: number; takenAfter?: string; answer?: { text: string; at: number; sessionId?: string; entryId?: number }; why?: string; endedAt?: number };
 
 // ---- the server's answers read safely (text only, cut)
 const n0 = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0);
@@ -85,9 +93,10 @@ function workOf(x: any): Work {
 }
 function fbOf(i: any): Fb | undefined {
   if (!i || typeof i !== "object" || typeof i.text !== "string") return undefined;
-  const a = i.answer && typeof i.answer.text === "string" ? { text: s0(i.answer.text, 600), at: n0(i.answer.at) } : undefined;
+  const sid = (v: unknown) => (typeof v === "string" && /^\d{1,12}$/.test(v) ? v : undefined);
+  const a = i.answer && typeof i.answer.text === "string" ? { text: s0(i.answer.text, 600), at: n0(i.answer.at), ...opt("sessionId", sid(i.answer.sessionId)), ...opt("entryId", at0(i.answer.entryId)) } : undefined;
   return {
-    id: n0(i.id), at: n0(i.at), text: s0(i.text, 4000), state: s0(i.state, 20), target: { kind: s0(i.target?.kind, 20), ...opt("name", s0(i.target?.name, 64)) },
+    id: n0(i.id), at: n0(i.at), text: s0(i.text, 4000), state: s0(i.state, 20), target: { kind: s0(i.target?.kind, 20), ...opt("name", s0(i.target?.name, 64)), ...opt("sessionId", sid(i.target?.sessionId)) },
     ...opt("takenAt", at0(i.takenAt)), ...opt("takenAfter", s0(i.takenAfter, 64)), ...opt("answer", a), ...opt("why", s0(i.why, 600)), ...opt("endedAt", at0(i.endedAt)),
   };
 }
@@ -182,7 +191,11 @@ export function Detail({ target, parent, state, onBack, onStep, asking }: { targ
     seen.current.mark = mark;
     load();
   }, [key, mark]);
-  // the feedback sent about it: when it shows and when its counts change
+  // the feedback sent about it: when it shows, when its counts change, when the box sent one (fbAsk)
+  const [fbAsk, setFbAsk] = useState(0);
+  // (Stage 12.2g) its answers shown: seen here
+  const answered = target.fb?.answered ?? 0;
+  useEffect(() => { if (parent) markAnswersSeen(parent, key, answered); }, [key, parent, answered]);
   useEffect(() => {
     if (!parent) return;
     let live = true;
@@ -190,7 +203,7 @@ export function Detail({ target, parent, state, onBack, onStep, asking }: { targ
       if (live) setFbs(arr(x?.items).map(fbOf).filter((i): i is Fb => !!i));
     }).catch(() => { if (live) setFbs([]); });
     return () => { live = false; };
-  }, [key, parent, fbMark]);
+  }, [key, parent, fbMark, fbAsk]);
 
   const i = target.order.indexOf(target.k), prev = i > 0 ? target.order[i - 1] : undefined, next = i >= 0 ? target.order[i + 1] : undefined;
   const p = target.p;
@@ -296,12 +309,32 @@ export function Detail({ target, parent, state, onBack, onStep, asking }: { targ
                     <span className="amap-d-fbst">{t(FB_STATE[f.state] ?? FB_STATE.sent!)}</span>
                   </span>
                   {f.answer ? <span className="amap-d-ans amap-d-pre">{f.answer.text}</span> : f.why ? <span className="amap-d-why">{f.why}</span> : null}
+                  {f.answer?.sessionId ? <ViewAnswer parent={parent} sid={f.answer.sessionId} entry={f.answer.entryId} name={f.target.name || target.peekName || ""} kind={f.target.kind} /> : null}
                 </li>
               ))}
             </ul>
           </section>
         ) : null}
       </div>
+      <Suspense fallback={null}>
+        <FeedbackBox target={target} parent={parent} onSent={() => setFbAsk((n) => n + 1)} />
+      </Suspense>
     </div>
   );
+}
+
+/** (Stage 12.2g) An answer's "View in conversation": this session's — the log at its entry (a phone: the map screen closes first); a child's — its preview (data-peek). */
+function ViewAnswer({ parent, sid, entry, name, kind }: { parent: string; sid: string; entry?: number; name: string; kind: string }) {
+  const t = useT();
+  if (sid !== parent) return <a className="amap-d-view" href={`#${sid}`} data-peek={sid} data-peek-name={name || undefined} data-peek-kind={kind === "team" || kind === "workflow" ? kind : "subagent"}>{t("ag.f.view")}</a>;
+  const go = () => {
+    if (!desktop()) closeAgentMap();
+    if (entry) page.groupReveal?.(entry);
+    requestAnimationFrame(() => {
+      const n = entry ? document.querySelector<HTMLElement>(`#log [data-eid="${entry}"]`) : null;
+      if (n) n.scrollIntoView({ block: "center" });
+      else document.getElementById("log")?.lastElementChild?.scrollIntoView?.({ block: "end" });
+    });
+  };
+  return <button type="button" className="amap-d-view" onClick={go}>{t("ag.f.view")}</button>;
 }

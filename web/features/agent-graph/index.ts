@@ -16,6 +16,10 @@ import { withCss } from "../../core/css.ts";
 import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
+import { registerTranscriptView } from "../transcript/views.ts";
+
+// (Stage 12.2g, D623) a person's Work map feedback in the log (item "feedback"): its card, a lazy chunk
+registerTranscriptView("feedback", lazyPart(() => withCss("agent-graph", import("./FeedbackRow.tsx")).then((m) => m.FeedbackRow)));
 
 hostPart("app.end", { tag: "section", id: "amap-map", className: "amap-pane", hidden: true, "aria-labelledby": "amap-title" },
   lazyPart(() => withCss("agent-graph", import("./Pane.tsx")).then((m) => m.AgPane), { early: true }), { order: 10, props: (el) => ({ host: el as HTMLElement }) });

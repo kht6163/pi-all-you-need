@@ -22,6 +22,8 @@
 // session" does: D607's peek moved there), mine no longer unfolds its note (the detail has it); the working-now box's
 // rows open their card's detail too. Back (its ← Work map, Esc, a phone's Back) shows the graph where it was: its scroll
 // and the focus on the card. A card's badge line says how many times a person's redo reopened it (state `reopened`).
+// (Stage 12.2g, D623) The live region's sentence is the store's (`said`: the detail's feedback box says there too); the
+// summary's "Needs a check" counts the feedback answers this browser has not seen (auto.ts answersNew) and goes to them.
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -36,7 +38,8 @@ import { wf } from "../workflows/store.ts";
 import { wfAsk } from "../workflows/ask.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
-import { agm, closeAgentMap, closeDetail, openDetail } from "./store.ts";
+import { agm, closeAgentMap, closeDetail, openDetail, say } from "./store.ts";
+import { answersNew } from "./auto.ts";
 import type { DetailTarget } from "./Detail.tsx";
 
 /** (Stage 12.2f) The detail: a lazy chunk of its own (the pane's chunk does not hold it). */
@@ -363,7 +366,14 @@ function Band({ id, title, words, folded, onFold, sub, children }: { id: string;
 }
 
 /** (Stage 12.2a, D621) The summary line: a chip per group (working and done always, the others when some), the plan's bar. */
-function Summary({ keys, done, total, onGo }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void }) {
+/** (Stage 12.2g) A card's key (data-f) from its work key (todo:<id>, wf:<run>:<node>, agent:<kind>:<sid>). */
+export function cardKeyOf(work: string): string {
+  const [kind, a = "", b = ""] = work.split(":");
+  return kind === "todo" ? `todo/${a}` : kind === "wf" ? `${a}/${b}` : kind === "agent" ? `agent/${b}` : "";
+}
+
+/** (Stage 12.2a; Stage 12.2g: "Needs a check" counts the feedback answers this browser has not seen — `checks` the cards to check, `answers` those answers.) */
+function Summary({ keys, done, total, onGo, checks, answers }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number }) {
   const t = useT();
   return (
     <div className="amap-sum-w">
@@ -371,7 +381,7 @@ function Summary({ keys, done, total, onGo }: { keys: Record<MapCat, string[]>; 
         {MAP_CATS.filter((c) => c === "working" || c === "done" || keys[c].length).map((c) => (
           <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} onClick={() => onGo(c)}>
             <Mark w={c === "working" ? "doing" : c === "queued" ? "queued" : c === "check" ? "reported" : c === "done" ? "done" : c} />
-            {c === "done" ? t("ag.sum.done", { done, total }) : t(`ag.sum.${c}`, { count: keys[c].length })}
+            {c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length })}
           </button>
         ))}
       </div>
@@ -418,7 +428,7 @@ export function AgBody() {
   const [folds, setFolds] = useState(readFolds);
   const [away, setAway] = useState(false);
   const [cur, setCur] = useState("");
-  const [said, setSaid] = useState("");
+  const said = useStore(agm, (s) => s.said), seenN = useStore(agm, (s) => s.seen);
   const body = useRef<HTMLDivElement | null>(null), ours = useRef(0);
   const graph = view === "graph";
   const detail = useStore(agm, (s) => s.detail), sid = useStore(stores().session, (s) => String(s.sid || ""));
@@ -427,6 +437,13 @@ export function AgBody() {
   const prog = useMemo(() => mapProgress(state), [state]);
   const fbs = useMemo(() => mapFeedback(state), [state]);
   const sum = useMemo(() => mapSummary(m, prog), [m, prog]);
+  // (Stage 12.2g) the feedback answers not seen here: "Needs a check" counts them, its chip goes to their cards too
+  const fresh = useMemo(() => answersNew(sid, fbs), [sid, fbs, seenN]);
+  const answers = Object.values(fresh).reduce((a, n) => a + n, 0);
+  const catKeys = useMemo(() => {
+    const more = Object.keys(fresh).map(cardKeyOf).filter((k) => k && !sum.keys.check.includes(k));
+    return more.length ? { ...sum.keys, check: [...sum.keys.check, ...more] } : sum.keys;
+  }, [sum, fresh]);
   const rows = useMemo(() => mapNow(m), [m]);
   const many = m.todo.length + Object.keys(m.under).length + m.live.length > 0;
   const folded = (key: string, dflt: boolean) => (key in folds ? folds[key]! : dflt);
@@ -492,7 +509,7 @@ export function AgBody() {
   // a summary chip: its group's first card in the drawn order, again the next
   const turn = useRef<{ cat: string; i: number }>({ cat: "", i: -1 });
   const goCat = (cat: MapCat) => {
-    const want = new Set(sum.keys[cat]);
+    const want = new Set(catKeys[cat]);
     const els = cards().filter((x) => want.has(x.dataset.f!));
     if (!els.length) return;
     const i = turn.current.cat === cat ? (turn.current.i + 1) % els.length : 0;
@@ -538,7 +555,7 @@ export function AgBody() {
     if (!was) return;
     for (const [k, v] of Object.entries(words)) if (was[k] !== undefined && was[k] !== v) queue.current.push(`${k} ${v}`);
     if (!queue.current.length || timer.current) return;
-    const flush = () => { timer.current = null; lastSaid.current = Date.now(); setSaid(queue.current.join(", ")); queue.current = []; };
+    const flush = () => { timer.current = null; lastSaid.current = Date.now(); say(queue.current.join(", ")); queue.current = []; };
     const wait = Math.max(0, lastSaid.current + 5000 - Date.now());
     if (!wait) flush(); else timer.current = setTimeout(flush, wait);
   }, [words]);
@@ -587,7 +604,7 @@ export function AgBody() {
       <div className="amap-body" ref={body} onScroll={scrolled} onWheel={scrolled} onTouchMove={scrolled} onKeyDown={keys}
         onFocus={(e) => { const k = (e.target as HTMLElement).dataset?.f; if (k && k !== cur) setCur(k); }}>
         <p className="amap-said" aria-live="polite">{said}</p>
-        {many ? <Summary keys={sum.keys} done={sum.done} total={sum.total} onGo={goCat} /> : null}
+        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} /> : null}
         {rows.length ? <NowBox rows={rows} prog={prog} now={now} onGo={openD} /> : null}
         <Roving.Provider value={first}><Open.Provider value={openD}>
           {m.todo.length ? (

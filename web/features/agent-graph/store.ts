@@ -10,10 +10,16 @@
 // (Stage 12.2f, D621; design 12.2 §3.4) `detail`: the card whose detail shows in the pane in the graph's place (its
 // data-f key, "" the graph); `quote`: a decision's words the detail's "Quote in feedback" gives the feedback box (n
 // counts the clicks, so the same words twice are two quotes — the box is track E2's, it reads this).
+// (Stage 12.2g, D623) the feedback box (Feedback.tsx) takes a quote's words once (it empties `text`); `said`: the pane's
+// polite live region's sentence (a card's new state, a feedback sent — Body.tsx draws it, graph or detail); `dotAnswer`:
+// the dot is for a feedback's answer (its aria-label says so); `seen`: bumped when this browser saw a card's answers
+// (auto.ts markAnswersSeen — the summary's "Feedback answers n" counts those not seen).
 import { createStore } from "zustand/vanilla";
 
-export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; by: string; dot: boolean; detail: string; quote: { n: number; key: string; text: string } };
-export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, by: "", dot: false, detail: "", quote: { n: 0, key: "", text: "" } }));
+export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; by: string; dot: boolean; dotAnswer: boolean; detail: string; quote: { n: number; key: string; text: string }; said: string; seen: number };
+export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, by: "", dot: false, dotAnswer: false, detail: "", quote: { n: 0, key: "", text: "" }, said: "", seen: 0 }));
+/** (Stage 12.2g) The live region's sentence. */
+export function say(text: string): void { agm.setState({ said: text }); }
 
 /** (Stage 12.2f) Shows card `k`'s detail in the pane (the pane open). */
 export function openDetail(k: string): void { if (agm.getState().detail !== k) agm.setState({ detail: k }); }

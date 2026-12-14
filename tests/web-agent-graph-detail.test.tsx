@@ -1,4 +1,4 @@
-// related: web/features/agent-graph/Detail.tsx web/features/agent-graph/Body.tsx web/features/agent-graph/store.ts
+// related: web/features/agent-graph/Detail.tsx web/features/agent-graph/Body.tsx web/features/agent-graph/store.ts web/features/agent-graph/Feedback.tsx web/features/agent-graph/FeedbackRow.tsx web/features/agent-graph/auto.ts
 // A Work map card's detail (Stage 12.2f, D621·D622; design 12.2 §3.4–§3.6): web/features/agent-graph in happy-dom with
 // the open session's state and a fake api. A card's click (Enter) shows its detail in the graph's place: the head (the
 // pill, the id, the level, what it waits for, the whole title, the owner, View session — the preview's link), the parts
@@ -6,6 +6,8 @@
 // running one, a file's +/−, a test run, a commit —, what changed, the feedback sent); the next state asks with
 // ?since=<cursor> and merges the calls by id; ↑ ↓ step through the band; Esc and ← Work map show the graph with the focus
 // on the card and ask nothing more; a phone: one history step; a refusal's words; a card's "redone" badge.
+// (Stage 12.2g, D623) The feedback box at its foot (who and when, the choices, a quote, the POST's body, a refusal's
+// words and its other way), the summary's unseen answers, a phone's dot for an answer, the log's feedback card.
 // Chrome: tests/e2e.d/work-detail.ts.
 // Run: bun run t tests/web-agent-graph-detail.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
@@ -95,6 +97,9 @@ describe("a Work map card's detail", () => {
     expect(W.calls.sort()).toEqual([FB, WORK]);
     // the graph is gone, the detail in its place; the focus on its title
     expect([$("#amap-map .amap-body:not(.amap-d-body)"), D()!.dataset.detail, document.activeElement]).toEqual([null, "todo/t4", $("#amap-map .amap-d-h")]);
+    // (Stage 12.2g) the answered feedback's View in conversation: the child's preview (data-peek)
+    const view = part("feedback")!.querySelector<HTMLAnchorElement>("a.amap-d-view")!;
+    expect([view.textContent, view.dataset.peek, view.dataset.peekKind, view.dataset.peekName, part("feedback")!.querySelectorAll(".amap-d-view").length]).toEqual([tt("ag.f.view"), "11", "subagent", "runner", 1]);
     // the head
     expect([$("#amap-map .amap-d-h")!.textContent, $("#amap-map .amap-d-top")!.className, $("#amap-map .amap-d-top .amap-st")!.textContent!.startsWith(tt("todo.live.delegated"))]).toEqual(["title t4", "amap-d-top amap-n--delegated", true]);
     expect(texts(".amap-d-l1 > span:not(.amap-st)")).toEqual(["t4", tt("ag.wave", { n: 2 }), tt("ag.needs", { ids: "t1" })]);
@@ -107,8 +112,11 @@ describe("a Work map card's detail", () => {
       .toEqual([[tt("ag.d.k.decision"), "amap-d-tag amap-d-tag--decision", "keep the old API"], [tt("ag.d.k.answer"), "amap-d-tag amap-d-tag--answer", "use the track"], [tt("ag.d.k.note"), "amap-d-tag amap-d-tag--note", "a note of old"]]);
     const quote = part("decisions")!.querySelector<HTMLButtonElement>(".amap-d-quote")!;
     expect(quote.textContent).toBe(tt("ag.d.quote"));
+    // (Stage 12.2g) the feedback box takes the quote: its words in the box as a quote, the focus there, the store's words taken
+    await waitFor(() => expect($("#amap-f-text")).not.toBeNull());
     await act(async () => { quote.click(); });
-    expect(agm.getState().quote).toEqual({ n: 1, key: "todo:t4", text: "keep the old API" });
+    await waitFor(() => expect(($("#amap-f-text") as HTMLTextAreaElement).value).toBe("> keep the old API\n\n"));
+    expect([agm.getState().quote, document.activeElement?.id]).toEqual([{ n: 1, key: "todo:t4", text: "" }, "amap-f-text"]);
     const calls = [...part("timeline")!.querySelectorAll<HTMLElement>("ol > li")];
     expect(calls.map((li) => [li.className, li.querySelector(".amap-d-tool")!.textContent, li.querySelector(".amap-d-arg")!.textContent, li.querySelector(".amap-d-res")!.textContent])).toEqual([
       ["amap-d-call amap-d-call--ok", tt("ag.d.times", { tool: "read", count: 3 }), "c.ts", ""],
@@ -196,5 +204,168 @@ describe("a Work map card's detail", () => {
     expect(mergeCalls(many.slice(0, 40), [{ ...c("c3"), arg: "new" }, ...many.slice(40)]).map((x) => x.id)).toEqual(many.slice(5).map((x) => x.id));
     expect(mergeCalls([c("a"), c("b", "edit", "running")], [{ ...c("b", "edit") }])).toEqual([c("a"), c("b", "edit")]);
     expect(groupCalls([c("1", "read"), { ...c("2", "read"), state: "error" as const }, c("3", "edit"), c("4", "read"), c("5", "read", "running")]).map((g) => [g.c.id, g.n, g.c.state])).toEqual([["1", 2, "error"], ["3", 1, "ok"], ["4", 1, "ok"], ["5", 1, "running"]]);
+  });
+});
+
+// ---- Stage 12.2g (D623, the page's side): the feedback box, the refusals' words and their other way, the summary's
+// answers, the phone's dot, the log's feedback card
+const { setApi } = await import("../web/core/api.ts");
+const { agmState } = await import("../web/features/agent-graph/auto.ts");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const { transcriptView } = await import("../web/features/transcript/views.ts");
+const { createElement } = await import("react");
+const { fmtClock } = await import("../web/lib/core-sessions.ts");
+const refusal = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(`refused ${code}`), { code, ...(params ? { params } : {}) });
+/** The api: GETs by path, POSTs to `post` (their bodies kept). */
+function api2(gets: Record<string, unknown>, post: (b: any) => unknown) {
+  const posts: [string, any][] = [], got: string[] = [];
+  setApi(async (path, init) => {
+    if (init?.method === "POST") { const b = JSON.parse(String(init.body)); posts.push([path, b]); const v = post(b); if (v instanceof Error) throw v; return v; }
+    got.push(path);
+    const v = gets[path];
+    if (v === undefined) throw new Error("HTTP 404");
+    return typeof v === "function" ? v() : v;
+  });
+  return { posts, got };
+}
+const box = () => $("#amap-f-text") as HTMLTextAreaElement;
+const type = (v: string) => act(() => { W.fireEvent.change(box(), { target: { value: v } }); });
+const submit = () => settle(() => { $("#amap-map .amap-f")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+const SENT = { id: 3, key: "todo:t4", target: { kind: "subagent", name: "runner", sessionId: "11" }, delivery: "steer" };
+
+describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
+  // old code: no box (the detail ended with its parts), no err.feedback_* texts
+  test("handed work at work: who and when, [At the next pause | When its work ends], Tell the main agent on; sent: emptied, said, the list asked again; a refusal's words and Send it to the main agent", async () => {
+    try { localStorage.clear(); } catch {}
+    let answer: (b: any) => unknown = () => SENT;
+    const a = api2({ [WORK]: first, [FB]: fbList }, (b) => answer(b));
+    await open();
+    await settle(() => card("todo/t4").click());
+    await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+    expect([$(".amap-f-l")!.textContent, $(".amap-f-line")!.textContent, texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), ($(".amap-f-tell input") as HTMLInputElement).checked, ($(".amap-f-send") as HTMLButtonElement).disabled, texts(".amap-f-note"), $(".amap-f-warn")])
+      .toEqual([tt("ag.f.label", { id: "t4" }), `${tt("ag.f.to", { name: "runner" })} · ${tt("ag.f.atPause")}`, [tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], true, true, [tt("ag.f.readOnly")], null]);
+    // When its work ends, the main agent not told
+    await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
+    await act(async () => { W.fireEvent.click($(".amap-f-tell input")!); });
+    await type("  shorter please  ");
+    expect([$(".amap-f-line")!.textContent, ($(".amap-f-send") as HTMLButtonElement).disabled]).toEqual([`${tt("ag.f.to", { name: "runner" })} · ${tt("ag.f.atAfter")}`, false]);
+    const asked = a.got.filter((p) => p === FB).length;
+    await submit();
+    await waitFor(() => expect(box().value).toBe(""));
+    expect(a.posts.map(([p, b]) => [p, { ...b, requestId: typeof b.requestId }])).toEqual([["/api/sessions/5/feedback", { key: "todo:t4", text: "shorter please", when: "after", tellParent: false, requestId: "string" }]]);
+    await waitFor(() => expect(a.got.filter((p) => p === FB).length).toBe(asked + 1));
+    expect($("#amap-map .amap-said")!.textContent).toBe(tt("ag.f.said", { to: tt("ag.f.to", { name: "runner" }), at: tt("ag.f.atAfter") }));
+    // a refusal: its words (role alert), the words kept; Send it to the main agent: the same words, to "main", a new request id
+    answer = (b) => (b.to === "main" ? { ...SENT, target: { kind: "me", sessionId: "5" }, toMain: true } : refusal("feedback_target_gone", { name: "runner" }));
+    await type("one more");
+    await submit();
+    await waitFor(() => expect($(".amap-f-err")).not.toBeNull());
+    expect([$(".amap-f-err p")!.textContent, $(".amap-f-err")!.getAttribute("role"), $(".amap-f-main")!.textContent, box().value]).toEqual([tt("err.feedback_target_gone", { name: "runner" }), "alert", tt("ag.f.toMain"), "one more"]);
+    await settle(() => $(".amap-f-main")!.click());
+    await waitFor(() => expect($(".amap-f-err")).toBeNull());
+    const [, two] = a.posts[1]!, [, three] = a.posts[2]!;
+    expect([two.to, three.to, three.text, three.requestId !== two.requestId, box().value, $("#amap-map .amap-said")!.textContent]).toEqual([undefined, "main", "one more", true, "", tt("ag.f.saidMain")]);
+    // a refusal with no other way: no button; a workflow node's state in words
+    answer = () => refusal("feedback_too_long", { max: 4000 });
+    await type("x");
+    await submit();
+    await waitFor(() => expect($(".amap-f-err")).not.toBeNull());
+    expect([$(".amap-f-err p")!.textContent, $(".amap-f-main")]).toEqual([tt("err.feedback_too_long", { max: 4000 }), null]);
+    answer = () => refusal("feedback_node_cancelled", { state: "skipped" });
+    await submit();
+    await waitFor(() => expect($(".amap-f-err p")!.textContent).toBe(tt("err.feedback_node_cancelled", { state: tt("wf.state.skipped") })));
+    expect($(".amap-f-main")).not.toBeNull();
+    await act(async () => { closeAgentMap(); });
+  });
+
+  test("an ended node: [Redo | Opinion only], Redo first; my own step: nobody else to tell; a workflow's ended node: Redo only", async () => {
+    try { localStorage.clear(); } catch {}
+    const s = mapState();
+    s.progress.nodes[0] = node("t1", "done", { note: "scanned" });
+    s.workflows = [{ id: "wf1", name: "auth", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "a", state: "failed", wave: 1, dependsOn: [], sessionId: "21", retryable: true }] }];
+    const empty = { ...first, asked: undefined, decisions: [], timeline: [], earlier: 0, changes: { files: [], filesTotal: 0, commits: [] } };
+    const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
+    await open(s);
+    await settle(() => card("todo/t1").click());
+    await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-warn")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent])
+      .toEqual([[tt("ag.f.redo"), tt("ag.f.opinion")], [tt("ag.f.redo")], tt("ag.f.redoWarn"), null, tt("ag.f.sendRedo"), `${tt("ag.f.toMe")} · ${tt("ag.f.atRedo")}`]);
+    await type("redo it with the track");
+    await submit();
+    await waitFor(() => expect(a.posts.length).toBe(1));
+    await act(async () => { $(".amap-f-seg [data-v=opinion]")!.click(); });
+    expect([$(".amap-f-warn"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent]).toEqual([null, tt("ag.f.send"), `${tt("ag.f.toMe")} · ${tt("ag.f.atOpinion")}`]);
+    await type("fine as it is");
+    await submit();
+    await waitFor(() => expect(a.posts.length).toBe(2));
+    expect(a.posts.map(([, b]) => [b.key, b.redo, "tellParent" in b])).toEqual([["todo:t1", true, false], ["todo:t1", false, false]]);
+    // a workflow's failed node: no Opinion only, the main agent told by default
+    await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
+    await settle(() => card("wf1/a").click());
+    await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+    expect([$(".amap-f-seg"), $(".amap-f-warn")!.textContent, ($(".amap-f-tell input") as HTMLInputElement).checked, $(".amap-f-l")!.textContent]).toEqual([null, tt("ag.f.redoWarn"), true, tt("ag.f.label", { id: "a" })]);
+    await type("again, smaller");
+    await submit();
+    await waitFor(() => expect(a.posts.length).toBe(3));
+    expect(a.posts[2]![1]).toMatchObject({ key: "wf:wf1:a", redo: true, tellParent: true, when: "pause" });
+    await act(async () => { closeAgentMap(); });
+  });
+
+  test("the summary's Needs a check counts the answers not seen here (its chip goes to their card; the detail shown: seen); a phone: an answer while the conversation shows puts the dot on Work map", async () => {
+    try { localStorage.clear(); } catch {}
+    const s = mapState();
+    s.feedback = { "todo:t4": { open: 0, answered: 1 } };
+    W.fakeApi({ [WORK]: first, [FB]: fbList });
+    await open(s);
+    const chip = () => $('#amap-map .amap-sum-b[data-cat="check"]') as HTMLButtonElement | null;
+    expect([chip()!.textContent!.endsWith(tt("ag.sum.fbAnswers", { count: 1 })), chip()!.disabled]).toEqual([true, false]);
+    await act(async () => { chip()!.click(); });
+    expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t4");
+    await settle(() => card("todo/t4").click());
+    await waitFor(() => expect(part("feedback")).not.toBeNull());
+    await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
+    expect(chip()).toBeNull();
+    await act(async () => { closeAgentMap(); });
+    // a phone, the conversation showing: one more answer puts the dot (its words: an answer came)
+    const vp = (width: number, height = 800) => act(() => { (window as any).happyDOM.setViewport({ width, height }); });
+    const was = [innerWidth, innerHeight];
+    await vp(390);
+    try {
+      await act(() => { agmState(s); });
+      expect([agm.getState().dot, agm.getState().dotAnswer]).toEqual([false, false]);
+      await act(() => { agmState({ ...s, feedback: { "todo:t4": { open: 0, answered: 2 } } }); });
+      expect([agm.getState().dot, agm.getState().dotAnswer]).toEqual([true, true]);
+    } finally {
+      await act(async () => { openAgentMap(); });
+      expect([agm.getState().dot, agm.getState().dotAnswer]).toEqual([false, false]);
+      await act(async () => { closeAgentMap(); });
+      await vp(was[0]!, was[1]!);
+    }
+  });
+
+  test("the log's feedback card: in the session it was sent from (→ the step and who got it) and in the one that got it (from the main session, reopened); where it is from the sender's list", async () => {
+    await act(async () => { stores().session.setState({ sid: "5", state: { items: [], feedback: { "todo:t4": { open: 1, answered: 1 } } } }); });
+    W.fakeApi({ "/api/sessions/5/feedback": { items: [
+      { id: 1, at: T0, key: "todo:t4", state: "answered", text: "x", takenAt: T0 + 60_000, takenAfter: "edit", answer: { text: "ok", at: T0 + 120_000 } },
+      { id: 2, at: T0, key: "todo:t4", state: "sent", text: "y" },
+    ] } });
+    const items = [
+      { type: "feedback", feedback: 1, text: "make it shorter", step: "t4", title: "title t4", to: { kind: "subagent", name: "runner", sessionId: "11" }, entryId: 7, at: T0 },
+      { type: "feedback", feedback: 2, text: "and the tests", step: "t4", title: "title t4", fromId: "5", reopened: true, entryId: 8, at: T0 },
+    ];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const r = W.render(createElement(KeyedRows, { container: host, rows: items.map((item, i) => ({ key: `f${i}`, item, sig: String(i) })), views: (it: any) => transcriptView(it.type) }), { container: document.createElement("div") });
+    try {
+      await waitFor(() => expect(host.querySelectorAll(".amap-fr-st").length).toBe(2));
+      const rows = [...host.querySelectorAll<HTMLElement>(".amap-fr")];
+      expect(rows.map((n) => [n.className, n.dataset.eid, n.querySelector(".tm-from")!.textContent, n.querySelector(".tm-from")!.getAttribute("href"), n.querySelector(".amap-fr-t")!.textContent, texts(".amap-fr-st > *", n), n.querySelector(".amap-fr-redo")?.textContent ?? "", n.querySelector(".amap-fr-src")?.getAttribute("href") ?? ""])).toEqual([
+        ["tm-msg amap-fr amap-fr--answered", "7", tt("ag.fr.toStep", { step: "t4", name: "runner" }), "#11", "make it shorter", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.takenAfter", { time: fmtClock(T0 + 60_000), tool: "edit" }), tt("ag.d.fb.answeredState")], "", ""],
+        ["tm-msg amap-fr amap-fr--sent", "8", tt("ag.fr.about", { about: "t4 title t4" }), null, "and the tests", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.sentState")], tt("ag.fr.reopened"), "#5"],
+      ]);
+    } finally {
+      r.unmount();
+      host.remove();
+    }
   });
 });
