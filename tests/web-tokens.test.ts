@@ -84,6 +84,9 @@ const PAIRS: [string, string[], number, number, number][] = [
   ["--primary", ["--bg"], 3, 15.95, 15.67],
   ["--ring", ["--surface"], 3, 15.12, 16.64],
   ["--border-strong", ["--surface"], 3, 3.34, 3.35],
+  // (Stage 12.2a, D621) --live, at work: the Work map's pill words, its edges and stripe on the pane (--bg)
+  ["--live", ["--bg"], 4.5, 8.12, 5.68],
+  ["--live", ["--surface-2"], 4.5, 7.26, 5.2],
 ];
 
 describe("design tokens v2 (D455, Stage 9.8a)", () => {
@@ -122,6 +125,38 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
           if (got < min || Math.abs(got - p[col]) > 0.1) rows.push(`${theme} ${fg} on ${layers.join("+")}: ${r} (table ${p[col]}, min ${min})`);
         } catch (e) { rows.push(`${theme} ${fg} on ${layers.join("+")}: ${(e as Error).message}`); }
       }
+    }
+    expect(rows).toEqual([]);
+  });
+
+  test("(Stage 12.2a, D621) the Work map: a state pill's words >= 4.5:1 on its 17% tint over a card, a card at work's words on its --live tint, the stripes and the edges >= 3:1 on the pane; both themes", () => {
+    const rows: string[] = [];
+    // the oklch() a token resolves to, and color-mix(in oklch, a p, b) of two opaque ones (hue the shorter way)
+    const raw = (v: string, vars: Map<string, string>): string => { const r = v.match(/^var\((--[\w-]+)\)$/); return r ? raw(vars.get(r[1])!, vars) : v; };
+    const nums = (v: string) => v.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const mix = (a: string, p: number, b: string) => {
+      const [l1, c1, h1] = nums(a), [l2, c2, h2] = nums(b), d = ((h2 - h1 + 540) % 360) - 180;
+      return `oklch(${l1 * p + l2 * (1 - p)} ${c1 * p + c2 * (1 - p)} ${(h1 + d * (1 - p) + 360) % 360})`;
+    };
+    for (const [theme, vars] of [["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()) }], ["light", Object.fromEntries(LIGHT())]] as const) {
+      const v = new Map(Object.entries(vars));
+      const c = (x: string) => parse(raw(`var(${x})`, v), v);
+      const tint = (x: string, a: number, ground: Rgba) => over([...c(x).slice(0, 3), a] as Rgba, ground);
+      // (agent-graph.css: the card's ground and the pills' tint by theme)
+      const cardTok = theme === "dark" ? "--surface-2" : "--surface", a = theme === "dark" ? 0.17 : 0.12;
+      const card = c(cardTok), pane = c("--bg");
+      const check = (what: string, got: number, min: number) => { if (got < min) rows.push(`${theme} ${what}: ${got.toFixed(2)} < ${min}`); };
+      for (const x of ["--live", "--success", "--attn", "--danger", "--fg-muted"]) {
+        check(`pill ${x}`, ratio(c(x), tint(x, a, card)), 4.5);
+        check(`summary chip ${x}`, ratio(c(x), tint(x, a, pane)), 4.5);
+      }
+      const live = parse(mix(raw("var(--live)", v), 0.09, raw(`var(${cardTok})`, v)), v);
+      check("the working-now box's head", ratio(c("--live"), parse(mix(raw("var(--live)", v), 0.07, raw("var(--surface)", v)), v)), 4.5);
+      for (const x of ["--fg", "--fg-muted", "--live"]) check(`${x} on a card at work`, ratio(c(x), live), 4.5);
+      for (const x of ["--fg", "--fg-muted"]) check(`${x} on a card`, ratio(c(x), card), 4.5);
+      for (const x of ["--live", "--success", "--attn", "--danger", "--ink-8"]) check(`stripe ${x}`, ratio(c(x), pane), 3);
+      check("edge --fg-subtle", ratio(c("--fg-subtle"), pane), 3);
+      // (the card's 13% --fg border on the pane is about 1.6:1 dark, 1.2 light — not asserted: the stripe carries the card's edge)
     }
     expect(rows).toEqual([]);
   });
@@ -203,6 +238,9 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
         const sel = m[1].trim();
         // (Stage 9.8c: .st-attn, the shared status word "question")
         if (f.endsWith(join("ask", "ask.css")) || (/asking|\.prio-ask/.test(sel) && !/limited|stalled/.test(sel)) || sel === ".st-attn") continue;
+        // (Stage 12.2a, D621; design 12.2 §3.1) the Work map's states a person looks at: needs a check, blocked, a
+        // feedback waiting for its answer — its stylesheet only
+        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb)$/.test(x.trim()))) continue;
         out.push(`${relative(ROOT, f)}: ${sel}`);
       }
     }

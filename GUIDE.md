@@ -1542,9 +1542,17 @@ characters to every session's prompt; off, progress comes from the checklists in
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
 **Work map** (Stage 11.9y as the agent map; a pane since Stage 12.0c; named Work map in every language since Stage
-12.2a): the open session's to-do plan as a graph (columns by what
-waits for what), a workflow run a step handed work to under that step, the other runs, the agents no step names and
-the ended runs; a linked session's card previews it. On a desktop it is a pane right of the conversation (the right
+12.2a): the open session's to-do plan as a graph (levels top to bottom by
+what waits for what, an arrow per wait), a workflow run a step handed work to under that step, the other runs, the
+other agents (those no step names) and the ended workflows (one folded group); a linked session's card previews it.
+Above them a summary line counts the cards by state (working, waiting their turn, needs a check, blocked, failed, done
+of the plan, with a bar; a chip goes to its first card, again to the next) and a Working now box lists what works now
+with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one
+handed first works). A card shows its state in colour and words (a pill: working in blue, done in green, a check or
+blocked in amber, failed in red, with how long it has worked or how long it took), its owner, the id and title (three
+lines at most, the whole on hover), its result (two lines) and, when the server counts them, a linked session's
+files, commits, tests and feedback. The cards are one tab stop: the arrows move between them, Home and End, `]` and
+`[` to the next and previous card that needs attention; a screen reader hears a card's new state. On a desktop it is a pane right of the conversation (the right
 panel, Overview / Changes, stays right of it): the top bar's Work map button (its icon and the name, the icon alone in a narrow top bar) opens and closes it, as do a workflow card's
 Graph, the overview's map icon and the Agents group's link. Drag its left edge (or focus it and press ← →) to size it;
 the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel

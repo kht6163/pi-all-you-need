@@ -1,7 +1,8 @@
 /* piayn web UI design tokens v2 (Stage 9.8a, D455/D456). Values are the approved design system's tokens.json
    (Notion design system page; context: glass 3, desktop; the phone block below for widths under 600 px): warm graphite ink
    primitives -> semantic names -> component sizes. No accent colour: colour is for states only (--attn = a question
-   waiting, --danger = failed or deleting, --success = added) and the project dots. Glass tokens come with glass.css.
+   waiting, --danger = failed or deleting, --success = added; Stage 12.2a, D621: --live = at work, the Work map's
+   running cards — the dark project blue; light a step darker for 4.5:1 on a tint) and the project dots. Glass tokens come with glass.css.
    --col is tokens.json's 720px since Stage 9.8f (9.8a kept 768: the e2e log-visibility find step's off-centre measure
    came back as -0, which CDP does not return by value — a test bug, not find's landing). (Stage 12.0c, D609) --col is
    1040px, the width choice "wide", the default since: "normal" (tokens.json's 720) is :root[data-width=normal]
@@ -18,7 +19,7 @@
   --dur-base:180ms; --ease-out:cubic-bezier(.22,1,.36,1); --bg:var(--ink-2); --bg-sidebar:var(--ink-1);
   --surface:var(--ink-3); --surface-2:var(--ink-4); --border-strong:var(--ink-8); --fg:var(--ink-12);
   --fg-muted:var(--ink-11); --fg-subtle:var(--ink-10); --primary:var(--ink-12); --ring:var(--ink-12);
-  --attn:var(--amber-11); --danger:var(--red-11); --success:var(--green-11); --find-bg:var(--active);
+  --attn:var(--amber-11); --danger:var(--red-11); --success:var(--green-11); --live:oklch(.5 .14 255); --find-bg:var(--active);
   --find-current-bg:var(--fg); --find-current-fg:var(--bg); --sb-w:248px; --col:1040px;
   --panel-w:320px; --row-h:28px; --r-menu:18px; --r-composer:26px;
   --top-h:44px; --control-h:28px; --send:32px;
@@ -48,7 +49,7 @@
   --shadow-pop:0px 8px 28px oklch(0 0 0 / .45); --ink-1:oklch(.165 .006 75); --ink-2:oklch(.185 .006 75); --ink-3:oklch(.21 .006 75);
   --ink-4:oklch(.235 .006 75); --ink-5:oklch(.27 .006 75); --ink-6:oklch(.33 .006 75); --ink-8:oklch(.53 .007 75);
   --ink-10:oklch(.66 .008 78); --ink-11:oklch(.78 .008 80); --ink-12:oklch(.945 .005 85); --amber-11:oklch(.84 .125 82);
-  --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
+  --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152); --live:oklch(.74 .11 252);
   --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
   --term-bg:#000000; --term-fg:#e5e5e5;
   --hl-kw:oklch(.78 .07 25); --hl-str:oklch(.8 .07 150); --hl-com:var(--fg-subtle); --hl-num:oklch(.8 .06 70); --hl-fn:var(--fg); --hl-type:var(--fg);
@@ -64,7 +65,7 @@
     --shadow-pop:0px 8px 28px oklch(0 0 0 / .45); --ink-1:oklch(.165 .006 75); --ink-2:oklch(.185 .006 75); --ink-3:oklch(.21 .006 75);
     --ink-4:oklch(.235 .006 75); --ink-5:oklch(.27 .006 75); --ink-6:oklch(.33 .006 75); --ink-8:oklch(.53 .007 75);
     --ink-10:oklch(.66 .008 78); --ink-11:oklch(.78 .008 80); --ink-12:oklch(.945 .005 85); --amber-11:oklch(.84 .125 82);
-    --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
+    --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152); --live:oklch(.74 .11 252);
     --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
     --term-bg:#000000; --term-fg:#e5e5e5;
     --hl-kw:oklch(.78 .07 25); --hl-str:oklch(.8 .07 150); --hl-com:var(--fg-subtle); --hl-num:oklch(.8 .06 70); --hl-fn:var(--fg); --hl-type:var(--fg);

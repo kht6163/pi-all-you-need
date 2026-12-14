@@ -5,7 +5,8 @@
 // the pane); a's card previews a's session over the sheet (Esc back to the sheet); at 390 px the same graph top to
 // bottom, its edges, every card inside the screen (Stage 12.0d, D611: the map screen under the
 // top bar, in the log's place, its switch [Conversation | Map] on Map, one history step — Back, then Conversation,
-// return); a language switch redraws the words; Esc closes it. The run is cancelled at the end.
+// return); a language switch redraws the words; Esc closes it. The run is cancelled at the end. (Stage 12.2a, D621) At
+// both widths no card over another and no title over three lines; the states in colour (a handed-off card in --live).
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
@@ -15,6 +16,10 @@ const CARD = (k: string) => `[...document.querySelectorAll("#amap-map [data-f]")
 const Y = (k: string) => `${CARD(k)}.getBoundingClientRect().top`;
 /** (D617) every band's graph within its band: nothing to scroll sideways, every card inside the map */
 const FITS = `[...document.querySelectorAll("#amap-map .amap-graph--on")].every((g) => g.scrollWidth <= g.clientWidth + 1) && [...document.querySelectorAll("#amap-map .amap-graph--on [data-f]")].every((n) => n.getBoundingClientRect().right <= ${MAP}.getBoundingClientRect().right + 1)`;
+/** (Stage 12.2a, D621) what goes wrong in the looks: two cards of a band overlapping, a title over three lines */
+const LOOKS = `[...document.querySelectorAll("#amap-map .amap-graph--on")].flatMap((g) => { const rs = [...g.querySelectorAll("[data-f]")].map((n) => n.getBoundingClientRect()); return rs.flatMap((a, i) => rs.slice(i + 1).filter((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1).map(() => "overlap")); }).concat([...document.querySelectorAll("#amap-map .amap-tt")].filter((t) => t.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(t).lineHeight) + 1).map(() => "title"))`;
+/** a card's stripe colour (its ::before) and its pill's words' */
+const HUE = (k: string) => `[getComputedStyle(${CARD(k)}, "::before").backgroundColor, getComputedStyle(${CARD(k)}.querySelector(".amap-st")).color]`;
 const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringify(args)}`;
 
 export default [
@@ -46,8 +51,14 @@ export default [
         await page.until(`Math.round(${MAP}.getBoundingClientRect().width) === ${w0 + 16} && localStorage.getItem("piayn.agmap.w") === String(Number(${MAP}.querySelector(".amap-sep").getAttribute("aria-valuenow")))`, "the pane 16 px wider, kept");
         expect(await page.eval<string[]>(`[...document.querySelectorAll("#amap-map [data-band]")].map((b) => b.dataset.band)`)).toEqual(["todo", `run:${run}`]);
         await page.until(`${Y("todo/t2")} > ${Y("todo/t1")} && ${Y(`${run}/b`)} > ${Y(`${run}/a`)} && ${FITS}`, "t2 under t1, b under a, every band inside the pane");
-        expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path").length`)).toBe(1);
+        expect(await page.eval<number>(`document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges').querySelectorAll("path.amap-e").length`)).toBe(1);
         expect(await page.eval<string[]>(`[${CARD("todo/t3")}.className, ${CARD("todo/t1")}.className]`)).toEqual(["amap-n amap-t amap-n--delegated", "amap-n amap-t amap-n--done"]);
+        // (Stage 12.2a, D621) no card over another, no title over three lines; the states in colour: t3 handed off in
+        // --live (its stripe and its pill), t1 done in another, t2 waiting in a third
+        expect(await page.eval<string[]>(LOOKS)).toEqual([]);
+        const [h3, h1, h2] = await page.eval<string[][]>(`[${HUE("todo/t3")}, ${HUE("todo/t1")}, ${HUE("todo/t2")}]`);
+        const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
+        expect([h3![0] === live, h3![1] === live, new Set([h3![0], h1![0], h2![0]]).size]).toEqual([true, true, 3]);
         // a's card previews a's session over the sheet; Esc closes the preview, the sheet stays
         expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.dataset.peekKind]`)).toEqual(["A", "workflow"]);
         await page.eval(`${CARD(`${run}/a`)}.click()`);
@@ -55,7 +66,8 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)}`, "the map again");
         // a phone: the same graph top to bottom, its edges, every card inside the screen (D617; before, a list)
-        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges')?.querySelectorAll("path").length === 1 && ${Y("todo/t2")} > ${Y("todo/t1")} && ${FITS}`, what: "the graph on the phone, inside the screen" });
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges')?.querySelectorAll("path.amap-e").length === 1 && ${Y("todo/t2")} > ${Y("todo/t1")} && ${FITS}`, what: "the graph on the phone, inside the screen" });
+        expect(await page.eval<string[]>(LOOKS)).toEqual([]);
         expect(await page.eval<number>(`document.querySelectorAll("#amap-map .amap-seg-b").length`)).toBe(2);
         // (D611) the map screen: the switch on Map, the log hidden, the top bar over the map's head, one history step
         const SW = (b: string) => `document.querySelector("#amap-sw .amap-sw-${b}")`;

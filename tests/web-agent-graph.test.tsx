@@ -114,14 +114,14 @@ describe("the agent map pane", () => {
     await open();
     expect($("#amap-map")!.hidden).toBe(false);
     expect($("#amap-title")!.textContent).toBe(tt("ag.title")); // (Stage 12.0c: beside its session, no session's title)
-    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "run:wf1", "agents", "run:wf2"]);
+    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "run:wf1", "agents", "ended"]);
     expect(band("todo")!.querySelector(".amap-bs")!.textContent).toBe([tt("todo.done", { done: 1, total: 4 }), tt("todo.handed", { count: 2 })].join(" · "));
     // t4 (a subagent's): a peek link with its plan row and what it does; t2 (mine): a focusable box
     const t4 = band("todo")!.querySelector<HTMLAnchorElement>('[data-f="todo/t4"]')!;
     expect([t4.tagName, t4.getAttribute("href"), t4.dataset.peek, t4.dataset.peekKind, t4.dataset.peekName, t4.className]).toEqual(["A", "#11", "11", "subagent", "runner", "amap-n amap-t amap-n--delegated"]);
     expect(t4.querySelector(".amap-l3")!.textContent).toBe("bash bun test · ☑ 2/4");
     const t1 = band("todo")!.querySelector<HTMLElement>('[data-f="todo/t1"]')!;
-    expect([t1.tagName, t1.tabIndex, t1.getAttribute("aria-expanded")]).toEqual(["DIV", 0, "false"]);
+    expect([t1.tagName, t1.getAttribute("aria-expanded")]).toEqual(["DIV", "false"]);
     await act(async () => { t1.click(); });
     expect([t1.getAttribute("aria-expanded"), t1.querySelector(".amap-note")!.textContent]).toEqual(["true", "read every file of the payment module"]);
     // the run under t7 (its Fold folds it), the agents (folded while the plan shows: only "loose", not the run's node), the ended run folded
@@ -131,6 +131,9 @@ describe("the agent map pane", () => {
     expect(band("agents")!.querySelector(".amap-tog")!.getAttribute("aria-expanded")).toBe("false");
     await act(async () => { band("agents")!.querySelector<HTMLElement>(".amap-tog")!.click(); });
     expect([...band("agents")!.querySelectorAll<HTMLElement>("[data-f]")].map((n) => n.dataset.f)).toEqual(["agent/12"]);
+    // (Stage 12.2a, D621) the ended runs in one group, folded; unfolded, each run's band folded
+    expect([band("ended")!.querySelector(".amap-bt")!.textContent, band("run:wf2")]).toEqual([`${tt("ag.ended")} 1`, null]);
+    await act(async () => { band("ended")!.querySelector<HTMLElement>(".amap-tog")!.click(); });
     expect(band("run:wf2")!.querySelector("[data-f]")).toBeNull();
     const fold = band("todo")!.querySelector<HTMLElement>(".amap-fold")!;
     await act(async () => { fold.click(); });
@@ -147,16 +150,19 @@ describe("the agent map pane", () => {
     try { localStorage.clear(); } catch {}
     await open();
     const todo = band("todo")!;
-    expect(todo.querySelector(".amap-graph")!.querySelectorAll("svg.amap-edges path").length).toBe(2);
-    // not measured here (no layout): the band is GRAPH_WIDTH wide — two cards a line; t1 and t7 the first level, t2 and t4 under them
+    expect(todo.querySelector(".amap-graph")!.querySelectorAll("svg.amap-edges path.amap-e").length).toBe(2);
+    // (Stage 12.2a, D621) an arrowhead each; not measured here (no layout): the band is GRAPH_WIDTH wide — one card a
+    // line (BOX.w 240); t1 (something waits for it) on its level's last line, t1 → t4 passes t2: the cards right of the lane
+    expect([...todo.querySelector(".amap-graph")!.querySelectorAll<SVGPathElement>("path.amap-e")].map((p) => [p.getAttribute("class"), p.getAttribute("marker-end"), $(`#amap-map marker${p.getAttribute("marker-end")!.slice(4, -1)}`)?.tagName.toLowerCase()]))
+      .toEqual([["amap-e amap-e--hot", "url(#amap-arr-todo-hot)", "marker"], ["amap-e amap-e--hot", "url(#amap-arr-todo-hot)", "marker"]]);
     const at = (k: string) => { const s = todo.querySelector<HTMLElement>(`[data-k="${k}"]`)!.style; return [...(s.transform.match(/translate\((\d+)px, (\d+)px\)/) ?? []).slice(1).map(Number), s.width]; };
-    const [x1, y1, w] = at("t1"), [x7, y7] = at("t7"), [x2, y2] = at("t2"), [x4, y4] = at("t4");
-    expect([y1 === y7, x1! < x7!, y2! > y1!, y2 === y4, x2 === x1, x4 === x7, w]).toEqual([true, true, true, true, true, true, `${Math.floor((GRAPH_WIDTH - BOX.gapX) / 2)}px`]);
-    expect([...todo.querySelector(".amap-graph")!.querySelectorAll<HTMLElement>(".amap-col-h")].map((h) => Number(h.style.transform.match(/translate\(0, (\d+)px\)/)?.[1]) < y2!)).toEqual([true, true]);
+    const [x1, y1, w] = at("t1"), [, y7] = at("t7"), [x2, y2] = at("t2"), [, y4] = at("t4");
+    expect([y7! < y1!, y1! < y2!, y2! < y4!, x1, x2, w]).toEqual([true, true, true, BOX.lane, BOX.lane, `${GRAPH_WIDTH - BOX.lane}px`]);
+    expect([...todo.querySelector(".amap-graph")!.querySelectorAll<HTMLElement>(".amap-col-h")].map((h) => { const [, x, y] = h.style.transform.match(/translate\((\d+)px, (\d+)px\)/) ?? []; return [Number(x), Number(y) < y2!]; })).toEqual([[BOX.lane, true], [BOX.lane, true]]); // (right of the arcs' margin)
     expect(todo.querySelector<HTMLElement>(".amap-cards")!.style.width).toBe(`${GRAPH_WIDTH}px`);
     // the head's List | Graph shows at every width (the graph is no wider than its band)
     expect(document.querySelectorAll("#amap-map .amap-seg-b").length).toBe(2);
-    expect([...todo.querySelector(".amap-graph")!.querySelectorAll(".amap-col-h")].map((h) => h.textContent)).toEqual(["1", "2"]);
+    expect([...todo.querySelector(".amap-graph")!.querySelectorAll(".amap-col-h")].map((h) => h.textContent)).toEqual([tt("ag.level", { n: 1, done: 1, total: 2 }), tt("ag.level", { n: 2, done: 0, total: 2 })]);
     expect([...band("run:wf1")!.querySelectorAll(".amap-col-h")].map((h) => h.textContent)).toEqual([tt("ag.wave", { n: 1 }), tt("ag.wave", { n: 2 })]);
     await act(async () => { [...document.querySelectorAll<HTMLElement>(".amap-seg-b")].find((b) => b.textContent === tt("ag.viewList"))!.click(); });
     expect([document.querySelectorAll("#amap-map svg.amap-edges").length, localStorage.getItem("piayn.agmap.view")]).toEqual([0, "list"]);
@@ -251,6 +257,68 @@ describe("the agent map pane", () => {
     }
   });
 
+  // (Stage 12.2a, D621) old code: no summary, no working-now box, no pill, no badges, one tab stop a card
+  test("(Stage 12.2a, D621) seen at a glance: the summary's chips go to their cards, the working-now box, a card's pill, owner, whole title, badges and name; one tab stop with the map's keys; a polite sentence for a new state", async () => {
+    try { localStorage.clear(); } catch {}
+    const s = mapState(), t0 = Date.now();
+    s.progress.nodes[0] = node("t1", "done", { startedAt: t0 - 400_000, since: t0 - 100_000, doneAt: t0 - 40_000 }); // (took: from its first doing)
+    s.progress.nodes[2] = node("t4", "doing", { after: ["t1"], by: { subagent: "runner" }, since: t0 - 60_000 });
+    s.progress.nodes.push(node("t5", "doing", { after: ["t1"], by: { subagent: "runner" }, since: t0 - 1000 }));
+    s.linkedProgress[11].work = { files: 2, commits: 1, testsPass: 18, testsFail: 0 };
+    s.feedback = { "todo:t4": { open: 1, answered: 0 } };
+    await open(s);
+    const card = (k: string) => $(`#amap-map [data-f="${k}"]`)!;
+    // the summary: working (t7, t2, t4, the run's a), its turn (t5), failed (b), done of the plan; no zero chips but working and done
+    const chips = [...document.querySelectorAll<HTMLButtonElement>("#amap-map .amap-sum-b")];
+    expect(chips.map((b) => [b.dataset.cat, b.textContent])).toEqual([
+      ["working", tt("ag.sum.working", { count: 4 })], ["queued", tt("ag.sum.queued", { count: 1 })], ["failed", tt("ag.sum.failed", { count: 1 })], ["done", tt("ag.sum.done", { done: 1, total: 5 })]]);
+    expect([$("#amap-map .amap-sum")!.getAttribute("role"), $<HTMLProgressElement>("#amap-map progress.amap-bar") && [($("#amap-map progress.amap-bar") as HTMLProgressElement).value, ($("#amap-map progress.amap-bar") as HTMLProgressElement).max]]).toEqual(["group", [1, 5]]);
+    // a chip: its first card in the drawn order (the band one card a line here: t7 first), again the next; the tab stop follows
+    await act(async () => { chips[0]!.click(); });
+    expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t7");
+    await act(async () => { chips[0]!.click(); });
+    expect([(document.activeElement as HTMLElement).dataset.f, card("todo/t2").tabIndex, card("todo/t7").tabIndex]).toEqual(["todo/t2", 0, -1]);
+    // the working-now box: the cards at work, then t5 waiting its turn after t4; a row goes to its card
+    const rows = [...document.querySelectorAll<HTMLButtonElement>("#amap-map .amap-now-r")];
+    expect(rows.map((r) => r.dataset.go)).toEqual(["todo/t2", "todo/t4", "todo/t7", "wf1/a", "todo/t5"]);
+    expect([$("#amap-map .amap-now-h")!.textContent, rows[1]!.querySelector(".amap-now-d")!.textContent, rows[4]!.querySelector(".amap-now-d")!.textContent])
+      .toEqual([`${tt("ag.nowTitle", { count: 4 })} · ${tt("ag.nowQueued", { count: 1 })}`, "runner · bash bun test", `runner · ${tt("ag.turnAfter", { id: "t4" })}`]);
+    await act(async () => { rows[1]!.click(); });
+    expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t4");
+    // a card: the pill (its word and time: how long it took), the owner at the right, the whole title as its title, the badges (a linked session's)
+    const t1 = card("todo/t1"), t4 = card("todo/t4"), t5 = card("todo/t5");
+    expect([t1.querySelector(".amap-st")!.textContent, t1.querySelector(".amap-by--me")!.textContent, t1.querySelector(".amap-tt")!.getAttribute("title"), t1.querySelector(".amap-bd")])
+      .toEqual([`${tt("todo.live.done")} · 6m 00s`, tt("todo.byMe"), "t1 title t1", null]);
+    expect([t5.className, t5.querySelector(".amap-st")!.textContent!.startsWith(tt("ag.turn")), t4.className]).toEqual(["amap-n amap-t amap-n--queued-turn", true, "amap-n amap-t amap-n--delegated"]);
+    expect([...t4.querySelectorAll(".amap-bd > span")].map((n) => n.textContent)).toEqual([tt("ag.b.files", { count: 2 }), tt("ag.b.commits", { count: 1 }), tt("ag.b.tests", { pass: 18, fail: 0 }), tt("ag.b.fbOpen", { count: 1 })]);
+    const name = t4.getAttribute("aria-label")!;
+    expect([name.startsWith(`t4, title t4, ${tt("todo.live.delegated")} 1m`), name.includes(tt("ag.aOwner", { name: "runner" })), name.endsWith(tt("ag.b.fbOpen", { count: 1 }))]).toEqual([true, true, true]);
+    // the keys: Home, End, ] (the next needing attention), ← → within a level, ↓ the next card (no layout here)
+    const key = (k: string) => act(async () => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+    const at = () => (document.activeElement as HTMLElement).dataset.f;
+    await key("Home");
+    expect(at()).toBe("todo/t7");
+    await key("]");
+    expect(at()).toBe("todo/t2"); // (t1, done, passed)
+    await key("ArrowRight");
+    expect(at()).toBe("todo/t4");
+    await key("ArrowLeft");
+    await key("ArrowDown");
+    expect(at()).toBe("todo/t4");
+    await key("End");
+    expect(at()).toBe("wf1/b");
+    await key("[");
+    expect(at()).toBe("wf1/a");
+    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-f]")].filter((n) => n.tabIndex === 0).map((n) => n.dataset.f)).toEqual(["wf1/a"]);
+    // a new state: one polite sentence
+    const s2 = structuredClone(s);
+    s2.progress.nodes[1] = node("t2", "done", { after: ["t1"] });
+    await setState(s2);
+    await waitFor(() => expect($("#amap-map .amap-said")!.textContent).toBe(`t2 ${tt("todo.live.done")}`));
+    expect($("#amap-map .amap-said")!.getAttribute("aria-live")).toBe("polite");
+    await act(async () => { closeAgentMap(); });
+  });
+
   // (Stage 12.0f, D614) old code: the to-do card and the run's band show the node twice
   test("a to-do node by {workflow, node}: one card, that node's (its session, its state, its Retry); the run's band without it", async () => {
     try { localStorage.clear(); } catch {}
@@ -258,7 +326,7 @@ describe("the agent map pane", () => {
     s.progress.nodes[3] = node("t7", "open", { by: { workflow: "auth", node: "b" } });
     s.progress.nodes.push(node("t8", "open", { by: { workflow: "auth", node: "a" } }));
     await open(s);
-    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "agents", "run:wf2"]);
+    expect([...document.querySelectorAll<HTMLElement>("#amap-map [data-band]")].map((b) => b.dataset.band)).toEqual(["todo", "agents", "ended"]);
     expect(document.querySelectorAll('#amap-map [data-f^="wf1/"]').length).toBe(0);
     const t8 = band("todo")!.querySelector<HTMLAnchorElement>('[data-f="todo/t8"]')!;
     expect([t8.tagName, t8.dataset.peek, t8.dataset.peekKind, t8.dataset.peekName, t8.className]).toEqual(["A", "21", "workflow", "auth · a", "amap-n amap-t amap-n--delegated"]);

@@ -6,7 +6,7 @@
 // unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, crossings, layoutGraph, mapFollow, mapHas, mapProgress, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapTodo, todoWaits } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -48,13 +48,20 @@ function mka(): any {
 describe("the state read safely", () => {
   test("the plan: only source todo, checked nodes (bad id, duplicate, bad state, bad after, bad by)", () => {
     expect(mapTodo({ progress: { source: "answer", nodes: [node("t1", "open")] } })).toEqual([]);
-    const got = mapTodo({ progress: { source: "todo", nodes: [node("t1", "weird"), node("T2", "open"), node("t1", "done"), { id: "t3", state: "open" }, node("t4", "open", { after: ["t1", "X", 3], by: { nope: 1 }, since: -1 })] } });
-    expect(got).toEqual([{ id: "t1", title: "title t1", state: "open" }, { id: "t4", title: "title t4", state: "open", after: ["t1"] }]);
+    const got = mapTodo({ progress: { source: "todo", nodes: [node("t1", "weird", { doneAt: "x" }), node("T2", "open"), node("t1", "done"), { id: "t3", state: "open" }, node("t4", "open", { after: ["t1", "X", 3], by: { nope: 1 }, since: -1 }), node("t5", "done", { since: 10, doneAt: 70, startedAt: 5 })] } });
+    expect(got).toEqual([{ id: "t1", title: "title t1", state: "open" }, { id: "t4", title: "title t4", state: "open", after: ["t1"] }, { id: "t5", title: "title t5", state: "done", since: 10, startedAt: 5, doneAt: 70 }]);
   });
   test("a child's progress keeps Stage 11.9s's fields (plan row, stall mark, last record, tokens)", () => {
     const p = mapProgress(mka())["12"]!;
     expect(p).toMatchObject({ turns: 2, tools: 3, todo: { done: 2, total: 4 }, stalled: 900, lastAt: 50, tokens: 7 });
     expect(mapProgress({ linkedProgress: { x: { turns: 1 }, 5: { turns: 1, todo: { done: 9, total: 2 } } } })).toEqual({ 5: { turns: 1, tools: 0, more: false, since: 0, now: null, todo: { done: 2, total: 2 } } });
+  });
+  test("(Stage 12.2a, D621) a child's work counts and the feedback counts, when the server sends them; nothing made up", () => {
+    expect(mapProgress({ linkedProgress: { 5: { turns: 1, work: { files: 2, commits: "x", testsPass: 18, testsFail: -1 } } } })["5"]!.work).toEqual({ files: 2, commits: 0, testsPass: 18, testsFail: 0 });
+    expect(mapProgress(mka())["12"]!.work).toBeUndefined();
+    expect(mapFeedback({ feedback: { "todo:t4": { open: 1, answered: 2 }, "todo:t5": { open: 0, answered: 0 }, "agent:subagent:11": { open: "x", answered: 1 }, bad: 3 } }))
+      .toEqual({ "todo:t4": { open: 1, answered: 2 }, "agent:subagent:11": { open: 0, answered: 1 } });
+    expect(mapFeedback({})).toEqual({});
   });
 });
 
@@ -109,6 +116,30 @@ describe("the bands", () => {
     expect(m.under.t7!.nodes.map((x) => x.id)).toEqual(["a", "b"]);
     expect((m.todo.find((c) => c.node.id === "t7")!.owner as any).node).toBeUndefined();
   });
+  test("(Stage 12.2a, D621) two nodes handed to one working child: the one handed first is at work, the other waits its turn; the summary's groups and the working-now rows", () => {
+    const s = mka();
+    s.subagents[0] = { name: "test-runner", id: "11", status: "working" };
+    s.progress.nodes.push(node("t10", "doing", { by: { subagent: "test-runner" }, since: 50 }));
+    let m = agentMap(s);
+    const card = (id: string) => m.todo.find((c) => c.node.id === id)!;
+    // t4 handed at 100, t10 at 50: t10 at work, t4 its turn next (still handed off: the count and the class word)
+    expect([card("t4").live, card("t4").turn, cardWord(card("t4")), card("t10").turn, cardWord(card("t10"))]).toEqual(["delegated", true, "queued-turn", undefined, "delegated"]);
+    expect(m.count.handed).toBe(3);
+    expect(agState("queued-turn")).toBe("queued-turn");
+    const sum = mapSummary(m, mapProgress(s));
+    // the run under t7 (a running, b pending), wf3 (y queued), the agents (loose working but stalled, alice working)
+    expect(sum).toEqual({ keys: {
+      working: ["todo/t7", "todo/t2", "todo/t10", "wf1/a", "agent/31"], queued: ["todo/t4", "wf3/y"], check: ["agent/12"], blocked: ["todo/t8"], failed: [], done: ["todo/t1", "todo/t3"],
+    }, done: 2, total: 10 });
+    expect(mapNow(m).map((r) => [r.key, r.turn, r.who ?? "", r.first ?? ""])).toEqual([
+      ["todo/t7", false, "auth", ""], ["todo/t2", false, "", ""], ["todo/t10", false, "test-runner", ""], ["wf1/a", false, "auth", ""], ["agent/12", false, "loose", ""], ["agent/31", false, "alice", ""],
+      ["todo/t4", true, "test-runner", "t10"], ["wf3/y", true, "other", ""],
+    ]);
+    expect(mapFollow(m)).toBe("todo/t7");
+    // no plan: done of the working runs' nodes
+    m = agentMap({ ...s, progress: undefined });
+    expect([mapSummary(m).done, mapSummary(m).total]).toEqual([0, 3]);
+  });
   test("todoWaits: the open ones it waits for", () => {
     const nodes = mapTodo(mka());
     expect(todoWaits(nodes.find((n) => n.id === "t6")!, nodes)).toEqual(["t5", "t7"]);
@@ -136,34 +167,47 @@ describe("the layout", () => {
     const given = [["a", "b", "c", "d"], ["w", "x", "y", "z"]];
     const edges = nodes.flatMap((n) => n.deps.map((d) => ({ from: d, to: n.id })));
     expect(crossings(given, edges)).toBe(6);
-    const lay = layoutGraph(nodes);
+    const lay = layoutGraph(nodes, 1100); // (one line a level: four of BOX.w)
     expect(crossings(lay.levels, edges)).toBeLessThan(6);
     expect(lay.levels[1]).toEqual(["z", "y", "x", "w"]);
-    expect(layoutGraph(nodes)).toEqual(lay);
+    expect(layoutGraph(nodes, 1100)).toEqual(lay);
     expect(lay.edges).toHaveLength(4);
     for (const e of lay.edges) expect(e.d).toMatch(/^M[\d. ]+C[\d. ]+$/);
   });
-  test("(Stage 12.1o, D617) top to bottom at every width: a level wraps onto centred lines, every card inside the band, each edge going down from a card's bottom to the waiting card's top", () => {
+  test("(Stage 12.1o, D617; Stage 12.2a, D621) top to bottom at every width: a level wraps with its fuller lines at the bottom and the cards something waits for on its last line, lines as tall as their tallest measured card, one card a line with arcs in the left margin, every card inside the band", () => {
     // r; a–e after r; f after a
     const nodes = [{ id: "r", deps: [] as string[] }, ...["a", "b", "c", "d", "e"].map((id) => ({ id, deps: ["r"] })), { id: "f", deps: ["a"] }];
     const lines = (l: ReturnType<typeof layoutGraph>, ids: string[]) => [...new Set(ids.map((id) => l.pos[id]!.y))].length;
-    // the pane's inside (446 px, the default when not measured): two cards a line sharing it, the odd one centred
-    const pane = layoutGraph(nodes);
-    expect([pane.width, pane.card]).toEqual([GRAPH_WIDTH, Math.floor((GRAPH_WIDTH - BOX.gapX) / 2)]);
-    expect([pane.pos.a!.x, pane.pos.b!.x, pane.pos.e!.x]).toEqual([0, pane.card + BOX.gapX, Math.floor((GRAPH_WIDTH - pane.card) / 2)]);
-    expect([pane.pos.a!.y === pane.pos.b!.y, pane.pos.c!.y > pane.pos.a!.y, pane.pos.e!.y > pane.pos.c!.y]).toEqual([true, true, true]);
-    // a phone (366 px): one card a line, the whole width; a wide band (1000 px): the level on one line
-    const phone = layoutGraph(nodes, 366), wide = layoutGraph(nodes, 1000);
-    expect([phone.card, lines(phone, ["a", "b", "c", "d", "e"]), new Set(Object.values(phone.pos).map((p) => p.x)).size]).toEqual([366, 5, 1]);
-    expect([wide.card >= BOX.w, lines(wide, ["a", "b", "c", "d", "e"])]).toEqual([true, 1]);
-    for (const [w, l] of [[GRAPH_WIDTH, pane], [366, phone], [1000, wide]] as const) {
+    const five = ["a", "b", "c", "d", "e"];
+    // a 544 px pane's band (512): two cards a line; the five in lines of 1, 2, 2 — a (f waits for it) on the last
+    const two = layoutGraph(nodes, 512);
+    expect([two.card, two.lane, lines(two, five), two.levels[1]]).toEqual([Math.floor((512 - BOX.gapX) / 2), 0, 3, ["b", "c", "d", "e", "a"]]);
+    expect([two.pos.b!.x, two.pos.b!.y < two.pos.c!.y, two.pos.a!.y === Math.max(...five.map((id) => two.pos[id]!.y)), two.pos.e!.y === two.pos.a!.y]).toEqual([Math.floor((512 - two.card) / 2), true, true, true]);
+    // a wide band (1000 px): lines of 1 and 4
+    const wide = layoutGraph(nodes, 1000);
+    expect([wide.card >= BOX.w, lines(wide, five), wide.pos.b!.y < wide.pos.a!.y]).toEqual([true, 2, true]);
+    // a 480 px pane's inside (446, the default when not measured) and a phone (366): one card a line; r → c passes b,
+    // so the cards move right by the lane and the edges that skip a card go round in it
+    const pane = layoutGraph(nodes), phone = layoutGraph(nodes, 366);
+    for (const [w, l] of [[GRAPH_WIDTH, pane], [366, phone]] as const) {
+      expect([w, l.card, l.lane, lines(l, five), new Set(Object.values(l.pos).map((p) => p.x)).size, l.pos.r!.x]).toEqual([w, w - BOX.lane, BOX.lane, 5, 1, BOX.lane]);
+      const arcs = l.edges.filter((e) => e.d.includes("V"));
+      expect([w, arcs.map((e) => `${e.from}>${e.to}`).sort()]).toEqual([w, ["r>a", "r>c", "r>d", "r>e"]]);
+      for (const e of arcs) { const n = e.d.match(/[\d.]+/g)!.map(Number); expect([e.to, Math.min(...n) < BOX.lane, n.at(-2), n.at(-1)]).toEqual([e.to, true, l.pos[e.to]!.y + 18, BOX.lane - 1]); }
+    }
+    // measured heights: a line as tall as its tallest card (b 200 alone on its line, c 150 beside d)
+    const tall = layoutGraph(nodes, 512, BOX, { b: 200, c: 150 });
+    expect([tall.pos.c!.y - tall.pos.b!.y, tall.pos.e!.y - tall.pos.c!.y]).toEqual([200 + BOX.gapY, 150 + BOX.gapY]);
+    for (const [w, l, hs] of [[GRAPH_WIDTH, pane, {}], [366, phone, {}], [512, two, {}], [512, tall, { b: 200, c: 150 }], [1000, wide, {}]] as const) {
+      const h = (id: string) => (hs as Record<string, number>)[id] ?? BOX.h;
       // every card inside the band; each level's head above its cards; the levels in order down the band
-      for (const p of Object.values(l.pos)) expect([w, p.x >= 0 && p.x + l.card <= w, p.y + BOX.h <= l.height]).toEqual([w, true, true]);
+      for (const [id, p] of Object.entries(l.pos)) expect([w, p.x >= 0 && p.x + l.card <= w, p.y + h(id) <= l.height]).toEqual([w, true, true]);
       expect([w, l.heads.length, l.heads.every((y, i) => l.levels[i]!.every((id) => l.pos[id]!.y >= y + BOX.head))]).toEqual([w, 3, true]);
-      expect([w, l.pos.r!.y < l.pos.a!.y, Math.max(...["a", "b", "c", "d", "e"].map((id) => l.pos[id]!.y)) < l.pos.f!.y]).toEqual([w, true, true]);
-      for (const e of l.edges) {
+      expect([w, l.pos.r!.y < l.pos.a!.y, Math.max(...five.map((id) => l.pos[id]!.y)) < l.pos.f!.y]).toEqual([w, true, true]);
+      // a straight edge goes down from a card's bottom middle to the waiting card's top middle
+      for (const e of l.edges.filter((x) => !x.d.includes("V"))) {
         const n = e.d.match(/[\d.]+/g)!.map(Number), a = l.pos[e.from]!, b = l.pos[e.to]!;
-        expect([e.from, e.to, n[0], n[1], n.at(-2), n.at(-1)]).toEqual([e.from, e.to, a.x + l.card / 2, a.y + BOX.h, b.x + l.card / 2, b.y]);
+        expect([e.from, e.to, n[0], n[1], n.at(-2), n.at(-1)]).toEqual([e.from, e.to, a.x + l.card / 2, a.y + h(e.from), b.x + l.card / 2, b.y]);
       }
     }
   });

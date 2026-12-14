@@ -45,6 +45,9 @@ export function mapTodo(state: any): TodoNode[] {
       id: n.id, title: n.title.slice(0, 120), state: TODO_STATES.includes(n.state) ? (n.state as TodoState) : "open",
       ...(after.length ? { after } : {}), ...(by ? { by } : {}), ...(typeof n.note === "string" && n.note ? { note: n.note.slice(0, 300) } : {}),
       ...(Number.isSafeInteger(n.since) && n.since > 0 ? { since: n.since } : {}),
+      // (Stage 12.2b, D622: the state's view carries when it was first doing and when done — the card's "took")
+      ...(Number.isSafeInteger(n.startedAt) && n.startedAt > 0 ? { startedAt: n.startedAt } : {}),
+      ...(Number.isSafeInteger(n.doneAt) && n.doneAt > 0 ? { doneAt: n.doneAt } : {}),
     });
   }
   return out;
@@ -67,7 +70,9 @@ export function mapChildren(state: any): MapChild[] {
 }
 
 /** A linked session's run so far (src/features/subagents.ts LinkedProgress, Stage 11.9s): the progress line's, and its tokens, last record, stall mark, plan row. */
-export type MapProgress = NonNullable<ReturnType<typeof subagentProgress>> & { tokens?: number; ctxTokens?: number; lastAt?: number; stalled?: number; todo?: { done: number; total: number } };
+export type MapProgress = NonNullable<ReturnType<typeof subagentProgress>> & { tokens?: number; ctxTokens?: number; lastAt?: number; stalled?: number; todo?: { done: number; total: number }; work?: MapWork };
+/** (Stage 12.2a, D621) what a linked session did so far (linkedProgress[sid].work, when the server sends it — design 12.2 §3.3, track C): files, commits, tests. */
+export type MapWork = { files: number; commits: number; testsPass: number; testsFail: number };
 /** state.linkedProgress read safely: {[session id]: MapProgress}. */
 export function mapProgress(state: any): Record<string, MapProgress> {
   const lp = state && state.linkedProgress, out: Record<string, MapProgress> = {};
@@ -80,6 +85,7 @@ export function mapProgress(state: any): Record<string, MapProgress> {
       ...v, ...(whole(p.tokens) ? { tokens: whole(p.tokens) } : {}), ...(whole(p.ctxTokens) ? { ctxTokens: whole(p.ctxTokens) } : {}),
       ...(whole(p.lastAt) ? { lastAt: whole(p.lastAt) } : {}), ...(whole(p.stalled) ? { stalled: whole(p.stalled) } : {}),
       ...(t && whole(t.total) > 0 && Number.isSafeInteger(t.done) && t.done >= 0 ? { todo: { done: Math.min(t.done, t.total), total: t.total } } : {}),
+      ...(p.work && typeof p.work === "object" ? { work: { files: whole(p.work.files), commits: whole(p.work.commits), testsPass: whole(p.work.testsPass), testsFail: whole(p.work.testsFail) } } : {}),
     };
   }
   return out;
@@ -112,7 +118,8 @@ export function mapWho(children: MapChild[], runs: MapRun[]): TodoWho {
 // ---- the bands
 /** A workflow owner: its run when there; `node` (Stage 12.0f, D614) the run's node a {workflow, node} names, when the run has it — the card is that node's too. */
 export type TodoOwnerView = { kind: "me" } | { kind: "subagent" | "team"; name: string; child?: MapChild } | { kind: "workflow"; name: string; run?: MapRun; node?: MapNode };
-export type TodoCard = { node: TodoNode; live: TodoLive; owner: TodoOwnerView };
+/** `turn` (Stage 12.2a, D621): handed to a working child that is at another node first — it waits its turn (mapTurns). */
+export type TodoCard = { node: TodoNode; live: TodoLive; owner: TodoOwnerView; turn?: true };
 export type AgentMap = {
   todo: TodoCard[];
   /** The plan's numbers: done of those not dropped, handed off (delegated), back with a report (reported). */
@@ -166,6 +173,7 @@ export function agentMap(state: any): AgentMap {
     const left = gone ? { ...run, nodes: run.nodes.filter((x) => !gone.has(x.id)) } : run;
     if (left.nodes.length) under[whole.get(rid) ?? at] = left;
   }
+  mapTurns(todo);
   const c = todoCount(nodes);
   const inRun = new Set(runs.flatMap((r) => r.nodes.map((n) => n.sessionId).filter(Boolean) as string[]));
   const rest = runs.filter((r) => !taken.has(r.id));
@@ -178,19 +186,115 @@ export function agentMap(state: any): AgentMap {
     agents: children.filter((x) => x.status !== "deleted" && !inRun.has(x.id) && !named.has(`${x.kind}:${x.id}`)),
   };
 }
+/**
+ * (Stage 12.2a, D621; design 12.2 §3.2) Which handed-off nodes wait their turn — an estimate: a child takes its messages
+ * one by one, so of the nodes handed to one working child the one handed first (`since`, then the plan's order) is at
+ * work and the others are marked `turn`. (Exact once a node keeps the request id of its hand-off: design §3.9, track C.)
+ */
+export function mapTurns(todo: TodoCard[]): void {
+  const by = new Map<string, TodoCard[]>();
+  for (const c of todo) {
+    const o = c.owner;
+    if (c.live !== "delegated" || (o.kind !== "subagent" && o.kind !== "team") || !o.child) continue;
+    const k = `${o.kind}:${o.child.id}`;
+    by.set(k, [...(by.get(k) ?? []), c]);
+  }
+  const at = (c: TodoCard) => c.node.since ?? Number.MAX_SAFE_INTEGER;
+  for (const cs of by.values()) for (const c of [...cs].sort((a, b) => at(a) - at(b)).slice(1)) c.turn = true;
+}
+/** A to-do card's word for the map: its live state, or queued-turn while it waits its turn. */
+export const cardWord = (c: TodoCard): string => (c.turn ? "queued-turn" : c.live);
+
+/** (Stage 12.2a, D621) The open session's feedback counts by card key (state.feedback, when the server sends it — design 12.2 §4.1, track D). */
+export type MapFeedback = { open: number; answered: number };
+export function mapFeedback(state: any): Record<string, MapFeedback> {
+  const f = state && state.feedback, out: Record<string, MapFeedback> = {};
+  if (!f || typeof f !== "object") return out;
+  for (const [k, v] of Object.entries(f as Record<string, any>)) {
+    if (k.length > 200 || !v || typeof v !== "object") continue;
+    const open = whole(v.open), answered = whole(v.answered);
+    if (open || answered) out[k] = { open, answered };
+  }
+  return out;
+}
+
+// ---- the summary (Stage 12.2a, D621; design 12.2 §3.2)
+/** A summary chip's group of states. */
+export type MapCat = "working" | "queued" | "check" | "blocked" | "failed" | "done";
+export const MAP_CATS: readonly MapCat[] = ["working", "queued", "check", "blocked", "failed", "done"];
+const CAT: Record<string, MapCat> = {
+  doing: "working", delegated: "working", running: "working", working: "working",
+  "queued-turn": "queued", queued: "queued", reported: "check", stalled: "check",
+  blocked: "blocked", held: "blocked", failed: "failed", stopped: "failed", done: "done", completed: "done",
+};
+/** A card word's group, or "" (waiting, ready, pending, idle, dropped, cancelled, skipped: counted nowhere). */
+export const mapCat = (word: string): MapCat | "" => CAT[word] ?? "";
+/** The runs whose nodes show as cards in a band at work: under a node, then the others running. */
+const workRuns = (m: AgentMap): MapRun[] => [...Object.values(m.under), ...m.live];
+/**
+ * The summary line: each group's card keys (a to-do card's todo/<id>, a run node's <run>/<node>, an agent's agent/<id>;
+ * the ended runs not counted) and done of total — the plan's when there is one, else the working runs' nodes.
+ */
+export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<MapCat, string[]>; done: number; total: number } {
+  const keys = Object.fromEntries(MAP_CATS.map((c) => [c, [] as string[]])) as Record<MapCat, string[]>;
+  const add = (word: string, k: string) => { const c = mapCat(word); if (c) keys[c].push(k); };
+  for (const c of m.todo) add(cardWord(c), `todo/${c.node.id}`);
+  const runs = workRuns(m);
+  for (const r of runs) for (const n of r.nodes) add(n.state, `${r.id}/${n.id}`);
+  for (const c of m.agents) add(prog[c.id]?.stalled ? "stalled" : c.status, `agent/${c.id}`);
+  if (m.todo.length) return { keys, done: m.count.done, total: m.count.total };
+  const ns = runs.flatMap((r) => r.nodes).filter((n) => n.state !== "cancelled" && n.state !== "skipped");
+  return { keys, done: ns.filter((n) => n.state === "completed").length, total: ns.length };
+}
+
+/** A row of the "working now" box: what works (or waits its turn) now, its card's key. */
+export type NowRow = { key: string; id: string; title: string; turn: boolean; since?: number; sid?: string; who?: string; kind: "me" | "subagent" | "team" | "workflow"; asked?: string; first?: string };
+/** (Stage 12.2a, D621; design 12.2 §3.2) The "working now" box's rows: the cards at work first (mine doing, handed off, a run's running node, a working agent), then those waiting their turn. */
+export function mapNow(m: AgentMap): NowRow[] {
+  const work: NowRow[] = [], wait: NowRow[] = [];
+  const firstOf = new Map<string, string>();
+  for (const c of m.todo) {
+    const o = c.owner, n = c.node;
+    if (c.live !== "doing" && c.live !== "delegated") continue;
+    const child = (o.kind === "subagent" || o.kind === "team") ? o.child : undefined;
+    const rn = o.kind === "workflow" ? o.node : undefined;
+    const row: NowRow = {
+      key: `todo/${n.id}`, id: n.id, title: n.title, turn: !!c.turn, kind: o.kind,
+      ...(n.since ? { since: n.since } : rn?.startedAt ? { since: rn.startedAt } : {}),
+      ...(child ? { sid: child.id, ...(child.asked ? { asked: child.asked } : {}) } : rn?.sessionId ? { sid: rn.sessionId } : {}),
+      ...(o.kind !== "me" ? { who: rn ? `${o.name} · ${rn.id}` : o.name } : {}),
+    };
+    if (child && !c.turn) firstOf.set(child.id, n.id);
+    (c.turn ? wait : work).push(row);
+  }
+  for (const r of wait) if (r.sid && firstOf.has(r.sid)) r.first = firstOf.get(r.sid);
+  for (const r of workRuns(m)) for (const n of r.nodes) {
+    if (n.state !== "running" && n.state !== "queued") continue;
+    const row: NowRow = { key: `${r.id}/${n.id}`, id: n.id, title: r.name || r.id, turn: n.state === "queued", kind: "workflow", who: r.name || r.id, ...(n.startedAt ? { since: n.startedAt } : {}), ...(n.sessionId ? { sid: n.sessionId } : {}) };
+    (row.turn ? wait : work).push(row);
+  }
+  for (const c of m.agents) {
+    if (c.status !== "working" && c.status !== "queued") continue;
+    const row: NowRow = { key: `agent/${c.id}`, id: c.name, title: c.asked || "", turn: c.status === "queued", kind: c.kind, sid: c.id, who: c.name, ...(c.asked ? { asked: c.asked } : {}) };
+    (row.turn ? wait : work).push(row);
+  }
+  return [...work, ...wait];
+}
+
 /** Whether the map has anything to show (a plan, a run or a live child): the buttons that open it show only then. */
 export const mapHas = (m: AgentMap): boolean => !!(m.todo.length || Object.keys(m.under).length || m.live.length || m.ended.length || m.agents.length);
 
 // ---- the looks: a state's symbol and its class (the allowed words only)
 export const TODO_SYMBOL: Record<TodoLive, string> = { waiting: "◌", ready: "○", doing: "●", delegated: "◐", reported: "◑", failed: "✕", done: "✓", blocked: "⏸", dropped: "⊘" };
 export const AGENT_SYMBOL: Record<string, string> = { working: "●", queued: "◔", idle: "✓", failed: "✕", stopped: "■" };
-const WORDS = new Set<string>([...Object.keys(TODO_SYMBOL), "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]);
+const WORDS = new Set<string>([...Object.keys(TODO_SYMBOL), "queued-turn", "pending", "queued", "running", "held", "completed", "stopped", "cancelled", "skipped", "working", "idle", "stalled"]);
 /** A card's state word for its class (the sheet builds the class): an allowed word as it is, else the waiting one's. */
 export const agState = (word: string): string => (WORDS.has(word) ? word : "waiting");
 
-// ---- the layout (top to bottom, Stage 12.1o, D617)
+// ---- the layout (top to bottom, Stage 12.1o, D617; Stage 12.2a, D621: measured heights, the cards with something
+// waiting for them on a level's last line, a one-card-a-line band's edges as arcs in its left margin, arrowheads)
 export type Layout = {
-  /** Each node's level (1 = a root) and the levels' ids in their drawn order. */
+  /** Each node's level (1 = a root) and the levels' ids in their drawn order (a wrapping level: its lines in order). */
   level: Record<string, number>;
   levels: string[][];
   /** Each card's top left, the cards' width (every card the same), each level's head line's top. */
@@ -200,13 +304,16 @@ export type Layout = {
   width: number;
   height: number;
   edges: { from: string; to: string; d: string }[];
+  /** The left margin the arcs take (a band of one card a line whose edges would pass behind a card), else 0. */
+  lane: number;
 };
 /**
- * w: a card's least width (more fit a line once each can have it); h: its height; gapX: between the cards of a line;
- * gapY: between the lines of one level; levelGap: between two levels (the edges' room); head: a level's head line.
+ * w: a card's least width (more fit a line once each can have it); h: its height when not measured; gapX: between the
+ * cards of a line; gapY: between the lines of one level; levelGap: between two levels (the edges' room); head: a
+ * level's head line; lane: the left margin of a one-card-a-line band's arcs.
  */
-export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number };
-export const BOX: Box = { w: 180, h: 76, gapX: 12, gapY: 12, levelGap: 28, head: 20 };
+export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number; lane: number };
+export const BOX: Box = { w: 240, h: 116, gapX: 12, gapY: 12, levelGap: 36, head: 24, lane: 22 };
 /** The band's width when it is not measured (a test without layout; the first drawing): a 480 px pane's inside. */
 export const GRAPH_WIDTH = 446;
 
@@ -227,10 +334,14 @@ export function crossings(levels: string[][], edges: { from: string; to: string 
  * The layout of a graph's nodes ({id, deps}: what each waits for; an unknown id or itself is left out, a cycle ends) in
  * a band `width` px wide: the levels (todoRanks) from the top, the order in each (the given order, then four barycenter
  * sweeps each way: a node goes by the mean place of what it waits for, then of what waits for it; a node with none
- * keeps its place), the cards' width (as many of at least box.w as fit a line, sharing it), each card's place (a level
- * wraps onto more lines, each line centred), the edges' curves. The same input gives the same layout.
+ * keeps its place), the cards' width (as many of at least box.w as fit a line, sharing it), each card's place, the
+ * edges' paths. A level wider than a line wraps: its fuller lines at the bottom, the cards something waits for on the
+ * last line (an edge leaving the level does not pass the level's other cards), each line centred and as tall as its
+ * tallest card (`heights`: the measured ones, by id; else box.h). One card a line: when an edge would pass behind a
+ * card (it skips one), the cards move right by box.lane and those edges go round in that margin. The same input gives
+ * the same layout.
  */
-export function layoutGraph(nodes: readonly { id: string; deps: readonly string[] }[], width: number = GRAPH_WIDTH, box: Box = BOX): Layout {
+export function layoutGraph(nodes: readonly { id: string; deps: readonly string[] }[], width: number = GRAPH_WIDTH, box: Box = BOX, heights: Readonly<Record<string, number>> = {}): Layout {
   const ids = new Set(nodes.map((n) => n.id));
   const deps = new Map(nodes.map((n) => [n.id, [...new Set(n.deps.filter((d) => d !== n.id && ids.has(d)))]]));
   const level = todoRanks(nodes.map((n) => ({ id: n.id, after: deps.get(n.id)! })));
@@ -258,26 +369,44 @@ export function layoutGraph(nodes: readonly { id: string; deps: readonly string[
   // the cards' width: as many lines' places of at least box.w as the band has, sharing its width (one card: all of it)
   const room = Math.max(1, Math.floor(width));
   const per = Math.max(1, Math.floor((room + box.gapX) / (box.w + box.gapX)));
-  const card = Math.max(1, Math.floor((room - (per - 1) * box.gapX) / per));
+  // a wrapping level: the cards nothing waits for first (the stable order otherwise), the lines filled from the bottom
+  const lines: string[][][] = best.map((c) => {
+    if (c.length <= per) return [c];
+    const o = [...c.filter((id) => !next.has(id)), ...c.filter((id) => next.has(id))];
+    c.splice(0, c.length, ...o);
+    const n = Math.ceil(o.length / per), top = o.length - per * (n - 1), out = [o.slice(0, top)];
+    for (let s = top; s < o.length; s += per) out.push(o.slice(s, s + per));
+    return out;
+  });
+  const flat = best.flat(), at = new Map(flat.map((id, i) => [id, i]));
+  const lane = per === 1 && edgesOf().some((e) => at.get(e.to)! > at.get(e.from)! + 1) ? box.lane : 0;
+  const card = Math.max(1, lane ? room - lane : Math.floor((room - (per - 1) * box.gapX) / per));
+  const hOf = (id: string) => { const h = heights[id]; return h && h > 0 ? Math.ceil(h) : box.h; };
   const pos: Layout["pos"] = {}, heads: number[] = [];
   let y = 0;
-  best.forEach((c, i) => {
+  lines.forEach((ls, i) => {
     if (i) y += box.levelGap - box.gapY;
     heads.push(y);
     y += box.head;
-    for (let s = 0; s < c.length; s += per) {
-      const line = c.slice(s, s + per), x0 = Math.floor((room - (line.length * card + (line.length - 1) * box.gapX)) / 2);
+    for (const line of ls) {
+      const x0 = lane || Math.floor((room - (line.length * card + (line.length - 1) * box.gapX)) / 2);
       line.forEach((id, j) => { pos[id] = { x: x0 + j * (card + box.gapX), y }; });
-      y += box.h + box.gapY;
+      y += Math.max(...line.map(hOf)) + box.gapY;
     }
   });
   const r = (v: number) => Math.round(v * 10) / 10;
+  let k = 0;
   const edges = edgesOf().map(({ from, to }) => {
     const a = pos[from]!, b = pos[to]!;
-    const x1 = a.x + card / 2, y1 = a.y + box.h, x2 = b.x + card / 2, y2 = b.y, dy = Math.max(12, (y2 - y1) / 2);
+    if (lane && at.get(to)! > at.get(from)! + 1) {
+      // round the cards between: out of a's left side near its bottom, down the margin, into b's left side near its top
+      const lx = 4 + (k++ % 3) * 5, x0 = lane - 1, y1 = a.y + hOf(from) - 16, y2 = b.y + 18, c = 6;
+      return { from, to, d: `M${r(x0)} ${r(y1)}H${r(lx + c)}Q${r(lx)} ${r(y1)} ${r(lx)} ${r(y1 + c)}V${r(y2 - c)}Q${r(lx)} ${r(y2)} ${r(lx + c)} ${r(y2)}H${r(x0)}` };
+    }
+    const x1 = a.x + card / 2, y1 = a.y + hOf(from), x2 = b.x + card / 2, y2 = b.y, dy = Math.max(12, (y2 - y1) / 2);
     return { from, to, d: `M${r(x1)} ${r(y1)}C${r(x1)} ${r(y1 + dy)} ${r(x2)} ${r(y2 - dy)} ${r(x2)} ${r(y2)}` };
   });
-  return { level, levels: best, pos, card, heads, width: max ? room : 0, height: max ? y - box.gapY : 0, edges };
+  return { level, levels: best, pos, card, heads, width: max ? room : 0, height: max ? y - box.gapY : 0, edges, lane };
 }
 
 /** The ids a node waits for that are not done (a to-do node's: not done or dropped), for its "← a, b". */
@@ -287,7 +416,7 @@ export function todoWaits(n: TodoNode, plan: readonly TodoNode[]): string[] {
 }
 /** What the map follows while it shows: the first to-do card at work (mine doing, handed off), else a run's oldest running node ("<run>/<node>"). */
 export function mapFollow(m: AgentMap): string {
-  const t = m.todo.find((c) => c.live === "doing" || c.live === "delegated");
+  const t = m.todo.find((c) => c.live === "doing" || (c.live === "delegated" && !c.turn));
   if (t) return `todo/${t.node.id}`;
   for (const r of [...Object.values(m.under), ...m.live]) {
     const n = r.nodes.filter((x) => x.state === "running").sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))[0];
