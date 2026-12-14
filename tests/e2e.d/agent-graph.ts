@@ -24,7 +24,7 @@ const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringif
 
 export default [
   {
-    name: "agent-graph (Stage 11.9y, D607): the workflow card's Graph opens the map — the plan's band, the run under its node, a card's peek, the phone's list, the language",
+    name: "agent-graph (Stage 11.9y, D607): the workflow card's Graph opens the map — the plan's band, the run under its node, a card's detail and its peek, the phone's list, the language",
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
@@ -59,12 +59,17 @@ export default [
         const [h3, h1, h2] = await page.eval<string[][]>(`[${HUE("todo/t3")}, ${HUE("todo/t1")}, ${HUE("todo/t2")}]`);
         const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
         expect([h3![0] === live, h3![1] === live, new Set([h3![0], h1![0], h2![0]]).size]).toEqual([true, true, 3]);
-        // a's card previews a's session over the sheet; Esc closes the preview, the sheet stays
-        expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.dataset.peekKind]`)).toEqual(["A", "workflow"]);
+        // (Stage 12.2f) a's card shows its detail; its View session previews a's session over the map; Esc closes the
+        // preview, the detail stays; ← Work map: the graph
+        expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.getAttribute("role")]`)).toEqual(["DIV", "button"]);
         await page.eval(`${CARD(`${run}/a`)}.click()`);
+        await page.until(`document.querySelector("#amap-map .amap-d-peek")?.dataset.peekKind === "workflow"`, "a's detail");
+        await page.eval(`document.querySelector("#amap-map .amap-d-peek").click()`);
         await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the preview over the map");
         await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)}`, "the map again");
+        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)} && document.querySelector("#amap-map .amap-d")`, "the detail again");
+        await page.eval(`document.querySelector("#amap-map .amap-d-back").click()`);
+        await page.until(`${SHOWN} && ${CARD(`${run}/a`)}`, "the map again");
         // a phone: the same graph top to bottom, its edges, every card inside the screen (D617; before, a list)
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges')?.querySelectorAll("path.amap-e").length === 1 && ${Y("todo/t2")} > ${Y("todo/t1")} && ${FITS}`, what: "the graph on the phone, inside the screen" });
         expect(await page.eval<string[]>(LOOKS)).toEqual([]);

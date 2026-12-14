@@ -102,9 +102,9 @@
 
 /* a card (design 12.2 §3.3): a state stripe on the left; the pill and the owner / the id and the title (three lines at
    most) / the result (two) / the badges. The state's colour: --st (the stripe), --stt (the pill's words) */
-.amap-n{ --st:var(--ink-8); --stt:var(--fg-muted); position:relative; display:flex; flex-direction:column; gap:6px; box-sizing:border-box; min-height:44px; padding:10px 12px 10px 15px; border:1px solid color-mix(in oklch, var(--fg) 13%, transparent); border-radius:var(--r-md); background:var(--amap-card); color:var(--fg); text-decoration:none; font-size:13px; min-width:0; overflow:hidden; }
+.amap-n{ cursor:pointer; --st:var(--ink-8); --stt:var(--fg-muted); position:relative; display:flex; flex-direction:column; gap:6px; box-sizing:border-box; min-height:44px; padding:10px 12px 10px 15px; border:1px solid color-mix(in oklch, var(--fg) 13%, transparent); border-radius:var(--r-md); background:var(--amap-card); color:var(--fg); text-decoration:none; font-size:13px; min-width:0; overflow:hidden; }
 .amap-n::before{ content:""; position:absolute; left:0; top:0; bottom:0; width:5px; background:var(--st); }
-a.amap-n:hover, .amap-n:focus-visible{ background:color-mix(in oklch, var(--fg) 6%, var(--amap-card)); }
+.amap-n:hover, .amap-n:focus-visible{ background:color-mix(in oklch, var(--fg) 6%, var(--amap-card)); }
 .amap-n:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
 .amap-l1{ display:flex; align-items:center; gap:8px; min-width:0; }
 .amap-st{ display:inline-flex; align-items:center; gap:5px; flex:none; max-width:100%; height:22px; padding:0 8px; border-radius:var(--r-full); font-size:12px; font-weight:700; color:var(--stt); background:color-mix(in oklch, var(--stt) var(--amap-tint), transparent); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; }
@@ -122,8 +122,6 @@ a.amap-n:hover, .amap-n:focus-visible{ background:color-mix(in oklch, var(--fg) 
 .amap-bd .amap-by{ margin-left:0; max-width:100%; }
 .amap-b-fb{ color:var(--attn); font-weight:600; }
 .amap-b-ok{ color:var(--success); font-weight:600; }
-.amap-note{ white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg-muted); font-size:13px; }
-.amap-n--open .amap-l3{ display:none; }
 /* Fold and Retry: under the card, in its slot (the slot's measured height holds them) */
 .amap-fold{ margin:4px 0 0 4px; min-height:24px; font-size:12px; color:var(--fg-muted); text-decoration:underline; text-underline-offset:2px; }
 .amap-retry{ margin:6px 0 0 4px; height:26px; padding:0 10px; font-size:12px; }
@@ -171,4 +169,66 @@ a.amap-n:hover, .amap-n:focus-visible{ background:color-mix(in oklch, var(--fg) 
   .amap-band--sub{ margin-left:var(--s-1); padding-left:var(--s-2); }
   .amap-sum-b{ height:32px; }
   .amap-fold, .amap-retry{ min-height:44px; }
+}
+
+/* (Stage 12.2f, D621; design 12.2 §3.4–§3.6) a card's detail, in the graph's place (Detail.tsx): its head (← Work map,
+   ↑ ↓, Close), the top (the pill, the id, the level; the whole title, 17 px; the owner's line; View session, Retry),
+   its parts (h3) in boxes; the timeline an ol, the call that runs now in --live, a failed one in --danger; the feedback
+   answered in --success (a left line). Text only. */
+.amap-d{ display:flex; flex-direction:column; flex:1; min-height:0; }
+.amap-d-nav{ gap:var(--s-1); padding-left:var(--s-2); }
+.amap-d-back{ display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 10px; border-radius:var(--r-md); font-size:14px; font-weight:600; color:var(--fg); }
+.amap-d-back:hover{ background:var(--hover); }
+.amap-d-gap{ flex:1; }
+.amap-d-prev:disabled, .amap-d-next:disabled{ opacity:.4; }
+/* (its state class gives the pill its colour only: no card ground, no card border) */
+.amap-d-top{ display:flex; flex-direction:column; gap:8px; margin:0 0 var(--s-4); padding-bottom:var(--s-3); border:0; border-bottom:1px solid var(--border); background:transparent; }
+.amap-d-l1{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:0; font-size:13px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.amap-d-h{ margin:0; font-size:17px; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
+.amap-d-h:focus{ outline:none; }
+.amap-d-h:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+.amap-d-who{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:0; font-size:13px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.amap-d-who .amap-by{ margin-left:0; max-width:100%; }
+.amap-d-acts{ display:flex; flex-wrap:wrap; gap:8px; margin:0; }
+.amap-d-acts .amap-retry, .amap-d-peek{ display:inline-flex; align-items:center; margin:0; height:32px; padding:0 12px; border:1px solid var(--border-strong); border-radius:var(--r-md); color:var(--fg); text-decoration:none; font-size:13px; }
+.amap-d-acts .amap-retry:hover, .amap-d-peek:hover{ background:var(--hover); }
+.amap-d-err{ margin:0 0 var(--s-3); color:var(--danger); font-size:14px; }
+.amap-d-wait, .amap-d-none, .amap-d-more{ margin:0; color:var(--fg-muted); font-size:13px; }
+.amap-d-s{ margin:0 0 var(--s-4); }
+.amap-d-s h3{ display:flex; align-items:baseline; gap:8px; margin:0 0 var(--s-2); font-size:15px; font-weight:700; }
+.amap-d-n{ font-size:12px; font-weight:500; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.amap-d-box{ margin:0; padding:10px 12px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--amap-card); font-size:14px; line-height:1.5; }
+.amap-d-pre{ white-space:pre-wrap; overflow-wrap:anywhere; }
+.amap-d-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.amap-d-dec, .amap-d-fb{ display:flex; flex-direction:column; gap:6px; }
+.amap-d-meta{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.amap-d-tag{ --c:var(--fg-muted); padding:1px 7px; border-radius:var(--r-sm); font-weight:700; color:var(--c); background:color-mix(in oklch, var(--c) var(--amap-tint), transparent); }
+.amap-d-tag--decision{ --c:var(--live); } .amap-d-tag--answer{ --c:var(--success); }
+.amap-d-quote{ margin-left:auto; min-height:28px; padding:0 4px; font-size:12px; color:var(--fg-muted); text-decoration:underline; text-underline-offset:2px; }
+.amap-d-quote:hover{ color:var(--fg); }
+.amap-d-tl{ list-style:none; margin:0 0 var(--s-2); padding:0; border-left:2px solid var(--border); }
+.amap-d-call{ display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:2px 10px; align-items:baseline; padding:5px 0 5px 12px; font-size:13px; }
+.amap-d-at{ color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.amap-d-tool{ font-family:var(--font-mono); font-size:12px; font-weight:600; }
+.amap-d-arg{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); }
+.amap-d-res{ grid-column:2 / 4; font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.amap-d-res:empty{ display:none; }
+.amap-d-call--running{ margin-left:-2px; border-left:2px solid var(--live); background:color-mix(in oklch, var(--live) 9%, transparent); }
+.amap-d-call--running .amap-d-tool{ color:var(--live); }
+.amap-d-call--error .amap-d-res{ color:var(--danger); }
+.amap-d-stats{ display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:8px; margin:0 0 var(--s-2); }
+.amap-d-stat{ display:flex; flex-direction:column; gap:2px; padding:10px 12px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--amap-card); font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.amap-d-stat b{ font-size:15px; color:var(--fg); }
+.amap-d-stat--bad b{ color:var(--danger); }
+.amap-d-files{ list-style:none; margin:0 0 var(--s-2); padding:0; }
+.amap-d-files li{ display:flex; gap:10px; align-items:baseline; padding:3px 0; }
+.amap-d-files .amap-d-res{ flex:none; }
+.amap-d-fbst{ font-weight:700; color:var(--attn); }
+.amap-d-fb--answered .amap-d-fbst{ color:var(--success); }
+.amap-d-fb--failed .amap-d-fbst{ color:var(--danger); }
+.amap-d-fb--stopped .amap-d-fbst, .amap-d-fb--withdrawn .amap-d-fbst{ color:var(--fg-muted); }
+.amap-d-ans{ padding:4px 0 4px 10px; border-left:3px solid var(--success); color:var(--fg); }
+.amap-d-why{ color:var(--fg-muted); font-size:13px; }
+@media (max-width: 899px){
+  .amap-d-back, .amap-d-prev, .amap-d-next, .amap-d-quote, .amap-d-peek, .amap-d-acts .amap-retry{ min-height:44px; min-width:44px; }
 }

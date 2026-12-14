@@ -239,8 +239,8 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
         // (Stage 9.8c: .st-attn, the shared status word "question")
         if (f.endsWith(join("ask", "ask.css")) || (/asking|\.prio-ask/.test(sel) && !/limited|stalled/.test(sel)) || sel === ".st-attn") continue;
         // (Stage 12.2a, D621; design 12.2 §3.1) the Work map's states a person looks at: needs a check, blocked, a
-        // feedback waiting for its answer — its stylesheet only
-        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb)$/.test(x.trim()))) continue;
+        // feedback waiting for its answer (Stage 12.2f: the detail's feedback state word too) — its stylesheet only
+        if (f.endsWith(join("agent-graph", "agent-graph.css")) && sel.split(",").every((x) => /^\.amap-(n--(reported|blocked|stalled|held)|sum-b--(check|blocked)|b-fb|d-fbst)$/.test(x.trim()))) continue;
         out.push(`${relative(ROOT, f)}: ${sel}`);
       }
     }

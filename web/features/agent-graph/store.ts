@@ -7,22 +7,32 @@
 // per-session records, the automatic opening and the widths are ./auto.ts, both in the pane's lazy chunk.
 // (Stage 12.0d, D611) `dot`: on a phone, the session's plan changed while the conversation showed (the switch's Map
 // shows a dot until the map does).
+// (Stage 12.2f, D621; design 12.2 §3.4) `detail`: the card whose detail shows in the pane in the graph's place (its
+// data-f key, "" the graph); `quote`: a decision's words the detail's "Quote in feedback" gives the feedback box (n
+// counts the clicks, so the same words twice are two quotes — the box is track E2's, it reads this).
 import { createStore } from "zustand/vanilla";
 
-export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; by: string; dot: boolean };
-export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, by: "", dot: false }));
+export type AgmState = { open: boolean; run: string; seq: number; focus: boolean; by: string; dot: boolean; detail: string; quote: { n: number; key: string; text: string } };
+export const agm = createStore<AgmState>(() => ({ open: false, run: "", seq: 0, focus: false, by: "", dot: false, detail: "", quote: { n: 0, key: "", text: "" } }));
+
+/** (Stage 12.2f) Shows card `k`'s detail in the pane (the pane open). */
+export function openDetail(k: string): void { if (agm.getState().detail !== k) agm.setState({ detail: k }); }
+/** (Stage 12.2f) Back to the graph from a detail. */
+export function closeDetail(): void { if (agm.getState().detail) agm.setState({ detail: "" }); }
+/** (Stage 12.2f) A decision's words for the feedback box of the card `key` (a work key: todo:<id>, wf:<run>:<node>, agent:<kind>:<sid>). */
+export function quoteFeedback(key: string, text: string): void { agm.setState((s) => ({ quote: { n: s.quote.n + 1, key, text } })); }
 
 let back: HTMLElement | null = null;
 /** Opens the open session's agent map, the focus into it (`run`: a workflow run's id, its band shown); open already: goes to that run. */
 export function openAgentMap(o: { run?: string } = {}): void {
   const was = agm.getState(), a = document.activeElement;
   if (!was.open) back = a instanceof HTMLElement && a !== document.body ? a : null;
-  agm.setState({ open: true, run: o.run ?? "", seq: was.seq + 1, focus: true, by: "person" });
+  agm.setState({ open: true, run: o.run ?? "", seq: was.seq + 1, focus: true, by: "person", ...(o.run ? { detail: "" } : {}) });
 }
 /** Closes it as the person did (no automatic opening there again); `refocus`: the focus back to where it was opened from, else the top bar's button (a phone: the switch's Map). */
 export function closeAgentMap(refocus = false): void {
   if (!agm.getState().open) return;
-  agm.setState({ open: false, run: "", focus: false, by: "person" });
+  agm.setState({ open: false, run: "", focus: false, by: "person", detail: "" });
   const b = back;
   back = null;
   if (refocus) (b?.isConnected && b.getClientRects().length && !b.closest("[hidden]") ? b

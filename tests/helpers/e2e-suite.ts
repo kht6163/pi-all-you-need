@@ -50,7 +50,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   render: 4400, "run-failure": 3500, "running-now": 5300, schedules: 4500, "session-ctx": 9000,
   "session-tags": 3300, "sidebar-tree": 2100, spend: 10900, ssh: 12900, "ssh-keychain": 9300,
   "stream-park": 2100, "stream-watch": 3500, subagents: 14800, "subagents-board": 13000, teams: 20800, thinking: 1100,
-  "top-menu": 2500, "touch-targets": 9500, webhooks: 1500, workflow: 3400, "worktree-later": 4800,
+  "top-menu": 2500, "touch-targets": 9500, webhooks: 1500, workflow: 3400, "work-detail": 3600, "worktree-later": 4800,
   "worktree-setup": 6100,
   update: 2000, // (Stage 11.4k, no minute's wait: twice its local time, until the next refresh)
   "tool-peek": 3400, // (Stage 10.9x: twice its local time, until the next refresh)
@@ -85,7 +85,7 @@ export const E2E_WEIGHTS_LINUX: Record<string, number> = {
   "sidebar-tree": 1000, skills: 3500, spend: 4900, ssh: 4400, "ssh-keychain": 7000, "stream-park": 600,
   "stream-watch": 2700, subagents: 8400, "subagents-board": 4200, teams: 9100, thinking: 600, todo: 1700,
   "tool-peek": 2300, "top-menu": 1200, "touch-targets": 3900, update: 1100, webhooks: 1800, workflow: 2300,
-  "worktree-later": 2700, "worktree-setup": 4300,
+  "work-detail": 1800, "worktree-later": 2700, "worktree-setup": 4300,
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time (on CI's macOS runner). */
 export const E2E_WEIGHT_NEW = 5000;
