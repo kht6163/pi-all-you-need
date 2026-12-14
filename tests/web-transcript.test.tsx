@@ -304,6 +304,28 @@ describe("following the end (scroll.ts)", () => {
       scroll.landLog((l) => { l.scrollTop = 1000; }); b.log.dispatchEvent(new Event("scroll"));
       expect([stores().session.getState().stick, b.jump.hidden]).toEqual([false, false]);
       b.log.classList.remove("log-drawn");
+      // (Stage 12.4f) where a landing rests says whether the log follows: far from the end, not
+      for (let i = 0; i <= scroll.LAND_REST; i++) frame();
+      expect(stickJump()).toEqual([false, false, 1000]);
+      // a smooth landing (Find's match far up) from the end, no hand for 500 ms: its scroll starts frames later, and first
+      // the log, every item drawn for it, grows under it at its end (the browser keeps it there); then no scroll of ours to
+      // the end (a growth's, the state's, the frame's room) takes it back while it moves: it rests where it landed
+      b.jump.click(); b.log.classList.remove("log-drawn"); scroll.logTouched.set(-Infinity);
+      b.log.dispatchEvent(new Event("scroll"));
+      const end = b.log.scrollTop;
+      scroll.landLog(() => {});
+      const landed = stickJump();
+      b.grow(300); b.log.scrollTop = b.log.scrollHeight; b.log.dispatchEvent(new Event("scroll"));
+      b.log.classList.remove("log-drawn"); b.grow(10); watch!(); scroll.followEnd(); frame(); scroll.logToEnd(b.log);
+      b.log.scrollTop -= 30; b.log.dispatchEvent(new Event("scroll")); frame();
+      b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+      for (let i = 0; i <= scroll.LAND_REST; i++) frame();
+      expect([landed, stickJump()]).toEqual([[false, false, end], [false, false, 1000]]);
+      // a landing that rests near the end follows again, at the end
+      scroll.landLog((l) => { l.scrollTop = l.scrollHeight - l.clientHeight - 40; }); b.log.dispatchEvent(new Event("scroll"));
+      b.log.classList.remove("log-drawn");
+      for (let i = 0; i <= scroll.LAND_REST; i++) frame();
+      expect(stickJump()).toEqual([true, true, b.log.scrollHeight - 100]);
       act(() => { stores().session.setState({ stick: true }); });
       b.grow(2000 - b.log.scrollHeight); b.log.scrollTop = 1900;
       // a reader's scroll up before the frame: it does not follow
