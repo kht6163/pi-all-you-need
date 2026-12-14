@@ -86,7 +86,7 @@ export type { ChooseNext, EditedQueued, MessageAttachments, NextChoice, SendOpti
 import { scanned } from "./progress.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 export { scannedProgress, sessionProgress } from "./progress.ts";
 export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSchedule } from "./schedules.ts";
-import { sessionTmpDir, tmpPromptLine, tmpWriteRefusal } from "./session-tmp.ts"; // a session's temporary folder (Stage 12.1v, D624)
+import { sessionTmpDir, tmpFits, tmpPromptLine, tmpWriteRefusal } from "./session-tmp.ts"; // a session's temporary folder (Stage 12.1v, D624)
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
 export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, settleDeleted, submittedRequest } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
@@ -596,7 +596,7 @@ export async function openAgent(opts: AgentOptions) {
     const root = pid && !opts.projectRemote?.(pid) ? opts.projectPath?.(pid) : undefined;
     return root ? { root, dir: sessionTmpDir(root, String(cid)) } : undefined;
   };
-  toolGuards.register("session_tmp", { order: 37, reason: "temporary file outside the project", check: (call, meta, cid) => { const t = tmpOf(meta, cid); return t ? tmpWriteRefusal(String(call?.name), call?.arguments ?? {}, { dir: t.dir, projects: [t.root] }) : undefined; } });
+  toolGuards.register("session_tmp", { order: 37, reason: "temporary file outside the project", check: (call, meta, cid) => { const t = tmpOf(meta, cid); return t ? tmpWriteRefusal(String(call?.name), call?.arguments ?? {}, { dir: t.dir, projects: [t.root], fits: tmpFits(t.dir, t.root, String(cid)) }) : undefined; } });
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // (Stage 11.9x, D606, src/work-gate.ts) plan first: the table's last guard (what an earlier one blocked never counts);
   // beforeTool prepares the call's turn before the guards (async reads), afterTool counts it once it ran
@@ -655,7 +655,7 @@ export async function openAgent(opts: AgentOptions) {
   // conversation cwd, which may name a folder the session is no longer bound to
   // (Stage 12.1v, D624) a local project's session: where its temporary files go (its env's folder, src/session-tmp.ts;
   // no path in the text: D158)
-  prompt.register("session_tmp", { order: 97, render: (input: any) => { const d = input?.env?.piaynTmp?.dir; return typeof d === "string" ? tmpPromptLine(d) : undefined; } });
+  prompt.register("session_tmp", { order: 97, render: (input: any) => { const t = input?.env?.piaynTmp; return typeof t?.dir === "string" ? tmpPromptLine(t.dir, t.fits !== false) : undefined; } });
   prompt.register("cwd", { order: 100, render: (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "") });
   // (Stage 11.1k, D564) APPEND_SYSTEM.md: the last of piayn's sections, as it is in the file (untagged), after cwd; only
   // code mode's section (its own extension) and the conversation's own instructions (pi-durable's, last) follow

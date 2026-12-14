@@ -39,7 +39,7 @@ import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the sessi
 import { taskGraphState, viewOnce } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
 import { parseHave, streamDeltas, streamGrows, streamWindow } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), every push (Stage 4.6a, D212), a growing item (Stage 5.7t5, D311)
 import { createSessionHub } from "./session-hub.ts"; // the sessions' SSE hub (Stage 9.0g, D440)
-import { sessionTmpDir, sessionTmpEnv } from "./session-tmp.ts"; // a session's temporary folder in its project (Stage 12.1v, D624)
+import { sessionTmpDir, sessionTmpEnv, tmpFits } from "./session-tmp.ts"; // a session's temporary folder in its project (Stage 12.1v, D624)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -405,7 +405,7 @@ export async function serve(opts: ServeOptions) {
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
     // (Stage 12.1v, D624) the session's temporary folder (made at its first command): src/session-tmp.ts
     const sid = String(t.conversationId);
-    const tmp = { dir: sessionTmpDir(p.path, sid), env: () => sessionTmpEnv(p.path, sid, { log: (l) => log(`[${p.id}] ${l}`), exclude: () => excludePiaynData(backends.get(p)) }) };
+    const tmp = { dir: sessionTmpDir(p.path, sid), fits: tmpFits(sessionTmpDir(p.path, sid), p.path, sid), env: () => sessionTmpEnv(p.path, sid, { log: (l) => log(`[${p.id}] ${l}`), exclude: () => excludePiaynData(backends.get(p)) }) };
     return createConfinedEnv(p.path, runner.shellPath, { fs: runner.fs, spillDir: paths.spill, homePath: runner.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), unconfined: true, log: (l) => log(`[${p.id}] ${l}`), tmp });
   };
   // (Stage 9.5g1, D449) a deleted session's worktree folder goes when it is finished: src/features/deleted.ts

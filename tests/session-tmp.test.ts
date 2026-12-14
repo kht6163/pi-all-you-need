@@ -7,10 +7,10 @@
 //   bun run t tests/session-tmp.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lookTmp, sessionTmpDir, sessionTmpEnv, sweepOrphanTmp, TMP_PATH_MAX, tmpEnv, tmpPromptLine, tmpWriteRefusal } from "../src/session-tmp.ts";
+import { aliasName, lookTmp, makeAlias, removeSessionTmp, sessionTmpDir, sessionTmpEnv, sweepOrphanTmp, TMP_PATH_MAX, tmpEnv, tmpFits, tmpPromptLine, tmpWriteRefusal } from "../src/session-tmp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -20,6 +20,7 @@ cleanEnv();
 // (a short folder: the session's temporary folder must fit TMP_PATH_MAX for its TMPDIR, macOS's /private/tmp too)
 const tmp = tmpHome("st");
 const nonce = randomBytes(8).toString("hex");
+const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 
 describe("the rules", () => {
   test("tmpEnv: TMPDIR, TMP and TEMP; a path over the socket room: none; sessionTmpEnv makes the folder 700 and says so once", () => {
@@ -31,9 +32,51 @@ describe("the rules", () => {
     const logs: string[] = [];
     expect(sessionTmpEnv(root, "5", { log: (l) => logs.push(l), max: 1000 })).toEqual(tmpEnv(join(root, ".piayn/tmp/5"), 1000));
     expect(statSync(join(root, ".piayn/tmp/5")).mode & 0o777).toBe(0o700);
-    expect([sessionTmpEnv(root, "6", { log: (l) => logs.push(l), max: 5 }), sessionTmpEnv(root, "6", { log: (l) => logs.push(l), max: 5 })]).toEqual([{}, {}]);
-    expect(logs).toEqual([`session 6: no TMPDIR (its temporary folder's path is ${join(root, ".piayn/tmp/6").length} characters, over 5: sockets under it would not fit)`]);
+    expect([sessionTmpEnv(root, "6", { log: (l) => logs.push(l), max: 5, bases: [] }), sessionTmpEnv(root, "6", { log: (l) => logs.push(l), max: 5, bases: [] })]).toEqual([{}, {}]);
+    expect(logs).toEqual([`session 6: no TMPDIR (its temporary folder's path is ${join(root, ".piayn/tmp/6").length} characters, over 5: sockets under it would not fit; no short alias fits)`]);
     expect(existsSync(join(root, ".piayn/tmp/6"))).toBe(true);
+    // (Stage 12.3g, D627) past the room: a short alias, a link in the first base that fits (made 700), as TMPDIR
+    const base = join(tmp, "b"), dir8 = join(root, ".piayn/tmp/8"), alias8 = join(base, aliasName(root, "8"));
+    const max = alias8.length;
+    expect(dir8.length).toBeGreaterThan(max);
+    expect(sessionTmpEnv(root, "8", { log: (l) => logs.push(l), max, bases: [join(tmp, "no-such", "x"), `/${"y".repeat(max)}`, base] })).toEqual(tmpEnv(alias8, max));
+    expect([readlinkSync(alias8), statSync(base).mode & 0o777, realpathSync(alias8)]).toEqual([dir8, 0o700, dir8]);
+    // again: the same; a link of that name to elsewhere: replaced
+    unlinkSync(alias8);
+    symlinkSync(join(root, "elsewhere"), alias8);
+    expect(sessionTmpEnv(root, "8", { max, bases: [base] }).TMPDIR).toBe(alias8);
+    expect(readlinkSync(alias8)).toBe(dir8);
+    // a base that is a link, has another mode, is another account's; something else in the alias's place: no alias, why logged
+    const linked = join(tmp, "bl"), loose = join(tmp, "bm");
+    symlinkSync(base, linked);
+    mkdirSync(loose, { mode: 0o700 });
+    chmodSync(loose, 0o755);
+    const cases = [makeAlias(dir8, root, "8", { max: 200, bases: [linked] }), makeAlias(dir8, root, "8", { max: 200, bases: [loose] }), makeAlias(dir8, root, "8", { max: 200, bases: [base], uid: (process.getuid?.() ?? 0) + 1 })];
+    expect(cases).toEqual([{ why: `${linked} is a link` }, { why: `${loose} has mode 755, not 700` }, { why: `${base} belongs to another account` }]);
+    expect(existsSync(join(loose, aliasName(root, "8")))).toBe(false);
+    mkdirSync(join(base, aliasName(root, "9")));
+    expect(sessionTmpEnv(root, "9", { log: (l) => logs.push(l), max, bases: [base] })).toEqual({});
+    expect(logs.at(-1)).toBe(`session 9: no TMPDIR (its temporary folder's path is ${join(root, ".piayn/tmp/9").length} characters, over ${max}: sockets under it would not fit; no short alias: ${join(base, aliasName(root, "9"))} is there and is not a link)`);
+    // one alias name per project and session: another root's session 8 has its own
+    expect(aliasName(root, "8")).not.toBe(aliasName(join(tmp, "other"), "8"));
+    expect([tmpFits(dir8, root, "8", max, [base]), tmpFits(dir8, root, "8", max, []), tmpFits(dir8, root, "8", max - 1, [base])]).toEqual([true, false, false]);
+  });
+
+  test("a socket under the alias of a folder too long for one: a listen works (Chromium's singleton name's room)", async () => {
+    const root = join(tmp, "z".repeat(110));
+    const dir = sessionTmpDir(root, "41");
+    const env = sessionTmpEnv(root, "41", { bases: [join(tmp, "s")] });
+    expect([dir.length > 107, env.TMPDIR, env.TMPDIR!.length <= TMP_PATH_MAX]).toEqual([true, join(tmp, "s", aliasName(root, "41")), true]);
+    mkdirSync(join(env.TMPDIR!, ".org.chromium.Chromium.Ab12Cd"));
+    const sock = join(env.TMPDIR!, ".org.chromium.Chromium.Ab12Cd", "SingletonSocket");
+    const srv = Bun.listen({ unix: sock, socket: { data() {} } });
+    try {
+      expect(existsSync(join(dir, ".org.chromium.Chromium.Ab12Cd", "SingletonSocket"))).toBe(true);
+      const c = await Bun.connect({ unix: sock, socket: { data() {} } });
+      c.end();
+    } finally { srv.stop(true); }
+    // (sun_path: 107 bytes on Linux, 103 on macOS — the folder's own path is past it; bun works around that, Chromium does not)
+    expect([Buffer.byteLength(sock) <= 103, Buffer.byteLength(join(dir, ".org.chromium.Chromium.Ab12Cd", "SingletonSocket")) > 107]).toEqual([true, true]);
   });
 
   test("tmpWriteRefusal: write and edit under /tmp, /var/tmp, the server's tmpdir refused; relative, a project's, read, elsewhere not", () => {
@@ -50,6 +93,20 @@ describe("the rules", () => {
     // the HOME of the commands under a temporary folder (a test server's): its paths are not refused
     expect(tmpWriteRefusal("write", { path: "/tmp/h/x" }, { ...o, home: "/tmp/h" })).toBeUndefined();
     expect(tmpWriteRefusal("write", { path: "/tmp/x" }, { ...o, home: "/tmp" })).toBe(text);
+    // (Stage 12.3g) a path whose real path is in the project: an alias of one of its session folders (any session's); a
+    // link elsewhere, a missing folder past it: refused
+    const proj = join(tmp, "guard"), at = join(tmp, "ga");
+    mkdirSync(sessionTmpDir(proj, "3"), { recursive: true });
+    mkdirSync(at);
+    symlinkSync(sessionTmpDir(proj, "3"), join(at, aliasName(proj, "3")));
+    symlinkSync(join(tmp, "elsewhere"), join(at, "x"));
+    const g = { dir: sessionTmpDir(proj, "4"), projects: [proj], roots: [at], home: "/home/u" };
+    expect([join(at, aliasName(proj, "3"), "f.txt"), join(at, aliasName(proj, "3"), "new", "deep", "f")].map((p) => tmpWriteRefusal("write", { path: p }, g))).toEqual([undefined, undefined]);
+    expect([join(at, "x", "f"), join(at, "f")].map((p) => tmpWriteRefusal("write", { path: p }, g))).toEqual(Array(2).fill(`Write temporary files under $TMPDIR (${sessionTmpDir(proj, "4")}), not /tmp.`));
+    // an SSH project's host (no real path here): inside an alias folder of the host, a name of this project's only
+    const rg = { dir: "/r/p/.piayn/tmp/4", projects: ["/r/p"], home: "/home/u", remote: { aliases: ["/x/rt/7/piayn-t", "/tmp/piayn-7-t"] }, roots: ["/tmp", "/x/rt/7"] };
+    expect([`/tmp/piayn-7-t/${aliasName("/r/p", "12")}/x`, `/x/rt/7/piayn-t/${aliasName("/r/p", "4")}/a/b`].map((p) => tmpWriteRefusal("write", { path: p }, rg))).toEqual([undefined, undefined]);
+    expect([`/tmp/piayn-7-t/${aliasName("/r/q", "12")}/x`, "/tmp/piayn-7-t/x", "/tmp/piayn-7-t", "/x/rt/7/f"].map((p) => tmpWriteRefusal("write", { path: p }, rg))).toEqual(Array(4).fill("Write temporary files under $TMPDIR (/r/p/.piayn/tmp/4), not /tmp."));
     // the prompt's line: no path (D158), the same for every session of a project
     expect([tmpPromptLine("/p/.piayn/tmp/3"), tmpPromptLine("/p/.piayn/tmp/4"), tmpPromptLine(`/${"x".repeat(TMP_PATH_MAX)}`)]).toEqual(["Temporary files: $TMPDIR (.piayn/tmp/<session id>), never /tmp.", "Temporary files: $TMPDIR (.piayn/tmp/<session id>), never /tmp.", "Temporary files: .piayn/tmp/<session id> in the project (no $TMPDIR), never /tmp."]);
   });
@@ -72,12 +129,27 @@ describe("the rules", () => {
     expect(gone).toEqual([sessionTmpDir(root, "2")]);
     expect(["1", "2", "3", "4"].map((id) => existsSync(sessionTmpDir(root, id)))).toEqual([true, false, true, true]);
     expect(logs).toEqual(["temporary folders of sessions that are gone: 1 removed"]);
+    // (Stage 12.3g) a removal takes the folder's alias; a start's sweep the aliases whose folder is gone (only those)
+    const base = join(tmp, "sb");
+    mkdirSync(base, { mode: 0o700 });
+    for (const id of ["1", "3"]) symlinkSync(sessionTmpDir(root, id), join(base, aliasName(root, id)));
+    symlinkSync(join(tmp, "gone-folder"), join(base, aliasName(root, "77")));
+    symlinkSync(join(tmp, "gone-folder"), join(base, "not-an-alias"));
+    expect(await removeSessionTmp(root, "3", [base])).toBe("done");
+    expect([existsSync(sessionTmpDir(root, "3")), lexists(join(base, aliasName(root, "3"))), lexists(join(base, aliasName(root, "1")))]).toEqual([false, false, true]);
+    logs.length = 0;
+    expect(await sweepOrphanTmp([root], async () => true, { log: (x) => logs.push(x), bases: [base] })).toEqual([]);
+    expect([lexists(join(base, aliasName(root, "77"))), lexists(join(base, "not-an-alias")), lexists(join(base, aliasName(root, "1")))]).toEqual([false, true, true]);
+    expect(logs).toEqual(["short aliases of temporary folders that are gone: 1 removed"]);
   });
 });
 
 describe("a local project's session (a test server)", () => {
   let s: Srv, c: Client, sid = "", other = "", root = "";
   const dirOf = (id: string) => sessionTmpDir(root, id);
+  // (Stage 12.3g) the alias base of the last tests and the room that makes every folder need one (ids of 6 digits at most)
+  const aliasBase = join(tmp, "al");
+  let aliasMax = 0;
   const lastShell = (st: any) => [...(st.items ?? [])].reverse().find((x: any) => x.type === "shell" && x.status !== "running");
   beforeAll(async () => {
     s = await startServer({ home: tmp, seedProject: true });
@@ -85,6 +157,7 @@ describe("a local project's session (a test server)", () => {
     root = JSON.parse(readFileSync(join(tmp, "data", "projects.json"), "utf8")).projects[0].path;
     sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
     other = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    aliasMax = join(aliasBase, aliasName(root, "123456")).length;
   }, 30_000);
   afterAll(async () => { await s?.stop(); });
 
@@ -164,10 +237,32 @@ describe("a local project's session (a test server)", () => {
     const live = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
     const old = new Date(Date.now() - 3 * 24 * 3600_000);
     for (const id of ["876543", "765432", live]) { mkdirSync(dirOf(id), { recursive: true }); if (id !== "765432") utimesSync(dirOf(id), old, old); }
+    // (Stage 12.3g) from here on, a short alias for every session folder (a tests' room shorter than its folders); a
+    // dangling one in its base goes at the start
+    mkdirSync(aliasBase, { mode: 0o700 });
+    symlinkSync(dirOf("654321"), join(aliasBase, aliasName(root, "654321")));
     await s.stop();
-    s = await startServer({ home: tmp });
+    s = await startServer({ home: tmp, env: { PIAYN_TMP_ALIAS_BASES: aliasBase, PIAYN_TMP_PATH_MAX: String(aliasMax) } });
     c = client(s.base);
     await waitLog(s, "temporary folders of sessions that are gone: 1 removed");
+    await waitLog(s, "short aliases of temporary folders that are gone: 1 removed");
     expect(["876543", "765432", live].map((id) => existsSync(dirOf(id)))).toEqual([false, true, true]);
+  }, 60_000);
+
+  test("a folder too long for sockets: its alias is TMPDIR; a write through it works, a link to it opens; the finishing removes it", async () => {
+    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const alias = join(aliasBase, aliasName(root, id));
+    expect(dirOf(id).length).toBeGreaterThan(aliasMax);
+    const [b] = await runTools(c, id, 'STUB_BASH:printf "%s|%s|%s" "$TMPDIR" "$TMP" "$TEMP"');
+    expect([b.status, b.output, readlinkSync(alias)]).toEqual(["done", `${alias}|${alias}|${alias}`, dirOf(id)]);
+    const [w] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: join(alias, "via.txt"), content: "through the alias\n" })}`);
+    expect([w.status, readFileSync(join(dirOf(id), "via.txt"), "utf8")]).toEqual(["done", "through the alias\n"]);
+    const [e] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: join(aliasBase, "loose.txt"), content: "x" })}`);
+    expect(e.status).toBe("error");
+    const v = await c.get(`/api/sessions/${id}/view?path=${encodeURIComponent(join(alias, "via.txt"))}`);
+    expect([v.status, v.j.kind, v.j.text]).toEqual([200, "text", "through the alias\n"]);
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
+    await poll("its folder and alias gone", () => !existsSync(dirOf(id)) && !lexists(alias), { ms: 10_000 });
   }, 60_000);
 });

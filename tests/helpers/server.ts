@@ -259,6 +259,11 @@ export function hostHomeEnv(home: string): { HOME: string; PIAYN_HOST_HOME: stri
  * internet; the endpoint tests run a fake OpenAI server on 127.0.0.1 (Bun.serve).
  */
 export const NO_ENDPOINTS = { PIAYN_ENDPOINT_NET: "loopback" } as const;
+/**
+ * (Stage 12.3g, D627) No short alias of a session's temporary folder (src/session-tmp.ts aliasBases): a test server never
+ * makes links in the account's $XDG_RUNTIME_DIR or /tmp; a test that wants them gives its own folder.
+ */
+export const NO_TMP_ALIAS = { PIAYN_TMP_ALIAS_BASES: "" } as const;
 export const NO_SSH = {
   PIAYN_SSH: "/nonexistent/piayn-test-ssh",
   PIAYN_SFTP: "/nonexistent/piayn-test-sftp",
@@ -345,7 +350,7 @@ export const TEST_PATH = [...new Set([dirname(process.execPath), ...(gitBin ? [d
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_PS_CHECK, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_PS_CHECK, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...NO_TMP_ALIAS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
