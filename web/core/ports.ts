@@ -44,6 +44,7 @@ export type Ports = {
   leaveSettings(): void;
   loadEarlier(): Promise<void>;
   loadProviders(): void;
+  logToEnd(): void;
   mentionClose(): void;
   mentionKey(e: KeyboardEvent): boolean;
   mentionUpdate(): void;

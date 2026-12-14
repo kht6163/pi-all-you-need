@@ -165,7 +165,7 @@ function makeApp(): PageApp {
     me: () => M().s.lastMe, current: () => P.current, lastState: () => P.lastState,
     listed: (id: string) => knownSessions().some((s: any) => s.id === id),
     logEmpty: () => !$("col").childElementCount,
-    paint: (state: any) => { render(state, true); setView(false); $("log").dataset.cached = "1"; if (P.stick) $("log").scrollTop = $("log").scrollHeight; },
+    paint: (state: any) => { render(state, true); setView(false); $("log").dataset.cached = "1"; if (P.stick) callPort("logToEnd"); },
     unmark: () => { delete $("log").dataset.cached; },
     render: (state: any) => render(state),
     reopen: (id: string) => { hub.session?.close(); SESSION.open(id); }, // (not a person's open: openSession, Stage 9.2a)

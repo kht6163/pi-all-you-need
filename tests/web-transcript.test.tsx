@@ -247,6 +247,7 @@ describe("following the end (scroll.ts)", () => {
     W.stores();
     scroll.logTouched.set(-Infinity);
     const b = logBox(1000);
+    const stickJump = () => [stores().session.getState().stick, b.jump.hidden, b.log.scrollTop];
     const RO = (globalThis as any).ResizeObserver;
     let watch: (() => void) | null = null;
     (globalThis as any).ResizeObserver = class { constructor(f: () => void) { watch = f; } observe() {} disconnect() {} };
@@ -283,13 +284,28 @@ describe("following the end (scroll.ts)", () => {
       b.grow(-17); b.log.scrollTop = b.log.scrollTop; watch!();
       b.grow(300); b.log.dispatchEvent(new Event("scroll"));
       expect([stores().session.getState().stick, b.jump.hidden, b.log.scrollTop]).toEqual([true, true, 2483]);
-      // its event at the very end; then a scroll of no hand away from the end (another view's "show it in the conversation"):
-      // not ours, it stops following
+      // (Stage 12.3v) its event at the very end. The layout's scroll that nothing of ours saw: a state drawn shorter, read
+      // first by the frame's scroll to the end (the log already where the layout moved it: nothing moves, and the
+      // ResizeObserver finds it where that read left it), more calls before that scroll's event; then the frame's own
+      // scroll at the end (#dock's room grew: web/core/Shell.tsx), more calls before its event: not the reader's either
+      b.log.dispatchEvent(new Event("scroll"));
+      b.grow(-17); b.log.scrollTop = b.log.scrollTop; scroll.followEnd(); frame(); watch!();
+      b.grow(300); b.log.dispatchEvent(new Event("scroll"));
+      expect(stickJump()).toEqual([true, true, 2766]);
+      b.log.dispatchEvent(new Event("scroll"));
+      b.grow(80); b.log.scrollTop = b.log.scrollHeight;
+      b.grow(300); b.log.dispatchEvent(new Event("scroll"));
+      expect(stickJump()).toEqual([true, true, 3146]);
+      // a scroll of no hand away from the end (a browser's, another view's) while following: not the reader's, at the end
+      // again; a landing (the work map's "View in conversation", Find, the context panel) is: it stops following
       b.log.dispatchEvent(new Event("scroll"));
       b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+      expect(stickJump()).toEqual([true, true, 3146]);
+      scroll.landLog((l) => { l.scrollTop = 1000; }); b.log.dispatchEvent(new Event("scroll"));
       expect([stores().session.getState().stick, b.jump.hidden]).toEqual([false, false]);
+      b.log.classList.remove("log-drawn");
       act(() => { stores().session.setState({ stick: true }); });
-      b.grow(-283); b.grow(-300); b.log.scrollTop = 1900;
+      b.grow(2000 - b.log.scrollHeight); b.log.scrollTop = 1900;
       // a reader's scroll up before the frame: it does not follow
       b.log.scrollTop = 1500; scroll.followEnd();
       act(() => { stores().session.setState({ stick: false }); });
@@ -320,7 +336,6 @@ describe("following the end (scroll.ts)", () => {
     expect(b.log.scrollTop).toBe(2050);
     // (Stage 12.1u) a key typed in a box scrolls no log: the scroll event of ours stays ours; a key elsewhere (the log
     // scrolled by keys) and a landing (Find, the context panel) make the next scroll the reader's
-    const stickJump = () => [stores().session.getState().stick, b.jump.hidden, b.log.scrollTop];
     document.getElementById("text")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
     b.grow(300); b.log.dispatchEvent(new Event("scroll"));
     expect(stickJump()).toEqual([true, true, 2350]);
@@ -332,8 +347,20 @@ describe("following the end (scroll.ts)", () => {
     expect(stickJump()).toEqual([true, true, 2400]);
     scroll.landLog((l) => { l.scrollTop = 100; }); b.log.dispatchEvent(new Event("scroll"));
     expect(stickJump()).toEqual([false, false, 100]);
+    // (Stage 12.3v) a pointer down in the log (the scrollbar's thumb) and lifted: within 500 ms of its lift the log's
+    // scroll is the reader's; 500 ms on, at the end again, a scroll of no hand is not
+    b.jump.click(); b.log.classList.remove("log-drawn");
     b.log.dispatchEvent(new Event("pointerdown"));
     expect(performance.now() - scroll.logTouched.get()).toBeLessThan(1000);
+    scroll.logTouched.set(-Infinity);
+    dispatchEvent(new Event("pointerup"));
+    b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([false, false, 1000]);
+    b.jump.click(); b.log.classList.remove("log-drawn");
+    scroll.logTouched.set(-Infinity);
+    b.grow(50); watch!();
+    b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()[0]).toBe(true);
     act(() => { stores().session.setState({ sid: null }); });
     b.log.remove(); b.jump.remove();
   });

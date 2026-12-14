@@ -332,8 +332,9 @@ function ViewAnswer({ parent, sid, entry, name, kind }: { parent: string; sid: s
     if (entry) page.groupReveal?.(entry);
     requestAnimationFrame(() => {
       const n = entry ? document.querySelector<HTMLElement>(`#log [data-eid="${entry}"]`) : null;
-      if (n) n.scrollIntoView({ block: "center" });
-      else document.getElementById("log")?.lastElementChild?.scrollIntoView?.({ block: "end" });
+      // (Stage 12.3v) a landing: a scroll with no hand in the log is the reader's only as one (web/features/transcript/scroll.ts)
+      const land = () => { if (n) n.scrollIntoView({ block: "center" }); else document.getElementById("log")?.lastElementChild?.scrollIntoView?.({ block: "end" }); };
+      if (page.has("landLog")) page.landLog(land); else land();
     });
   };
   return <button type="button" className="amap-d-view" onClick={go}>{t("ag.f.view")}</button>;

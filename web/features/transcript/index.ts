@@ -8,7 +8,7 @@ import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { loadEarlier } from "./earlier.ts";
-import { followEnd, installScroll, landLog, logTouched, syncJump } from "./scroll.ts";
+import { followEnd, installScroll, landLog, logToEnd, logTouched, syncJump } from "./scroll.ts";
 import { flushSync } from "react-dom";
 import { foldsChanged, groupChoiceByKey, groupWholeHas, setGroupChoiceByKey, setUnfolded, setWhole } from "./folds.ts";
 import { drawNow } from "./store.ts";
@@ -20,6 +20,7 @@ fill({
   syncJump,
   landLog,
   loadEarlier,
+  logToEnd: () => logToEnd(), // (Stage 12.3v: the frame's room changed with the log at its end, a cached paint)
 // (Stage 8.6e) the reader's folds, for find, the context panel, Keep activity folded and PR comment: drawn before they return
   groupChoiceGet: groupChoiceByKey,
   groupChoiceSet: (k: string, open: boolean) => flushSync(() => setGroupChoiceByKey(k, open)),

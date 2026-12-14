@@ -18,6 +18,7 @@ import { useLayoutEffect } from "react";
 import { HostPart, Place } from "./places.tsx";
 import { iconsUrl } from "./icons.ts";
 import { t as tr, useLocale } from "./i18n.ts";
+import { callPort } from "./ports.ts";
 
 type T = (key: string) => string;
 
@@ -181,7 +182,7 @@ function useDock(): (() => void) | void {
     const end = log.scrollHeight - log.scrollTop - log.clientHeight < 2;
     main.style.setProperty("--dock-top", dockTop);
     main.style.setProperty("--dock", dock);
-    if (end) log.scrollTop = log.scrollHeight;
+    if (end) callPort("logToEnd"); // (the log's one scroll to its end: web/features/transcript/scroll.ts, Stage 12.3v)
   };
   const ro = new ResizeObserver(measure);
   // (border-box: the wrap's padding changes with the view — :root[data-view=empty] — and its content box does not)

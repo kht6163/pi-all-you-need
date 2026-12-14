@@ -16,11 +16,16 @@
 // before: a reader's (wheel, touch and its momentum, keys, the scrollbar: each starts with a hand or a key) and a
 // landing (landLog: Find, the context panel). Not the log's place against where we put it: scroll anchoring moves the
 // log up when a group drops its oldest drawn step above (Stage 3.8d) in the same frames.
-//   (Stage 12.3f) Not two frames but until that event finds the log at its very end (whatever the frames' timing), and the
-// layout's own scroll of the log is ours too: with the log at its end, a state drawn shorter than the one before (17 px
-// in the e2e's phone burst) lowers its end, the browser moves the log up with it, and that scroll's event came after the next states grew
-// the log, off its end, with no scroll of ours to name it (a phone, under load: the burst stopped following). The
-// ResizeObserver, after that layout, sees the log moved from where the last scroll left it with no hand: ours.
+//   (Stage 12.3f) The layout's own scroll of the log is ours too: a state drawn shorter lowers the log's end and the
+// browser moves the log up with it; that scroll's event came after the next states grew the log, with no mark of ours.
+//   (Stage 12.3v) No mark at all: while it follows, a scroll is the reader's only if a hand, a key or a landing came
+// since the log was last put at its end with none for 500 ms (`handed`). Marking our scrolls missed the browser's own
+// (scroll anchoring moved the log 513 px with nothing of ours scrolling, CI's desktop burst): a frame's scroll events
+// come before its ResizeObserver, so that scroll's event, read after the next call grew the log (85 px off its end),
+// had no mark and stopped following with no one scrolling; #dock's scroll at the end (web/core/Shell.tsx) was unmarked
+// too. Every scroll of ours to the end is logToEnd. A reader's scroll starts with a hand or a key (wheel, touch and its
+// momentum after the lift, keys, the scrollbar's pointer: within 500 ms) or a landing (Find, the context panel, the
+// work map's "View in conversation"), so it still stops following at once.
 import { stores } from "../../core/store.ts";
 import { atBottom } from "../../lib/core-sessions.ts";
 
@@ -28,9 +33,12 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const S = () => stores().session.getState();
 const setStick = (on: boolean) => { if (S().stick !== on) stores().session.setState({ stick: on }); };
 
-/** When a person last touched the log (pointer, wheel, touch, key); the e2e reads and sets it (__piayn.logTouchedAt). */
-let touchedAt = -Infinity;
-export const logTouched = { get: (): number => touchedAt, set: (v: number): void => { touchedAt = v; } };
+/**
+ * When a person last touched the log (pointer, wheel, touch, key); the e2e reads and sets it (__piayn.logTouchedAt;
+ * setting it sets `handAt` too: a person's last hand or key, as of then).
+ */
+let touchedAt = -Infinity, handAt = -Infinity;
+export const logTouched = { get: (): number => touchedAt, set: (v: number): void => { touchedAt = v; handAt = v; } };
 
 /** The Jump to latest button shows while the log does not follow, in the chat view of an open session. */
 export function syncJump(): void {
@@ -40,20 +48,19 @@ export function syncJump(): void {
 }
 
 /**
- * (Stage 12.1u, 12.3f) A scroll of ours (or the layout's under it) has its event still to come: a scroll event now is
- * ours, until one finds the log at its very end or a hand, a key or a landing comes. `lastTop`: where the last scroll
- * (ours or its event) left the log.
+ * (Stage 12.3v) A hand, a key or a landing came since the log was last at its end while following; `down`: a pointer or
+ * a touch went down in the log (its lift, wherever, counts as a hand too: a finger's momentum scrolls after it).
  */
-let own = false, lastTop = -1;
-const notOwn = (): void => { own = false; };
-/** The log to its end; when that moved it with no hand in the log for 500 ms, the scroll event it brings is ours. */
-function toEnd(log: HTMLElement): boolean {
-  const was = log.scrollTop;
+let handed = false, down = false;
+const key = (): void => { handAt = performance.now(); handed = true; };
+const hand = (): void => { touchedAt = performance.now(); key(); };
+/** The log at its end while following, no hand or key for 500 ms: its next scroll is not a reader's. */
+const settled = (): void => { if (performance.now() - Math.max(touchedAt, handAt) >= 500) handed = false; };
+/** The log to its end (every scroll of ours to it: the state's, a later growth's, the frame's room, a cached paint). */
+export function logToEnd(log: HTMLElement | null = $("log")): void {
+  if (!log) return;
   log.scrollTop = log.scrollHeight;
-  lastTop = log.scrollTop;
-  if (lastTop === was) return false;
-  if (performance.now() - touchedAt >= 500) own = true;
-  return true;
+  if (S().stick) settled();
 }
 
 let endFrame = 0;
@@ -63,7 +70,7 @@ export function followEnd(): void {
   endFrame = requestAnimationFrame(() => {
     endFrame = 0;
     const log = $("log");
-    if (log && S().stick) toEnd(log);
+    if (log && S().stick) logToEnd(log);
   });
 }
 
@@ -76,7 +83,7 @@ let landSeq = 0;
  */
 export function landLog(scroll: (log: HTMLElement) => void): void {
   const log = $("log"), seq = ++landSeq;
-  notOwn(); // (its scroll is the reader's: away from the end, it stops following)
+  handed = true; // (its scroll is the reader's: away from the end, it stops following)
   log.classList.add("log-drawn");
   try { scroll(log); }
   finally { requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === landSeq) log.classList.remove("log-drawn"); })); }
@@ -87,23 +94,24 @@ export function installScroll(): void {
   const log = $("log");
   if (!log) return;
   log.addEventListener("scroll", () => {
-    lastTop = log.scrollTop;
-    // (Stage 12.1u) our own scroll to the end, the log grown since: still following, at the end again; (12.3f) at its very
-    // end (or nowhere further to go) no scroll of ours is to come
-    if (own && S().stick) { if (log.scrollHeight - log.scrollTop - log.clientHeight < 1 || !toEnd(log)) own = false; }
-    else { own = false; setStick(atBottom(log.scrollHeight, log.scrollTop, log.clientHeight)); }
+    const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
+    // (Stage 12.3v) following, no reader's hand since it was at its end: not the reader's scroll — at its end again
+    if (S().stick && !handed) { if (gap >= 1) logToEnd(log); }
+    else setStick(atBottom(log.scrollHeight, log.scrollTop, log.clientHeight));
+    if (S().stick && gap < 1) settled();
     syncJump();
   }, { passive: true });
-  for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) log.addEventListener(ev, () => { touchedAt = performance.now(); notOwn(); }, { passive: true });
+  for (const ev of ["pointerdown", "wheel", "touchstart", "touchmove", "keydown"]) log.addEventListener(ev, hand, { passive: true });
+  for (const ev of ["pointerdown", "touchstart"]) log.addEventListener(ev, () => { down = true; }, { passive: true });
+  log.addEventListener("pointermove", (e) => { if (e.buttons) hand(); }, { passive: true });
+  for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel"]) addEventListener(ev, () => { if (down) { down = false; handAt = performance.now(); } }, { passive: true, capture: true });
   // (a key scrolls the log with the focus outside it, after a click in it: the next scroll is the reader's; typing in a
   // box scrolls no log)
-  document.addEventListener("keydown", (e) => { if (!(e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) notOwn(); }, { passive: true, capture: true });
+  document.addEventListener("keydown", (e) => { if (!(e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) key(); }, { passive: true, capture: true });
   const end = new ResizeObserver(() => {
     // (while a scroll lands every item is drawn: the sizes change for it, and the landing places the log, landLog)
     if (!S().stick || log.classList.contains("log-drawn") || performance.now() - touchedAt < 500) return;
-    if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) toEnd(log);
-    // (Stage 12.3f) at its end, but the layout moved it (a shorter end, scroll anchoring): that scroll's event is ours
-    else if (log.scrollTop !== lastTop) { lastTop = log.scrollTop; own = true; }
+    if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) logToEnd(log); else settled();
   });
   for (const id of ["col", "hist"]) { const n = $(id); if (n) end.observe(n); }
   const jump = $("jump-latest");

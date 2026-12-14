@@ -95,7 +95,8 @@ export default [
         await page.until(`innerWidth === 390 && matchMedia("(pointer: coarse)").matches && document.getElementById("sidebar").inert`, "390 px with touch");
         await settle(page);
         for (const top of [0, 1e6]) { // the log's start and its end
-          await page.eval(`document.getElementById("log").scrollTop = ${top}`);
+          // (a reader's scroll: a wheel first — a scroll of no hand does not stop the log's following, Stage 12.3v)
+          await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = ${top}; })()`);
           await settle(page);
           found[`p1@${top}`] = await page.eval<string[]>(small(`document.getElementById("app")`));
         }
