@@ -10,7 +10,7 @@ import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { openCtxDialog } from "./dialog.ts";
 // (Stage 10.9c) A lazy chunk: what tells a compaction's end from the state (watchCompaction, stopCompaction) is ./late.ts's
-import { compactEnded, compactPending, CX_MAX, cxFailed } from "./late.ts";
+import { compactEnded, compactPending, CX_MAX, cxFailed, startWaits } from "./late.ts";
 
 export { resetFlows, stopCompaction, watchCompaction } from "./late.ts";
 import { page } from "../../core/page-ref.ts";
@@ -62,13 +62,20 @@ export function compactDialog(id: string): void {
   });
 }
 
-/** POST /compact (optional instructions) and tell how it went; the error's text when the request failed (dialog, /compact). */
-export async function runCompact(id: string, text: string): Promise<(() => string) | undefined> {
+/**
+ * POST /compact (optional instructions) and tell how it went; the error's text when the request failed (dialog, /compact).
+ * (Stage 12.3h) `started`: called once the open session's state shows the compaction running, before the answer — the
+ * server waits up to 2.5 s for the outcome, and /compact's text leaves the box when it began (not armed while one
+ * already runs: that request is refused).
+ */
+export async function runCompact(id: string, text: string, started?: () => void): Promise<(() => string) | undefined> {
   let r: any;
+  const sid = String(id), s0 = session(), armed = !!started && sid === s0.sid && !s0.compacting;
+  if (armed) startWaits.set(sid, started!);
   try { r = await api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) }); }
   catch (err) { return cxFailed(err as ApiError); }
+  finally { if (armed && startWaits.get(sid) === started) startWaits.delete(sid); }
   if (r.outcome === "started") {
-    const sid = String(id);
     compactPending.set(sid, r.task);
     // the open session's state may already have ended it (in the time this answer took): told from that state
     const s = session();

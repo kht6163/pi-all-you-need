@@ -186,7 +186,9 @@ export async function run(cmd: { name: string; arg: string; command: { session?:
   cp?.sync();
   cp?.clearNotice();
   let not: unknown = null;
-  try { not = await runner(cmd.name)(cmd.arg, id!); }
+  // (Stage 12.3h) a runner whose work goes on after it was taken (/compact: the server's answer waits for the outcome)
+  // says so (`accepted`): the text leaves the box then, not only at its end
+  try { not = await runner(cmd.name)(cmd.arg, id!, () => clearText(id, typed)); }
   catch (err) {
     // (a 401 shows the login form instead)
     const e = err as { why?: () => string; code?: string; message?: string; params?: unknown };

@@ -5,7 +5,8 @@
 // command() (web/features/composer/commands.ts runs them). A name registered twice throws.
 import { commandRegistry } from "../lib/core-ui.ts";
 
-export type Runner = (arg: string, sid: string) => unknown;
+/** (Stage 12.3h) `accepted`: a runner whose work goes on after it was taken (/compact) calls it then: the text leaves the box. */
+export type Runner = (arg: string, sid: string, accepted?: () => void) => unknown;
 export type Commands = { command(name: string, run: Runner): void; commandRun(name: string): Runner | undefined; commandNames(): string[] };
 
 const KEY = "__piaynPageCommands";

@@ -96,12 +96,13 @@ export type Hold = {
  * did when the device's state showed) lets a request paused before it go on, but one that has started and is not paused
  * yet when the domain goes off hangs for good in Chrome 143: no pause, no response (forced: Fetch.disable sent on the
  * request's Network.requestWillBeSent leaves 1 load in 4-10 stuck; the step's reload under load hit the same window
- * once, its stream never opened).
+ * once, its stream never opened). (Stage 12.3h) `stage` "Response": the server has the request and answered; its answer
+ * is held back from the page instead (what the page does before a slow answer comes).
  */
-export async function holdRequests(page: Page, urlPattern: string): Promise<Hold> {
+export async function holdRequests(page: Page, urlPattern: string, stage: "Request" | "Response" = "Request"): Promise<Hold> {
   const ids: string[] = [];
   const off = page.on("Fetch.requestPaused", (p) => { ids.push(p.requestId); });
-  await page.send("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern, requestStage: stage }] });
   const paused = async (n = 1, ms = 8000) => {
     const end = Date.now() + ms;
     while (ids.length < n) {

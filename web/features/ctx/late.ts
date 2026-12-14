@@ -48,7 +48,7 @@ export function ctxKeys(e: KeyboardEvent): void { D?.ctxKeys(e); }
 export const editInstructions = (id: string): Promise<void> => Promise.resolve(withFlows((m) => m.editInstructions(id)));
 export function compactDialog(id: string): void { void withFlows((m) => m.compactDialog(id)); }
 export function resetDialog(id: string): void { void withFlows((m) => m.resetDialog(id)); }
-export const runCompact = (id: string, text: string): Promise<(() => string) | undefined> => Promise.resolve(withFlows((m) => m.runCompact(id, text)));
+export const runCompact = (id: string, text: string, started?: () => void): Promise<(() => string) | undefined> => Promise.resolve(withFlows((m) => m.runCompact(id, text, started)));
 export const runReset = (id: string, text: string): Promise<(() => string) | undefined> => Promise.resolve(withFlows((m) => m.runReset(id, text)));
 
 /** (./panel.ts, as it loads) the breakdown's reread on the open session's state (hook state 191). */
@@ -57,6 +57,8 @@ export const plugPanel = (f: (state: any) => void): void => { panelState = f; };
 
 export const compactPending = new Map<string, number>(); // session id -> compaction task id still summarizing
 const seenFailures = new Map<string, number | null>(); // session id -> the compactionFailure taskId already known
+/** (Stage 12.3h) session id -> what a compaction just asked for does once the session's state shows one running. */
+export const startWaits = new Map<string, () => void>();
 
 /** Stop aborted session `id`'s compaction: its pending one is forgotten (app.js's composer env). */
 export const stopCompaction = (id: string): boolean => compactPending.delete(String(id));
@@ -65,6 +67,8 @@ export const stopCompaction = (id: string): boolean => compactPending.delete(Str
 export function watchCompaction(state: any): void {
   const cur = stores().session.getState().sid;
   if (!cur || !state) return;
+  const started = state.compacting ? startWaits.get(cur) : undefined;
+  if (started) { startWaits.delete(cur); started(); }
   if (compactPending.has(cur)) compactEnded(cur, compactPending.get(cur)!, state);
   const f = state.compactionFailure, known = seenFailures.get(cur); // (after compactEnded: it may have told f)
   const fid = f && typeof f.taskId === "number" ? f.taskId : null;
@@ -91,4 +95,4 @@ export function compactEnded(id: string, task: number, state: any): boolean {
 }
 
 /** Test only: the pending compactions and known failures forgotten. */
-export function resetFlows(): void { compactPending.clear(); seenFailures.clear(); }
+export function resetFlows(): void { compactPending.clear(); seenFailures.clear(); startWaits.clear(); }

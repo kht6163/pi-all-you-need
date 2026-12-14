@@ -38,7 +38,8 @@
 //                         patch winning, and its offered tools; sizes only, no text)
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
-//   "Additional focus" of a manual compaction, or none>"
+//   "Additional focus" of a manual compaction, or none>"; a focus "STUB_HOLD:<absolute path>" answers only once
+//                         that file exists or it is stopped (Stage 12.3h: a manual compaction still summarizing while a test looks)
 //   PiP's own summary request (Stage 3.4m, src/pip-compact.ts: its system message starts "You write the notes PiP") ->
 //                         "pip notes: leftOut=<how many "[left out: what a session said]" its source holds> canary=<yes|no:
 //                         PIP_CANARY in it>"; STUB_PIP_SUMMARY_FAIL in it -> an error response (stopReason "error")
@@ -298,6 +299,17 @@ function stubPaceOf(context: any): number | undefined {
 function stubHoldOf(context: any): string | undefined {
   return /^STUB_HOLD:(\/\S+)$/.exec(lastAsked(context) ?? "")?.[1];
 }
+/** (Stage 12.3h) Resolves once `flag` exists or `signal` aborts (a held compaction summary's wait). */
+function flagOrStop(flag: string, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => { clearInterval(timer); signal?.removeEventListener("abort", done); resolve(); };
+    const look = () => { if (signal?.aborted || existsSync(flag)) done(); };
+    const timer = setInterval(look, HOLD_LOOK_MS);
+    (timer as any).unref?.();
+    signal?.addEventListener("abort", done, { once: true });
+    look();
+  });
+}
 /** (Stage 9.3f) A cleared "STUB_LIMIT:<json>" request with json.hold (an absolute path): its file, what streams at once
  * and the rest after the file; undefined: no hold, or the limit is still on (the faux reply answers it). */
 function stubLimitHoldOf(context: any): { flag: string; head: string; tail: string } | undefined {
@@ -389,6 +401,9 @@ export function createStubModels<M extends { setProvider(p: any): void }>(regist
         return (model: any, context: any, ...rest: any[]) => {
           // only requests to the stub model take a scripted reply (other providers answer on their own); a held one
           // (Stage 5.4a, STUB_HOLD) is its own stream
+          // (Stage 12.3h) a compaction summary (completeSimple) whose focus is "STUB_HOLD:<path>": answered once the file is there
+          const summaryHold = model?.provider === STUB_PROVIDER && (prop === "completeSimple" || prop === "complete") ? /\n\nAdditional focus: STUB_HOLD:(\/\S+)$/.exec(lastAsked(context) ?? "")?.[1] : undefined;
+          if (summaryHold) return flagOrStop(summaryHold, rest[0]?.signal).then(() => { faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]); return target[prop](model, context, ...rest); });
           const hold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubHoldOf(context) : undefined;
           if (hold) return stubHoldStream(model, hold, rest[0]);
           const toolsHold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? /^STUB_TOOLS_HOLD:(\/\S+)$/.exec(lastAsked(context) ?? "")?.[1] : undefined;

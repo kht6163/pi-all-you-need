@@ -36,7 +36,7 @@ const { standInPorts, resetPorts } = await import("./helpers/ports.ts");
 let refuse: (() => string) | undefined;
 standInPorts({
   flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]),
-  runCompact: async (sid: string, arg: string) => { log.push(["runCompact", sid, arg]); return refuse; }, runReset: async (sid: string, arg: string) => { log.push(["runReset", sid, arg]); return refuse; },
+  runCompact: async (sid: string, arg: string, started?: () => void) => { log.push(["runCompact", sid, arg, ...(started ? [started] : [])]); return refuse; }, runReset: async (sid: string, arg: string) => { log.push(["runReset", sid, arg]); return refuse; },
   editInstructions: async (sid: string) => { log.push(["editInstructions", sid]); },
   modelsTaken: (r: unknown) => log.push(["modelsTaken", r]),
 });
@@ -242,8 +242,10 @@ describe("pageModelCommands", () => {
     // (Stage 11.7f, was ui-commands' source check) /compact, /reset and /instructions are the dialogs' requests (the
     // ports runCompact / runReset / editInstructions, web/features/ctx's); a refusal's words come back as the error's why
     const ran = () => log.filter((x) => /^(runCompact|runReset|editInstructions)$/.test(String(x[0])));
-    for (const n of ["compact", "reset", "instructions"]) await head.App.commandRun(n)("short", "s1");
-    expect(ran()).toEqual([["runCompact", "s1", "short"], ["runReset", "s1", "short"], ["editInstructions", "s1"]]);
+    // (Stage 12.3h) /compact's `accepted` goes to runCompact (its text leaves the box once the compaction runs)
+    const accepted = () => {};
+    for (const n of ["compact", "reset", "instructions"]) await head.App.commandRun(n)("short", "s1", accepted);
+    expect(ran()).toEqual([["runCompact", "s1", "short", accepted], ["runReset", "s1", "short"], ["editInstructions", "s1"]]);
     refuse = () => "too small";
     try {
       for (const n of ["compact", "reset"]) expect(await head.App.commandRun(n)("", "s1").then(() => null, (e: any) => e.why)).toBe(refuse);

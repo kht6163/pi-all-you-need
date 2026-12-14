@@ -234,6 +234,27 @@ describe("web/features/ctx", () => {
       await provided.runCompact("1", "");
       expect(page.notices.at(-1)).toEqual([tt(k), "info"]);
     }
+    // (Stage 12.3h) `started` (/compact's text leaving the box): once the open session's state shows it running, before
+    // the answer (the server waits up to 2.5 s for the outcome); once; not armed while one already runs (refused)
+    let answered = (_v: unknown) => {};
+    page.answers["/api/sessions/1/compact"] = () => new Promise((r) => { answered = r; });
+    const starts: string[] = [];
+    let ran!: Promise<unknown>;
+    await within(() => { ran = provided.runCompact("1", "", () => starts.push("1")); });
+    await within(() => F.watchCompaction({ items: [], compacting: false }));
+    expect(starts).toEqual([]);
+    await within(() => F.watchCompaction({ items: [], compacting: true }));
+    await within(() => F.watchCompaction({ items: [], compacting: true }));
+    expect(starts).toEqual(["1"]);
+    await within(() => answered({ outcome: "started", task: 9 }));
+    expect(await ran).toBeUndefined();
+    await session({ compacting: true });
+    await within(() => { ran = provided.runCompact("1", "", () => starts.push("again")); });
+    await within(() => F.watchCompaction({ items: [], compacting: true }));
+    await within(() => answered({ outcome: "started", task: 10 }));
+    await ran;
+    await session({ compacting: false });
+    expect(starts).toEqual(["1"]);
     page.answers["/api/sessions/1/compact"] = Object.assign(new Error("busy"), { code: "compacting" });
     await within(() => provided.compactDialog("1"));
     await within(() => ($("cx-form") as unknown as HTMLFormElement).requestSubmit());

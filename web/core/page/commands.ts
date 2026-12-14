@@ -77,9 +77,10 @@ const notice = (msg: () => string, kind?: string) => composerMade()!.notice(msg,
  * request's error). A feature's command registers its runner next to its own code.
  */
 function register(env: PageCommandsEnv) {
-  const command = (name: string, fn: (arg: string, sid: string) => unknown) => headMade()!.App.command(name, fn);
+  const command = (name: string, fn: (arg: string, sid: string, accepted?: () => void) => unknown) => headMade()!.App.command(name, fn);
   const session = () => pageStores().session.getState() as any;
-  command("compact", (arg, sid) => orThrow(callPort("runCompact", sid, arg)));
+  // (Stage 12.3h) its text leaves the box once the compaction runs (the answer waits up to 2.5 s for the outcome)
+  command("compact", (arg, sid, accepted) => orThrow(callPort("runCompact", sid, arg, accepted)));
   command("reset", (arg, sid) => orThrow(callPort("runReset", sid, arg)));
   command("instructions", (arg, sid) => callPort("editInstructions", sid));
   command("model", async (arg, sid) => {

@@ -4,14 +4,49 @@
 // in the log; on a phone the overview closes first), the session's totals under the usage row, the row's Summarize opens
 // the compaction dialog; the conversation column keeps its height; at 390 px no sideways scroll. Runs on the fragment
 // server with the stub model.
+// Stage 12.3h: "/compact" sent from the composer leaves the box (and its stored draft) once the compaction runs, while
+// the server's answer is still on its way (it waits up to 2.5 s for the outcome: the text stayed until then, and a
+// reload meanwhile brought it back as the draft); empty after the compaction ended and after a reload; at 390 px, picked
+// from the / popup and sent with the button, too. The summary is held by the stub (a focus "STUB_HOLD:<flag>").
 import { expect } from "bun:test";
-import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { holdRequests, type Page } from "../helpers/browser.ts";
+import { freshSession, laterSession, layers, leave, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { gate } from "../helpers/gate.ts";
 
 const CX = `document.getElementById("ov-cx")`;
 const loaded = `!!document.querySelector("#ov-cx .cxp-rows")`;
 /** The conversation column fills the window's height (no extra grid row) and the composer sits at its foot. */
 const fullHeight = `(() => { const m = document.querySelector(".main").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect();
   return Math.abs(m.height - innerHeight) <= 24 && f.bottom > innerHeight - 80; })()`;
+const BOX = `document.getElementById("text").value`, IDLE = `!__piayn.sending && document.getElementById("stop").hidden`;
+const draftOf = (sid: string) => `localStorage.getItem(${JSON.stringify(`piayn.draft.${sid}`)})`;
+/** Enough said in session `sid` for a compaction to cut (the stub's big messages, then a short one). */
+async function enough(page: Page): Promise<void> {
+  for (const m of [`STUB_BIG:${"lorem ipsum ".repeat(8000)}`, `STUB_BIG:${"dolor sit amet ".repeat(7000)}`, "short one"]) {
+    await submit(page, m);
+    await page.until(IDLE, "its answer", 20000);
+  }
+}
+/**
+ * `send` sends a /compact whose summary waits for gate `name`, its answer held back from the page: the box and its draft
+ * empty while the compaction runs and the answer is on its way; then the gate opens, the answer comes, the compaction
+ * ends: still empty.
+ */
+async function compactHeld(page: Page, sid: string, tmp: string, name: string, send: (focus: string) => Promise<void>): Promise<void> {
+  const g = gate(tmp, name), hold = await holdRequests(page, "*/compact", "Response");
+  try {
+    await send(g.hold);
+    await hold.paused();
+    await page.until(`${BOX} === "" && __piayn.sending && !document.getElementById("stop").hidden`, "the box empty while the compaction runs, its answer held");
+    expect(await page.eval(draftOf(sid))).toBeNull();
+  } finally { g.open(); await hold.release(); }
+  const done = await tr(page, "ctx.compacted");
+  await page.until(`${IDLE} && document.getElementById("notice").textContent === ${JSON.stringify(done)}`, "the compaction ended", 20000);
+  expect(await page.eval(`[${BOX}, ${draftOf(sid)}]`)).toEqual(["", null]);
+}
 
 export default [
   {
@@ -78,6 +113,35 @@ export default [
         await viewport(page, null);
       }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
+    },
+  },
+  {
+    name: "context-panel (Stage 12.3h): \"/compact\" from the composer leaves the box once the compaction runs, its answer still on its way; empty after it ended and after a reload; at 390 px from the popup and the button",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-compact-"));
+      try {
+        const sid = await laterSession(ctx);
+        await enough(page);
+        await compactHeld(page, sid, tmp, "compact-typed", (focus) => submit(page, `/compact ${focus}`));
+        await leave(page);
+        await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "the session again after a reload");
+        expect(await page.eval(`[${BOX}, ${draftOf(sid)}]`)).toEqual(["", null]);
+        // a phone's width: "/comp" offers /compact, a tap on it puts "/compact " for its focus, the button sends it
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`innerWidth === 390`, "390 px");
+          await enough(page);
+          await compactHeld(page, sid, tmp, "compact-picked", async (focus) => {
+            await page.eval(`(() => { const n = document.getElementById("text"); n.focus(); ${setValue("#text", "/comp")}; })()`);
+            await page.until(`[...document.querySelectorAll("#cmd .cmd-opt .cmd-name")].some((n) => n.textContent === "/compact")`, "the popup offers /compact");
+            await page.eval(`[...document.querySelectorAll("#cmd .cmd-opt")].find((n) => n.querySelector(".cmd-name").textContent === "/compact").click()`);
+            await page.until(`${BOX} === "/compact "`, "/compact put for its focus");
+            await page.eval(`(() => { ${setValue("#text", `/compact ${focus}`)}; document.getElementById("send").click(); })()`);
+          });
+        } finally { await viewport(page, null); }
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
     },
   },
 ] satisfies E2EStep[];

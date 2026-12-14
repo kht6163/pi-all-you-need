@@ -147,6 +147,18 @@ describe("the submit (hook 100)", () => {
     await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });
     expect([p.ta.value, notices.at(-1)]).toEqual(["/compact", [T("cmd.failed", { name: "compact", error: "too small" }), undefined]]);
     expect(stores().composer.getState().sending).toBe(false);
+    // (Stage 12.3h) a runner that says it was taken before it ends (/compact once the compaction runs): the box and its
+    // draft empty then, while it still runs; words typed after that stay when it ends
+    let end = () => {};
+    R.command("reset", (arg, sid, accepted) => new Promise<void>((r) => { end = r; accepted!(); }));
+    dropped.length = 0; pastes.length = 0;
+    p.ta.value = "/reset";
+    let ran!: Promise<void>;
+    await act(async () => { ran = CMD.submitCommand({ value: "/reset", full: "/reset" }) as Promise<void>; await Promise.resolve(); });
+    expect([p.ta.value, dropped, pastes, stores().composer.getState().sending]).toEqual(["", ["1"], [["1", {}]], true]);
+    p.ta.value = "next words";
+    await act(async () => { end(); await ran; });
+    expect([p.ta.value, dropped, stores().composer.getState().sending]).toEqual(["next words", ["1"], false]);
   });
 
   test("while a message is on its way: /stop runs, the others say they wait", async () => {

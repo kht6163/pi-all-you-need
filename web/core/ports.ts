@@ -73,7 +73,7 @@ export type Ports = {
   renderCtxDialog(): void;
   resendOpen(btn: unknown, entryId: unknown, retry?: boolean): void;
   resetDialog(id: string): void;
-  runCompact(id: string, text: string): Promise<(() => string) | undefined>;
+  runCompact(id: string, text: string, started?: () => void): Promise<(() => string) | undefined>;
   runReset(id: string, text: string): Promise<(() => string) | undefined>;
   seeOpen(): boolean;
   selectTab(tab: string, focus: boolean): void;
