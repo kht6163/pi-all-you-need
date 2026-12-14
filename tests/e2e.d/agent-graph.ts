@@ -122,9 +122,10 @@ export default [
       await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
       const JOBS = `[...document.querySelectorAll("#amap-map [data-job]")]`;
       try {
-        await page.until(`!document.getElementById("amap-btn").hidden`, "the map's button");
-        if (!(await page.eval<boolean>(SHOWN))) await page.eval(`document.getElementById("amap-btn").click()`);
-        await page.until(`${SHOWN} && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the two jobs' bands");
+        // (Stage 12.3n) a desktop session with no record opens its pane by itself once a plan with open steps shows
+        // (D610, auto.ts agmState). Not clicked: the top bar's button shows a moment before that opening (76 ms at CPU x6),
+        // so "not shown yet, click" could land after it and close the pane as the person did (merge line, load 14, 5dd5febd)
+        await page.until(`${SHOWN} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "true" && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the pane opened by itself with the two jobs' bands");
         expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 2]);
         await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
         // the job at work: its pill in --live (the state's colour, as a card's), the ended one's mark in another

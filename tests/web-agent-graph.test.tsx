@@ -106,7 +106,21 @@ describe("the agent map pane", () => {
     await waitFor(() => expect(document.activeElement).toBe($("#amap-map")));
     await act(async () => { $("#amap-map .amap-x")!.click(); });
     expect([agm.getState().open, document.activeElement]).toEqual([false, btn]);
-    await act(async () => { stores().session.setState({ sid: "5", state: s }); });
+    // (Stage 12.3n; e2e agent-graph's jobs step waits for this, not clicking) a plan of named jobs (Stage 12.3k, D628:
+    // kept once a job ends) opens by itself while a job has an open step, its band drawn; every job ended: no opening
+    const jobsPlan = (open: boolean) => ({ progress: { done: open ? 2 : 4, total: 4, source: "todo", steps: [], nodes: [
+      node("w1", "done", { job: "j1" }), node("w2", open ? "doing" : "done", { job: "j1", after: ["w1"] }), node("w3", open ? "open" : "done", { job: "j1", after: ["w2"] }), node("s1", "done", { job: "j2" }),
+    ], jobs: [
+      { id: "j1", name: "Work map", state: open ? "doing" : "done", done: open ? 1 : 3, total: 3, at: 10, lastAt: 20, ...(open ? {} : { endedAt: 30 }) },
+      { id: "j2", name: "Scroll follow", state: "done", done: 1, total: 1, at: 10, lastAt: 10, endedAt: 10 },
+    ] } });
+    await act(async () => { stores().session.setState({ sid: "8", state: jobsPlan(false) }); agmSession("8"); agmState(jobsPlan(false)); });
+    expect([agm.getState().open, btn.hidden]).toEqual([false, false]);
+    await act(async () => { stores().session.setState({ sid: "7", state: jobsPlan(true) }); agmSession("7"); agmState(jobsPlan(true)); });
+    await waitFor(() => expect($('#amap-map [data-f="todo/w3"]')).not.toBeNull());
+    expect([$("#amap-map")!.hidden, btn.getAttribute("aria-pressed"), [...document.querySelectorAll<HTMLElement>("#amap-map [data-job]")].map((b) => b.dataset.job), JSON.parse(localStorage.getItem("piayn.agmap.pane")!)])
+      .toEqual([false, "true", ["j1", "j2"], { 5: 0, 6: 0, 7: 1 }]);
+    await act(async () => { stores().session.setState({ sid: "5", state: s }); agmSession("5"); });
   });
 
   test("the bands: the plan first, the run under t7, the agents no node names, the ended run folded; cards: one button each", async () => {
