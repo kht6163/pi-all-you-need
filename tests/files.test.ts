@@ -27,9 +27,9 @@ const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 
 describe("FileLists (unit)", () => {
   const list = (n: number): FileList => ({ files: [`f${n}`], truncated: false, version: `v${n}`, source: "walk" });
-  test("one make at a time per key, fresh for 10x what it took (2 s at least), a failure not kept", async () => {
-    let now = 1000, made = 0, fail = false;
-    const lists = new FileLists(() => now, async () => { made++; if (fail) throw new Error("x"); return list(made); });
+  test("one make at a time per key, fresh for 10x the folder's quickest make (2 s at least; the first make: 2 s), a failure not kept", async () => {
+    let now = 1000, made = 0, fail = false, takes = 0;
+    const lists = new FileLists(() => now, async () => { made++; if (fail) throw new Error("x"); await Bun.sleep(0); now += takes; return list(made); });
     const o = {} as any;
     const [a, b] = await Promise.all([lists.get("k", o), lists.get("k", o)]);
     expect([a.version, b.version, made]).toEqual(["v1", "v1", 1]);
@@ -40,6 +40,19 @@ describe("FileLists (unit)", () => {
     await expect(lists.get("k", o)).rejects.toThrow("x");
     fail = false;
     expect((await lists.get("k", o)).version).toBe("v5");
+    // (Stage 12.3s, CI run 49212977864 macos-b) a folder's first make slowed by the machine (2.5 s: its load, git's or
+    // the file helper's first start) is kept 2 s, not 25 s: a file made since is in the next list; once the folder made
+    // a list in 50 ms, a slow make (load) is kept 10x that (2 s at least), not 10x its own time
+    takes = 2500; expect((await lists.get("slow-first", o)).version).toBe("v6");
+    takes = 50;
+    now += 2000; expect((await lists.get("slow-first", o)).version).toBe("v7");
+    takes = 3000; now += 2000; expect((await lists.get("slow-first", o)).version).toBe("v8");
+    takes = 0; now += 2000; expect((await lists.get("slow-first", o)).version).toBe("v9");
+    // a large folder (every make 3 s): from its second make, kept 30 s
+    takes = 3000; expect((await lists.get("large", o)).version).toBe("v10");
+    now += 2000; expect((await lists.get("large", o)).version).toBe("v11");
+    now += 29_999; expect((await lists.get("large", o)).version).toBe("v11");
+    now += 2; expect((await lists.get("large", o)).version).toBe("v12");
   });
   test("(Stage 11.1s) fresh: never a plain ask's kept list; another fresh ask's if it started 500 ms ago at most; kept for the plain asks", async () => {
     let now = 1000, made = 0;

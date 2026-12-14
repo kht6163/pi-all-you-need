@@ -24,7 +24,12 @@ export const WALK_MS = 3_000;
 /** git ls-files: its time and output caps (past the bytes the list is cut, and truncated). */
 const GIT_MS = 10_000;
 const GIT_BYTES = 16 * 1024 * 1024;
-/** A list is fresh for ten times what it took to make, within these bounds: a slow walk is not repeated every keystroke. */
+/**
+ * A list is fresh for ten times what the folder's quickest make took, within these bounds: a slow walk is not repeated
+ * every keystroke. (Stage 12.3s) The quickest of the makes kept for the folder, and none for its first (FRESH_MIN_MS):
+ * a make the machine slowed (its load, a first start of git or the file helper) says nothing of what the next one costs,
+ * and kept a small folder's list for up to a minute without a file made since (the Files tile's Go to file, the @ list).
+ */
 const FRESH_MIN_MS = 2_000;
 const FRESH_MAX_MS = 60_000;
 /**
@@ -132,12 +137,13 @@ export function filterFiles(list: FileList, q: string): FileList {
   return needle ? { ...list, files: list.files.filter((p) => p.toLowerCase().includes(needle)) } : list;
 }
 
-type Entry = { at: number; started: number; asked: boolean; freshFor: number; list: Promise<FileList> };
+/** quickest: the fewest ms a make of this folder took (this entry's and the ones kept before it), once one is done. */
+type Entry = { at: number; started: number; asked: boolean; freshFor: number; quickest?: number; list: Promise<FileList> };
 
 /**
  * Lists by folder (key: project id + folder), made at most once at a time per folder and kept while fresh. `fresh`
  * (Stage 11.1s): a kept one only if a fresh ask started it FRESH_ASKED_MS ago at most — a list kept for seconds (10x
- * what it took: up to a minute in a large repository; the composer's, made as the session opened) lacks a file made
+ * the folder's quickest make: up to a minute in a large repository; the composer's, made as the session opened) lacks a file made
  * since, which a bare name the agent just wrote needs. The list made is kept for the plain asks too.
  */
 export class FileLists {
@@ -147,13 +153,16 @@ export class FileLists {
   get(key: string, o: FilesTarget, fresh = false): Promise<FileList> {
     const kept = this.lists.get(key), now = this.now();
     if (kept && (fresh ? kept.asked && now - kept.started <= FRESH_ASKED_MS : now - kept.at < kept.freshFor)) return kept.list;
-    const entry: Entry = { at: now, started: now, asked: fresh, freshFor: Number.POSITIVE_INFINITY, list: this.make(o) };
+    const before = kept?.quickest;
+    const entry: Entry = { at: now, started: now, asked: fresh, freshFor: Number.POSITIVE_INFINITY, quickest: before, list: this.make(o) };
     this.lists.delete(key);
     this.lists.set(key, entry);
     for (const k of this.lists.keys()) { if (this.lists.size <= KEEP) break; this.lists.delete(k); }
-    // fresh from when it is done, for ten times what it took; a failure is not kept
+    // fresh from when it is done, for ten times the folder's quickest make (the first: FRESH_MIN_MS); a failure is not kept
     entry.list.then(() => {
-      entry.freshFor = Math.min(FRESH_MAX_MS, Math.max(FRESH_MIN_MS, (this.now() - now) * 10));
+      const took = this.now() - now;
+      entry.quickest = before === undefined ? took : Math.min(before, took);
+      entry.freshFor = Math.min(FRESH_MAX_MS, Math.max(FRESH_MIN_MS, before === undefined ? 0 : entry.quickest * 10));
       entry.at = this.now();
     }, () => { if (this.lists.get(key) === entry) this.lists.delete(key); });
     return entry.list;
