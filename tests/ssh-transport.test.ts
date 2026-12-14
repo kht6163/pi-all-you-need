@@ -14,7 +14,7 @@
 // master's ProxyCommand, sshd's MaxSessions refusal.
 // Run:
 //   bun test tests/ssh-transport.test.ts
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,8 @@ import { poll } from "./helpers/poll.ts";
 import { waitLog } from "./helpers/server.ts";
 import { fakeSsh, procArgs, procRunning, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3x) twice its waits' longest cap (10 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-transport-");

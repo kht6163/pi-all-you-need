@@ -11,13 +11,15 @@
 //   stopped, nothing counted; a message after it is answered as before. A member's stop, an unknown name and an idle
 //   member are refused or do nothing.
 // Run: bun run t tests/teams-lead.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { LEAD_TEXT, WORKER_TEXT } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, runTools, send, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(30_000); // (Stage 12.3x) twice its waits' longest cap (15 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-teams-lead-");

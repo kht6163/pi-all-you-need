@@ -13,7 +13,7 @@
 // Run:
 //   bun test tests/lifeline-marks.test.ts
 import { randomBytes } from "node:crypto";
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -24,6 +24,9 @@ import { SEEN, trackPid } from "../src/reap.ts";
 import { reapAllAsync } from "../src/reap-async.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
+
 // (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
 const NONCE_C = randomBytes(16).toString("hex");
 

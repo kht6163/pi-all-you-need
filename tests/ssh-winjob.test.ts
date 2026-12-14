@@ -8,13 +8,15 @@
 // compiles its C# as C# 5, answers `compiled`, `ready nojob join` — no kernel32 — `start <pid> -`, `end -1`, and exits
 // 2 at a bad first line; the structs' sizes 64 and 144 as Windows' x64.)
 // Run: bun test tests/ssh-winjob.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { keeperCommand, openWinJob, WIN_KEEPER_SCRIPT } from "../src/ssh/remote-winjob.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-winjob-");

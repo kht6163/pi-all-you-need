@@ -24,7 +24,7 @@
 //   cap (before gh and in the commit), the tool, a deleted session ending them all, MAX_WATCHES counted per watch.
 // tests/pr-watch-http.test.ts runs it over HTTP with the fake gh script (tests/fixtures/fake-gh).
 // Run: bun test tests/pr-watch.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
@@ -41,6 +41,8 @@ import {
 import { PrWatchRefused, refusalOf, safeLine, type SessionRemotes } from "../src/pr-lookup.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-prwatch-");

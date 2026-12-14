@@ -7,7 +7,7 @@
 // `--exit-on-initialize`, `--methods FILE`) as a stdio process, and tests/helpers/mcp.ts fakeMcpHttp({era}) in process.
 // No network beyond loopback, no real MCP package. Run:
 //   bun test tests/mcp-modern.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { approvalSpec, applySecrets, buildServer, isApproved, launchHash, McpRefused, type ValidateCtx } from "../src/mcp/config.ts";
@@ -20,6 +20,8 @@ import type { McpServer } from "../src/mcp/types.ts";
 import type { SelfTargets } from "../src/egress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeMcpHttp, fakeMcpLaunch, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-modern-");

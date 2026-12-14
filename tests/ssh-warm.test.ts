@@ -14,7 +14,7 @@
 // The fake ssh only (tests/fixtures/fake-ssh): no network, no ~/.ssh.
 // Run:
 //   bun test tests/ssh-warm.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshTransport, WARM_QUIET_MS, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
@@ -24,6 +24,8 @@ import { client, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3x) twice its waits' longest cap (10 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 
 cleanEnv();

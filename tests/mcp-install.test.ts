@@ -6,7 +6,7 @@
 // the host's PATH for runtimes) and one `piayn serve` for the routes. Stage 3.7m: a docker image no registry serves (a
 // local build) fails its install with mcp_install_failed {pull}; no image id is pinned. Run:
 //   bun test tests/mcp-install.test.ts
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
@@ -24,6 +24,8 @@ import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
 import { approveForTest, fakeBin, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(40_000); // (Stage 12.3x) twice its waits' longest cap (20 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-install-");

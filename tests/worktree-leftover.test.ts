@@ -18,7 +18,7 @@
 //   make's steps and leaves every other run.
 // Run:
 //   bun test tests/worktree-leftover.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,6 +37,8 @@ import { testHostRunner } from "./helpers/runner.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, helperRuntime, keepLoginPath, procArgs, procParent, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { localChannels } from "./helpers/ssh-helper.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-wt-left-");

@@ -11,7 +11,7 @@
 //   the table and the tree ps' own): a process at work that prints nothing runs to its end; one that left the task's
 //   group and its parent (the lifeline's .seen finds it) keeps its task too; `sleep` is stopped for quiet.
 // Run: bun run t tests/bg-cpu.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { QuietWatch } from "../src/background.ts";
@@ -21,6 +21,8 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-bg-cpu-");

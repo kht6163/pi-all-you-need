@@ -8,7 +8,7 @@
 // install sends back, the installer 3.9e wires). The private sshd: a passphrase-protected client key through askpass.
 // Run:
 //   bun test tests/ssh-auth.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { containsKnownSecret } from "../src/mask.ts";
@@ -21,6 +21,8 @@ import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type SshTarget } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable } from "./helpers/sshd.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-auth-");

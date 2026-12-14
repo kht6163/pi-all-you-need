@@ -5,7 +5,7 @@
 // restarted from the API, after a SIGKILL, and stopped with SIGTERM; /api/restart's refusals on a plain serve; the
 // Settings > General button (lib.js restartedServer, texts in every language, index.html / app.js source checks). Run:
 //   bun test tests/supervise.test.ts
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,8 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { reapAfterExit, serverEnv, spawnServe } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3x) twice its waits' longest cap (10 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 

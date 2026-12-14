@@ -13,7 +13,7 @@
 // No network, no MCP process: the SDK's InMemoryTransport (linkedFake).
 // Run:
 //   bun test tests/mcp-tools.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/portable";
@@ -33,6 +33,8 @@ import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, linkedFake, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { FAKE_PNG } from "./fixtures/fake-mcp.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-tools-");

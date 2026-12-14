@@ -21,7 +21,7 @@
 // - the client: a hostile helper's frames end the run as closed (never trusted).
 // Run: bun test tests/ssh-helper-mcp.test.ts
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,6 +47,9 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshEnv } from "./helpers/ssh.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
+
 // (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
 const NONCE_0 = randomBytes(16).toString("hex"), NONCE_A = randomBytes(16).toString("hex"), NONCE_B = randomBytes(16).toString("hex"), NONCE_C = randomBytes(16).toString("hex"), NONCE_D = randomBytes(16).toString("hex");
 

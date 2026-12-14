@@ -9,7 +9,7 @@
 // MCP tools run in this process (registerMcpRoutes with a fake route table, as tests/mcp-autolist.test.ts; the SSH
 // feature a fake host list; the transport kinds in-memory fakes): no ssh, no host process, no network. Run:
 //   bun test tests/mcp-scopes.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +21,8 @@ import { createMcpTools, MCP_SECTION_LINES, mcpExtensionName } from "../src/mcp/
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-scopes-");

@@ -8,7 +8,7 @@
 // `piayn serve` since Stage 11.7q: no project makes MCP unsafe, Stage 6.5k, is tests/mcp-routes.test.ts's). No network beyond loopback. Run:
 //   bun test tests/mcp-stdio.test.ts
 import { randomBytes } from "node:crypto";
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
@@ -24,6 +24,9 @@ import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
+
 // (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
 const NONCE_A = randomBytes(16).toString("hex"), NONCE_B = randomBytes(16).toString("hex"), NONCE_C = randomBytes(16).toString("hex"), NONCE_D = randomBytes(16).toString("hex"), NONCE_F = randomBytes(16).toString("hex");
 

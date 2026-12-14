@@ -7,7 +7,7 @@
 // as shared, whatever the kind; worktreeSharers lists the parent's subagents there). In-process agent with the stub
 // model; team links are written into SessionMeta directly (Agent Teams makes them in 3.3g). Run:
 //   bun test tests/links.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { hiddenLink, LINK_NAME, linkInstructions, linkKind, registerLinkKind, withoutLinkInstructions } from "../src/links.ts";
@@ -16,6 +16,8 @@ import { memberInstructions } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { viewState } from "../src/durable-views.ts";
+
+setDefaultTimeout(30_000); // (Stage 12.3x) twice its waits' longest cap (15 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-links-");

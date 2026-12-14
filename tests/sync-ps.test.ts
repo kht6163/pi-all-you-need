@@ -2,7 +2,7 @@
 // event loop 20-50 ms (MP2b: what broke the e2e ssh module). Settings > LSP's memory, an MCP / endpoint request's
 // refused targets (DevTools), a project's release, the runners' stop, the 60 s prune and the kill of a command whose
 // leader ended read ps without blocking. The egress refusal stays whole: a check with no fresh look waits for one.
-import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import * as proc from "../src/platform/proc.ts";
@@ -12,6 +12,8 @@ import { killGroup } from "../src/project-runner.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-syncps-");

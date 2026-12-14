@@ -16,7 +16,7 @@
 // PI_CODING_AGENT_DIR of the caller's, the gh is the fake and its config folder the test's.
 // Run:
 //   bun test tests/host-keys.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowedGhArgs, allowedGhTokenArgs, createGhChecks, createGhTokenReader, ghEnv, ghTokenArgs, type GhTokenReader } from "../src/github.ts";
@@ -30,6 +30,8 @@ import { callSites, lit, nodesIn } from "./helpers/ts-calls.ts";
 import { client, sh, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-keys-");

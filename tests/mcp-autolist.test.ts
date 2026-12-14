@@ -11,7 +11,7 @@
 // 2026-10-23): the switch turned on (off before) lists each server that is on, runnable and never listed, one at a time,
 // and a global server turned on in a project where it was off lists as enable does. Run:
 //   bun test tests/mcp-autolist.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +23,8 @@ import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
 import { fakeMcpServer, type FakeTool } from "./fixtures/fake-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpHttp, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-autolist-");

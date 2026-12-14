@@ -206,7 +206,7 @@ describe("a macOS host's login keychain", () => {
     expect(await c.post(`/api/ssh/hosts/${lin}/keychain-check`, {})).toMatchObject({ status: 409, j: { code: "keychain_unsupported" } });
     expect(f.security.calls().length).toBe(before);
     expect((await questions()).filter((q) => q.hostId === lin)).toEqual([]);
-  }, 30_000);
+  }, 60_000); // (Stage 12.3x: above its 30 s wait for ready, as test 5)
 
   test("5. (F1) a host first seen as Linux that says Darwin on its second connection: no keychain, no question, 409 keychain_unsupported, no security call; acceptOs moves the pin", async () => {
     flip = await addHost("flip");

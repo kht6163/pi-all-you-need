@@ -7,7 +7,7 @@
 // line: the helper is killed, the call fails) with keep-alive pings. The local bwrap helper's own tests stay in
 // tests/unit-fs-helper.test.ts.
 // Run: bun test tests/unit-fs-ops.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -18,6 +18,8 @@ import { HelperStartError, hostHelperPool, type HelperProc } from "../src/fs-poo
 import { refuse } from "../src/refusal.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-fs-ops-");

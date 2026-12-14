@@ -260,7 +260,7 @@ describe("the routes, a fake tab on the session's stream", () => {
     const t0 = Date.now();
     const r = await c.post(`/api/sessions/${sid}/design/h-good/check`, { viewports: ["phone"] });
     expect([r.status, r.j.check.status, r.j.check.reason, Date.now() - t0 < 2000]).toEqual([200, "skipped", NO_TAB, true]);
-    const [t] = await runTools(c, sid, `STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: GOOD.replace("G<", "P<") })}`, 60_000);
+    const [t] = await runTools(c, sid, `STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: GOOD.replace("G<", "P<") })}`, 30_000); // (Stage 12.3x: under the test's 60 s; the check is skipped at once)
     expect([t.status, t.design?.check?.status, t.images ?? 0]).toEqual(["done", "skipped", 0]);
     expect(t.output).toContain("Not checked: no piayn tab has this session open; the user sees the design when they open the canvas.");
     expect(t.output).not.toContain("fix what the check found");

@@ -12,7 +12,7 @@
 // No network, no real MCP package.
 // Run:
 //   bun test tests/mcp-fixtures.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Client, deserializeMessage, serializeMessage, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { closeSync, constants, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +22,8 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeBin, fakeMcpArgv, fakeMcpHttp, fakeMcpLaunch, linkedFake, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
 import { FAKE_PNG } from "./fixtures/fake-mcp.ts";
 import { runtimeImports } from "./helpers/ts-calls.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3x) twice its waits' longest cap (10 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-fixtures-");

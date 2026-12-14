@@ -9,7 +9,7 @@
 // once, tools/call never), a bad session id, DELETE on close; secret headers and bearer; 401; masked detail for public
 // servers only; the 9th concurrent request; and the real factory through /api/mcp/<id>/test. Run:
 //   bun test tests/mcp-remote.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -31,6 +31,8 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
 import { approveForTest, fakeMcpHttp, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(20_000); // (Stage 12.3x) twice its waits' longest cap (10 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-remote-");

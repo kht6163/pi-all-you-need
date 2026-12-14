@@ -6,7 +6,7 @@
 // ssh (tests/fixtures/fake-ssh: its "remote" is this machine, which runs the real helper bundle) or the private sshd
 // (skipped without one). Run:
 //   bun test tests/mcp-ssh-http.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +32,8 @@ import { poll } from "./helpers/poll.ts";
 import { relayPair } from "./helpers/relay-pair.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-msh-");

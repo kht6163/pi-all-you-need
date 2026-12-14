@@ -7,7 +7,7 @@
 // `event: extensions` {extensions, rev, boot} on every open stream of every client (a session's stream and the list's
 // own feed), none for a repeat. Run:
 //   bun test tests/extensions.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTEXT_FILES_EXTENSION } from "../src/context-files.ts";
@@ -17,6 +17,8 @@ import { poll } from "./helpers/poll.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+
+setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
 
 cleanEnv();
 const tmp = tmpHome("piayn-ext-");
