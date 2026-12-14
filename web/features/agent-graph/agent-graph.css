@@ -281,13 +281,13 @@
 .amap-jf-b--failed, .amap-job--failed{ --c:var(--danger); }
 .amap-job-hid{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:0 0 var(--s-3); font-size:13px; color:var(--fg-muted); }
 .amap-job-all, .amap-job-go{ min-height:24px; color:var(--fg); font-weight:600; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
-.amap-job{ --c:var(--fg-muted); margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }
+.amap-job{ margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }
 .amap-job--doing:not(.amap-job--line){ border-color:color-mix(in oklch, var(--live) 35%, transparent); }
 .amap-job-h{ display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px; align-items:center; padding:8px 12px 10px 6px; border-radius:11px 11px 0 0; background:var(--surface); }
 .amap-job-t{ min-width:0; margin:0; font-size:15px; }
 .amap-job-b{ display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; min-height:32px; padding:0 4px; border-radius:var(--r-sm); color:var(--fg); text-align:left; }
 .amap-job-b:hover{ background:var(--hover); }
-.amap-job-st{ --stt:var(--c); }
+.amap-job-st{ --stt:var(--c, var(--fg-muted)); }  /* (--c: the job's state rule above; a waiting job none) */
 .amap-job-n{ min-width:0; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .amap-job-c{ font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .amap-job-c small{ font-size:12px; color:var(--fg-muted); }
@@ -304,10 +304,10 @@
 .amap-jl{ flex:1; min-width:0; margin:0; font-size:14px; }
 .amap-jl-b{ display:grid; grid-template-columns:1em auto minmax(0,1fr) auto; gap:8px; align-items:center; width:100%; min-height:46px; padding:0 12px 0 8px; border-radius:11px; color:var(--fg); text-align:left; }
 button.amap-jl-b:hover{ background:var(--hover); }
-.amap-jl-k{ display:inline-flex; color:var(--c); }
+.amap-jl-k{ display:inline-flex; color:var(--c, var(--fg-muted)); }
 .amap-jl-t{ min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .amap-jl-r{ font-size:12.5px; font-weight:400; color:var(--fg-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.amap-jl-r b{ color:var(--c); font-weight:700; }
+.amap-jl-r b{ color:var(--c, var(--fg-muted)); font-weight:700; }
 .amap-job--line > .amap-job-go{ margin:0 12px 0 auto; padding:0 0 8px calc(1em + 16px); }
 #log [data-job-hit]{ outline:2px solid var(--ring); outline-offset:3px; border-radius:var(--r-md); }
 @media (max-width: 899px){

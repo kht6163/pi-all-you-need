@@ -116,7 +116,7 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await submit(page, tool("todo", { set: [
-        { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"] },
+        { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", state: "doing", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"] },
         { id: "s1", title: "repro", job: "Scroll follow", state: "done" },
       ] }));
       await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
@@ -127,6 +127,9 @@ export default [
         await page.until(`${SHOWN} && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the two jobs' bands");
         expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 2]);
         await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
+        // the job at work: its pill in --live (the state's colour, as a card's), the ended one's mark in another
+        const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
+        expect(await page.eval<boolean[]>(`[getComputedStyle(${JOBS}[0].querySelector(".amap-job-st")).color === ${JSON.stringify(live)}, getComputedStyle(${JOBS}[1].querySelector(".amap-jl-k")).color === ${JSON.stringify(live)}]`)).toEqual([true, false]);
         expect(await page.eval<string[]>(LOOKS)).toEqual([]);
         // a phone: the chips on one line, the page no wider than the screen
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && ${CARD("todo/w3")} && ${FITS}`, what: "the jobs on the phone" });
