@@ -7,6 +7,7 @@
 // estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
 // every item drawn (no containment: #log.log-drawn). Stage 12.1u: at the end, many tool calls at once are followed (a desktop
 // and a phone), a person's wheel up still stops it; a step's made-up reader scroll starts with a wheel, as a person's does.
+// Stage 12.3c: at the end, a row grown by its job chips and the to-do line above the composer keep it there.
 import { expect } from "bun:test";
 import { freshSession, laterSession, osMedia, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
@@ -24,6 +25,14 @@ const ONLY_MINE = `(() => { const real = __piayn.render; window.__e2eLVReal = wi
  */
 const MINE_DONE = `(() => { if (window.__e2eLVReal) { __piayn.render = window.__e2eLVReal; delete window.__e2eLVReal; } })()`;
 const DRAW = (earlier = false) => `__piayn.render({ ...__piayn.lastState, items: ${ITEMS}, busy: false, live: null, earlier: ${earlier}, e2eLV: true })`;
+/**
+ * (Stage 12.3c, D625) The log with a todo card of two new jobs after the last question (its row gets their chips) and the
+ * plan's jobs in the state (the to-do line comes above the composer).
+ */
+const JOBS = `(() => { const items = ${ITEMS}, js = [{ id: "j1", name: "Scroll follow", done: 1, total: 2, new: true }, { id: "j2", name: "Tool names", done: 0, total: 1, new: true }];
+  items.splice(399, 0, { type: "tool", id: "td", name: "todo", args: {}, status: "done", output: "", entryId: 2999, progress: { done: 1, total: 3, jobs: js } });
+  __piayn.render({ ...__piayn.lastState, items, busy: false, live: null, earlier: false, e2eLV: true,
+    progress: { done: 1, total: 3, source: "todo", steps: [], nodes: [], jobs: js.map((j, i) => ({ ...j, state: i ? "open" : "doing", at: 1, lastAt: 1 })) } }); })()`;
 /** How far the log is from its end (px), and whether it follows. */
 const GAP = `(() => { const l = document.getElementById("log"); return { gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick: __piayn.stick }; })()`;
 const AT_END = `(() => { const l = document.getElementById("log"); return { end: l.scrollHeight - l.scrollTop - l.clientHeight < 2, stick: __piayn.stick }; })()`;
@@ -128,6 +137,14 @@ export default [
         await page.until(END, `${what}: the log at its end after the burst, following`, 3000);
       };
       await burst("a desktop");
+      // (Stage 12.3c, D625) at the end, the last question's row grows by its job chips and the to-do line comes above the
+      // composer (the log's room shrinks): still at the end, following
+      await page.eval(JOBS);
+      await page.eval(FRAMES);
+      await page.until(END, "the log at its end with the job chips and the to-do line, following", 3000);
+      expect(await page.eval<[string[], boolean]>(`[[...document.querySelectorAll("#col .job-chip")].map((c) => c.closest("[data-key]").dataset.itype + ":" + c.dataset.job), !!document.getElementById("job-line")]`))
+        .toEqual([["user:j1", "user:j2"], true]);
+      await page.eval(DRAW());
       // a person's wheel up while the calls come: not following, Jump to latest shown, the log stays where it was put
       await page.eval(`window.__e2eLVBurst = ${BURST(24)}`);
       await wheelUp(page);

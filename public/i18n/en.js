@@ -4799,6 +4799,15 @@
     "todo.openMap": "Work map", // SHORT
     "todo.card": "To-do {done}/{total}",
     "todo.next": "Next: {step}",
+    "todo.jobOpen": "See this job in the Work map",
+    "todo.jobNew": "New job", // SHORT
+    "todo.jobMore": "+{count}",
+    "todo.jobsRun": "{count, plural, one {# job} other {# jobs}} in progress",
+    "todo.jobsDone": "{count} done",
+    "todo.jobsRunShort": "{count, plural, one {# job} other {# jobs}} on",
+    "todo.jobsDoneShort": "{count} done",
+    "todo.jobsNowWord": "now",
+    "todo.jobsNow": "now {name} {done}/{total}",
 
     // ---- topbar
     // sidebar footer, top bar

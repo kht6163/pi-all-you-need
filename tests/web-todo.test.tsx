@@ -3,7 +3,8 @@
 // name, what is next and how many are handed off / back with a report on two small lines, Details and the Map icon), the
 // work popover's node list (the plan's order, a mark, the id, the title, the state word or "← t2, t4", whose it is and
 // its note; where it comes from; Hide and Map), the store's next state redrawing a node's state (handed off → back with a
-// report), and the todo tool's card line beside the old progress tool's. happy-dom, the session store and the hooks only.
+// report), and the todo tool's card line beside the old progress tool's. (Stage 12.3c, D625) The jobs in the chat: a
+// message's job chips, the to-do line above the composer, the card line and the overview row naming the jobs. happy-dom, the session store and the hooks only.
 // Chrome: tests/e2e.d/todo.ts. Run: bun run t tests/web-todo.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
@@ -36,6 +37,7 @@ await W.partsKept("goal-chip", $("goal-chip"));
 const { closeAside, openAside } = await import("../web/features/aside/aside.ts");
 const { agm, closeAgentMap } = await import("../web/features/agent-graph/store.ts");
 const { progUi } = await import("../web/features/progress/store.ts");
+const { jobChips } = await import("../web/features/progress/jobs.ts");
 
 const node = (id: string, title: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title, state, ...extra });
 /** A plan of five: t1 done (a note), t2 mine at work after t1, t4 handed to the subagent runner, t5 after t2 and t4, t9 to hand to dave. */
@@ -126,5 +128,90 @@ describe("the todo plan in the chat (Stage 12.0a, D608)", () => {
     expect(body.querySelector(".prog-call-host")).toBe(null);
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     body.remove();
+  });
+});
+
+describe("jobs in the chat (Stage 12.3c, D625)", () => {
+  const user = (entryId: number) => ({ type: "user", entryId, text: `m${entryId}` });
+  const answer = (entryId: number) => ({ type: "assistant", entryId, text: `a${entryId}` });
+  const card = (...jobs: Record<string, unknown>[]) => ({ type: "tool", name: "todo", progress: { done: 0, total: 1, jobs } });
+  const A = { id: "j1", name: "Scroll follow", done: 0, total: 2 }, B = { id: "j2", name: "Tool names", done: 1, total: 3 }, C = { id: "j3", name: "MCP", done: 0, total: 1 };
+  const shown = (items: unknown[], jobs: unknown[] = []) => [...jobChips(items, jobs as never).chips].map(([k, c]) => [k, c.jobs.map((j) => j.name).join("+"), c.isNew, c.more]);
+
+  test("a chip only where the job is not the one of the chip before; a new job's message says so; an answer only when its job is not its message's; none with one job", () => {
+    const items = [
+      user(1), answer(2), card({ ...A, new: true }), // opens A
+      user(3), card(A), answer(4), // A again: no chip, nor on the answer
+      user(5), card({ ...B, new: true }), answer(6), // opens B
+      { type: "subagent-report", text: "done" }, answer(7), card(A), // a report of A's answered after B's turn: the answer's chip
+      user(8), card(B), // back to B: its chip (the chip before was A's)
+      user(9), // a question: no todo call, no chip
+    ];
+    expect(shown(items)).toEqual([[1, "Scroll follow", true, 0], [5, "Tool names", true, 0], [7, "Scroll follow", false, 0], [8, "Tool names", false, 0]]);
+    // the plan's job made at that message (job.from) says "new" though the card did not
+    expect(shown([user(1), card(A), user(2), card(B)], [{ ...A, state: "doing", from: "1", at: 1, lastAt: 1 }])[0]).toEqual([1, "Scroll follow", true, 0]);
+    // one job in the session: no chips at all (the log as before)
+    expect([shown([user(1), card({ ...A, new: true }), user(2), card(A)]), jobChips([user(1), card(A)]).many]).toEqual([[], false]);
+    // a message that changed three jobs: two names, then +1 (the new one first)
+    expect(shown([user(1), card(A, B, { ...C, new: true })])).toEqual([[1, "MCP+Scroll follow", true, 1]]);
+  });
+
+  test("the log's chips (the state's mark, ＋ New job, a press opens the Work map at that job), the to-do line above the composer (two jobs or more; a press opens the Work map), the card line and the overview row", async () => {
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
+    const { JobChips } = await import("../web/features/progress/JobChips.tsx");
+    const jobs = [
+      { id: "j1", name: "Scroll follow", state: "doing", done: 1, total: 2, at: 1, lastAt: 5, from: "1" },
+      { id: "j2", name: "Tool names", state: "done", done: 3, total: 3, at: 2, lastAt: 4, endedAt: 4 },
+    ];
+    const items = [user(1), card({ ...jobs[0], new: true }), user(3), card(jobs[1]), answer(4)];
+    const nodesOf = [node("s1", "repro", "done", { job: "j1" }), node("s2", "fix", "doing", { job: "j1", after: ["s1"] }), node("n1", "rename", "done", { job: "j2" })];
+    await session({ items, progress: { done: 2, total: 3, source: "todo", now: "fix", steps: [], nodes: nodesOf, jobs } });
+    await act(async () => { stores().session.setState({ drawn: stores().session.getState().state } as never); });
+    const box = document.createElement("div");
+    document.body.append(box);
+    const r = W.render(<>{items.map((it, i) => <div key={i} data-i={i}><JobChips item={it} /></div>)}</>, { container: box });
+    const chips = () => [...box.querySelectorAll<HTMLElement>(".job-chip")].map((c) => [c.closest<HTMLElement>("[data-i]")!.dataset.i, c.dataset.state, c.textContent, c.title]);
+    expect(chips()).toEqual([["0", "doing", `＋${tt("todo.jobNew")} · Scroll follow`, tt("todo.jobOpen")], ["2", "done", "✓Tool names", tt("todo.jobOpen")]]);
+    await click(box.querySelector('.job-chip[data-job="j2"]')!);
+    await W.waitFor(() => expect([agm.getState().open, agm.getState().job]).toEqual([true, "j2"]));
+    await act(async () => { closeAgentMap(); });
+    // a preview's rows: none
+    const p = W.render(<JobChips item={items[0]} off />);
+    expect(p.container.querySelector(".job-chip")).toBe(null);
+    p.unmount();
+
+    // the line above the composer: "2 jobs in progress"… — one at work, one done, now the job of my node now
+    const host = document.createElement("div");
+    document.body.append(host);
+    await W.partsIn("composer.beforeQueue", host);
+    const line = () => host.querySelector<HTMLElement>("#job-line");
+    expect(line()!.querySelector(".job-line-now")!.textContent).toBe(" · now Scroll follow 1/2");
+    expect([line()!.querySelector(".job-line-long")!.textContent, line()!.getAttribute("aria-label")])
+      .toEqual([`${tt("todo.jobsRun", { count: 1 })} · ${tt("todo.jobsDone", { count: 1 })}`, `1 job in progress · 1 done · now Scroll follow 1/2. ${tt("todo.jobOpen")}`]);
+    await click(line()!);
+    await W.waitFor(() => expect([agm.getState().open, agm.getState().job]).toEqual([true, "j1"]));
+    await act(async () => { closeAgentMap(); });
+
+    // the card line names the jobs its call changed
+    const body = document.createElement("div");
+    document.body.append(body);
+    await act(async () => { App.emit("toolCard", document.createElement("details"), items[3], body); });
+    expect(body.querySelector(".prog-call")!.textContent).toBe(`To-do · Tool names ${tt("todo.done", { done: 3, total: 3 })} · ${tt("progress.allDone")}`);
+
+    // the overview's to-do row says the line's words
+    await act(async () => { openAside("overview"); });
+    await W.waitFor(() => expect(document.getElementById("ov-progress")).not.toBeNull());
+    expect($("ov-progress").querySelector(".ov-v small")!.textContent).toBe("1 job in progress · 1 done · now Scroll follow 1/2");
+    await act(async () => { closeAside(); });
+
+    // one job: no line, no chips, the card line and the row as before
+    const one = [jobs[0]];
+    await session({ items: [user(1), card(jobs[0])], progress: { done: 1, total: 2, source: "todo", now: "fix", steps: [], nodes: nodesOf.slice(0, 2), jobs: one } });
+    await act(async () => { stores().session.setState({ drawn: stores().session.getState().state } as never); });
+    expect([line(), box.querySelector(".job-chip")]).toEqual([null, null]);
+    await act(async () => { App.emit("toolCard", document.createElement("details"), { name: "todo", progress: { done: 1, total: 2, now: "fix", jobs: [jobs[0]] } }, body); });
+    expect(body.querySelector(".prog-call")!.textContent).toBe(`${tt("todo.card", { done: 1, total: 2 })} · ${tt("todo.next", { step: "fix" })}`);
+    r.unmount();
+    box.remove(); host.remove(); body.remove();
   });
 });

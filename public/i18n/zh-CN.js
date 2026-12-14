@@ -4795,6 +4795,15 @@
     "todo.openMap": "Work map", // SHORT
     "todo.card": "待办 {done}/{total}",
     "todo.next": "下一步: {step}",
+    "todo.jobOpen": "在 Work map 中查看此任务",
+    "todo.jobNew": "新任务", // SHORT
+    "todo.jobMore": "+{count}",
+    "todo.jobsRun": "{count} 个任务进行中",
+    "todo.jobsDone": "{count} 个已完成",
+    "todo.jobsRunShort": "任务 {count} 进行",
+    "todo.jobsDoneShort": "{count} 完成",
+    "todo.jobsNowWord": "当前",
+    "todo.jobsNow": "当前 {name} {done}/{total}",
 
     // ---- topbar
     // sidebar footer, top bar

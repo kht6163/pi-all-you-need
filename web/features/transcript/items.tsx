@@ -17,6 +17,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldActivity, foldStore, foldVersion, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
+import { JobChips } from "../progress/JobChips.tsx";
 import { moreView } from "./more.tsx";
 import { json, type RowView } from "./rows.tsx";
 import { commandOfItem, longMessage } from "../../lib/core-composer.ts";
@@ -158,6 +159,8 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
   const queued = !!item.queued, stored = !queued && typeof item.entryId === "number" && !sc;
   return <div ref={cb} className={queued ? "msg-user queued" : "msg-user"} data-key={rowKey} {...eidOf(item)}>
     {atts.length ? <Attachments sid={sid} atts={atts} /> : null}
+    {/* (Stage 12.3c, D625) its job when it is not the one of the chip before (the open session's log only) */}
+    <JobChips item={item} off={!!sc || queued} />
     {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
     {cmd
       ? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded"><summary>{t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })}</summary><div className="cmd-expanded-text">{item.text || ""}</div></details></div>
@@ -226,6 +229,7 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
   };
   const forkable = !!item.forkable && typeof item.entryId === "number";
   return <div ref={cb} className={`msg-assistant${item.live ? " live" : ""}`} data-key={rowKey} {...eidOf(item)}>
+    <JobChips item={item} off={!!sc} />
     <div className="md" ref={md} />
     {item.live ? null : <div className="answer-actions">
       <button type="button" className="ans-copy" title={t("answer.copy")} aria-label={t("answer.copy")} onClick={copy}>

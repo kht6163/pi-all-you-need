@@ -4794,6 +4794,15 @@
     "todo.openMap": "Work map", // SHORT
     "todo.card": "やること {done}/{total}",
     "todo.next": "次: {step}",
+    "todo.jobOpen": "Work mapでこの作業を見る",
+    "todo.jobNew": "新しい作業", // SHORT
+    "todo.jobMore": "+{count}",
+    "todo.jobsRun": "作業 {count} 件進行中",
+    "todo.jobsDone": "{count} 件完了",
+    "todo.jobsRunShort": "作業 {count} 進行",
+    "todo.jobsDoneShort": "{count} 完了",
+    "todo.jobsNowWord": "いま",
+    "todo.jobsNow": "いま {name} {done}/{total}",
 
     // ---- topbar
     // sidebar footer, top bar

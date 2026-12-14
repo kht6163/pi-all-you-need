@@ -4822,6 +4822,15 @@
     "todo.openMap": "Work map", // SHORT
     "todo.card": "할 일 {done}/{total}",
     "todo.next": "다음: {step}",
+    "todo.jobOpen": "Work map에서 이 작업 보기",
+    "todo.jobNew": "새 작업", // SHORT
+    "todo.jobMore": "+{count}",
+    "todo.jobsRun": "작업 {count}개 진행 중",
+    "todo.jobsDone": "{count}개 완료",
+    "todo.jobsRunShort": "작업 {count} 진행",
+    "todo.jobsDoneShort": "{count} 완료",
+    "todo.jobsNowWord": "지금",
+    "todo.jobsNow": "지금 {name} {done}/{total}",
 
     // ---- topbar
     // sidebar footer, top bar

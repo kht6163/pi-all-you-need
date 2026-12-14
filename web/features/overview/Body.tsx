@@ -25,6 +25,8 @@ import { changes, openChanges } from "../changes/store.ts";
 import { progUi } from "../progress/store.ts";
 import { todoCounts, todoOf } from "../progress/TodoNodes.tsx";
 import { openAgentMap } from "../agent-graph/store.ts";
+import { jobLineOf } from "../progress/jobs.ts";
+import { jobLineWords } from "../progress/JobChips.tsx";
 import { Icon } from "../../ui/controls.tsx";
 import { ProgBar, progState } from "../progress/Bar.tsx";
 import { page } from "../../core/page-ref.ts";
@@ -120,7 +122,9 @@ export default function OverviewBody(): ReactNode {
   if (!sid) return <div className="ov"><p className="ov-none" id="ov-none">{t("overview.noSession")}</p></div>;
   const p = progressOf(state), w = workChipOf(state);
   const todo = p && p.source === "todo" ? todoOf(state) : null;
-  const now = p ? (p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone")) : "";
+  // (Stage 12.3c, D625) with two jobs or more, the to-do line's words: "2 jobs in progress · 3 done · now <job> 1/7"
+  const jobs = todo ? jobLineOf(state) : null;
+  const now = jobs ? jobLineWords(t, jobs) : p ? (p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone")) : "";
   const more: Act = { id: "more", label: t("overview.more"), run: workMore, expanded: popOpen };
   const v = meterView(state ? state.usage : undefined);
   const host = currentHost();

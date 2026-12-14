@@ -13,6 +13,7 @@ import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { ProgCall, ProgMark } from "./Parts.tsx";
+import { JobLine } from "./JobChips.tsx";
 import { onProgressActivity, progState, progUi } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { withCss } from "../../core/css.ts";
@@ -23,6 +24,8 @@ import { withCss } from "../../core/css.ts";
 const WorkChip = lazyPart(() => withCss("progress", import("./WorkChip.tsx")).then((m) => m.WorkChip));
 
 part("goal-chip", WorkChip);
+// (Stage 12.3c, D625) the to-do line above the composer with two jobs or more (order 10: after a phone's #lp-line, 0)
+part("composer.beforeQueue", JobLine, { order: 10, id: "job-line" });
 contribute("sessionRow", { order: 32, Component: ProgMark });
 
 /** The progress tool's card (Stage 11.9r: and the todo tool's): its line first in the body (fillTool rebuilds the body: put back each time). */
