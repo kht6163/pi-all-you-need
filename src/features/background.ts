@@ -65,6 +65,7 @@ import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISP
 import { shellArgv, type Backends } from "../backend.ts";
 import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
+import { sessionTmpEnv } from "../session-tmp.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import type { LongKill, LongProc } from "../project-runner.ts";
@@ -115,7 +116,7 @@ export type BgArgvStart = {
  * Where a session's task runs: its id, folder and backend; (Stage 10.9g) the folder its shell writes its pidfile in
  * (src/host-shell.ts hostPidDir: the lifeline's .seen beside it), when known.
  */
-export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell">; pidDir?: string };
+export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell">; pidDir?: string; /** (Stage 12.1v, D624) TMPDIR, TMP, TEMP: the session's temporary folder */ tmp?: Record<string, string> };
 
 export type BackgroundDeps = {
   projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
@@ -303,7 +304,8 @@ export class BackgroundTasks {
     // (Stage 11.9p, D597) its worktree removed behind its back: no task, and none in the project root instead
     const gone = goneWorktree(p.path, cwd);
     if (gone) throw refuse(BgRefused, "worktree_gone", worktreeGoneText(gone), { status: 409 });
-    return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}) };
+    const tmp = sessionTmpEnv(p.path, sid, { log: (l) => this.deps.log(l) }); // (Stage 12.1v, D624)
+    return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}), ...(Object.keys(tmp).length ? { tmp } : {}) };
   }
   private async launch(place: BgPlace, o: Launch): Promise<BgRecord> {
     const { sid, cwd } = place, { command, notify, quietMinutes } = o;
@@ -340,7 +342,8 @@ export class BackgroundTasks {
     try {
       if (this.closing) throw new Error("the server is stopping");
       if (!b.spawn) throw new Error("this project cannot run background tasks");
-      proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(o.env ? { env: o.env } : {}) });
+      const env = { ...place.tmp, ...o.env };
+      proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(Object.keys(env).length ? { env } : {}) });
     } catch (e: any) {
       Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
       this.save();

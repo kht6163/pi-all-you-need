@@ -86,6 +86,7 @@ export type { ChooseNext, EditedQueued, MessageAttachments, NextChoice, SendOpti
 import { scanned } from "./progress.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 export { scannedProgress, sessionProgress } from "./progress.ts";
 export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSchedule } from "./schedules.ts";
+import { sessionTmpDir, tmpPromptLine, tmpWriteRefusal } from "./session-tmp.ts"; // a session's temporary folder (Stage 12.1v, D624)
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
 export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, settleDeleted, submittedRequest } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
@@ -588,6 +589,14 @@ export async function openAgent(opts: AgentOptions) {
   toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? (scratchWrite(String(call?.name), call?.arguments ?? {}, meta) ? undefined : blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta)) : undefined }); // (Stage 12.0e, D613: a node's scratch folder is its own)
   // A workflow node (Stage 5.2i, D276, src/workflows.ts): its write and edit calls stay inside its writes (a bash command is not checked)
   // (Stage 5.6j, D293: a workflow node's writes and, since, a subagent's its spawn named: one guard)
+  // (Stage 12.1v, D624, src/session-tmp.ts) temporary files go to the session's folder in its project: write and edit
+  // under the system's temporary folders are refused (a local project's session; not one whose project is not known)
+  const tmpOf = (meta: any, cid: unknown): { root: string; dir: string } | undefined => {
+    const pid = meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : "";
+    const root = pid && !opts.projectRemote?.(pid) ? opts.projectPath?.(pid) : undefined;
+    return root ? { root, dir: sessionTmpDir(root, String(cid)) } : undefined;
+  };
+  toolGuards.register("session_tmp", { order: 37, reason: "temporary file outside the project", check: (call, meta, cid) => { const t = tmpOf(meta, cid); return t ? tmpWriteRefusal(String(call?.name), call?.arguments ?? {}, { dir: t.dir, projects: [t.root] }) : undefined; } });
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // (Stage 11.9x, D606, src/work-gate.ts) plan first: the table's last guard (what an earlier one blocked never counts);
   // beforeTool prepares the call's turn before the guards (async reads), afterTool counts it once it ran
@@ -644,6 +653,9 @@ export async function openAgent(opts: AgentOptions) {
   });
   // the folder the tools actually run in (the env built for this request: the session's project), not the stored
   // conversation cwd, which may name a folder the session is no longer bound to
+  // (Stage 12.1v, D624) a local project's session: where its temporary files go (its env's folder, src/session-tmp.ts;
+  // no path in the text: D158)
+  prompt.register("session_tmp", { order: 97, render: (input: any) => { const d = input?.env?.piaynTmp?.dir; return typeof d === "string" ? tmpPromptLine(d) : undefined; } });
   prompt.register("cwd", { order: 100, render: (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "") });
   // (Stage 11.1k, D564) APPEND_SYSTEM.md: the last of piayn's sections, as it is in the file (untagged), after cwd; only
   // code mode's section (its own extension) and the conversation's own instructions (pi-durable's, last) follow

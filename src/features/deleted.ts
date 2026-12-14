@@ -12,6 +12,9 @@
  * next start runs before the Harness opens (src/purge.ts startupPurge); syncPurged then takes its item away (Spend keeps
  * its label in `gone`). The sessions deleted before the trash get an `old` item once (backfill).
  *
+ * (Stage 12.1v, D624) Its temporary folder (<root>/.piayn/tmp/<id>, src/session-tmp.ts) goes with the finishing too;
+ * a restore keeps it. A start removes the folders of sessions neither live nor in the trash (sweepTmp).
+ *
  * Uploads (user decision 2026-12-05): the folder goes unless a session that may still read it — a live one, or one in
  * the trash (a restore brings it back) — has it in its meta.forkedFrom chain (a fork shows its ancestor's attachments):
  * then "kept", looked at again whenever finishing runs. A folder holding anything but plain files stays whole (logged).
@@ -35,6 +38,7 @@ import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHook
 import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
 import type { Uploads } from "../upload.ts";
+import { removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
 import { branchText, madeBranch } from "../worktree-life.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
@@ -148,6 +152,19 @@ export function registerDeleted(d: DeletedDeps) {
     } catch (e: any) { log(`session ${id}: its uploads left: ${errLine(e)}`); return { left: errLine(e, 300) }; }
   };
 
+  /**
+   * (Stage 12.1v, D624) Its temporary folder (src/session-tmp.ts): no fork reads it, so it goes with the finishing; a
+   * local project's only (an SSH project's sessions have none). The step's end ("done" too when there is nothing).
+   */
+  const dropTmp = async (id: string, it: Deleted): Promise<StepEnd> => {
+    if (it.pip) return "done";
+    const p = projectOf(id, it);
+    if (!p || p.host) return "done";
+    const r = await removeSessionTmp(p.path, id);
+    if (r !== "done") log(`session ${id}: its temporary folder left: ${r.left}`);
+    return r;
+  };
+
   /** Finishes one (inside serial). */
   const finishOne = async (id: string, readers: () => Promise<Set<string>>): Promise<void> => {
     let it = (await read())[id];
@@ -173,6 +190,7 @@ export function registerDeleted(d: DeletedDeps) {
       const r = await dropUploads(id, it, await readers());
       if (r) await write(id, (x) => { x.up = r; });
     }
+    if (it.tmp === undefined) { const r = await dropTmp(id, it); await write(id, (x) => { x.tmp = r; }); }
   };
   /**
    * Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now, one of `ids` too);
@@ -317,6 +335,21 @@ export function registerDeleted(d: DeletedDeps) {
       await write(id, (x) => { x.stop ??= Date.now(); });
     }
     await finishDue();
+    await sweepTmp().catch((e: any) => log(`temporary folders: ${errLine(e)}`));
+  };
+  /**
+   * (Stage 12.1v, D624) At the start, after the finishing: in every local project, the temporary folders of sessions
+   * neither live nor in the trash (src/session-tmp.ts sweepOrphanTmp: one log line; what fails is tried at the next start).
+   */
+  const sweepTmp = async (): Promise<void> => {
+    const items = await read(), now = Date.now();
+    const roots = d.projects.list().filter((p) => !p.host).map((p) => p.path);
+    await sweepOrphanTmp(roots, async (id) => {
+      const m: any = await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+      if (m?.createdAt && !m.deletedAt) return true;
+      const it = items[id];
+      return !!it && trashState(it, now) === "trash";
+    }, { log });
   };
 
   // a delete that skips the trash is finished as part of it, with what its delete took along (a project's session's

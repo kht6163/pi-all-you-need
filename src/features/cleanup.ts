@@ -17,6 +17,9 @@
  *   uses and the piayn branches no session's worktree holds (src/cleanup-git.ts lookGit), POST /api/cleanup/git removes
  *   the picked ones, looked at again (actGit) in the repository's gate. This home's sessions of the project (live and
  *   deleted: whose worktree is whose, live ones' folders) come from here (gitHome).
+ * - (Stage 12.1v, D624) The sessions' temporary folders (<root>/.piayn/tmp/<id>, src/session-tmp.ts) of every local
+ *   project: GET /api/cleanup/tmp lists them, POST /api/cleanup/tmp removes the picked ones (a live session's only
+ *   when the request says `live`: a command of it may be writing there).
  * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
  * gone since Stage 7.0d, D377.)
  */
@@ -30,6 +33,7 @@ import { maskAll } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
+import { lookTmp, removeSessionTmp, sessionTmpDir, tmpSessionIds, type TmpLook } from "../session-tmp.ts";
 import { WORKTREE_REMOVE_MS, withRepoGate, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
 import { removeSessionWorktree } from "./worktree.ts";
@@ -48,7 +52,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type CleanupRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError; agent: Agent;
-  projects: Pick<ProjectStore, "get" | "resolveFor">; backends: Pick<Backends, "get">;
+  projects: Pick<ProjectStore, "get" | "resolveFor" | "list">; backends: Pick<Backends, "get">;
   /**
    * src/server.ts deleteWhole: a session's delete as POST /api/sessions/:id/delete does it (its worktree goes too); `by`
    * (Stage 11.2d): its trash item's, as if that session's delete had taken it along.
@@ -263,8 +267,60 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (!p) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
     return { p, b: backends.get(p) };
   };
+  /**
+   * (Stage 12.1v, D624) Every local project's session temporary folders: each with its session's title and state (live,
+   * trash, deleted: its meta gone or deleted) and its look (lookTmp: size, files, newest change; null when the budget
+   * ran out first), the most recently changed first, at most CLEANUP_MAX.
+   */
+  const tmpPlan = async () => {
+    const t0 = Date.now();
+    const items: Record<string, any> = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
+    const found: { projectId: string; root: string; id: string }[] = [];
+    for (const p of projects.list()) for (const id of await tmpSessionIds(p.path)) found.push({ projectId: p.id, root: p.path, id });
+    const picked = found.slice(0, CLEANUP_MAX);
+    const looks = await lossesWithin<TmpLook>(picked.map((f) => () => lookTmp(sessionTmpDir(f.root, f.id))), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
+    const now = Date.now();
+    const folders = await Promise.all(picked.map(async (f, i) => {
+      const m = await metaOf(f.id);
+      const state = m?.createdAt && !m.deletedAt ? "live" : items[f.id] && trashState(items[f.id], now) === "trash" ? "trash" : "deleted";
+      const l = looks[i];
+      return {
+        projectId: f.projectId, id: f.id, state, ...(m?.createdAt ? { title: maskAll(m.title || "") || "(untitled)" } : {}),
+        ...(state === "live" && agent.activity.field(f.id).busy === true ? { busy: true } : {}),
+        bytes: l ? l.bytes : null, files: l ? l.files : null, modifiedAt: l ? l.modifiedAt : null, ...(l?.more ? { partial: true } : {}),
+      };
+    }));
+    folders.sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || Number(b.id) - Number(a.id));
+    return { ms: Date.now() - t0, folders, more: found.length > picked.length };
+  };
   route("/api/cleanup", { tree: true }, async ({ req, url, smallJson }) => {
     try {
+      // (Stage 12.1v, D624) GET /api/cleanup/tmp -> {ms, folders: [{projectId, id, state: live | trash | deleted, title?,
+      // busy?, bytes | null, files | null, modifiedAt | null, partial? (a limit cut its look: at least these)}], more};
+      // POST {folders: [{projectId, id}] (1 to CLEANUP_MAX), live?: true} -> {done: [{projectId, id}], stayed:
+      // [{projectId, id, why: live (asked without live) | no_such_project | failed}]}; 400 bad_cleanup.
+      if (url.pathname === "/api/cleanup/tmp") {
+        if (req.method === "GET") return json(200, await tmpPlan());
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(64 * 1024);
+        if (error) return error;
+        const list = body?.folders, live = body?.live;
+        if (!Array.isArray(list) || !list.length || list.length > CLEANUP_MAX || (live !== undefined && typeof live !== "boolean")
+          || !list.every((x: any) => x && typeof x.projectId === "string" && PROJECT_ID.test(x.projectId) && typeof x.id === "string" && NUM_ID.test(x.id))) {
+          return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {folders: 1 to ${CLEANUP_MAX} {projectId, id}, live?: true}`, { status: 400 }), "none"));
+        }
+        const done: { projectId: string; id: string }[] = [], stayed: { projectId: string; id: string; why: string }[] = [];
+        for (const { projectId, id } of list as { projectId: string; id: string }[]) {
+          const p = projects.get(projectId);
+          if (!p || p.host) { stayed.push({ projectId, id, why: "no_such_project" }); continue; }
+          const m = await metaOf(id);
+          if (m?.createdAt && !m.deletedAt && !live) { stayed.push({ projectId, id, why: "live" }); continue; }
+          const r = await removeSessionTmp(p.path, id);
+          if (r === "done") done.push({ projectId, id }); else stayed.push({ projectId, id, why: "failed" });
+        }
+        log(`cleanup of sessions' temporary folders: ${done.length} removed, ${stayed.length} stayed${live ? " (live sessions' too)" : ""}`);
+        return json(200, { done, stayed });
+      }
       // (Stage 11.9v, D604) GET /api/cleanup/git?project=<id> -> {project, ms, worktrees: [{key, path (relative to the
       // root when inside it), group: nested | piayn | outside, owner?: {id, title, state: live | trash | deleted}, branch?,
       // head?, detached?, loss: {changes, env, unknown, inner, locked} | null (its own and every worktree's inside it),

@@ -11,7 +11,7 @@
  * restarts the provider's prompt cache, so an order is fixed once given.
  *
  * Orders (the old inline order; a new key takes a free number between them):
- *   preamble 0, project_context 10, plan_mode 20, todo 21, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, antigravity 84, skills 90, cwd 100, append_system 104.
+ *   preamble 0, project_context 10, plan_mode 20, todo 21, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, antigravity 84, skills 90, session_tmp 97, cwd 100, append_system 104.
  * (append_system: Stage 11.1k, D564, src/system-files.ts, the owner's APPEND_SYSTEM.md, piayn's last section; their
  * SYSTEM.md is the preamble's text when there is one.)
  * (memory: Stage 3.1b, src/memory.ts memorySection; subagents: Stage 3.2h, src/subagents.ts; team: Stage 3.3g,
@@ -22,7 +22,8 @@
  * ssh_host: Stage 3.9e2, src/ssh/remote-files.ts sshHostSection, an SSH remote project's host; team_lead: Stage 9.5d,
  * D450, src/teams.ts LEAD_TEXT, a session that can lead a team; antigravity: Stage 9.5j, D451, src/agy-tool.ts AGY_GUIDE,
  * while the antigravity tool is offered; todo: Stage 11.9r, D599, src/todo.ts todoSection, while the todo tool is offered
- * or a script's, a top session's words or a child's; the free numbers are 70, 76, 80.)
+ * or a script's, a top session's words or a child's; session_tmp: Stage 12.1v, D624, src/session-tmp.ts tmpPromptLine, a
+ * local project's session: its temporary folder; the free numbers are 70, 76, 80.)
  * tests/prompt-sections.test.ts pins the bytes of the assembled sections.
  */
 import { section, type PromptSection } from "@earendil-works/pi-durable";

@@ -196,7 +196,8 @@ describe("a project on the host (Stage 6.3f, D349)", () => {
     const [w] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: "tracked.md", content: "two\n" })}`);
     expect([w.status, readFileSync(join(plain, "tracked.md"), "utf8")]).toEqual(["done", "two\n"]);
     // (Stage 11.7q from tests/host-mode.test.ts) a path outside the project too
-    const outside = join(tmp, "outside-w.txt");
+    // (Stage 12.1v, D624: write under the system's temporary folders outside the project and the commands' HOME is refused)
+    const outside = join(hostHomeOf(home), "outside-w.txt");
     const [wo] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: outside, content: "from the agent" })}`);
     expect([wo.status, readFileSync(outside, "utf8")]).toEqual(["done", "from the agent"]);
     // the server's own git (the tree's change marks) and "!cmd" (the session's shell, src/shell.ts)

@@ -47,6 +47,9 @@ export type Deleted = {
   /** (Stage 11.9t, D601) what became of the branches when its worktree went: deleted (no commit of their own), kept and why */
   br?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
   up?: StepEnd;
+  /** (Stage 12.1v, D624) its temporary folder (<root>/.piayn/tmp/<id>): tried once, not part of `finished` (a start's
+   *  sweep removes what is left: src/session-tmp.ts sweepOrphanTmp) */
+  tmp?: StepEnd;
   /** (Stage 9.5g2) its rows: purged, or kept (an ancestor of a live session, busy work) */
   rows?: "purged" | "kept";
 };

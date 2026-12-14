@@ -51,8 +51,10 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * (+114), 12,785 measured; the limit raised with it, TOKENS_MAX too. Stage 12.3a (D625, the user's decision of
  * 2026-12-14: jobs — the node's job, "set replaces the jobs its nodes name", "in its job", job {id: name} in the
  * description and schema +224; the section's sentence on one job per request +154): tool todo 1,668, section todo 942,
- * 13,163 measured; the limit raised with it, TOKENS_MAX too. */
-const LIMIT_OFF = 13_250;
+ * 13,163 measured; the limit raised with it, TOKENS_MAX too. Stage 12.1v (D624, the user's decision of 2026-12-14:
+ * section session_tmp, the session's temporary folder — 63 characters (81 when its path is too long for TMPDIR), 92
+ * (110) with tags): 13,255 measured; the limit raised with it, TOKENS_MAX too. */
+const LIMIT_OFF = 13_350;
 /**
  * (Stage 11.0e, D555) Code mode off's first request, every item but cwd (its folder's path), in characters as
  * STUB_PROMPT_SIZES counts them: measured on main 02067616 (Pi packages 1.8.0) and the same after 1.9.0 and the code mode
@@ -77,8 +79,9 @@ const OFF_SIZES = {
  * 764); pi-durable 1.9.0's codemode tool description (it tells api(): 1,165, -471) and the section's first line and
  * script-only head without what that description says (566, -198): 8,553; the limit lowered with it. Stage 11.9r
  * (D598, D599, as off: +2,030): 10,595; the limit raised with it. Stage 12.2b (D622, as off: +114): 10,871 measured;
- * the limit raised with it. Stage 12.3a (D625, as off: +378): 11,249 measured; the limit raised with it. */
-const LIMIT_ON = 11_330;
+ * the limit raised with it. Stage 12.3a (D625, as off: +378): 11,249 measured; the limit raised with it. Stage 12.1v
+ * (D624, as off: +92): 11,341 measured; the limit raised with it. */
+const LIMIT_ON = 11_450;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
  * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
@@ -98,12 +101,14 @@ const LIMIT_ON = 11_330;
  * pi-durable 1.9.0's codemode tool (1,165, -471): 8,224, under TOKENS_MAX now; the limit lowered with it.
  * Stage 11.9r (D598, D599: the todo section 756; the tool is a script's here, a name in the codemode section): 8,986.
  * Stage 12.3a (D625: the section's sentence on jobs, +154; the tool is a script's): 9,246 measured; the limit raised.
+ * Stage 12.1v (D624, as off: +92): 9,338 measured; the limit raised with it.
  */
-const LIMIT_ONLY = 9_300;
+const LIMIT_ONLY = 9_450;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5); Stage 11.9r
  * (D598: the todo tool and section on by default, +2,030 off and on): about 4,600. Stage 12.2b (D622: the todo tool's
- * decision, +114): about 4,690. Stage 12.3a (D625: jobs, +378): about 4,820. */
-const TOKENS_MAX = 13_250;
+ * decision, +114): about 4,690. Stage 12.3a (D625: jobs, +378): about 4,820. Stage 12.1v (D624: session_tmp, +92):
+ * about 4,850. */
+const TOKENS_MAX = 13_350;
 const tokens = (chars: number) => Math.round(chars / 2.75);
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 type Mode = "off" | "on" | "only";
@@ -142,7 +147,9 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
   console.log(`prompt budget: off ${off.total} / ${LIMIT_OFF} (~${tokens(off.total)} tokens), on ${on.total} / ${LIMIT_ON} (~${tokens(on.total)}), only ${only.total} / ${LIMIT_ONLY} (~${tokens(only.total)})`);
   expect(Math.max(LIMIT_OFF, LIMIT_ON, LIMIT_ONLY)).toBeLessThanOrEqual(TOKENS_MAX);
   // (Stage 11.0e, D555) code mode off: the bytes as they were (only code mode's changed)
-  const { cwd: _cwd, ...offSections } = off.sizes.sections;
+  // (cwd and, Stage 12.1v, session_tmp name this home's folders: their sizes are its path's)
+  const { cwd: _cwd, session_tmp: tmpLine, ...offSections } = off.sizes.sections;
+  expect([tmpLine, on.sizes.sections.session_tmp, only.sizes.sections.session_tmp].every((n) => n === 63 + 29 || n === 81 + 29)).toBe(true); // (with or without $TMPDIR: this home's path)
   expect({ system: off.sizes.system, sections: offSections, tools: off.sizes.tools }).toEqual({ system: 0, ...OFF_SIZES });
   // (Stage 4.7o, D227) only: codemode and the tools scripts cannot call, Pi's four tools for scripts alone
   expect(Object.keys(only.sizes.tools).sort()).toEqual(["ask", "codemode", "remember", "subagent"]);
@@ -167,9 +174,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * 12,692; the limit lowered with it. Stage 11.9u (D603: start's worktree, its parameter +272 and the guide's +127):
  * tool team 3,822, 13,088; the limit 100 over it again. Stage 11.9r (D598, D599: the todo tool and section on by
  * default, as on +2,042): about 15,130; the limit raised with it. Stage 12.2b (D622, as on: +114): 15,406 measured; the
- * limit raised with it. Stage 12.3a (D625, as on: +378): 15,784 measured; the limit raised with it.
+ * limit raised with it. Stage 12.3a (D625, as on: +378): 15,784 measured; the limit raised with it. Stage 12.1v
+ * (D624, as on: +92): 15,876 measured; the limit raised with it.
  */
-const LIMIT_TEAMS = 15_870;
+const LIMIT_TEAMS = 16_000;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const on = await measure(S.on);

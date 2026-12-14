@@ -28,6 +28,7 @@ import { context, getSession, noteShell, onSessionDeleted, registerSendGate, Sen
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
+import { sessionTmpEnv } from "../session-tmp.ts";
 import { runOutput, SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -124,7 +125,9 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
       const cwd = await sessionFolder(agent, conv, p.path, p.host ? (backends.get(p).path ?? true) : false); // (its worktree, or a team member's own folder: Stage 3.8f)
       const b = backends.get(p);
-      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal, ...(env && Object.keys(env).length ? { env } : {}) });
+      // (Stage 12.1v, D624) the session's temporary folder as TMPDIR, TMP and TEMP (a local project's)
+      const all = { ...(p.host ? {} : sessionTmpEnv(p.path, String(conv.id), { log })), ...env };
+      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal, ...(Object.keys(all).length ? { env: all } : {}) });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {

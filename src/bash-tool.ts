@@ -97,6 +97,11 @@ export function createSafeBashTool(opts: SafeBashOptions) {
       if (api?.env?.piaynRemote) return;
       execution.inheritEnv = false;
       execution.env = toolEnv(String(api?.env?.piaynHome ?? api?.env?.cwd ?? "/"));
+      // (Stage 12.1v, D624) the session's temporary folder, made now: the project's shell script turns it into TMPDIR,
+      // TMP and TEMP (src/host-shell.ts; none when its path is too long for sockets, src/session-tmp.ts tmpEnv)
+      const tmp = api?.env?.piaynTmp;
+      const t = tmp && typeof tmp.env === "function" ? tmp.env() : undefined;
+      if (t?.TMPDIR) execution.env.PIAYN_SESSION_TMP = t.TMPDIR;
     },
   }), opts);
 }

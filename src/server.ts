@@ -18,7 +18,7 @@ import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo, MemberWorktreeMade, MemberWorktreePlan } from "./teams.ts";
 import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./branch.ts";
 import { checkWorktreeSupport, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
-import { newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
+import { excludePiaynData, newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a; /.piayn/ excluded for a session's temporary folder, 12.1v)
 import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
 import { POSIX_PATHS } from "./path-flavor.ts"; // (a team member's worktree folder, Stage 11.9u)
@@ -39,6 +39,7 @@ import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the sessi
 import { taskGraphState, viewOnce } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
 import { parseHave, streamDeltas, streamGrows, streamWindow } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), every push (Stage 4.6a, D212), a growing item (Stage 5.7t5, D311)
 import { createSessionHub } from "./session-hub.ts"; // the sessions' SSE hub (Stage 9.0g, D440)
+import { sessionTmpDir, sessionTmpEnv } from "./session-tmp.ts"; // a session's temporary folder in its project (Stage 12.1v, D624)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -402,7 +403,10 @@ export async function serve(opts: ServeOptions) {
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
     // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
-    return createConfinedEnv(p.path, runner.shellPath, { fs: runner.fs, spillDir: paths.spill, homePath: runner.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), unconfined: true, log: (l) => log(`[${p.id}] ${l}`) });
+    // (Stage 12.1v, D624) the session's temporary folder (made at its first command): src/session-tmp.ts
+    const sid = String(t.conversationId);
+    const tmp = { dir: sessionTmpDir(p.path, sid), env: () => sessionTmpEnv(p.path, sid, { log: (l) => log(`[${p.id}] ${l}`), exclude: () => excludePiaynData(backends.get(p)) }) };
+    return createConfinedEnv(p.path, runner.shellPath, { fs: runner.fs, spillDir: paths.spill, homePath: runner.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), unconfined: true, log: (l) => log(`[${p.id}] ${l}`), tmp });
   };
   // (Stage 9.5g1, D449) a deleted session's worktree folder goes when it is finished: src/features/deleted.ts
 

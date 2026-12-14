@@ -14,6 +14,7 @@ import type { HelperPool } from "./fs-pool.ts";
 import { shellQuote as q, toolEnv } from "./host-shell.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { safeNamePart, HostExecEnv } from "./host-exec-env.ts";
+import type { SessionTmp } from "./session-tmp.ts";
 import { worktreeGoneText, worktreeRootOf } from "./worktree-gone.ts";
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
@@ -136,7 +137,7 @@ export function goneWorktree(root: string, cwd: string | undefined): string | un
  * with worktree-gone.ts worktreeGoneText (nothing runs, nothing in the root instead); the built-in folders' reads still
  * answer.
  */
-export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: HelperPool; spillDir?: string; homePath?: string; cwd?: string; contextRoot?: string; unconfined?: boolean; log?: (line: string) => void } = {}) {
+export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: HelperPool; spillDir?: string; homePath?: string; cwd?: string; contextRoot?: string; unconfined?: boolean; log?: (line: string) => void; tmp?: SessionTmp } = {}) {
   const rootReal0 = realpathSync(root);
   const homePath = opts.homePath ?? rootReal0;
   // the session's folder (Stage 2.3b: its worktree, inside the root); confinement stays the root
@@ -155,6 +156,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
     get(target, prop, receiver) {
       if (prop === "piaynHome") return homePath;
       if (prop === "piaynHostMode") return opts.unconfined === true;
+      if (prop === "piaynTmp") return opts.tmp; // (Stage 12.1v, D624) the session's temporary folder: the bash tool's TMPDIR, the prompt's line
       if (prop === "piaynRoot") return rootReal; // the project folder (context-files.ts never reads above it)
       // where the context files' walk stops (a worktree's own top folder: its AGENTS.md, not the root's copy too; the
       // root's file is still read when the worktree top has none, context-files.ts find)
