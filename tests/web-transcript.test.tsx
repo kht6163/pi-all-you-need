@@ -273,7 +273,23 @@ describe("following the end (scroll.ts)", () => {
       b.grow(300);
       b.log.dispatchEvent(new Event("scroll"));
       expect([stores().session.getState().stick, b.jump.hidden, b.log.scrollTop]).toEqual([true, true, 2200]);
-      b.grow(-300); b.log.scrollTop = 1900;
+      // (Stage 12.3f) that one's event at the very end: no scroll of ours to come; frames later the next state's scroll
+      // finds the log at its end (nothing moves). A state drawn shorter lowers the end, the layout
+      // moves the log up with it (the ResizeObserver sees it after that layout), more states grow the log before that
+      // scroll's event: ours too, still following, at the end again
+      b.log.dispatchEvent(new Event("scroll"));
+      for (let i = 0; i < 3; i++) frame();
+      scroll.followEnd(); frame();
+      b.grow(-17); b.log.scrollTop = b.log.scrollTop; watch!();
+      b.grow(300); b.log.dispatchEvent(new Event("scroll"));
+      expect([stores().session.getState().stick, b.jump.hidden, b.log.scrollTop]).toEqual([true, true, 2483]);
+      // its event at the very end; then a scroll of no hand away from the end (another view's "show it in the conversation"):
+      // not ours, it stops following
+      b.log.dispatchEvent(new Event("scroll"));
+      b.log.scrollTop = 1000; b.log.dispatchEvent(new Event("scroll"));
+      expect([stores().session.getState().stick, b.jump.hidden]).toEqual([false, false]);
+      act(() => { stores().session.setState({ stick: true }); });
+      b.grow(-283); b.grow(-300); b.log.scrollTop = 1900;
       // a reader's scroll up before the frame: it does not follow
       b.log.scrollTop = 1500; scroll.followEnd();
       act(() => { stores().session.setState({ stick: false }); });
