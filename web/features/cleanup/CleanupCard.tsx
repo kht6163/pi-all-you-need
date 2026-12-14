@@ -4,6 +4,7 @@
 // shows), a line says how many and a second button opens the sheet on them; none (or the ask failed): nothing more.
 // (Stage 11.9z, D604) A third: the worktrees and branches no session uses, one project at a time (the open session's
 // first) — no git runs until the sheet shows (an SSH project's host is not reached by the card).
+// (Stage 12.1v, D624) A fourth: the sessions' temporary files (nothing is looked at until the sheet shows).
 import { useEffect, useState } from "react";
 import { api } from "../../core/api.ts";
 import { useT } from "../../core/i18n.ts";
@@ -32,6 +33,8 @@ export function CleanupCard() {
       ) : null}
       <p className="field-hint cu-card-hint">{t("cleanup.gitCardHint")}</p>
       <button id="cu-open-git" className="btn btn-outline cu-open" type="button" onClick={() => openCleanup("git", page.currentProjectId?.() || "")}><Icon name="git-branch" /><span>{t("cleanup.gitOpen")}</span></button>
+      <p className="field-hint cu-card-hint">{t("cleanup.tmpCardHint")}</p>
+      <button id="cu-open-tmp" className="btn btn-outline cu-open" type="button" onClick={() => openCleanup("tmp")}><Icon name="file" /><span>{t("cleanup.tmpOpen")}</span></button>
     </>
   );
 }

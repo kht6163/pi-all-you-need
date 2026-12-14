@@ -10,9 +10,10 @@ import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/
 /** The age the sheet starts on (days not used; ./plan.ts CLEANUP_AGES has the others). */
 export const CLEANUP_AGE_FIRST = 30;
 
-export type Mode = "worktrees" | "sessions" | "orphans" | "git";
+export type Mode = "worktrees" | "sessions" | "orphans" | "git" | "tmp";
 /** (Stage 11.2d) What the sheet cleans up: the archived sessions, or the sessions left without their parent. */
-export type Kind = "archived" | "orphans" | "git";
+/** (Stage 12.1v, D624) or the sessions' temporary folders (GET /api/cleanup/tmp; the way "tmp", picks "t:<project>:<id>"). */
+export type Kind = "archived" | "orphans" | "git" | "tmp";
 export type Result = { mode: Mode; done: string[]; stayed: unknown[]; err: (Error & { code?: string; params?: Record<string, unknown> }) | null; /** (Stage 11.9z) the git kind's records only */ prune?: boolean };
 export type CleanupState = SheetState & {
   /** Each opening's number: an answer for an older one is dropped. */

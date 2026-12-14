@@ -329,7 +329,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
     expect([cleanup.getState().open, cleanup.getState().kind]).toEqual([true, "orphans"]);
     await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-row").length).toBe(3));
     expect([$("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.orphansTitle"), tt("cleanup.orphansLead"), false]);
-    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "true"], ["cu-kind:git", "false"]]); // (Stage 11.9z: the third kind)
+    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "true"], ["cu-kind:git", "false"], ["cu-kind:tmp", "false"]]); // (Stage 11.9z: the third kind; 12.1v: the fourth)
     const row = (id: string) => document.querySelector(`#cu-body .cu-row[data-id="${id}"]`)!;
     expect(row("8").querySelector(".cu-meta")!.textContent!.startsWith(`${tt("cleanup.orphanMember", { name: "rev", parent: "Lead" })} · proj · `)).toBe(true);
     expect(row("9").querySelector(".cu-meta")!.textContent!.startsWith(tt("cleanup.orphanSubagent", { parent: "#6" }))).toBe(true);
@@ -429,7 +429,7 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
     await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(10));
     expect(got).toEqual(["/api/cleanup/orphans", "/api/cleanup/git?project=p"]);
     expect([$("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.gitTitle"), tt("cleanup.gitLead"), false]);
-    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "false"], ["cu-kind:git", "true"]]);
+    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "false"], ["cu-kind:git", "true"], ["cu-kind:tmp", "false"]]);
     expect(($("cu-git-project") as HTMLSelectElement).value).toBe("p");
     expect(text("#cu-body .cu-ghead-text")).toEqual([tt("cleanup.gitNested"), tt("cleanup.gitPiayn"), tt("cleanup.gitOutside"), tt("cleanup.gitBranches")]);
     expect([...document.querySelectorAll("#cu-body .cu-grow")].map((r) => [(r as HTMLElement).dataset.key, (r as HTMLElement).dataset.remove])).toEqual([
@@ -560,4 +560,51 @@ describe("what is left of it in the page, and its texts", () => {
     withLocale("ko", () => expect(tt("cleanup.wtNote", { branch: "piayn/7" })).toBe("워크트리 폴더는 휴지통에 있는 동안 남고, 7일 뒤 함께 지워져요. 브랜치 piayn/7는 그 브랜치에만 있는 커밋이 있으면 남고, 없으면 함께 지워요.")); // (Stage 9.5g3: the trash, D449; 11.9t: the branch rule, D601)
   });
   // (Settings > Projects' deleteProject asks the project's look before the counts and adds its lines: tests/web-projects.test.tsx, Stage 8.5k)
+});
+
+describe("(Stage 12.1v, D624) the sessions' temporary files (GET/POST /api/cleanup/tmp)", () => {
+  const F = (id: string, more: Record<string, unknown>) => ({ projectId: "p", id, state: "deleted", bytes: 2048, files: 2, modifiedAt: Date.now() - 3_600_000, ...more });
+  const LOOK = { ms: 3, more: false, folders: [F("5", { state: "live", title: "Live one", busy: true }), F("6", { state: "trash", title: "Binned" }), F("7", { bytes: 4096, partial: true }), F("8", { bytes: null, files: null, modifiedAt: null })] };
+  const row = (id: string) => document.querySelector(`#cu-body .cu-grow[data-id="${id}"]`) as HTMLElement;
+  const box = (id: string) => row(id).querySelector("input[type=checkbox]") as HTMLInputElement;
+
+  test("the card's fourth button opens the sheet on it; each folder's session, project, size, files and change; those not in use ticked; a live one asks with a warning; the POST, the result, the look again", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const got: string[] = [], posts: unknown[] = [];
+    let after = false;
+    setApi(async (path, init) => {
+      got.push(path);
+      if (path === "/api/cleanup/orphans") return { sessions: [], more: false };
+      if (path === "/api/cleanup/tmp" && init?.method === "POST") { posts.push(JSON.parse(String(init.body))); after = true; return { done: [{ projectId: "p", id: "5" }, { projectId: "p", id: "6" }], stayed: [{ projectId: "p", id: "7", why: "failed" }] }; }
+      if (path === "/api/cleanup/tmp") return after ? { ms: 1, more: false, folders: [] } : LOOK;
+      throw new Error("HTTP 404");
+    });
+    const part = slots.list<{ args: unknown[] }>("settingsProjects")[0]!;
+    const view = render(createElement(part.Component, { args: [] }));
+    try {
+      await waitFor(() => expect($("cu-open-tmp").textContent).toBe(tt("cleanup.tmpOpen")));
+      expect(got).toEqual(["/api/cleanup/orphans"]); // (the card looks at no folder)
+      await act(async () => { $("cu-open-tmp").click(); });
+    } finally { view.unmount(); }
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(4));
+    expect([cleanup.getState().kind, $("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual(["tmp", tt("cleanup.tmpTitle"), tt("cleanup.tmpLead"), false]);
+    const { formatBytes } = await import("../web/lib/core-errors.ts");
+    expect(notes()).toContain(tt("cleanup.tmpSummary", { count: 4, size: formatBytes(8192) }));
+    const name = (id: string) => row(id).querySelector(".cu-name")!.textContent;
+    expect(["5", "6", "7", "8"].map(name)).toEqual(["Live one", "Binned", tt("cleanup.tmpGoneSession"), tt("cleanup.tmpGoneSession")]);
+    expect([row("5").querySelector(".cu-badge")!.textContent, row("6").querySelector(".cu-badge")!.textContent, row("7").querySelector(".cu-badge")]).toEqual([tt("cleanup.tmpBusy"), tt("cleanup.tmpTrash"), null]);
+    const sub = (id: string) => row(id).querySelector(".cu-gsub")!.textContent!;
+    expect([sub("5").startsWith(`proj · ${formatBytes(2048)} · ${tt("cleanup.tmpFiles", { count: 2 })} · `), sub("7").includes(tt("cleanup.tmpAtLeast", { size: formatBytes(4096) })), sub("8")]).toEqual([true, true, `proj · ${tt("cleanup.sizeNA")}`]);
+    expect(["5", "6", "7", "8"].map((id) => box(id).checked)).toEqual([false, true, true, true]);
+    expect((document.querySelector('#cu-body [data-cu="tmp"]') as HTMLElement).textContent).toBe(tt("cleanup.tmpRemove", { count: 3 }));
+    // a live one picked: the question warns; Cancel goes back
+    await act(async () => { box("5").click(); box("8").click(); });
+    await act(async () => { (document.querySelector('#cu-body [data-cu="tmp"]') as HTMLElement).click(); });
+    expect([document.activeElement?.id, notes().includes(tt("cleanup.tmpAskLive", { count: 1 }))]).toEqual(["cu-no", true]);
+    await act(async () => { (document.querySelector('#cu-body [data-cu="yes"]') as HTMLElement).click(); });
+    await waitFor(() => expect(notes()).toContain(tt("cleanup.tmpDone", { count: 2 })));
+    expect(posts).toEqual([{ folders: [{ projectId: "p", id: "5" }, { projectId: "p", id: "6" }, { projectId: "p", id: "7" }], live: true }]);
+    expect([notes().includes(tt("cleanup.tmpStayed", { count: 1 })), notes().includes(tt("cleanup.tmpNone"))]).toEqual([true, true]);
+    act(() => closeCleanup(false));
+  });
 });
