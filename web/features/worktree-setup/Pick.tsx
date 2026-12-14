@@ -6,16 +6,23 @@
 //   #<id>-lb, groups by name): typing narrows it (the names that hold the text; a list the server cut asks it again,
 //   GET …/branches?q=), ↑ ↓ move, Enter picks, Esc closes the list only (never the sheet), Tab or a press outside
 //   closes it. Not web/ui's Listbox: it closes every overlay ("open:overlay") when it opens, the sheet with them.
+//   (Stage 12.4k) Wider than a phone the box and list float: in the sheet's or the settings' modal frame (.confirm,
+//   .settings: position fixed, no filter) rather than in the row, fixed under the trigger like the menus (web/ui/menu-keys.ts
+//   placeUnder: above it when there is no room below, inside the window) — in the row the glass panel (overflow auto,
+//   backdrop-filter: a fixed child's box too) cut it at its left and bottom edges once the base's row wrapped. A scroll
+//   or a resize puts it under the trigger again. On a phone it stays in the flow (the sheet scrolls).
 //   (Stage 10.8d; design 01 §3) a branch's row has a gray line under its name: the session that uses it ("In use in
 //   session #12"), its last commit's time (relative, "3 days ago") and subject — what the server's list already says
 //   (src/branches.ts projectBranches); the native select cannot draw it.
 // - CopyPreview: the files a new worktree's copy would take now (GET …/worktree's copyPreview): how many and their
 //   size, the names (a click opens them), the line that the base may still leave some out (the last filter is made
 //   in the new worktree, src/worktrees.ts ignoredIn).
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { t, useT } from "../../core/i18n.ts";
 import { PartSelect } from "../../ui/select.tsx";
 import { Icon } from "../../ui/controls.tsx";
+import { placeUnder } from "../../ui/menu-keys.ts";
 import { formatBytes } from "../../lib/core-errors.ts";
 import { fetchBranches, loadBranches, shortRef, type WtBranch, type WtBranches, type WtCopyPreview, type WtLook } from "./api.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -23,6 +30,17 @@ import type { ApiError } from "../../core/globals.ts";
 
 /** More branches to pick than this: the search list. */
 export const SEARCH_AT = 9;
+/** (Stage 12.4k) The phone's width (./worktree-setup.css's media query): the search list in the flow, not floating. */
+const PHONE = "(max-width: 599px)";
+const phone = () => typeof matchMedia === "function" && matchMedia(PHONE).matches;
+/** (Stage 12.4k) The floating list `m` under its trigger `btn`: at least as wide as it (280 px or more, inside the window),
+ *  its right edge on the trigger's unless that would pass the panel's left edge (then its left edge on the trigger's). */
+function placePop(m: HTMLElement, btn: HTMLElement): void {
+  const r = btn.getBoundingClientRect(), w = Math.min(Math.max(r.width, 280), innerWidth - 16);
+  m.style.width = `${w}px`;
+  const panel = btn.closest(".cf-panel, .st-panel")?.getBoundingClientRect();
+  placeUnder(m, r, r.right - w >= (panel ? panel.left : 8) ? "right" : "left", w, m.offsetHeight);
+}
 type Opt = { value: string; label: string; b?: WtBranch };
 const pickable = (l: WtBranch[] | undefined) => (l ?? []).filter((b) => !b.masked);
 const refOpt = (b: WtBranch): Opt => ({ value: `ref:${b.ref}`, label: b.name, b });
@@ -118,10 +136,12 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
 }): ReactNode {
   const tr = useT();
   const [open, setOpen] = useState(false);
+  // (Stage 12.4k) where the floating list goes (its trigger's modal frame, else the body); null: in the flow
+  const [host, setHost] = useState<Element | null>(null);
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; local: Opt[]; remote: Opt[] } | null>(null);
   const [active, setActive] = useState(0);
-  const wrap = useRef<HTMLDivElement>(null), btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLInputElement>(null);
+  const wrap = useRef<HTMLDivElement>(null), btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLInputElement>(null), pop = useRef<HTMLDivElement>(null);
   const want = q.trim().toLowerCase(), hit = (o: Opt) => !want || o.label.toLowerCase().includes(want);
   const from = found && found.q === want ? found : { local, remote };
   const groups: [string, Opt[]][] = [["", top.filter(hit)], [tr("settings.projects.wt.local"), from.local.filter(hit)], [tr("settings.projects.wt.remote"), from.remote.filter(hit)]];
@@ -131,10 +151,22 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
   useEffect(() => {
     if (!open) return;
     box.current?.focus();
-    const outside = (e: PointerEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) close(false); };
+    const outside = (e: PointerEvent) => { const n = e.target as Node; if (wrap.current && !wrap.current.contains(n) && !pop.current?.contains(n)) close(false); };
     addEventListener("pointerdown", outside, true);
     return () => removeEventListener("pointerdown", outside, true);
   }, [open]);
+  // (Stage 12.4k) the floating list under its trigger: now, after each scroll outside it (the panel's), each resize (one
+  // that makes the window a phone's closes it)
+  useLayoutEffect(() => {
+    if (!open || !host) return;
+    const place = () => { if (pop.current && btn.current) placePop(pop.current, btn.current); };
+    place();
+    const scrolled = (e: Event) => { if (!pop.current?.contains(e.target as Node)) place(); };
+    const resized = () => { if (phone()) close(false); else place(); };
+    addEventListener("scroll", scrolled, true);
+    addEventListener("resize", resized);
+    return () => { removeEventListener("scroll", scrolled, true); removeEventListener("resize", resized); };
+  }, [open, host]);
   // (a list the server cut: the text asked of it too, a moment after the last key)
   useEffect(() => {
     if (!open || !cut || !want) return;
@@ -149,6 +181,7 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
   const toggle = () => {
     if (open) { close(true); return; }
     setActive(Math.max(0, shown.findIndex((o) => o.value === value)));
+    setHost(phone() ? null : btn.current?.closest(".confirm, .settings") ?? document.body);
     setOpen(true);
   };
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -158,7 +191,8 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
       if (e.key === "Enter" && shown[active]) pick(shown[active]!.value); else close(true);
       return;
     }
-    if (e.key === "Tab") { close(false); return; }
+    // (a floating list is not after the trigger in the page: the Tab goes on from the trigger)
+    if (e.key === "Tab") { if (host) btn.current?.focus(); close(false); return; }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     if (shown.length) setActive((a) => (e.key === "ArrowDown" ? Math.min(shown.length - 1, a + 1) : Math.max(0, a - 1)));
@@ -175,14 +209,15 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
       </div>
     );
   };
+  const float = (n: ReactNode) => (host ? createPortal(n, host) : n);
   return (
     <div ref={wrap} className="wts-pick">
       <button ref={btn} id={id} type="button" className="input wts-pick-btn" data-wt={wt} aria-haspopup="listbox" aria-expanded={open} aria-label={`${name}: ${current}`}
         disabled={disabled} onClick={toggle} onKeyDown={(e) => { if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); toggle(); } }}>
         <span className="wts-pick-val">{current}</span><Icon name="chevron-down" cls="wts-pick-chev" />
       </button>
-      {open ? (
-        <div className="wts-pop">
+      {open ? float(
+        <div ref={pop} className={host ? "wts-pop is-float" : "wts-pop"}>
           <input ref={box} id={`${id}-q`} className="input wts-pick-q" role="combobox" aria-expanded="true" aria-controls={`${id}-lb`} aria-autocomplete="list"
             aria-activedescendant={shown.length ? `${id}-o${Math.min(active, shown.length - 1)}` : undefined} aria-label={tr("worktree.base.search")}
             placeholder={tr("worktree.base.search")} value={q} spellCheck={false} autoComplete="off" onKeyDown={keys}

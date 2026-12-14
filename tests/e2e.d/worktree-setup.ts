@@ -16,6 +16,30 @@ let made: { pid: string; gate: string; repo: string; other: string; git: (cwd: s
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
 const SHEET = `(document.getElementById("wts-sheet") || { hidden: true })`;
+/**
+ * (Stage 12.4k) The base's open search list (#<id>-q's box, .wts-pop) whole on the screen: a point 8 px in from each of
+ * its corners is on the screen and hits the list itself — not cut by the sheet's or the settings' scrolling panel (a
+ * glass panel: overflow auto, backdrop-filter), not under anything. "" when whole, else what was cut. `scroll`: on a
+ * phone the list is in the flow (the sheet scrolls): scrolled to first.
+ */
+const whole = (q: string, scroll = false) => `(() => {
+  const n = document.getElementById(${JSON.stringify(q)})?.closest(".wts-pop");
+  if (!n) return "no list";
+  if (${scroll}) n.scrollIntoView({ block: "nearest" });
+  const r = n.getBoundingClientRect(), i = 8;
+  const bad = [[r.left + i, r.top + i], [r.right - i, r.top + i], [r.left + i, r.bottom - i], [r.right - i, r.bottom - i]]
+    .filter(([x, y]) => x < 0 || y < 0 || x > innerWidth || y > innerHeight || !n.contains(document.elementFromPoint(x, y)));
+  return bad.length ? JSON.stringify({ list: [r.left, r.top, r.right, r.bottom].map(Math.round), screen: [innerWidth, innerHeight], cut: bad.map((p) => p.map(Math.round)) }) : "";
+})()`;
+/** (Stage 12.4k) Settings > Projects > `pid`'s Worktree group open; its base's id. */
+async function settingsBase(page: Parameters<E2EStep["run"]>[0]["page"], pid: string): Promise<string> {
+  await page.eval(`__piayn.openSettings("projects")`);
+  const row = `.sp-row[data-project="${pid}"]`;
+  await page.until(`!!document.querySelector('${row} [data-act="worktree"]')`, "the project's row");
+  await page.eval(`(document.querySelector('${row} .wts-group') || document.querySelector('${row} [data-act="worktree"]').click(), true)`);
+  await page.until(`(document.querySelector('${row} [data-wt="base"]') || {}).tagName === "BUTTON" && !document.querySelector('${row} [data-wt="base"]').disabled`, "its base's search trigger");
+  return page.eval<string>(`document.querySelector('${row} [data-wt="base"]').id`);
+}
 
 export default [
   {
@@ -117,6 +141,8 @@ export default [
       await page.until(`document.getElementById("wts-base").tagName === "BUTTON"`, "the base's search trigger");
       await page.eval(`document.getElementById("wts-base").click()`);
       await page.until(`!!document.getElementById("wts-base-q")`, "the search box");
+      // (Stage 12.4k) the list whole: not cut at the sheet's left and bottom edges (its base row wraps at 1280 px)
+      expect(await page.eval<string>(whole("wts-base-q"))).toBe("");
       await page.eval(setValue("#wts-base-q", "wts/one", { events: ["input"] }));
       const inUse = await tr(page, "worktree.base.inSession", { id: sid });
       await page.until(`[...document.querySelectorAll("#wts-base-lb [role=option]")].some((o) => o.querySelector(".wts-opt-name")?.textContent === "wts/one" && (o.querySelector(".wts-opt-hint")?.textContent || "").startsWith(${JSON.stringify(inUse + " · ")}))`, "wts/one's row: its session, its time");
@@ -135,6 +161,14 @@ export default [
       await page.until(`${SHEET}.hidden && __piayn.homeEnv && __piayn.homeEnv.pid === ${JSON.stringify(pid)} && __piayn.homeEnv.env === "worktree" && __piayn.homeEnv.opts.branch === "wts/two"`, "kept for the next session");
       expect(await page.eval<string>(`document.getElementById("hm-env").textContent`)).toBe(await tr(page, "home.envWorktree"));
       await page.eval(`(__piayn.homeEnv = null, true)`);
+      // (Stage 12.4k) the same list in Settings > Projects > Worktree: whole too
+      const sb = await settingsBase(page, pid);
+      await page.eval(`document.getElementById(${JSON.stringify(sb)}).click()`);
+      await page.until(`!!document.getElementById(${JSON.stringify(sb + "-q")})`, "the settings' search box");
+      expect(await page.eval<string>(whole(sb + "-q"))).toBe("");
+      await page.eval(`document.getElementById(${JSON.stringify(sb + "-q")}).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await page.until(`!document.getElementById(${JSON.stringify(sb + "-q")})`, "the settings' list closed");
+      await page.eval(`__piayn.closeSettings()`);
     },
   },
   {
@@ -161,11 +195,19 @@ export default [
         await page.until(`!document.getElementById("wts-base-fetch").disabled && !document.getElementById("wts-base-fetch-err")`, "fetched, no refusal", 15_000);
         await page.eval(`document.getElementById("wts-base").click()`);
         await page.until(`!!document.getElementById("wts-base-q")`, "the search box");
+        expect(await page.eval<string>(whole("wts-base-q", true))).toBe("");
         await page.eval(setValue("#wts-base-q", "origin/fresh", { events: ["input"] }));
         await page.until(`[...document.querySelectorAll("#wts-base-lb [role=option] .wts-opt-name")].some((o) => o.textContent === "origin/fresh")`, "origin/fresh in the sheet's list");
         await page.eval(`document.getElementById("wts-base-q").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
         await page.eval(`document.getElementById("wts-close").click()`);
         await page.until(`${SHEET}.hidden`, "the sheet closed");
+        // (Stage 12.4k) the settings' list at 390 px: whole too
+        const sb = await settingsBase(page, pid);
+        await page.eval(`document.getElementById(${JSON.stringify(sb)}).click()`);
+        await page.until(`!!document.getElementById(${JSON.stringify(sb + "-q")})`, "the settings' search box");
+        expect(await page.eval<string>(whole(sb + "-q", true))).toBe("");
+        await page.eval(`document.getElementById(${JSON.stringify(sb + "-q")}).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        await page.eval(`__piayn.closeSettings()`);
         // the session's picker: Fetch (already fetched: nothing new, no refusal), its remote row picked
         git(other, "push", "-q", "origin", "fresh:fresh2");
         await page.eval(`(__piayn.openSession(${JSON.stringify(sid)}), true)`);
