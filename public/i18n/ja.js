@@ -5118,6 +5118,16 @@
     "err.webhook_no_session": "そのセッションはもうありません。",
     "err.bad_webhook_events": "イベントは push や issues.opened のような GitHub のイベント名で、{max} 個までです。ping だけではフィルターになりません(常に応答します)。汎用 Webhook には指定できません。",
 
+    // ---- webtools
+    // the web tools (Stage 12.4g, D637): the web-fetch switch and a web_fetch call's card line
+    "ext.web-fetch.title": "Webページ", // SHORT
+    "ext.web-fetch.desc": "エージェントが公開Webページ(ドキュメント、記事、README、JSON・テキストファイル)をMarkdownとして読めます。公開アドレスのみ(自宅・社内ネットワーク、tailnet、このコンピューターは拒否)、長いページは分けて読み、読んだページは15分間メモリにだけ保持します。リクエストはこのサーバーからpiaynと名乗って送られます。オフ: ツールなし。",
+    "wt.card.failed": "取得できませんでした",
+    "wt.card.whole": "全{total}文字",
+    "wt.card.part": "{total}文字中 {from}–{to}",
+    "wt.card.via.render": "レンダリング済み",
+    "wt.card.redirect": "{url} からリダイレクト",
+
     // ---- workflows
     // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
     "wf.card": "ワークフロー {name}",

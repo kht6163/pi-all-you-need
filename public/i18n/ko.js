@@ -5146,6 +5146,16 @@
     "err.webhook_no_session": "그 세션은 이제 없어요.",
     "err.bad_webhook_events": "이벤트는 push나 issues.opened 같은 GitHub 이벤트 이름이에요. {max}개까지 쓸 수 있고, ping만으로는 필터가 되지 않아요(늘 답해요). 일반 웹훅에는 쓸 수 없어요.",
 
+    // ---- webtools
+    // the web tools (Stage 12.4g, D637): the web-fetch switch and a web_fetch call's card line
+    "ext.web-fetch.title": "웹 페이지 읽기", // SHORT
+    "ext.web-fetch.desc": "에이전트가 공개 웹 페이지(문서, 글, README, JSON·텍스트 파일)를 Markdown으로 읽을 수 있어요. 공개 주소만 열고(집·회사 네트워크, tailnet, 이 컴퓨터는 거절), 긴 페이지는 나눠 읽으며, 읽은 페이지는 15분 동안 메모리에만 둬요. 요청은 이 서버에서 piayn이라고 밝히고 나가요. 끄면: 도구가 없어요.",
+    "wt.card.failed": "가져오지 못함",
+    "wt.card.whole": "{total}자 전체",
+    "wt.card.part": "{total}자 중 {from}–{to}",
+    "wt.card.via.render": "렌더링함",
+    "wt.card.redirect": "{url}에서 옮겨 옴",
+
     // ---- workflows
     // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
     "wf.card": "워크플로 {name}",

@@ -13,6 +13,7 @@ import { DESIGN_TOOL, designCall } from "./design/tool.ts";
 import { entryViewTable, type Stamp } from "./features/entry-views.ts";
 import { GOAL_CHECK_NOTES, GOAL_ENTRY_KIND, GOAL_EVENTS, GOAL_PREFIX, goalCheckNote, goalEntryText, MAX_CHECKS, type GoalEvent } from "./goals.ts";
 import { TODO_ENTRY_KIND, todoNudgeIds } from "./work-gate.ts"; // the todo waking's notes (Stage 11.9x, D606)
+import { WEB_TOOLS, webCall } from "./webtools/card.ts"; // the web tools' cards (Stage 12.4g, D637)
 import { NUM_ID } from "./ids.ts";
 import { isLimitResend } from "./limit-gate.ts";
 import { parked } from "./live-now.ts";
@@ -791,7 +792,10 @@ entryViews.register("pi.tool-result", {
     const prg = (tool?.name === PROGRESS_TOOL || tool?.name === TODO_TOOL) && !message.isError ? progressCall(message.details) : undefined;
     // workflow (Stage 5.2k): the subagent tool's workflow action ({op, run?, code?}; its card: public/app.d/workflows.js)
     const wfc = tool?.name === SUBAGENT_TOOL ? workflowCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, wfc ? { workflow: wfc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // web tools (Stage 12.4g, D637): a call's page or results as its card shows them (src/webtools/card.ts webCall;
+    // web/features/webtools)
+    const web = tool && WEB_TOOLS.has(tool.name) ? webCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, wfc ? { workflow: wfc } : {}, web ? { webtools: web } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

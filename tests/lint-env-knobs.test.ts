@@ -50,6 +50,7 @@ const OPS: Record<string, string> = {
   SKILLS_CHECK: "pin (off)", PRICES_URL: "pin (NO_PRICES)", UPDATE_ROOT: "pin (NO_UPDATE)", UPDATE_BUN: "pin (NO_UPDATE)",
   UPDATE_NPM: "pin (NO_UPDATE)", HOST_HOME: "pin (the commands' HOME: hostHomeEnv)", ARCHIFY_DIR: "pin (vendor/archify elsewhere)",
   WEB_CACHE: "pin (the web build's cache folder, shared by a test run)",
+  WEB_NET: "pin (off; loopback ports with PIAYN_STUB only: src/webtools/limits.ts webNet)",
 };
 /** Read where it is not guarded, but is guarded where it comes from: `file name` → why. */
 const KNOWN: Record<string, string> = {

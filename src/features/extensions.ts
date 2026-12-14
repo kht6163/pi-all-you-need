@@ -35,6 +35,7 @@
  *   todo 52 (src/todo.ts, Stage 11.9r, D598; default on — was progress 52, Stage 5.2e, default off, gone).
  *   background 53 (src/background.ts, Stage 3.9v; on by default).
  *   antigravity 54 (src/agy-tool.ts, Stage 9.5j, D451; default off; its tool only while background is on too).
+ *   web-fetch 55 (src/webtools/fetch-tool.ts, Stage 12.4g, D637; on by default).
  *   ask 57 (src/ask.ts, Stage 4.1d; on by default).
  *   skills-install 59 (src/features/skills-install.ts, Stage 11.1c, D560; default off).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its

@@ -5119,6 +5119,16 @@
     "err.webhook_no_session": "该会话已不存在。",
     "err.bad_webhook_events": "事件是 GitHub 事件名,如 push 或 issues.opened,最多 {max} 个;只写 ping 不构成筛选(ping 总会被应答)。通用 Webhook 不能设置事件。",
 
+    // ---- webtools
+    // the web tools (Stage 12.4g, D637): the web-fetch switch and a web_fetch call's card line
+    "ext.web-fetch.title": "网页", // SHORT
+    "ext.web-fetch.desc": "代理可以把公开网页(文档、文章、README、JSON 和文本文件)读取为 Markdown。只访问公开地址(拒绝家庭或公司网络、tailnet 和本机);长页面分段读取,读过的页面只在内存中保留 15 分钟。请求从本服务器发出,并标明来自 piayn。关闭:没有该工具。",
+    "wt.card.failed": "未能获取",
+    "wt.card.whole": "全部 {total} 个字符",
+    "wt.card.part": "{total} 个字符中的 {from}–{to}",
+    "wt.card.via.render": "已渲染",
+    "wt.card.redirect": "从 {url} 重定向",
+
     // ---- workflows
     // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
     "wf.card": "工作流 {name}",

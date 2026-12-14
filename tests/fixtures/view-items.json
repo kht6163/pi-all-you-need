@@ -2532,6 +2532,93 @@
        "timestamp": 1760000081000
       }
      ]
+    },
+    {
+     "id": 450,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "toolCall",
+         "id": "w1",
+         "name": "web_fetch",
+         "arguments": {
+          "url": "https://docs.example.com/guide"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "w2",
+         "name": "web_fetch",
+         "arguments": {
+          "url": "http://192.168.0.5/"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000090000
+      }
+     ],
+     "byTaskId": 900
+    },
+    {
+     "id": 451,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "w1",
+       "content": [
+        {
+         "type": "text",
+         "text": "<web-page url=\"https://docs.example.com/guide/start\" status=\"200\" type=\"text/html\" via=\"http\" chars=\"0-20000 of 84512\">\n# Guide\n</web-page>"
+        }
+       ],
+       "isError": false,
+       "details": {
+        "webtools": {
+         "kind": "fetch",
+         "url": "https://docs.example.com/guide",
+         "finalUrl": "https://docs.example.com/guide/start",
+         "status": 200,
+         "type": "text/html",
+         "via": "http",
+         "chars": 84512,
+         "offset": 0,
+         "length": 20000,
+         "title": "Guide"
+        }
+       },
+       "timestamp": 1760000090451
+      }
+     ]
+    },
+    {
+     "id": 452,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "w2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Refused: private address 192.168.0.5 (web_fetch reads public addresses only; use bash (curl) for a host on your network or this computer)."
+        }
+       ],
+       "isError": true,
+       "details": {
+        "webtools": {
+         "kind": "fetch",
+         "url": "http://192.168.0.5/",
+         "error": true
+        }
+       },
+       "timestamp": 1760000090452
+      }
+     ]
     }
    ],
    "docs": {
@@ -4092,6 +4179,49 @@
     "text": "mine",
     "entryId": 446,
     "at": 1760000081000
+   },
+   {
+    "type": "tool",
+    "id": "w1",
+    "name": "web_fetch",
+    "args": {
+     "url": "https://docs.example.com/guide"
+    },
+    "status": "done",
+    "output": "<web-page url=\"https://docs.example.com/guide/start\" status=\"200\" type=\"text/html\" via=\"http\" chars=\"0-20000 of 84512\">\n# Guide\n</web-page>",
+    "entryId": 450,
+    "at": 1760000090000,
+    "resultEntryId": 451,
+    "webtools": {
+     "kind": "fetch",
+     "url": "https://docs.example.com/guide",
+     "finalUrl": "https://docs.example.com/guide/start",
+     "status": 200,
+     "type": "text/html",
+     "via": "http",
+     "chars": 84512,
+     "offset": 0,
+     "length": 20000,
+     "title": "Guide"
+    }
+   },
+   {
+    "type": "tool",
+    "id": "w2",
+    "name": "web_fetch",
+    "args": {
+     "url": "http://192.168.0.5/"
+    },
+    "status": "error",
+    "output": "Refused: private address 192.168.0.5 (web_fetch reads public addresses only; use bash (curl) for a host on your network or this computer).",
+    "entryId": 450,
+    "at": 1760000090000,
+    "resultEntryId": 452,
+    "webtools": {
+     "kind": "fetch",
+     "url": "http://192.168.0.5/",
+     "error": true
+    }
    },
    {
     "type": "thinking",

@@ -5123,6 +5123,16 @@
     "err.webhook_no_session": "That session is gone.",
     "err.bad_webhook_events": "Events are GitHub event names such as push or issues.opened, {max} at most; ping alone is not a filter (it is always answered). A generic webhook takes none.",
 
+    // ---- webtools
+    // the web tools (Stage 12.4g, D637): the web-fetch switch and a web_fetch call's card line
+    "ext.web-fetch.title": "Web pages", // SHORT
+    "ext.web-fetch.desc": "The agent can read public web pages (docs, articles, READMEs, JSON and text files) as Markdown. Public addresses only (your home or work network, your tailnet and this computer are refused); long pages are read in parts, and pages read are kept in memory for 15 minutes. Requests leave this server saying they are piayn. Off: no tool.",
+    "wt.card.failed": "not fetched",
+    "wt.card.whole": "all {total} characters",
+    "wt.card.part": "{from}–{to} of {total} characters",
+    "wt.card.via.render": "rendered",
+    "wt.card.redirect": "redirected from {url}",
+
     // ---- workflows
     // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
     "wf.card": "Workflow {name}",

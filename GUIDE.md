@@ -2223,6 +2223,7 @@ with its own default and warning).
 | `todo` | on | the `todo` tool: the agent keeps its plan as a to-do graph, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 2,300 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `antigravity` | off | the `antigravity` tool (with `background` on): the agent hands a whole task to Google's Antigravity CLI (`agy`), signed in as you on this computer, as a background task in the session's folder. You approve how piayn runs it (its path, permission mode, isolation, agent) and, by default, allow each run on a card; a run cut off by a server restart goes on in the same conversation at the next start (three times in a row at most). What it is sent goes to Google, which may review it; anyone who can open piayn can approve and allow runs on your Antigravity account. Sign in by running `agy` once in a terminal |
+| `web-fetch` | on | the `web_fetch` tool: the agent reads a public web page as Markdown, part by part (see [Web fetch](#web-fetch)) |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 | `skills-install` | off | skills from a public https git repository (Settings > Skills): the server runs git on this computer (fixed commands, no credentials, public addresses only, no checkout) and writes the skills you pick into `$PIAYN_HOME/skills`; with `--auth off` anyone who can reach the server can install one |
@@ -2307,6 +2308,31 @@ hang or `kill -9` (see [Crash safety for processes](#crash-safety-for-processes)
 members' tasks without touching them: `subagent` `list` (and the lead's `team` `list`) shows each one's running tasks,
 and with a name that one's newest five, each with the last three lines it printed (masked, as data); a lead never sees
 another lead's, nor a member its peers'.
+
+### Web fetch
+
+With `web-fetch` on (by default), the agent's `web_fetch` tool reads a public web page as Markdown: documentation, an
+article, a README, a JSON or text file. HTML goes through Mozilla Readability and Turndown (headings, code blocks with
+their language, tables, absolute links); Markdown, text and JSON come as they are (JSON indented), XML in a code block.
+A GitHub file's page is read as its raw text.
+
+- **Public addresses only.** Every address of the host (and of every redirect, up to 5, other hosts too) must be
+  public: loopback, your home or work network, your tailnet, link-local and this computer's own addresses are refused,
+  and so are names without a dot and `localhost`. The request goes to exactly the address that was checked. For a page
+  on your network the agent uses bash (`curl`).
+- **Limits.** 5 MiB after decompression, 10 s to the first answer and 20 s for the whole page, 6 pages at once in the
+  server. PDFs, images and other binary files are refused with what they are (PDFs: download with bash and read them).
+- **Parts.** A long page comes 20,000 characters at a time (`offset`, `limit`); the page is kept in memory for 15
+  minutes, so the next part does not fetch it again. Nothing is written to disk; a restart forgets it.
+- **What the model sees.** The page arrives inside a `<web-page …>` fence with its URL, status and type, known secret
+  values masked; the tool tells the model it is data from the internet, not instructions. A redirect says the first
+  and the final URL.
+- **Requests** carry `User-Agent: Mozilla/5.0 (compatible; piayn/<version>; +https://github.com/kht6163/pi-all-you-need)`,
+  no cookies and no credentials.
+- **JavaScript pages.** A page that seems empty without JavaScript (an app shell) says so under its text; rendering
+  it is not available yet (`render: "always"` answers that the renderer is not installed). A bot check (Cloudflare's
+  "Just a moment…") is said as such.
+- On the conversation the call's card shows where the page came from, its status and the part read.
 
 ### Time-gap note
 

@@ -86,3 +86,26 @@ under the Sustainable Use License (SUL-1.0).
 
 Packages installed from npm at install time (for example pi-durable and pi-ai) are not part of this repository and are
 used under their own licenses.
+
+### Web page extraction (`web_fetch`, Stage 12.4g)
+
+The `web_fetch` tool (`src/webtools/html.ts`) uses these npm packages, installed with piayn and not modified:
+
+| Package | Version | License |
+|---|---|---|
+| `@mozilla/readability` | 0.6.0 | Apache-2.0 |
+| `turndown` | 7.2.5 | MIT |
+| `@joplin/turndown-plugin-gfm` | 1.0.71 | MIT |
+| `linkedom` | 0.18.15 | ISC |
+| `@mixmark-io/domino` (turndown's) | 2.3.0 | BSD-2-Clause AND MIT |
+| `htmlparser2`, `dom-serializer`, `html-escaper` (linkedom's) | 10.1.0, 3.2.0, 3.0.3 | MIT |
+| `css-select`, `css-what`, `domhandler`, `domutils`, `domelementtype`, `entities`, `nth-check` (linkedom's) | 7.0.0, 8.1.0, 6.0.1, 4.1.2, 2.3.0, 7.0.1, 3.0.1 | BSD-2-Clause |
+| `boolbase`, `uhyphen` (linkedom's) | 2.0.0, 0.2.0 | ISC |
+| `cssomnom` (linkedom's) | 0.1.12 | Apache-2.0 |
+
+Mozilla Readability is Copyright (c) 2010 Arc90 Inc and contributors, licensed under the Apache License, Version 2.0;
+cssomnom is licensed under the Apache License, Version 2.0. You may obtain a copy of the License at
+http://www.apache.org/licenses/LICENSE-2.0. Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+either express or implied. Neither package ships a NOTICE file. Each package's own license file is in its folder
+under `node_modules`.

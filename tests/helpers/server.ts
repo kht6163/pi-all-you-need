@@ -51,7 +51,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PATH TEST_PATH, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL, NO_UPDATE, NO_SKILLS); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL, NO_UPDATE, NO_SKILLS, NO_WEB); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -260,6 +260,12 @@ export function hostHomeEnv(home: string): { HOME: string; PIAYN_HOST_HOME: stri
  */
 export const NO_ENDPOINTS = { PIAYN_ENDPOINT_NET: "loopback" } as const;
 /**
+ * (Stage 12.4g, D637) Every test server's web tools refuse every request (src/webtools/limits.ts webNet: "off" is a pin,
+ * read without PIAYN_STUB), so a test never reaches the internet; the web tool tests open their loopback fixture's port
+ * with PIAYN_WEB_NET=loopback:<port> (a tests' knob: PIAYN_STUB=1 only).
+ */
+export const NO_WEB = { PIAYN_WEB_NET: "off" } as const;
+/**
  * (Stage 12.3g, D627) No short alias of a session's temporary folder (src/session-tmp.ts aliasBases): a test server never
  * makes links in the account's $XDG_RUNTIME_DIR or /tmp; a test that wants them gives its own folder.
  */
@@ -350,7 +356,7 @@ export const TEST_PATH = [...new Set([dirname(process.execPath), ...(gitBin ? [d
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_PS_CHECK, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...NO_TMP_ALIAS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PATH: TEST_PATH, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_PS_CHECK, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...NO_TMP_ALIAS, ...NO_WEB, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
