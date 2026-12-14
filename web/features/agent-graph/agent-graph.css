@@ -130,13 +130,13 @@
    box each with its small graph), the folded lines (Done n, Dropped n: small, muted, a count only). A group's state
    colours its left edge and its pill (--c, the job rules above). A chain card's line of links (B) under a dotted rule. */
 .amap-g{ margin:0 0 var(--s-3); border:1px solid var(--border); border-left:4px solid var(--c, var(--border-strong)); border-radius:12px; background:color-mix(in oklch, var(--bg) 60%, var(--surface)); }
-.amap-g-h{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:40px; padding:6px 12px; border-bottom:1px solid var(--border); border-radius:11px 11px 0 0; background:var(--surface); font-size:13px; }
+.amap-g-h{ display:flex; flex-wrap:nowrap; align-items:center; gap:4px 10px; min-height:40px; padding:6px 12px; border-bottom:1px solid var(--border); border-radius:11px 11px 0 0; background:var(--surface); font-size:13px; }
 .amap-g-h > .amap-st{ --stt:var(--c, var(--fg-muted)); }
-.amap-g-t{ font-weight:700; font-size:14px; }
-.amap-g-hint{ min-width:0; color:var(--fg-muted); font-size:12px; }
+.amap-g-t{ flex:none; white-space:nowrap; font-weight:700; font-size:14px; }
+.amap-g-hint{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; }
 .amap-g-n{ margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; }
-.amap-g-flow{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); }
-.amap-g-more{ margin-left:auto; }
+.amap-g-flow{ flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); }
+.amap-g-more{ flex:none; margin-left:auto; }
 .amap-g > .amap-graph{ margin:var(--s-3) var(--s-3) var(--s-2); } /* (a margin: the graph measures its clientWidth) */
 .amap-rows{ list-style:none; margin:0; padding:var(--s-2); display:flex; flex-direction:column; gap:4px; }
 .amap-row.amap-n{ flex-direction:row; align-items:center; gap:4px 10px; min-height:44px; padding:6px 10px 6px 13px; }
@@ -171,7 +171,7 @@
 .amap-n--done, .amap-n--completed, .amap-n--idle{ --st:var(--success); --stt:var(--success); }
 .amap-n--reported, .amap-n--blocked, .amap-n--stalled, .amap-n--held{ --st:var(--attn); --stt:var(--attn); }
 .amap-n--failed, .amap-n--stopped{ --st:var(--danger); --stt:var(--danger); }
-.amap-n--dropped .amap-tt{ text-decoration:line-through; color:var(--fg-muted); }
+.amap-n--dropped .amap-tt, .amap-n--dropped .amap-row-t{ text-decoration:line-through; color:var(--fg-muted); }
 @media (prefers-reduced-motion: no-preference){ .amap-pd--on{ animation:amap-pulse 2s ease-in-out infinite; } }
 @keyframes amap-pulse{ 50%{ opacity:.45; } }
 /* more contrast: the border at --border-strong, a 7 px stripe; forced colours: no stripe, a 2 px border, the pill's words */
@@ -209,6 +209,8 @@
   .amap-row .amap-row-t{ order:9; flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .amap-row .amap-by{ margin-left:auto; }
   .amap-g > .amap-graph{ margin:var(--s-2); }
+  .amap-g-h{ flex-wrap:wrap; }
+  .amap-chain .amap-g-flow{ order:9; flex:1 1 100%; }
 }
 
 /* (Stage 12.2f, D621; design 12.2 §3.4–§3.6) a card's detail, in the graph's place (Detail.tsx): its head (← Work map,
@@ -230,8 +232,8 @@
 .amap-d-who{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:0; font-size:13px; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
 .amap-d-who .amap-by{ margin-left:0; max-width:100%; }
 .amap-d-acts{ display:flex; flex-wrap:wrap; gap:8px; margin:0; }
-.amap-d-acts .amap-retry, .amap-d-peek{ display:inline-flex; align-items:center; margin:0; height:32px; padding:0 12px; border:1px solid var(--border-strong); border-radius:var(--r-md); color:var(--fg); text-decoration:none; font-size:13px; }
-.amap-d-acts .amap-retry:hover, .amap-d-peek:hover{ background:var(--hover); }
+.amap-d-acts .amap-retry{ display:inline-flex; align-items:center; margin:0; height:32px; padding:0 12px; border:1px solid var(--border-strong); border-radius:var(--r-md); color:var(--fg); text-decoration:none; font-size:13px; }
+.amap-d-acts .amap-retry:hover{ background:var(--hover); }
 .amap-d-err{ margin:0 0 var(--s-3); color:var(--danger); font-size:14px; }
 .amap-d-wait, .amap-d-none, .amap-d-more{ margin:0; color:var(--fg-muted); font-size:13px; }
 .amap-d-s{ margin:0 0 var(--s-4); }
@@ -297,8 +299,13 @@
 .amap-f-err{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; color:var(--danger); }
 .amap-f-err p{ margin:0; }
 .amap-f-main{ color:var(--fg); }
+/* (Stage 12.4b, D633) the box at the foot of a card's session preview (PeekFeedback.tsx): the pane's card ground there too */
+.amap-fpk{ flex:none; display:flex; flex-direction:column; max-height:50%; min-height:0; --amap-card:var(--surface); --amap-tint:12%; }
+:root[data-theme=dark] .amap-fpk{ --amap-card:var(--surface-2); --amap-tint:17%; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme=light]) .amap-fpk{ --amap-card:var(--surface-2); --amap-tint:17%; } }
+.amap-fpk > .amap-f{ max-height:none; }
 @media (max-width: 899px){
-  .amap-d-back, .amap-d-prev, .amap-d-next, .amap-d-quote, .amap-d-peek, .amap-d-view, .amap-d-acts .amap-retry{ min-height:44px; min-width:44px; }
+  .amap-d-back, .amap-d-prev, .amap-d-next, .amap-d-quote, .amap-d-view, .amap-d-acts .amap-retry{ min-height:44px; min-width:44px; }
   .amap-f{ padding:var(--s-2) var(--s-3) calc(var(--s-2) + env(safe-area-inset-bottom)); }
   .amap-f .amap-seg-b, .amap-f-send, .amap-f-main, .amap-f-tell{ min-height:44px; }
 }

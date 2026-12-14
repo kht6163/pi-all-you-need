@@ -35,8 +35,13 @@ export type PeekState = SheetState & {
   text: string;
   /** Asks the log to its end (a message sent). */
   bottom: number;
+  /**
+   * (Stage 12.4b, D633) Opened from a Work map card (its data-f key): the box at its foot is that card's feedback box
+   * (web/features/agent-graph/PeekFeedback.tsx), not a message box; "" otherwise.
+   */
+  card: string;
 };
-const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "", agent: "", under: [], h: null, last: null, conn: "", gone: false, sending: false, err: null, text: "", bottom: 0 });
+const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "", agent: "", under: [], h: null, last: null, conn: "", gone: false, sending: false, err: null, text: "", bottom: 0, card: "" });
 export const peekStore = createStore<PeekState>(() => initial());
 /** session id -> the box's unsent words (this page). */
 export const drafts = new Map<string, string>();
@@ -56,10 +61,10 @@ function start(): void {
  * Opens the preview of session `id` (another one's while it shows: that one in its place). `label`: its name; `kind`:
  * the icon; `opener`: where the focus goes back to.
  */
-export function peekOpen(id: unknown, o: { label?: string; kind?: string; agent?: string; opener?: Element | null } = {}): void {
+export function peekOpen(id: unknown, o: { label?: string; kind?: string; agent?: string; opener?: Element | null; card?: string } = {}): void {
   const sid = String(id || "");
   if (!/^\d{1,15}$/.test(sid) || sid === page.currentSession()) return;
-  const s = get(), label = String(o.label || ""), kind = String(o.kind || ""), agent = String(o.agent || "");
+  const s = get(), label = String(o.label || ""), kind = String(o.kind || ""), agent = String(o.agent || ""), card = String(o.card || "");
   if (s.open) { if (s.id !== sid) peekSwitch(sid, label, kind, agent); return; }
   // over another sheet (a board): that one stays, inert behind this one; else what a sheet's opening closes closes
   const box = document.getElementById("peek");
@@ -68,7 +73,7 @@ export function peekOpen(id: unknown, o: { label?: string; kind?: string; agent?
   for (const b of under) (b as HTMLElement).inert = true;
   if (box) document.body.append(box); // (after every sheet: it shows above the one it opened over)
   const opener = o.opener || (was && was !== document.body ? was : null);
-  set({ open: true, refocus: false, opener, under, id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
+  set({ open: true, refocus: false, opener, under, id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "", card });
   start();
 }
 /** Another session in the open preview (a link inside it): the stream, the box and the log are that one's. */
@@ -76,7 +81,7 @@ function peekSwitch(sid: string, label: string, kind: string, agent: string): vo
   const h = get().h;
   set({ h: null });
   h?.close();
-  set({ id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
+  set({ id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "", card: "" });
   start();
 }
 /** Closes it; refocus: the focus goes back to where it was opened from (the frame does it, after the sheets under it are live again). */

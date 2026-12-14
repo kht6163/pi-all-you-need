@@ -2,7 +2,7 @@
 // and that run (a at work, b after a): the workflow card's Graph opens the map (Stage 12.0c, D610: a pane beside the
 // conversation, opened by itself already — the plan shows; its edge widens it with ← and keeps the width) — the plan's band first, t2 under t1,
 // the run's band under it with b under a and an edge per dependsOn (Stage 12.1o, D617: top to bottom, no band wider than
-// the pane); a's card previews a's session over the sheet (Esc back to the sheet); at 390 px the same graph top to
+// the pane); a's card opens a's conversation over the map with its feedback box at the foot (Stage 12.4b, D633; Esc back); at 390 px the same graph top to
 // bottom, its edges, every card inside the screen (Stage 12.0d, D611: the map screen under the
 // top bar, in the log's place, its switch [Conversation | Map] on Map, one history step — Back, then Conversation,
 // return); a language switch redraws the words; Esc closes it. The run is cancelled at the end. (Stage 12.2a, D621) At
@@ -24,7 +24,7 @@ const tool = (name: string, args: unknown) => `STUB_TOOL:${name} ${JSON.stringif
 
 export default [
   {
-    name: "agent-graph (Stage 11.9y, D607): the workflow card's Graph opens the map — the plan's band, the run under its node, a card's detail and its peek, the phone's list, the language",
+    name: "agent-graph (Stage 11.9y, D607): the workflow card's Graph opens the map — the plan's band, the run under its node, a card's conversation and its feedback box (D633), the phone's graph, the language",
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
@@ -65,17 +65,15 @@ export default [
         const [h3, h1, h2] = await page.eval<string[][]>(`[${HUE("todo/t3")}, ${HUE("todo/t1")}, ${HUE("todo/t2")}]`);
         const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
         expect([h3![0] === live, h3![1] === live, new Set([h3![0], h1![0], h2![0]]).size]).toEqual([true, true, 3]);
-        // (Stage 12.2f) a's card shows its detail; its View session previews a's session over the map; Esc closes the
-        // preview, the detail stays; ← Work map: the graph
+        // (Stage 12.4b, D633; before, Stage 12.2f: its detail, then View session) a's card (a node with a session of its
+        // own) opens a's conversation over the map, the card's feedback box at its foot in the message box's place; Esc:
+        // the map, the focus on a's card
         expect(await page.eval<string[]>(`[${CARD(`${run}/a`)}.tagName, ${CARD(`${run}/a`)}.getAttribute("role")]`)).toEqual(["DIV", "button"]);
         await page.eval(`${CARD(`${run}/a`)}.click()`);
-        await page.until(`document.querySelector("#amap-map .amap-d-peek")?.dataset.peekKind === "workflow"`, "a's detail");
-        await page.eval(`document.querySelector("#amap-map .amap-d-peek").click()`);
-        await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the preview over the map");
+        await page.until(`!document.getElementById("peek").hidden && ${layers(1)} && document.querySelector("#peek .amap-f") && !document.getElementById("peek-form") && !document.querySelector("#amap-map .amap-d")`, "a's conversation, its feedback box");
+        expect(await page.eval<boolean>(`(() => { const f = document.querySelector("#peek .amap-f").getBoundingClientRect(), p = document.querySelector("#peek .peek-panel").getBoundingClientRect(); return Math.abs(f.bottom - p.bottom) <= 2 && f.left >= p.left - 1 && f.right <= p.right + 1; })()`)).toBe(true);
         await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)} && document.querySelector("#amap-map .amap-d")`, "the detail again");
-        await page.eval(`document.querySelector("#amap-map .amap-d-back").click()`);
-        await page.until(`${SHOWN} && ${CARD(`${run}/a`)}`, "the map again");
+        await page.until(`document.getElementById("peek").hidden && ${SHOWN} && ${layers(0)} && document.activeElement?.dataset?.f === ${JSON.stringify(`${run}/a`)}`, "the map again, the focus on a's card");
         // a phone: the same graph top to bottom, its edges, every card inside the screen (D617; before, a list)
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && document.querySelector('#amap-map [data-band="run:${run}"] svg.amap-edges')?.querySelectorAll("path.amap-e").length === 1 && ${Y("todo/t2")} > ${Y("todo/t1")} && ${FITS}`, what: "the graph on the phone, inside the screen" });
         expect(await page.eval<string[]>(LOOKS)).toEqual([]);

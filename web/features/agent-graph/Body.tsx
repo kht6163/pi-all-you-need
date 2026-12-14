@@ -22,6 +22,10 @@
 // session" does: D607's peek moved there), mine no longer unfolds its note (the detail has it); the working-now box's
 // rows open their card's detail too. Back (its ← Work map, Esc, a phone's Back) shows the graph where it was: its scroll
 // and the focus on the card. A card's badge line says how many times a person's redo reopened it (state `reopened`).
+// (Stage 12.4b, D633: back as before 12.2f) a card with a session of its own (a subagent's, a team member's, a workflow
+// node's; a step handed to one) opens that session's conversation — the preview (D607), its feedback box at its foot
+// (PeekFeedback.tsx) — by click, Enter, Space or the working-now box's row; only the others (mine, one not started)
+// show the detail, whose ↑ ↓ step through those only.
 // (Stage 12.2g, D623) The live region's sentence is the store's (`said`: the detail's feedback box says there too); the
 // summary's "Needs a check" counts the feedback answers this browser has not seen (auto.ts answersNew) and goes to them.
 // (Stage 12.3b, D625; design jobs §1) A plan of more than one job (state progress.jobs, lib mapJobs): under the head the
@@ -54,6 +58,7 @@ import { wfAsk } from "../workflows/ask.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { agm, closeAgentMap, closeDetail, openDetail, say } from "./store.ts";
+import { peekOpen } from "../peek/store.ts";
 import { answersNew } from "./auto.ts";
 import type { DetailTarget } from "./Detail.tsx";
 
@@ -461,6 +466,12 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
   return undefined;
 }
 
+/** (Stage 12.4b, D633) Card `k`'s facts from the session's state alone (its preview's feedback box, PeekFeedback.tsx); undefined: no such card now. */
+export function cardTarget(t: T, k: string, state: any, now: number): DetailTarget | undefined {
+  const m = agentMap(state);
+  return detailOf(t, k, m, mapProgress(state), mapFeedback(state), now, state, reopenedOf(state), mapJobs(state, m));
+}
+
 /** A band: its head (a fold button with its title and words) and, unfolded, its body. */
 function Band({ id, title, words, folded, onFold, sub, children }: { id: string; title: ReactNode; words?: string; folded: boolean; onFold: () => void; sub?: boolean; children?: ReactNode }) {
   return (
@@ -698,7 +709,15 @@ export function AgBody() {
   const kept = useRef({ top: 0, shown: "", sid });
   /** (Stage 12.4b) a card to focus once the folds opened for it show it. */
   const pending = useRef("");
-  const openD = (k: string) => { if (body.current) kept.current.top = body.current.scrollTop; setCur(k); openDetail(k); };
+  // (Stage 12.4b, D633) a card with a session of its own (a subagent's, a team member's, a workflow node's): its
+  // conversation (the preview, D607 — as before Stage 12.2f), its feedback box at the foot; the others (mine): the detail
+  const openD = (k: string) => {
+    const f = detailOf(t, k, m, prog, fbs, now, state, reo, jobs);
+    setCur(k);
+    if (f?.sid) { peekOpen(f.sid, { label: f.peekName, kind: f.peekKind, opener: card(k) ?? null, card: k }); return; }
+    if (body.current) kept.current.top = body.current.scrollTop;
+    openDetail(k);
+  };
   useLayoutEffect(() => {
     if (detail) { kept.current.shown = detail; setCur(detail); return; }
     const k = kept.current.shown;
@@ -720,7 +739,9 @@ export function AgBody() {
     return () => { if (f) cancelAnimationFrame(f); };
   }, [detail]);
   useEffect(() => { if (kept.current.sid !== sid) { kept.current.sid = sid; closeDetail(); } }, [sid]);
-  const target = detail ? detailOf(t, detail, m, prog, fbs, now, state, reo, jobs) : undefined;
+  const found = detail ? detailOf(t, detail, m, prog, fbs, now, state, reo, jobs) : undefined;
+  // (Stage 12.4b, D633) its ↑ ↓: the cards of its band that show a detail (those with a session open their preview)
+  const target = found && { ...found, order: found.order.filter((k) => k === found.k || !detailOf(t, k, m, prog, fbs, now, state, reo, jobs)?.sid) };
   useEffect(() => { if (detail && !target) closeDetail(); }, [detail, !target]);
   // (Stage 12.3b) opened for a job (a job chip) or for a run a node of a job handed work to: that job's band shows
   // (the filter all when it hid it, unfolded) and the pane goes to it

@@ -1546,8 +1546,11 @@ replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
 **Work map** (Stage 11.9y as the agent map; a pane since Stage 12.0c; named Work map in every language since Stage
 12.2a): the open session's to-do plan (its To-do band, or a band per job), a workflow run a step handed work to under
-that step, the other runs, the other agents (those no step names) and the ended workflows (one folded group); a linked
-session's card previews it. Inside a band (Stage 12.4b) the steps are grouped by what links them: first **Tasks**, the
+that step, the other runs, the other agents (those no step names) and the ended workflows (one folded group). A card with a
+session of its own (a subagent's, a team member's, a workflow node's, a step handed to one) opens that session's
+conversation over the map, with that card's feedback box where the message box would be (to whom, when, Tell the main
+agent too, Redo or Opinion only for an ended step); a card of yours, or one not started, opens a short detail in the
+map's place (decisions, calls, changes, the feedback sent, the same box; ← Work map or Esc goes back). Inside a band (Stage 12.4b) the steps are grouped by what links them: first **Tasks**, the
 open steps that wait for nothing and that nothing waits for, a row each; then a **Chain** box per set of linked steps,
 each its own small graph top to bottom (an arrow per wait; the box's head says its most urgent state and the chain in
 words, `a +3 → b → c`), the chains needing attention first, then those at work, then those waiting; a chain card's

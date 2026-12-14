@@ -167,7 +167,6 @@
     "ag.d.askedAt": "handed at {time}",
     "ag.d.tools": "{count, plural, one {# tool call} other {# tool calls}}",
     "ag.d.tokens": "{n} tokens",
-    "ag.d.peek": "View session",
     "ag.d.loading": "Loading…",
     "ag.d.asked": "Work handed",
     "ag.d.decisions": "Decisions",

@@ -2,8 +2,9 @@
 // drill-in at every width; a phone: one step more of history, Back the graph). Its head: ← Work map, ↑ ↓ (the band's
 // previous and next card, in the graph's order), Close; the state pill, the id, the level, what it waits for; the
 // whole title (h2); its owner (the chip, the model, the tools it may use), when the work was handed, its tool calls and
-// tokens; View session (the preview — a link, data-peek: what a linked card's click did before, D607) and Retry (a
-// failed workflow node). Its parts (h3): the work handed (the message sent, a node's brief), the decisions (oldest
+// tokens; Retry (a failed workflow node). (Stage 12.4b, D633) Only a card with no session of its own shows a detail (mine,
+// a step planned for an agent not started, a workflow node not started): a card with one opens its conversation (the
+// preview, D607, its feedback box at the foot: PeekFeedback.tsx) — the detail's View session is gone. Its parts (h3): the work handed (the message sent, a node's brief), the decisions (oldest
 // first, each with its source: the agent's decision, a note, a report, an output, the person's answer — and "Quote in
 // feedback", which gives its words to the feedback box: store quoteFeedback, the box is track E2's), what it did (an
 // ol of its last tool calls: a file's +/−, a test run's counts, a commit's hash and subject; reads in a row one line,
@@ -232,9 +233,8 @@ export function Detail({ target, parent, state, onBack, onStep, asking }: { targ
           </p>
           <h2 className="amap-d-h" tabIndex={-1} ref={head}>{target.title}</h2>
           <p className="amap-d-who">{target.chip}{owner.map((x, j) => <span key={j}>{x}</span>)}</p>
-          {target.sid || retry ? (
+          {retry ? (
             <p className="amap-d-acts">
-              {target.sid ? <a className="chip-btn amap-d-peek" href={`#${target.sid}`} data-peek={target.sid} data-peek-name={target.peekName} data-peek-kind={target.peekKind}>{t("ag.d.peek")}</a> : null}
               {retry ? <button className="chip-btn amap-retry" type="button" disabled={asking.includes(retry.run.id) || asking.includes(`${retry.run.id}/${retry.node}`)} onClick={() => void wfAsk(retry.run, "retry", [retry.node])}>{t("wf.retry")}</button> : null}
             </p>
           ) : null}

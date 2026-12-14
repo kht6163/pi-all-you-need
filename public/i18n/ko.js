@@ -189,7 +189,6 @@
     "ag.d.askedAt": "{time} 맡김",
     "ag.d.tools": "도구 {count}번",
     "ag.d.tokens": "토큰 {n}",
-    "ag.d.peek": "세션 보기",
     "ag.d.loading": "불러오는 중…",
     "ag.d.asked": "Work handed",
     "ag.d.decisions": "Decisions",

@@ -168,7 +168,6 @@
     "ag.d.askedAt": "{time} 交办",
     "ag.d.tools": "工具调用 {count} 次",
     "ag.d.tokens": "{n} 令牌",
-    "ag.d.peek": "查看会话",
     "ag.d.loading": "加载中…",
     "ag.d.asked": "Work handed",
     "ag.d.decisions": "Decisions",

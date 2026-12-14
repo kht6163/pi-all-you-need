@@ -27,6 +27,7 @@ await act(async () => { await import("../web/features/agent-graph/index.ts"); })
 const { openAgentMap, closeAgentMap, closeDetail, agm } = await import("../web/features/agent-graph/store.ts");
 const { agmSession, agmState, MAP_MIN } = await import("../web/features/agent-graph/auto.ts");
 const { BOX, GRAPH_WIDTH } = await import("../web/lib/agent-graph.ts");
+const { peekStore, peekClose } = await import("../web/features/peek/store.ts");
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
 function mapState(): any {
@@ -323,10 +324,20 @@ describe("the agent map pane", () => {
     expect(rows.map((r) => r.dataset.go)).toEqual(["todo/t2", "todo/t4", "todo/t7", "wf1/a", "todo/t5"]);
     expect([$("#amap-map .amap-now-h")!.textContent, rows[1]!.querySelector(".amap-now-d")!.textContent, rows[4]!.querySelector(".amap-now-d")!.textContent])
       .toEqual([`${tt("ag.nowTitle", { count: 4 })} · ${tt("ag.nowQueued", { count: 1 })}`, "runner · bash bun test", `runner · ${tt("ag.turnAfter", { id: "t4" })}`]);
+    // (Stage 12.4b, D633; old code: t4's detail) t4 (runner's: a session of its own) opens that session's preview, its
+    // feedback box at its foot (store `card`), no detail; t2 (mine) its detail; a run node's card by Space, an agent's: their preview
     await act(async () => { rows[1]!.click(); });
-    await waitFor(() => expect($('#amap-map [data-detail="todo/t4"]')).not.toBeNull());
+    const pk = () => { const p = peekStore.getState(); return [p.open, p.id, p.card, p.kind, p.label, agm.getState().detail]; };
+    expect(pk()).toEqual([true, "11", "todo/t4", "subagent", "runner", ""]);
+    await act(async () => { peekClose(false); });
+    await act(async () => { card("wf1/a").dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
+    expect(pk()).toEqual([true, "21", "wf1/a", "workflow", "auth · a", ""]);
+    await act(async () => { peekClose(false); });
+    await act(async () => { rows[0]!.click(); });
+    await waitFor(() => expect($('#amap-map [data-detail="todo/t2"]')).not.toBeNull());
+    expect(peekStore.getState().open).toBe(false);
     await act(async () => { closeDetail(); });
-    expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t4");
+    expect((document.activeElement as HTMLElement).dataset.f).toBe("todo/t2");
     // a card: the pill (its word and time: how long it took), the owner at the right, the whole title as its title, the badges (a linked session's)
     const t1 = card("todo/t1"), t4 = card("todo/t4"), t5 = card("todo/t5");
     expect([t1.querySelector(".amap-st")!.textContent, t1.querySelector(".amap-by--me")!.textContent, t1.querySelector(".amap-tt")!.getAttribute("title"), t1.querySelector(".amap-bd")])

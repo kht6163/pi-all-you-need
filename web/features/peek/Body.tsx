@@ -6,7 +6,8 @@
 // one), one request id per message until it is taken (lib.d/send-id.js). A deleted session says so and takes no message.
 // (Stage 10.0d, D471; sheet s6 Peek; Stage 10.4m, D502: a modal in the middle on every screen again) its
 // head has the child's model chip (another model than the parent's) and its read-only chip (the subagents' store).
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+// (Stage 12.4b, D633) Opened from a Work map card (store `card`): that card's feedback box in the message box's place.
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -31,6 +32,11 @@ import { liveClock } from "../../lib/core-tools.ts";
 import { plainClick } from "../../lib/core-ui.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
 import { otherMode, sendKey } from "../../lib/send-other.ts";
+import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
+
+/** (Stage 12.4b, D633) Opened from a Work map card: that card's feedback box in the message box's place (a lazy chunk, the map's). */
+const CardFeedback = lazy(() => chunk(withCss("agent-graph", import("../agent-graph/PeekFeedback.tsx"))).then((m) => ({ default: m.PeekFeedback })));
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const coarse = () => matchMedia("(pointer: coarse)").matches;
@@ -185,7 +191,8 @@ export default function Body() {
   const s = useStore(peekStore, (x) => x);
   const ta = useRef<HTMLTextAreaElement>(null), close = useRef<HTMLButtonElement>(null);
   // opened: the focus in its box (a phone's keyboard comes up only when asked for: there on Close)
-  useLayoutEffect(() => { ((page.desktop() ?? true) ? ta.current : close.current)?.focus(); }, []);
+  // (a Work map card's feedback box: it takes the focus itself once loaded, Close until then)
+  useLayoutEffect(() => { (((page.desktop() ?? true) && ta.current) || close.current)?.focus(); }, []);
   // a box that goes disabled drops the focus to the page: it stays in the preview (read before the box is disabled)
   const had = useRef(false);
   had.current = s.gone && !!ta.current && !ta.current.disabled && document.activeElement === ta.current;
@@ -216,6 +223,7 @@ export default function Body() {
       </div>
       <Log key={s.id} />
       <p className="peek-line" id="peek-line" role="status" hidden={!err}>{err}</p>
+      {s.card ? <Suspense fallback={null}><CardFeedback card={s.card} /></Suspense> : (
       <form className="peek-form" id="peek-form" data-sending={s.sending ? "" : undefined} onSubmit={(e) => { e.preventDefault(); void send(false); }}>
         <textarea
           className="peek-text" id="peek-text" rows={2} enterKeyHint="enter" aria-label={t("peek.textLabel")} ref={ta}
@@ -227,6 +235,7 @@ export default function Body() {
         />
         <button className="send peek-send" id="peek-send" type="submit" aria-label={t("peek.send")} title={t("peek.send")} disabled={s.gone || s.sending || !s.text.trim()}><Icon name="arrow-up" /></button>
       </form>
+      )}
     </>
   );
 }

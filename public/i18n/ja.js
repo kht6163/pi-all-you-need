@@ -167,7 +167,6 @@
     "ag.d.askedAt": "{time} に依頼",
     "ag.d.tools": "ツール {count} 回",
     "ag.d.tokens": "トークン {n}",
-    "ag.d.peek": "セッションを見る",
     "ag.d.loading": "読み込み中…",
     "ag.d.asked": "Work handed",
     "ag.d.decisions": "Decisions",
