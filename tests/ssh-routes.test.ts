@@ -5,9 +5,17 @@
 // stream, the peer in the log, the switch off, and the shared per-minute cap of the config-reading calls, [test]
 // included since Stage 6.6u (last: it holds for a minute). Since Stage 6.6a (D355) a local project holding $PIAYN_HOME
 // and the ssh folders stops nothing. A ProxyJump piayn cannot rebuild answers its why (Stage 6.6u, D359).
+// (Stage 12.3t) Every test here waits on real processes: a connection is a chain of about ten (the fake ssh's master,
+// probe and sync, the helper's hash, install, env, reap and bg — each a bun start), 0.5 s alone, 4.8-5.0 s on a
+// quarter of one core (load 36-52 in the merge lane), up to 9.9 s on a seventh. Each wait ends on its event (poll on
+// the state, the stream, the log); its cap and the test's timeout are only hang guards, sized for that chain on a
+// starved core (CONNECT_MS) and the timeout above the sum of a test's caps (TEST_MS). Nothing asserts a duration. Under bun's
+// default 5 s the runner cut "add" inside its own 10 s wait, and a timed-out test makes bun test SIGTERM every
+// subprocess the file spawned, beforeAll's server too: that server stopped (`503 server_starting {phase: "stop"}`,
+// src/early-listen.ts) and the six tests after it failed on its stop.
 // Run:
 //   bun test tests/ssh-routes.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SSH_PATHS } from "../src/ssh/types.ts";
@@ -16,6 +24,12 @@ import { client, sseEvents, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+
+/** A first connection's hang guard (see the header): its chain of about ten process starts on a starved core. */
+const CONNECT_MS = 20_000;
+/** Each test's hang guard (see the header): above the sum of a test's caps ("add": CONNECT_MS, 5 s, two waitLog 10 s). */
+const TEST_MS = 60_000;
+setDefaultTimeout(TEST_MS);
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-routes-");
@@ -84,7 +98,7 @@ describe("/api/ssh", () => {
     expect(a.status).toBe(201);
     id = a.j.host.id;
     expect(a.j.host).toMatchObject({ id, name: "Dev box", dest: "devbox", channels: 6, approved: hash, projects: 0 });
-    await poll("ready", async () => (await hostIn(id)).state === "ready", { ms: 10_000 });
+    await poll("ready", async () => (await hostIn(id)).state === "ready", { ms: CONNECT_MS });
     await poll("event: ssh ready", () => events.slice(before).some((e) => e.hosts.some((h: any) => h.id === id && h.state === "ready")), { ms: 5000 });
     const ev = events.at(-1);
     expect(Object.keys(ev).sort()).toEqual(["boot", "hosts", "rev"]);
@@ -170,5 +184,5 @@ describe("/api/ssh", () => {
     expect((await c.post("/api/ssh/resolve", { dest: "other" })).j.code).toBe("resolve_rate");
     expect((await c.post("/api/ssh/hosts", { dest: "other", expect: "0".repeat(64) })).j.code).toBe("resolve_rate");
     expect(f.calls().length).toBe(before);
-  }, 20_000);
+  });
 });
