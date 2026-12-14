@@ -23,11 +23,14 @@
  *
  * GET /api/sessions/<parent>/feedback[?key=<key>]: {items: [...]} (oldest first, display-masked; no request ids).
  *
- * State (order 87, hub): {feedback: {[key]: {open, answered, failed?}}} — absent when the session has none.
+ * State (order 87, hub): {feedback: {[key]: {open, answered, failed?}}} — absent when the session has none; (Stage 12.3e)
+ * in a session others sent feedback to, {feedbackGot: {"<sender>:<id>": {state, at, takenAt?, answeredAt?}}} (its
+ * mirror, src/feedback-doc.ts FeedbackGotDoc: states and times only) — absent when it got none. Pushed again when a
+ * commit changed it (onFeedbackChanged: the sender and the receivers its items mirrored into), no timer.
  */
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, notePersonMessage, SessionGone, SessionMeta, type Agent } from "../agent.ts";
-import { FEEDBACK_TEXT, FeedbackDoc, feedbackCounts, feedbackOpen, FEEDBACK_OPEN, onFeedbackChanged, targetKind, targetName, type FeedbackDocState, type FeedbackItem, type FeedbackTarget, type FeedbackWhen } from "../feedback.ts";
+import { FEEDBACK_TEXT, FeedbackDoc, FeedbackGotDoc, feedbackCounts, feedbackOpen, FEEDBACK_OPEN, onFeedbackChanged, targetKind, targetName, type FeedbackDocState, type FeedbackGotState, type FeedbackItem, type FeedbackTarget, type FeedbackWhen } from "../feedback.ts";
 import { maskAll } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
 import { ProgressDoc } from "../progress.ts";
@@ -51,11 +54,16 @@ export const FEEDBACK_BODY_MAX = FEEDBACK_TEXT * 6 + 2048;
 
 const no = (e: Refusal) => refusalReply(e, "none");
 
-/** The state's field of `conv`. */
+/** The state's fields of `conv`: what it sent (its counts by key), what it got (its mirror). */
 export async function feedbackField(agent: Pick<Agent, "harness">, conv: any): Promise<Record<string, unknown>> {
-  const doc = await agent.harness.snapshot(FeedbackDoc, conv.id, context).catch(() => undefined) as FeedbackDocState | undefined;
-  if (!doc?.items?.length) return {};
-  return { feedback: feedbackCounts(doc) };
+  const [doc, got] = await Promise.all([
+    agent.harness.snapshot(FeedbackDoc, conv.id, context).catch(() => undefined) as Promise<FeedbackDocState | undefined>,
+    agent.harness.snapshot(FeedbackGotDoc, conv.id, context).catch(() => undefined) as Promise<FeedbackGotState | undefined>,
+  ]);
+  return {
+    ...(doc?.items?.length ? { feedback: feedbackCounts(doc) } : {}),
+    ...(got?.items && Object.keys(got.items).length ? { feedbackGot: got.items } : {}),
+  };
 }
 
 /** One feedback as GET shows it (display-masked; no request id or task). */
@@ -234,7 +242,7 @@ export function feedbackPoster({ json, log, agent }: { json: Json; log: Log; age
 
 export function registerFeedbackRoutes({ sessionRoute, json, log, agent, registerState, refreshState }: FeedbackRouteDeps): void {
   registerState("feedback", { order: 87, hub: true, load: (conv) => feedbackField(agent, conv) });
-  onFeedbackChanged((pid) => { void refreshState(pid, "feedback").catch(() => {}); });
+  onFeedbackChanged((sid) => { void refreshState(sid, "feedback").catch(() => {}); });
   const post = feedbackPoster({ json, log, agent });
   sessionRoute("feedback", {}, async ({ req, url, smallJson, conv, id, gone }) => {
     if (req.method === "GET") {

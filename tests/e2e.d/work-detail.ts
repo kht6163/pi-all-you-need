@@ -7,8 +7,9 @@
 // Stage 12.2g (D623): a person's feedback from the detail's box, the fake model all the way: sent to the subagent
 // (idle: a new run), taken, answered — the detail's list says answered with its words, the card's badge "answered", the
 // log's feedback card (the parent's: → t2 (worker)) answered; the box at the pane's foot inside it, a phone's too.
+// Stage 12.3e: with the subagent's log open, a feedback sent to it moves its card there to answered (no reopening).
 import { expect } from "bun:test";
-import { freshSession, layers, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValue, shown, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const MAP = `document.getElementById("amap-map")`;
 const SHOWN = `${MAP} && !${MAP}.hidden`;
@@ -67,7 +68,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      const psid = await freshSession(ctx);
       await submit(page, tool("subagent", { action: "spawn", name: "worker", message: "look around" }));
       await page.until(`!__piayn.busy && !__piayn.sending`, "the subagent spawned");
       await submit(page, tool("todo", { set: [{ id: "t1", title: "look around", state: "doing" }, { id: "t2", title: "run the check", state: "doing", after: ["t1"], by: { subagent: "worker" } }] }));
@@ -89,6 +90,18 @@ export default [
         await page.eval(`document.querySelector("#amap-map .amap-d-back").click()`);
         await page.until(`${CARD("todo/t2")}?.querySelector(".amap-b-ok")`, "t2's badge: answered");
         await page.until(`!__piayn.busy && !__piayn.sending`, "the main agent told (its run over)");
+        // (Stage 12.3e) the subagent's log open: a feedback sent meanwhile moves its card there, sent → answered (its
+        // state's mirror pushed; before, the card kept the sender's list as first read: not this feedback at all)
+        const kid = await page.eval<string>(`fetch("/api/sessions/${psid}/state").then((r) => r.json()).then((s) => s.subagents[0].id)`);
+        await page.eval(`location.hash = "#${kid}"`);
+        await page.until(`document.querySelector("#log .amap-fr.amap-fr--answered .amap-fr-src")`, "the subagent's log, the first feedback's card answered");
+        expect(await postFromPage(page, `/api/sessions/${psid}/feedback`, { key: `agent:subagent:${kid}`, text: "seen from the subagent", requestId: "wd-kid-open", tellParent: false })).toBe(202);
+        const KID_CARD = `[...document.querySelectorAll("#log .amap-fr")].find((n) => n.querySelector(".amap-fr-t")?.textContent === "seen from the subagent")`;
+        await page.until(`${KID_CARD}?.classList.contains("amap-fr--answered") && ${KID_CARD}.querySelectorAll(".amap-fr-st > span").length === 2`, "the new card in the open subagent's log: answered, taken");
+        await page.eval(`location.hash = "#${psid}"`);
+        await page.until(`${shown} === "${psid}" && !__piayn.busy`, "back in the main session");
+        await page.eval(`${SHOWN} || document.getElementById("amap-btn").click()`);
+        await page.until(`${SHOWN} && ${CARD("todo/t2")}`, "the map again");
         // a phone: the box inside the screen
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390`, what: "the map screen on the phone" });
         await page.eval(`${CARD("todo/t2")}.click()`);

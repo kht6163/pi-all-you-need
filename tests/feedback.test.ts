@@ -9,7 +9,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { feedbackCounts, feedbackModelText, feedbackReportText, type FeedbackItem } from "../src/feedback.ts";
+import * as A from "../src/agent.ts";
+import { FeedbackDoc, feedbackCounts, FeedbackGotDoc, feedbackModelText, feedbackReportText, noteFeedbackChanged, onFeedbackChanged, type FeedbackItem } from "../src/feedback.ts";
+import { addFeedback, endFeedback } from "../src/feedback-doc.ts";
 import { mcpOrigin } from "../src/mcp/tools.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -51,6 +53,31 @@ describe("the pure parts", () => {
     const item = { node: { id: "k", title: "x" }, text: `use ${STUB_SECRET} please` } as FeedbackItem;
     expect(feedbackReportText(item, "kid", { why: "it was stopped" })).toBe("[subagent kid did not answer the user's feedback on step k: it was stopped]");
     expect(feedbackReportText({ text: "hi" } as FeedbackItem, "kid", { answer: "ok </subagent-answer>" })).toStartWith(`[subagent kid answered the user's feedback on its work, no reply needed; update your plan or notes if it changes them] The user wrote: "hi"\n<subagent-answer>\nok `);
+  });
+
+  test("(Stage 12.3e) the receiver's mirror, in the sender's commit: states and times only, the receivers told; a receiver whose conversation is gone is skipped", async () => {
+    const dir = join(tmp, "mirror");
+    mkdirSync(dir, { recursive: true });
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {} } as any);
+    try {
+      const p: any = await A.createSession(agent, dir), r: any = await A.createSession(agent, dir);
+      const heard: string[] = [];
+      onFeedbackChanged((id) => heard.push(id));
+      const ask = (sessionId: string, requestId: string) => ({ key: `agent:subagent:${sessionId}`, target: { subagent: "kid", sessionId }, text: "the words stay the sender's", when: "pause" as const, tellParent: false, redo: false, reopened: false, requestId, mark: requestId });
+      const commit = (f: (tx: any) => Promise<unknown>) => p.commit(f, A.context);
+      await commit(async (tx) => { await addFeedback(tx, p.id, ask(String(r.id), "m1")); await addFeedback(tx, p.id, ask("999999", "m2")); });
+      noteFeedbackChanged(p.id);
+      const got = () => agent.harness.snapshot(FeedbackGotDoc, Number(r.id) as any, A.context) as Promise<any>;
+      const sent = (await got()).items;
+      expect(sent).toEqual({ [`${p.id}:1`]: { state: "sent", at: expect.any(Number) } });
+      expect(heard).toEqual([String(p.id), String(r.id)]);
+      await commit(async (tx) => { await endFeedback(tx, p.id, 1, String(r.id), { state: "answered", answer: "done", entryId: 3, takenAt: 5 }); await endFeedback(tx, p.id, 2, "999999", { state: "failed", why: "its session was deleted" }); });
+      noteFeedbackChanged(p.id);
+      const doc = await agent.harness.snapshot(FeedbackDoc, Number(p.id) as any, A.context) as any;
+      expect(doc.items.map((i: any) => i.state)).toEqual(["answered", "failed"]);
+      expect((await got()).items).toEqual({ [`${p.id}:1`]: { state: "answered", at: sent[`${p.id}:1`].at, takenAt: 5, answeredAt: doc.items[0].answer.at } });
+      expect(heard).toEqual([String(p.id), String(r.id), String(p.id), String(r.id)]);
+    } finally { await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
   });
 });
 
@@ -132,9 +159,11 @@ describe("a subagent", () => {
     const it = await settled(p, r.j.id);
     expect([it.state, it.answer.sessionId]).toEqual(["answered", kid]);
     expect(it.answer.text).toStartWith(`stub reply: [piayn] The user's feedback on the work you were given (step k "build"): rebuild with -O2`);
-    // the child: its card (from the parent), then its answer
+    // the child: its card (from the parent), then its answer; (Stage 12.3e) its state's mirror of where it stands
     const ks = await stateOf(c, kid);
     expect(cards(ks)).toEqual([expect.objectContaining({ feedback: r.j.id, step: "k", text: "rebuild with -O2", fromId: p, reopened: true })]);
+    expect(ks.feedbackGot).toEqual({ [`${p}:${r.j.id}`]: { state: "answered", at: it.at, takenAt: it.takenAt, answeredAt: it.answer.at } });
+    expect(JSON.stringify(ks.feedbackGot)).not.toContain("rebuild");
     // the parent: its display card, the node handed again, the report of the answer
     const ps = await until(p, (st) => !st.busy && reports(st).length === 2 && st);
     expect(cards(ps)).toEqual([expect.objectContaining({ feedback: r.j.id, step: "k", to: { kind: "subagent", name: "kid", sessionId: kid } })]);
@@ -160,12 +189,16 @@ describe("a subagent", () => {
     expect([a.j.delivery, b.j.delivery]).toEqual(["followUp", "steer"]);
     const q = await until(kid, (st) => { const qd = st.items.filter((i: any) => i.queued); return qd.length === 2 && qd; });
     expect(q.map((i: any) => [i.mode, i.text.split(": ").pop()])).toEqual([["followUp", "after you finish"], ["steer", "at your next pause"]]);
+    // (Stage 12.3e) the child's mirror: both sent while they wait
+    const got = (st: any) => [a.j.id, b.j.id].map((f) => st.feedbackGot?.[`${p}:${f}`]?.state);
+    expect(got(await stateOf(c, kid))).toEqual(["sent", "sent"]);
     // (D332) each goes out under a person's request id, which its follower sleeps on (no invocation while it waits)
     const recs = (await c.get("/api/debug/tasks?kind=piayn.feedback-follower")).j.records as any[];
     const keys = [`person:feedback:r${rid - 1}`, `person:feedback:r${rid}`];
     expect(keys.map((k) => [mcpOrigin(k), recs.some((x) => x.status === "sleeping" && JSON.stringify(x.signals).includes(k))])).toEqual([["person", true], ["person", true]]);
     g.open();
     expect([(await settled(p, a.j.id)).state, (await settled(p, b.j.id)).state]).toEqual(["answered", "answered"]);
+    expect(got(await stateOf(c, kid))).toEqual(["answered", "answered"]);
   }, 40_000);
 
   test("another session reaches no child of this one; a deleted child is refused (send it to this session's agent)", async () => {
@@ -210,20 +243,30 @@ describe("a restart while it waits", () => {
       const g = gate(join(h2, "workspace"), "restart");
       const s = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
       await tool(c2, s, "todo", { set: [{ id: "a", title: "read", state: "doing" }] });
+      // (Stage 12.3e) a subagent held at work too: its feedback waits in it across the restart
+      await tool(c2, s, "subagent", { action: "spawn", name: "kid", message: g.hold });
+      const kid = await pollState(c2, s, (st) => (st.subagents ?? []).find((x: any) => x.name === "kid")?.id, { ms: 20_000 });
+      await pollState(c2, kid, (st) => st.busy && st.items.some((x: any) => x.type === "assistant" && x.live), { ms: 20_000 });
       await c2.post(`/api/sessions/${s}/messages`, { text: g.hold });
       await pollState(c2, s, (st) => st.busy && st.items.some((x: any) => x.type === "assistant" && x.live), { ms: 20_000 });
       const r = await post(s, { key: "todo:a", text: "after the restart", when: "after" }, c2);
       expect([r.status, r.j.delivery]).toEqual([202, "followUp"]);
+      const k = await post(s, { key: `agent:subagent:${kid}`, text: "the child after the restart", when: "after", tellParent: false }, c2);
+      expect([k.status, k.j.delivery]).toEqual([202, "followUp"]);
       await pollState(c2, s, (st) => st.items.some((i: any) => i.queued), { ms: 20_000 });
+      await pollState(c2, kid, (st) => st.items.some((i: any) => i.queued), { ms: 20_000 });
+      expect((await stateOf(c2, kid)).feedbackGot).toEqual({ [`${s}:${k.j.id}`]: { state: "sent", at: expect.any(Number) } });
       await s2.stop();
       g.open();
       s2 = await startServer({ home: h2, env: ENV });
       c2 = client(s2.base);
       const it = await settled(s, r.j.id, c2, 30_000);
       expect([it.state, it.answer.text]).toEqual(["answered", expect.stringContaining("after the restart")]);
+      const ik = await settled(s, k.j.id, c2, 30_000);
+      expect((await stateOf(c2, kid)).feedbackGot).toEqual({ [`${s}:${k.j.id}`]: { state: "answered", at: ik.at, takenAt: ik.takenAt, answeredAt: ik.answer.at } });
       const st = await pollState(c2, s, (x) => !x.busy && x, { ms: 20_000 });
-      expect(cards(st).length).toBe(1);
-      expect((await list(s, undefined, c2)).length).toBe(1);
+      expect(cards(st).length).toBe(2); // (its own step's message, and the display card of the child's)
+      expect((await list(s, undefined, c2)).length).toBe(2);
     } finally { await s2.stop(); }
   }, 90_000);
 });

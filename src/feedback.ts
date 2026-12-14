@@ -25,15 +25,15 @@
  */
 import { defineExtension, defineTask } from "@earendil-works/pi-durable";
 import { BACKGROUND, notifyFor, parkUntilEnded, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
-import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FeedbackDoc, feedbackOpen, noteFeedbackChanged, targetKind, type FeedbackAsk, type FeedbackDocState, type FeedbackItem, type FeedbackOutcome } from "./feedback-doc.ts";
+import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FeedbackDoc, feedbackOpen, mirrorFeedback, noteFeedbackChanged, targetKind, type FeedbackAsk, type FeedbackDocState, type FeedbackItem, type FeedbackOutcome } from "./feedback-doc.ts";
 import { unfence } from "./fence.ts";
 import { errLine, maskClip, maskExec } from "./mask.ts";
 import { modelFailure, REPORT_PREFIX, REPORT_TAG, whyUnanswered, type PendingReport } from "./subagents.ts";
 import { LEAD, MESSAGE_ENTRY_KIND, teamAnswerText } from "./teams.ts";
 
 // (Stage 12.2e) the document, its types and helpers: src/feedback-doc.ts (named here as before)
-export { FEEDBACK_ANSWER, FEEDBACK_ENTRY_KIND, FEEDBACK_KEEP, FEEDBACK_OPEN, FEEDBACK_TEXT, FeedbackDoc, feedbackCounts, feedbackModelText, feedbackOpen, noteFeedbackChanged, onFeedbackChanged, targetKind, targetName } from "./feedback-doc.ts";
-export type { FeedbackAsk, FeedbackDocState, FeedbackItem, FeedbackState, FeedbackTarget, FeedbackWhen } from "./feedback-doc.ts";
+export { FEEDBACK_ANSWER, FEEDBACK_ENTRY_KIND, FEEDBACK_KEEP, FEEDBACK_OPEN, FEEDBACK_TEXT, FeedbackDoc, FeedbackGotDoc, feedbackCounts, feedbackModelText, feedbackOpen, noteFeedbackChanged, onFeedbackChanged, targetKind, targetName } from "./feedback-doc.ts";
+export type { FeedbackAsk, FeedbackDocState, FeedbackGot, FeedbackGotState, FeedbackItem, FeedbackState, FeedbackTarget, FeedbackWhen } from "./feedback-doc.ts";
 /** What the parent's report quotes of the person's text. */
 const QUOTE = 600;
 
@@ -126,7 +126,10 @@ export function createFeedback(deps: FeedbackDeps) {
   /** The item's state while it follows the message (a Stop held it: "held"; sent again: "sent"). */
   const mark = (runtime: any, context: any, id: number, state: "sent" | "held", next: any) => runtime.commit(async (tx: any) => {
     const it = (await tx.doc(FeedbackDoc, runtime.conversationId) as FeedbackDocState).items.find((i) => i.id === id);
-    if (it && it.state !== state && feedbackOpen(it)) it.state = state;
+    if (it && it.state !== state && feedbackOpen(it)) {
+      it.state = state;
+      await mirrorFeedback(tx, runtime.conversationId, it);
+    }
     return next;
   }, context).then(() => noteFeedbackChanged(runtime.conversationId));
   /** What came for the message under `key` (src/durable-wait.ts wokeFor, as the subagent reporter reads it); nothing yet: a sleep. */

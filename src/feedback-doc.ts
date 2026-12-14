@@ -62,6 +62,24 @@ export const FeedbackDoc = defineDoc<FeedbackDocState>({
   initial: () => ({ items: [], next: 1 }),
 });
 
+/**
+ * (Stage 12.3e) The receiver's mirror: in a session another one sent feedback to, where each of those stands — keyed
+ * "<sender>:<id>", its state and times only (no text, answer or tool name: those stay the sender's, read by its GET
+ * route). Written in the same commit as the sender's item (addFeedback, endFeedback, the follower's held / sent); the
+ * receiver's state field `feedbackGot` (src/features/feedback.ts), so the log's card in an open receiver follows it.
+ */
+export type FeedbackGot = { state: FeedbackState; at: number; takenAt?: number; answeredAt?: number };
+export type FeedbackGotState = { items: Record<string, FeedbackGot> };
+export const FeedbackGotDoc = defineDoc<FeedbackGotState>({
+  kind: "piayn.feedbacks-got",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  checkpointWhen: () => false,
+  fork: "initial", // a fork got none
+  initial: () => ({ items: {} }),
+});
+
 export const feedbackOpen = (i: Pick<FeedbackItem, "state">): boolean => i.state === "sent" || i.state === "held";
 export const targetKind = (t: FeedbackTarget): "me" | "subagent" | "team" | "workflow" => ("me" in t ? "me" : "subagent" in t ? "subagent" : "team" in t ? "team" : "workflow");
 /** A child's name; a workflow target's node. */
@@ -94,9 +112,39 @@ export function feedbackCounts(doc: FeedbackDocState | undefined): Record<string
 }
 
 // ---- who listens (src/features/feedback.ts: the state push) ----
-const listeners: ((parentId: string) => void)[] = [];
-export function onFeedbackChanged(fn: (parentId: string) => void): void { listeners.push(fn); }
-export function noteFeedbackChanged(parentId: unknown): void { for (const fn of listeners) { try { fn(String(Number(parentId))); } catch {} } }
+const listeners: ((sessionId: string) => void)[] = [];
+/** (Stage 12.3e) The receivers whose mirror a sender's commit wrote, told with the sender by its noteFeedbackChanged. */
+const touched = new Map<string, Set<string>>();
+/** `fn` hears of a session whose feedback changed: a sender (its FeedbackDoc), or a receiver (its mirror). */
+export function onFeedbackChanged(fn: (sessionId: string) => void): void { listeners.push(fn); }
+/** After a commit that changed sender `parentId`'s feedback: it and the receivers that commit's items mirrored into. */
+export function noteFeedbackChanged(parentId: unknown): void {
+  const pid = String(Number(parentId));
+  const ids = [pid, ...(touched.get(pid) ?? [])];
+  touched.delete(pid);
+  for (const id of ids) for (const fn of listeners) { try { fn(id); } catch {} }
+}
+
+/**
+ * Item `it` of sender `parentId` into its receiver's mirror (inside commit `tx`), when another session got it. A
+ * receiver whose conversation is gone (purged) is skipped: its document is not acquired, which leaves the commit as it
+ * was (pi-durable stores no document it did not acquire).
+ */
+export async function mirrorFeedback(tx: any, parentId: unknown, it: FeedbackItem): Promise<void> {
+  const sid = "sessionId" in it.target ? it.target.sessionId : "";
+  const pid = String(Number(parentId));
+  if (!/^\d{1,12}$/.test(sid) || sid === pid) return;
+  const doc = await (tx.doc(FeedbackGotDoc, Number(sid)) as Promise<FeedbackGotState>).catch(() => undefined);
+  if (!doc) return;
+  const key = `${pid}:${it.id}`;
+  delete doc.items[key]; // (the newest last: the oldest go first)
+  doc.items[key] = { state: it.state, at: it.at, ...(it.takenAt !== undefined ? { takenAt: it.takenAt } : {}), ...(it.answer ? { answeredAt: it.answer.at } : {}) };
+  const keys = Object.keys(doc.items);
+  for (const old of keys.slice(0, Math.max(0, keys.length - FEEDBACK_KEEP))) delete doc.items[old];
+  const set = touched.get(pid) ?? new Set<string>();
+  set.add(sid);
+  touched.set(pid, set);
+}
 
 /** What a person's feedback asks (the route checked it and found its receiver). */
 /** `mark`: the request id its message goes out with, marked a person's by the route (src/mcp/tools.ts personRequest, D332). */
@@ -139,6 +187,7 @@ export async function addFeedback(tx: any, convId: unknown, a: FeedbackAsk, task
     ...(a.reopened ? { reopened: true as const } : {}), requestId: a.requestId, state: "sent", ...(t !== undefined ? { task: t } : {}),
   };
   doc.items.push(item);
+  await mirrorFeedback(tx, convId, item);
   // the newest FEEDBACK_KEEP (one waiting for its answer stays)
   while (doc.items.length > FEEDBACK_KEEP) {
     const old = doc.items.findIndex((i) => !feedbackOpen(i));
@@ -163,5 +212,6 @@ export async function endFeedback(tx: any, parentId: unknown, id: number, sessio
   if (o.takenAfter !== undefined) it.takenAfter = o.takenAfter;
   if (o.answer !== undefined) it.answer = { text: maskClip(o.answer, FEEDBACK_ANSWER, { exec: true }), at: Date.now(), sessionId, entryId: o.entryId ?? 0 };
   if (o.why !== undefined) it.why = o.why; else delete it.why;
+  await mirrorFeedback(tx, parentId, it);
   return true;
 }

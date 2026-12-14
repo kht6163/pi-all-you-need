@@ -363,6 +363,19 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
         ["tm-msg amap-fr amap-fr--answered", "7", tt("ag.fr.toStep", { step: "t4", name: "runner" }), "#11", "make it shorter", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.takenAfter", { time: fmtClock(T0 + 60_000), tool: "edit" }), tt("ag.d.fb.answeredState")], "", ""],
         ["tm-msg amap-fr amap-fr--sent", "8", tt("ag.fr.about", { about: "t4 title t4" }), null, "and the tests", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.sentState")], tt("ag.fr.reopened"), "#5"],
       ]);
+      // (Stage 12.3e) the session that got it open (11, the subagent's): its state's mirror of 5's items moves its card —
+      // asked again, drawn over with the mirror; 5 gone (its GET fails): the mirror's last step
+      const got = () => host.querySelector<HTMLElement>(`.amap-fr[data-eid="8"]`)!;
+      const sent = { state: "sent", at: T0 }, answered = { state: "answered", at: T0, takenAt: T0 + 60_000, answeredAt: T0 + 120_000 };
+      W.fakeApi({ "/api/sessions/5/feedback": { items: [{ id: 2, at: T0, key: "todo:t4", state: "sent", text: "y" }] } });
+      await settle(() => { stores().session.setState({ sid: "11", state: { items: [], feedbackGot: { "5:2": sent } } }); });
+      await waitFor(() => expect(got().className).toBe("tm-msg amap-fr amap-fr--sent"));
+      W.fakeApi({ "/api/sessions/5/feedback": { items: [{ id: 2, at: T0, key: "todo:t4", state: "answered", text: "y", takenAt: T0 + 60_000, takenAfter: "edit", answer: { text: "ok", at: T0 + 120_000 } }] } });
+      await settle(() => { stores().session.setState({ sid: "11", state: { items: [], feedbackGot: { "5:2": answered } } }); });
+      await waitFor(() => expect([got().className, texts(".amap-fr-st > *", got())]).toEqual(["tm-msg amap-fr amap-fr--answered", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.takenAfter", { time: fmtClock(T0 + 60_000), tool: "edit" }), tt("ag.d.fb.answeredState")]]));
+      W.fakeApi({ "/api/sessions/5/feedback": new Error("HTTP 404") });
+      await settle(() => { stores().session.setState({ sid: "11", state: { items: [], feedbackGot: { "5:2": answered, "5:3": sent } } }); });
+      await waitFor(() => expect([got().className, texts(".amap-fr-st > *", got())]).toEqual(["tm-msg amap-fr amap-fr--answered", [tt("ag.d.fb.sent", { time: fmtClock(T0) }), tt("ag.d.fb.taken", { time: fmtClock(T0 + 60_000) }), tt("ag.d.fb.answeredState")]]));
     } finally {
       r.unmount();
       host.remove();
