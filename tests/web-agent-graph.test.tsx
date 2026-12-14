@@ -418,4 +418,27 @@ describe("the agent map pane", () => {
     // (all again for the tests after)
     await act(async () => { chips()[0]!.click(); closeAgentMap(); });
   });
+  // (Stage 12.3b; map-look's proposal) old code: opening scrolled to the card at work, the summary and the box above it out of sight
+  test("opening does not scroll away from the summary and the working-now box; a change of what works is followed", async () => {
+    try { localStorage.clear(); } catch {}
+    const went: string[] = [], was = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { went.push(this.dataset.f || this.dataset.run || this.dataset.job || this.className); };
+    try {
+      await open();
+      await waitFor(() => expect([!!$("#amap-map .amap-sum"), !!$("#amap-map .amap-now"), !!$('#amap-map [data-f="todo/t2"]')]).toEqual([true, true, true]));
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+      expect([went, $("#amap-map .amap-body")!.scrollTop]).toEqual([[], 0]);
+      // opened again (the button, a way in): still no scroll
+      await act(async () => { openAgentMap(); });
+      expect(went).toEqual([]);
+      // what works changes (t2 done; t4 handed off is the first at work now): the pane follows it
+      const s = mapState();
+      s.progress.nodes[1].state = "done";
+      await setState(s);
+      await waitFor(() => expect([...new Set(went)]).toEqual(["todo/t4"]));
+    } finally {
+      HTMLElement.prototype.scrollIntoView = was;
+      await act(async () => { closeAgentMap(); });
+    }
+  });
 });

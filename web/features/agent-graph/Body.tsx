@@ -619,9 +619,15 @@ export function AgBody() {
     const f = typeof requestAnimationFrame === "function" ? requestAnimationFrame(to) : 0;
     return () => { if (f) cancelAnimationFrame(f); };
   }, [seq, want, wantJob, !!jobs]);
+  // (Stage 12.3b; Stage 12.2a map-look's proposal) with the summary line or the working-now box at the top (they say
+  // what works), opening the pane (or opening it again, another session, the other view) does not scroll down to the
+  // card at work: it is followed only when what works changes (D607's following otherwise as before)
+  const followed = useRef<string | null>(null);
   useEffect(() => {
+    const at = `${sid}\u0000${follow}`, changed = followed.current !== null && followed.current.split("\u0000")[0] === sid && followed.current !== at;
+    followed.current = at;
     if (want) { [...(body.current?.querySelectorAll<HTMLElement>("[data-run]") ?? [])].find((x) => x.dataset.run === want)?.scrollIntoView?.({ block: "start" }); ours.current = Date.now(); return; }
-    if (!away) go(follow);
+    if (!away && (changed || !(many || rows.length))) go(follow);
   }, [follow, seq, want, graph]);
   const scrolled = () => { if (Date.now() - ours.current > 800) setAway(true); };
   // the roving tab stop: the card last focused while it shows, else the first card
