@@ -1111,7 +1111,7 @@ export async function serve(opts: ServeOptions) {
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends }) });
-  registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
+  registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend: (p) => quietBackend(p) }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
@@ -1130,7 +1130,7 @@ export async function serve(opts: ServeOptions) {
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, runners, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
-  const trash = registerDeleted({ route, json, log, agent, projects, backends, quietBackend, uploadsOf, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, revive: (id) => { goneIds.delete(id); }, onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(); }), dataDir: paths.data, dbPath }); // the trash, deleted sessions finished (Stage 9.5g1, D449)
+  const trash = registerDeleted({ route, json, log, agent, projects, backends, quietBackend, uploadsOf, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, revive: (id) => { goneIds.delete(id); }, onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(s.id); }), dataDir: paths.data, dbPath }); // the trash, deleted sessions finished (Stage 9.5g1, D449)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
   await trash.syncPurged(); // (Stage 9.5g2) what the start's purge did: the items of the purged sessions go, Spend keeps their labels (before listen and Spend's load)

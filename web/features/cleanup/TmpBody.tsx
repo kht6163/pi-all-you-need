@@ -1,4 +1,5 @@
-// (Stage 12.1v, D624) The cleanup sheet's temporary files kind: every local project's sessions' temporary folders
+// (Stage 12.1v, D624) The cleanup sheet's temporary files kind: every project's sessions' temporary folders (Stage 12.3g,
+// D627: an SSH project's on its host; a host not connected: a line, not waited for)
 // (<project>/.piayn/tmp/<session>, the $TMPDIR of their commands; GET /api/cleanup/tmp, asked when this shows), the most
 // recently changed first: the session's title (a deleted one's: "Deleted session"), its project, size, files and last
 // change. Those of sessions not in use are ticked; Remove picked asks in the sheet (a live session's folder: a warning
@@ -20,12 +21,16 @@ const set = (p: Partial<CleanupState>) => cleanup.setState(p);
 
 /** One folder as GET /api/cleanup/tmp answers it. */
 export type TmpFolder = { projectId: string; id: string; state: "live" | "trash" | "deleted"; title?: string; busy?: true; bytes: number | null; files: number | null; modifiedAt: number | null; partial?: true };
-export type TmpPlan = { folders: TmpFolder[]; more: boolean };
+/** (Stage 12.3g, D627) An SSH project whose host was not looked at: not connected, or its list failed. */
+export type TmpHost = { projectId: string; why: "offline" | "failed" };
+export type TmpPlan = { folders: TmpFolder[]; more: boolean; hosts?: TmpHost[] };
 /** The answer as the body reads it (anything else: no folders). */
 export function tmpPlanOf(r: unknown): TmpPlan {
   const x = r as { folders?: unknown; more?: unknown } | null;
   const folders = Array.isArray(x?.folders) ? (x!.folders as TmpFolder[]).filter((f) => f && typeof f.id === "string" && typeof f.projectId === "string") : [];
-  return { folders, more: x?.more === true };
+  const h = (r as { hosts?: unknown } | null)?.hosts;
+  const hosts = Array.isArray(h) ? (h as TmpHost[]).filter((x) => x && typeof x.projectId === "string" && (x.why === "offline" || x.why === "failed")) : [];
+  return { folders, more: x?.more === true, hosts };
 }
 /** A folder's pick key. */
 export const tmpPick = (f: Pick<TmpFolder, "projectId" | "id">) => `t:${f.projectId}:${f.id}`;
@@ -139,6 +144,11 @@ export function TmpBody({ s }: { s: CleanupState }) {
   if (s.plan === undefined && s.step !== "run") out.push(<Note key="loading" text={t("cleanup.tmpLoading")} />);
   else if (s.plan === null) out.push(<Note key="failed" cls="cu-error" text={t("cleanup.tmpFailed", { error: errText(s.err) })} />);
   else if (plan) {
+    // (Stage 12.3g) an SSH project's host not looked at: one line each, its project's name
+    for (const h of plan.hosts ?? []) {
+      const p = page.projectById(h.projectId);
+      out.push(<Note key={`host-${h.projectId}`} cls="cf-warn" text={t(h.why === "offline" ? "cleanup.tmpHostOff" : "cleanup.tmpHostFailed", { project: p ? projectLabel(p) : h.projectId })} />);
+    }
     if (!plan.folders.length) out.push(<Note key="none" text={t("cleanup.tmpNone")} />);
     else {
       const bytes = plan.folders.reduce((n, f) => n + (f.bytes ?? 0), 0);

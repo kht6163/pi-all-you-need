@@ -9,7 +9,9 @@
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { aliasName, tmpPromptLine } from "../src/session-tmp.ts";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -39,6 +41,12 @@ const MAC = process.platform === "darwin";
 /** (Stage 10.6r, D527) A macOS host's ssh_host section ends with the keychain's fixed line (src/ssh/remote-files.ts). */
 const MAC_KEYCHAIN_LINE = "On this macOS host the login keychain may be locked for this SSH connection: then gh, git credential helpers and other commands that use the keychain fail (exit 36, \"no oauth token\" or \"User interaction is not allowed\"). Ask the user to unlock it with [Unlock keychain] in Settings > SSH; never ask for the password in the chat and never run `security unlock-keychain` yourself.";
 let hostId = "", pid = "", rhome = "", root = "";
+/** (Stage 12.3g, D627) the alias folder of the sessions' temporary folders (on the host: the fake's host is this machine) */
+const aliasBase = join(tmp, "al");
+let aliasMax = 0;
+const tmpOf = (id: string) => join(root, ".piayn", "tmp", id);
+const aliasOf = (id: string) => join(aliasBase, aliasName(root, id));
+const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 // (Stage 6.2g) a value the server knows (PIAYN_STUB_SECRET; synthetic): the bash tool's window on the host shows no part
 const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
 
@@ -78,12 +86,19 @@ beforeAll(async () => {
   git(root, "init", "-q");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "first");
+  // (Stage 12.3g, D627) on the host: an old folder of a session that is gone and a new one — the host's sweep once
+  // the project is there (tests "the host down")
+  for (const id of ["876540", "765430"]) mkdirSync(tmpOf(id), { recursive: true });
+  const old = new Date(Date.now() - 3 * 24 * 3600_000);
+  utimesSync(tmpOf("876540"), old, old);
   // a remote project whose host is not in hosts.json (removed by hand): listed, unavailable ssh_no_host
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET }, seedProject: true, args: ["--code-mode", "off"] });
+  // (Stage 12.3g) a socket room shorter than the host's session folders: each gets a short alias, in this test's folder
+  aliasMax = join(aliasBase, aliasName(root, "123456")).length;
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET, PIAYN_TMP_ALIAS_BASES: aliasBase, PIAYN_TMP_PATH_MAX: String(aliasMax) }, seedProject: true, args: ["--code-mode", "off"] });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -214,6 +229,45 @@ describe("a remote project", () => {
     expect([(await q("view", "locked.txt")).j.text, (await q("raw", "locked.png")).status]).toEqual(["hidden\n", 200]);
     for (const p of [dir, file, png, page]) rmSync(p, { recursive: true, force: true });
   }, 30_000);
+
+  test("(Stage 12.3g, D627) a session's temporary folder on the host: TMPDIR (its short alias), /tmp refused, the prompt, the viewer, the cleanup sheet, the finishing", async () => {
+    const s = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect(tmpOf(s).length).toBeGreaterThan(aliasMax);
+    const want = `${aliasOf(s)}|${aliasOf(s)}|${aliasOf(s)}`;
+    const [b] = await runTools(c, s, 'STUB_BASH:printf "%s|%s|%s" "$TMPDIR" "$TMP" "$TEMP"');
+    expect([b.status, b.output, readlinkSync(aliasOf(s)), statSync(tmpOf(s)).mode & 0o777]).toEqual(["done", want, tmpOf(s), 0o700]);
+    expect(readFileSync(join(root, ".git", "info", "exclude"), "utf8").split("\n")).toContain("/.piayn/");
+    const bang = await c.post(`/api/sessions/${s}/shell`, { command: 'printf "%s|%s|%s" "$TMPDIR" "$TMP" "$TEMP"' });
+    expect(bang.status).toBe(202);
+    const done = await poll("the ! command", async () => ((await c.get(`/api/sessions/${s}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === bang.j.run.at && x.status !== "running"), { ms: 15_000 });
+    expect(done.output).toBe(want);
+    // write and edit under the host's /tmp: refused; through the alias: written in the project
+    const outside = `/tmp/piayn-st-${randomBytes(8).toString("hex")}/a.txt`;
+    const [o] = await runTools(c, s, `STUB_TOOL:write ${JSON.stringify({ path: outside, content: "x" })}`);
+    expect([o.status, o.output]).toEqual(["error", expect.stringContaining(`Tool call blocked: Write temporary files under $TMPDIR (${tmpOf(s)}), not /tmp.`)]);
+    expect(existsSync(outside)).toBe(false);
+    const [v] = await runTools(c, s, `STUB_TOOL:write ${JSON.stringify({ path: join(aliasOf(s), "via.txt"), content: "on the host\n" })}`);
+    expect([v.status, readFileSync(join(tmpOf(s), "via.txt"), "utf8")]).toEqual(["done", "on the host\n"]);
+    expect((await c.post(`/api/sessions/${s}/messages`, { text: "STUB_SECTION:session_tmp" })).status).toBe(202);
+    expect((await waitReply(c, s, "session_tmp=", 30_000)).text).toBe(`session_tmp=${tmpPromptLine(tmpOf(s), true)}`);
+    // a link to the file (the folder's path or the alias's): the viewer opens it on the host
+    for (const p of [join(tmpOf(s), "via.txt"), join(aliasOf(s), "via.txt")]) {
+      const r = await c.get(`/api/sessions/${s}/view?path=${encodeURIComponent(p)}`);
+      expect([r.status, r.j.kind, r.j.text]).toEqual([200, "text", "on the host\n"]);
+    }
+    // the cleanup sheet: listed with the local ones; a gone session's removed on the host
+    mkdirSync(tmpOf("987650"), { recursive: true });
+    writeFileSync(join(tmpOf("987650"), "left.bin"), "abcd");
+    const g = await c.get("/api/cleanup/tmp");
+    const rowOf = (id: string) => g.j.folders.find((x: any) => x.id === id && x.projectId === pid);
+    expect([rowOf(s), rowOf("987650"), g.j.hosts.filter((h: any) => h.projectId === pid)]).toEqual([expect.objectContaining({ state: "live", files: 1 }), expect.objectContaining({ state: "deleted", bytes: 4, files: 1 }), []]);
+    const rm = await c.post("/api/cleanup/tmp", { folders: [{ projectId: pid, id: "987650" }, { projectId: pid, id: s }] });
+    expect([rm.status, rm.j, existsSync(tmpOf("987650"))]).toEqual([200, { done: [{ projectId: pid, id: "987650" }], stayed: [{ projectId: pid, id: s, why: "live" }] }, false]);
+    // deleted for good: the folder and its alias go on the host
+    expect((await c.post(`/api/sessions/${s}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${s}/purge`, {})).status).toBe(200);
+    await poll("its folder and alias gone on the host", () => !existsSync(tmpOf(s)) && !lexists(aliasOf(s)), { ms: 15_000 });
+  }, 60_000);
 
   test("a worktree session: made on the host by its git and the helper's copy, its tools work there", async () => {
     writeFileSync(join(root, "new.txt"), "untracked\n");
@@ -354,6 +408,11 @@ describe("a remote project", () => {
     writeFileSync(join(rhome, "projb", "AGENTS.md"), `projb-${TAG}\n`);
     const pb = (await c.post("/api/projects", { host: hostId, path: "~/projb" })).j.id;
     const sb2 = String((await c.post("/api/sessions", { projectId: pb })).j.id);
+    // (Stage 12.3g, D627) a session with a temporary folder on the host, deleted for good while the host is down: its
+    // folder goes when the host is ready again
+    const st = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await runTools(c, st, "STUB_BASH:true"))[0].status).toBe("done");
+    expect(existsSync(tmpOf(st))).toBe(true);
     // (Stage 10.3x) a run that ends while the host is down (held open from before: its prompt read on the host): its
     // session's changed lines (known: the Changes view above) are counted again only over a connected host. The recount
     // (Stage 10.0e) started the host's master itself, which failed unreachable with its backoff, and the project's next
@@ -382,12 +441,26 @@ describe("a remote project", () => {
     const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "a.txt" })}`, 30_000);
     expect([r.status, r.output]).toEqual(["error", expect.stringMatching(/ssh_unreachable/)]);
     expect(await row()).toMatchObject({ available: false, reason: "ssh_unreachable" });
+    // (Stage 12.3g) the cleanup sheet: the host's projects a line each (not waited for); a delete for good: its folder
+    // on the host waits
+    const ct = await c.get("/api/cleanup/tmp");
+    expect([ct.status, ct.j.hosts.filter((h: any) => h.projectId === pid || h.projectId === pb), ct.j.folders.some((x: any) => x.projectId === pid)]).toEqual([200, [{ projectId: pid, why: "offline" }, { projectId: pb, why: "offline" }].sort((a, b) => a.projectId.localeCompare(b.projectId)), false]);
+    expect((await c.post("/api/cleanup/tmp", { folders: [{ projectId: pid, id: "876540" }] })).j.stayed).toEqual([{ projectId: pid, id: "876540", why: "offline" }]);
+    expect((await c.post(`/api/sessions/${st}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${st}/purge`, {})).status).toBe(200);
+    expect(existsSync(tmpOf(st))).toBe(true);
     // a route on the project: its clean refusal
     const v = await c.get(`/api/sessions/${sid}/view?path=a.txt`);
     expect([v.status, v.j.code, v.j.params]).toEqual([409, "project_unavailable", { reason: "ssh_unreachable" }]);
     f.fail("");
     expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status.state).toBe("ready");
     expect(await row()).toMatchObject({ available: true });
+    // (Stage 12.3g) ready again: the deleted session's folder goes; by now the host's sweep (a project's first ready
+    // after it was added: here or before) took beforeAll's old orphan, not the new folder (its dangling aliases: the
+    // same base as this server's own here, pruned by its start — tests/session-tmp.test.ts)
+    await poll("the deleted session's folder and the orphan gone on the host", () => !existsSync(tmpOf(st)) && !existsSync(tmpOf("876540")), { ms: 15_000 });
+    expect(existsSync(tmpOf("765430"))).toBe(true);
+    await waitLog(srv, `temporary folders of sessions that are gone, on host ${hostId}: 1 removed`);
     const [ok] = await runTools(c, sid, "STUB_BASH:echo again");
     expect([ok.status, ok.output]).toEqual(["done", "again\n"]);
   }, 90_000);

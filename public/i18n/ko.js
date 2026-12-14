@@ -1022,6 +1022,8 @@
     "cleanup.tmpLoading": "임시 폴더를 살펴보는 중…",
     "cleanup.tmpFailed": "임시 폴더를 살펴보지 못했어요: {error}",
     "cleanup.tmpNone": "임시 파일이 있는 세션이 없어요.",
+    "cleanup.tmpHostOff": "{project}: SSH 호스트가 연결되어 있지 않아 임시 파일을 보여 줄 수 없어요.",
+    "cleanup.tmpHostFailed": "{project}: SSH 호스트의 임시 파일 목록을 읽지 못했어요.",
     "cleanup.tmpSummary": "폴더 {count, plural, other {#개}}, {size} (최근에 바뀐 것부터).",
     "cleanup.tmpMore": "처음 {count}개만 보여요.",
     "cleanup.tmpGoneSession": "지워진 세션",

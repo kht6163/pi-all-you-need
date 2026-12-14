@@ -25,7 +25,9 @@ import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "../git-safe.ts";
 import { pathsOf } from "../path-flavor.ts";
 import { utf8Locale } from "../platform/index.ts";
 import { envPath } from "../search-path.ts";
-import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
+import { BackendError, type FsCalls, type HostTmp, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
+import { NUM_ID } from "../ids.ts";
+import type { HostTmpArgs, HostTmpFolder } from "../session-tmp.ts";
 import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-runner.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
@@ -142,7 +144,11 @@ export type RemotePromptSide = {
   commands: RemoteFiles["commands"];
   /** (Stage 11.1k, D564) the project's .piayn/SYSTEM.md and APPEND_SYSTEM.md on the host */
   system: RemoteFiles["system"];
+  /** (Stage 12.3g, D627) the session_tmp guard's view of the host (none: a Windows host, its platform not known yet) */
+  tmp: () => RemoteTmpGuard | undefined;
 };
+/** (Stage 12.3g) A host's system temporary folders, its account's home and its alias folders (src/session-tmp.ts tmpWriteRefusal). */
+export type RemoteTmpGuard = { roots: string[]; home: string; aliases: string[] };
 
 export type SshRemote = RemoteBackends & {
   /** ProjectStore.setRemote's checks: a row's availability from its host's state, the host's name, the row's display. */
@@ -457,6 +463,22 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     return turn;
   };
   const backends = new Map<string, { b: RemoteBackend; at: string }>();
+  /** (Stage 12.3g, D627) each host's alias folders as its helper last answered them (the write guard's: tmpGuard) */
+  const hostAliases = new Map<string, string[]>();
+  /** (Stage 12.3g) the sessions told once that their host gave them no TMPDIR */
+  const tmpTold = new Set<string>();
+  /**
+   * (Stage 12.3g, D627) The session_tmp guard's view of a host (src/session-tmp.ts tmpWriteRefusal remote): its system
+   * temporary folders by its OS (and its login TMPDIR), its account's home, its alias folders. A Windows host: none.
+   */
+  const tmpGuard = (hostId: string): RemoteTmpGuard | undefined => {
+    const i = infos.get(hostId), pl = i?.platform ?? o.hosts.get(hostId)?.platform;
+    if (!pl || pl.flavor === "win32") return undefined;
+    const roots = ["/tmp", "/var/tmp", ...(pl.os === "darwin" ? ["/private/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"] : [])];
+    const tmpdir = i?.env.TMPDIR?.replace(/\/+$/, "");
+    if (tmpdir && tmpdir.startsWith("/") && !tmpdir.includes("\0") && !roots.includes(posix.resolve(tmpdir))) roots.push(posix.resolve(tmpdir));
+    return { roots, home: pl.home, aliases: hostAliases.get(hostId) ?? [] };
+  };
   /** Where each host has the shipped language servers (Stage 3.9q): "<hostId>:<archive token>" -> the account's home. */
   const lspHomes = new Map<string, Promise<string>>();
   const backend = (p: Project, interactive: boolean): RemoteBackend => {
@@ -604,8 +626,50 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       }
       return `${await p}/.cache/piayn/lsp/bin/${rel}/${name}`;
     };
+    // (Stage 12.3g, D627) the sessions' temporary folders on the host: its helper's tmp method (src/session-tmp.ts
+    // hostTmp) with the host's socket room (its OS's; a tests' PIAYN_TMP_PATH_MAX), its login XDG_RUNTIME_DIR and a
+    // tests' alias folders (PIAYN_TMP_ALIAS_BASES); what it answers is checked here. A Windows host: nothing.
+    const tmpArgs = (op: string, id?: string): HostTmpArgs => {
+      const i = infos.get(hostId), pl = i?.platform ?? o.hosts.get(hostId)?.platform;
+      const knobMax = Number(stubEnv("PIAYN_TMP_PATH_MAX", env)), knobBases = stubEnv("PIAYN_TMP_ALIAS_BASES", env), xdg = i?.env.XDG_RUNTIME_DIR;
+      return {
+        op, ...(id !== undefined ? { id } : {}), max: Number.isInteger(knobMax) && knobMax > 0 ? knobMax : pl?.os === "darwin" ? 57 : 61,
+        ...(xdg && xdg.startsWith("/") ? { runtimeDir: xdg } : {}), ...(knobBases !== undefined ? { bases: knobBases.split(":").filter((x) => x !== "" && x.startsWith("/")) } : {}),
+      };
+    };
+    const posixHost = () => (o.hosts.get(hostId)?.platform?.flavor ?? "posix") !== "win32";
+    const absPath = (v: unknown): v is string => typeof v === "string" && v.startsWith("/") && !v.includes("\0") && v.length < 4096;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+    const tmp: HostTmp = {
+      env: async (id): Promise<Record<string, string>> => {
+        if (!posixHost() || !NUM_ID.test(id)) return {};
+        const r = await value(fs, "tmp", tmpArgs("make", id), [root]);
+        if (Array.isArray(r?.bases)) hostAliases.set(hostId, r.bases.filter(absPath).slice(0, 4));
+        if (absPath(r?.tmpdir)) return { TMPDIR: r.tmpdir, TMP: r.tmpdir, TEMP: r.tmpdir };
+        if (!tmpTold.has(`${p.id}\0${id}`)) {
+          tmpTold.add(`${p.id}\0${id}`);
+          o.log(`[${p.id}] session ${id}: no TMPDIR on ${nameOf(hostId)} (its temporary folder's path is too long for sockets; ${typeof r?.why === "string" ? `no short alias: ${maskClip(r.why, 300)}` : "no short alias fits"})`);
+        }
+        return {};
+      },
+      list: async (look) => {
+        if (!posixHost()) return { folders: [], more: false };
+        const r = await value(fs, "tmp", { ...tmpArgs("list"), ...(look ? { look: { ms: look.ms } } : {}) }, [root]);
+        const folders: HostTmpFolder[] = (Array.isArray(r?.folders) ? r.folders : []).filter((x: any) => x && typeof x.id === "string" && NUM_ID.test(x.id)).slice(0, 1000).map((x: any) => ({
+          id: x.id, newest: typeof x.newest === "number" && Number.isFinite(x.newest) ? x.newest : null,
+          ...(x.look === undefined ? {} : { look: x.look && typeof x.look === "object" ? { bytes: num(x.look.bytes), files: num(x.look.files), modifiedAt: num(x.look.modifiedAt), more: x.look.more === true } : null }),
+        }));
+        return { folders, more: r?.more === true };
+      },
+      remove: async (id) => {
+        if (!posixHost()) return "done";
+        const r = await value(fs, "tmp", tmpArgs("remove", id), [root]);
+        return r === "done" ? "done" : { left: maskClip(String(r?.left ?? "not removed"), 300) };
+      },
+      prune: async () => (posixHost() ? num(await value(fs, "tmp", tmpArgs("prune"), [root])) : 0),
+    };
     const b: RemoteBackend = {
-      kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) },
+      kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) }, tmp,
       // the host's path flavor (Windows: win32), from its stored platform (§4.1: a flavor change latches config_changed)
       get path() { return pathsOf(o.hosts.get(hostId)?.platform?.flavor); },
       fs,
@@ -760,6 +824,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         hostId, name: nameOf(hostId), root: p.path, ...(eo.cwd !== undefined ? { cwd: eo.cwd } : {}), ...(eo.contextRoot !== undefined ? { contextRoot: eo.contextRoot } : {}),
         flavor, home: infos.get(hostId)?.platform.home ?? plat?.home ?? p.path, fs: b.fs, spillDir: o.spillDir, log: (l) => o.log(`[${p.id}] ${l}`),
         exec: (argv, xo) => (b as any).exec(argv, xo),
+        // (Stage 12.3g, D627) the session's temporary folder on the host: its commands' TMPDIR, the prompt's line
+        ...(eo.session !== undefined && NUM_ID.test(eo.session) && flavor === "posix" ? { tmp: { dir: posix.join(p.path, ".piayn", "tmp", eo.session), env: () => b.tmp!.env(eo.session!) } } : {}),
         shellArgv: (script) => {
           const i = infos.get(hostId), pl = i?.platform ?? plat;
           if (pl?.os === "windows") {
@@ -873,6 +939,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         skills: (cwd, root, top) => f.skillsSection(cwd, root, top, p.id),
         commands: (cwd, root, top) => f.commands(cwd, root, top, p.id),
         system: (root) => f.system(root),
+        tmp: () => tmpGuard(hostId), // (Stage 12.3g, D627) the session_tmp guard on this host
       };
     },
     stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },

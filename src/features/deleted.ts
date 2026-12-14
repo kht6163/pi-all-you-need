@@ -38,7 +38,7 @@ import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHook
 import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
 import type { Uploads } from "../upload.ts";
-import { removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
+import { ORPHAN_MIN_AGE_MS, removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
 import { branchText, madeBranch } from "../worktree-life.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
@@ -59,7 +59,7 @@ export type DeletedDeps = {
   /** a restored session's streams may open again (src/server.ts goneIds) */
   revive: (id: string) => void;
   /** run `fn` when an SSH host gets ready (what waited for it is tried again) */
-  onHostReady?: (fn: () => void) => void;
+  onHostReady?: (fn: (hostId?: string) => void) => void;
   /** (Stage 9.5g2) the home's data folder (the purge's plan and result, src/purge.ts) and its database */
   dataDir: string;
   dbPath: string;
@@ -153,17 +153,33 @@ export function registerDeleted(d: DeletedDeps) {
   };
 
   /**
-   * (Stage 12.1v, D624) Its temporary folder (src/session-tmp.ts): no fork reads it, so it goes with the finishing; a
-   * local project's only (an SSH project's sessions have none). The step's end ("done" too when there is nothing).
+   * (Stage 12.1v, D624) Its temporary folder (src/session-tmp.ts): no fork reads it, so it goes with the finishing. The
+   * step's end ("done" too when there is nothing). (Stage 12.3g, D627) An SSH project's on its host, by its helper (the
+   * alias too); its host not ready: undefined — tried again when it is (retryTmp).
    */
-  const dropTmp = async (id: string, it: Deleted): Promise<StepEnd> => {
+  const dropTmp = async (id: string, it: Deleted): Promise<StepEnd | undefined> => {
     if (it.pip) return "done";
     const p = projectOf(id, it);
-    if (!p || p.host) return "done";
-    const r = await removeSessionTmp(p.path, id);
+    // (an SSH project whose host is down does not resolve: not gone — its folder waits for the host)
+    if (!p) return it.projectId && d.projects.get(it.projectId)?.host ? undefined : "done";
+    let r: StepEnd;
+    if (p.host) {
+      const b = d.quietBackend(p);
+      if (!b) return undefined;
+      if (!b.tmp) return "done";
+      try { r = await b.tmp.remove(id); } catch (e: any) { log(`session ${id}: its temporary folder on the host left: ${errLine(e)}`); return undefined; }
+    } else r = await removeSessionTmp(p.path, id);
     if (r !== "done") log(`session ${id}: its temporary folder left: ${r.left}`);
     return r;
   };
+  /** (Stage 12.3g) The finished sessions whose temporary folder waited for their host (dropTmp's undefined). */
+  const retryTmp = () => serial(async () => {
+    for (const [id, it] of Object.entries(await read())) {
+      if (it.final === undefined || it.tmp !== undefined || !finished(it)) continue;
+      const r = await dropTmp(id, it);
+      if (r) await write(id, (x) => { x.tmp = r; });
+    }
+  });
 
   /** Finishes one (inside serial). */
   const finishOne = async (id: string, readers: () => Promise<Set<string>>): Promise<void> => {
@@ -190,7 +206,7 @@ export function registerDeleted(d: DeletedDeps) {
       const r = await dropUploads(id, it, await readers());
       if (r) await write(id, (x) => { x.up = r; });
     }
-    if (it.tmp === undefined) { const r = await dropTmp(id, it); await write(id, (x) => { x.tmp = r; }); }
+    if (it.tmp === undefined) { const r = await dropTmp(id, it); if (r) await write(id, (x) => { x.tmp = r; }); }
   };
   /**
    * Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now, one of `ids` too);
@@ -342,14 +358,44 @@ export function registerDeleted(d: DeletedDeps) {
    * neither live nor in the trash (src/session-tmp.ts sweepOrphanTmp: one log line; what fails is tried at the next start).
    */
   const sweepTmp = async (): Promise<void> => {
-    const items = await read(), now = Date.now();
     const roots = d.projects.list().filter((p) => !p.host).map((p) => p.path);
-    await sweepOrphanTmp(roots, async (id) => {
+    await sweepOrphanTmp(roots, await keepTmp(), { log });
+  };
+  /** Whether a session's temporary folder stays at a sweep: the session is live or in the trash. */
+  const keepTmp = async () => {
+    const items = await read(), now = Date.now();
+    return async (id: string) => {
       const m: any = await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
       if (m?.createdAt && !m.deletedAt) return true;
       const it = items[id];
       return !!it && trashState(it, now) === "trash";
-    }, { log });
+    };
+  };
+  /**
+   * (Stage 12.3g, D627) The first time a host is ready in this run (for each of its projects: one added later, at the
+   * next time): the start's sweep on it — in each of its projects
+   * the folders of sessions neither live nor in the trash, unchanged for ORPHAN_MIN_AGE_MS, and the host's dangling
+   * aliases (its helper: src/session-tmp.ts hostTmp). One log line; what fails is tried at the next run.
+   */
+  const sweptProjects = new Set<string>();
+  const sweepHostTmp = async (hostId: string): Promise<void> => {
+    const todo = d.projects.listAll().filter((x) => x.host === hostId && !sweptProjects.has(x.id));
+    if (!todo.length) return;
+    const keep = await keepTmp(), now = Date.now();
+    let gone = 0, failed = 0, links = 0, pruned = false;
+    for (const p of todo) {
+      const b = d.quietBackend(p);
+      if (!b?.tmp) continue;
+      sweptProjects.add(p.id);
+      try {
+        for (const f of (await b.tmp.list()).folders) {
+          if (f.newest === null || now - f.newest < ORPHAN_MIN_AGE_MS || await keep(f.id).catch(() => true)) continue;
+          if ((await b.tmp.remove(f.id)) === "done") gone++; else failed++;
+        }
+        if (!pruned) { links = await b.tmp.prune(); pruned = true; }
+      } catch (e: any) { failed++; log(`temporary folders on the host of project ${p.id}: ${errLine(e)}`); }
+    }
+    if (gone || failed || links) log(`temporary folders of sessions that are gone, on host ${hostId}: ${gone} removed${failed ? `, ${failed} left (tried again at the next start)` : ""}${links ? `, ${links} dangling short aliases removed` : ""}`);
   };
 
   // a delete that skips the trash is finished as part of it, with what its delete took along (a project's session's
@@ -358,7 +404,9 @@ export function registerDeleted(d: DeletedDeps) {
   const timer = setInterval(() => { void finishDue().catch((e) => log(`trash: ${errLine(e)}`)); }, HOUR);
   (timer as any).unref?.();
   h.subscribeClose?.(() => { clearInterval(timer); setDeleteSettler(undefined); });
-  d.onHostReady?.(() => { void finishDue().catch(() => {}); });
+  d.onHostReady?.((hostId) => {
+    void finishDue().then(() => retryTmp()).then(() => (hostId ? sweepHostTmp(hostId) : undefined)).catch((e: any) => log(`trash: ${errLine(e)}`));
+  });
 
   /**
    * (Stage 9.5g3) Settings > Projects' database line: GET /api/trash/database -> {ok, db?: {fileBytes, freeBytes,

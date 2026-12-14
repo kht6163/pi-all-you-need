@@ -564,7 +564,7 @@ describe("what is left of it in the page, and its texts", () => {
 
 describe("(Stage 12.1v, D624) the sessions' temporary files (GET/POST /api/cleanup/tmp)", () => {
   const F = (id: string, more: Record<string, unknown>) => ({ projectId: "p", id, state: "deleted", bytes: 2048, files: 2, modifiedAt: Date.now() - 3_600_000, ...more });
-  const LOOK = { ms: 3, more: false, folders: [F("5", { state: "live", title: "Live one", busy: true }), F("6", { state: "trash", title: "Binned" }), F("7", { bytes: 4096, partial: true }), F("8", { bytes: null, files: null, modifiedAt: null })] };
+  const LOOK = { ms: 3, more: false, folders: [F("5", { state: "live", title: "Live one", busy: true }), F("6", { state: "trash", title: "Binned" }), F("7", { bytes: 4096, partial: true }), F("8", { bytes: null, files: null, modifiedAt: null })], hosts: [{ projectId: "p", why: "offline" }, { projectId: "q", why: "failed" }, { projectId: "r", why: "other" }] };
   const row = (id: string) => document.querySelector(`#cu-body .cu-grow[data-id="${id}"]`) as HTMLElement;
   const box = (id: string) => row(id).querySelector("input[type=checkbox]") as HTMLInputElement;
 
@@ -576,7 +576,7 @@ describe("(Stage 12.1v, D624) the sessions' temporary files (GET/POST /api/clean
       got.push(path);
       if (path === "/api/cleanup/orphans") return { sessions: [], more: false };
       if (path === "/api/cleanup/tmp" && init?.method === "POST") { posts.push(JSON.parse(String(init.body))); after = true; return { done: [{ projectId: "p", id: "5" }, { projectId: "p", id: "6" }], stayed: [{ projectId: "p", id: "7", why: "failed" }] }; }
-      if (path === "/api/cleanup/tmp") return after ? { ms: 1, more: false, folders: [] } : LOOK;
+      if (path === "/api/cleanup/tmp") return after ? { ms: 1, more: false, folders: [], hosts: [{ projectId: "p", why: "offline" }] } : LOOK;
       throw new Error("HTTP 404");
     });
     const part = slots.list<{ args: unknown[] }>("settingsProjects")[0]!;
@@ -590,6 +590,10 @@ describe("(Stage 12.1v, D624) the sessions' temporary files (GET/POST /api/clean
     expect([cleanup.getState().kind, $("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual(["tmp", tt("cleanup.tmpTitle"), tt("cleanup.tmpLead"), false]);
     const { formatBytes } = await import("../web/lib/core-errors.ts");
     expect(notes()).toContain(tt("cleanup.tmpSummary", { count: 4, size: formatBytes(8192) }));
+    // (Stage 12.3g, D627) an SSH project's host not looked at: a line each (its project's label, else its id); an
+    // unknown why: none
+    const hostLines = [tt("cleanup.tmpHostOff", { project: "proj" }), tt("cleanup.tmpHostFailed", { project: "q" })];
+    expect([hostLines.map((l) => notes().includes(l)), ["r"].some((p) => notes().includes(tt("cleanup.tmpHostFailed", { project: p })) || notes().includes(tt("cleanup.tmpHostOff", { project: p })))]).toEqual([[true, true], false]);
     const name = (id: string) => row(id).querySelector(".cu-name")!.textContent;
     expect(["5", "6", "7", "8"].map(name)).toEqual(["Live one", "Binned", tt("cleanup.tmpGoneSession"), tt("cleanup.tmpGoneSession")]);
     expect([row("5").querySelector(".cu-badge")!.textContent, row("6").querySelector(".cu-badge")!.textContent, row("7").querySelector(".cu-badge")]).toEqual([tt("cleanup.tmpBusy"), tt("cleanup.tmpTrash"), null]);
@@ -604,7 +608,7 @@ describe("(Stage 12.1v, D624) the sessions' temporary files (GET/POST /api/clean
     await act(async () => { (document.querySelector('#cu-body [data-cu="yes"]') as HTMLElement).click(); });
     await waitFor(() => expect(notes()).toContain(tt("cleanup.tmpDone", { count: 2 })));
     expect(posts).toEqual([{ folders: [{ projectId: "p", id: "5" }, { projectId: "p", id: "6" }, { projectId: "p", id: "7" }], live: true }]);
-    expect([notes().includes(tt("cleanup.tmpStayed", { count: 1 })), notes().includes(tt("cleanup.tmpNone"))]).toEqual([true, true]);
+    expect([notes().includes(tt("cleanup.tmpStayed", { count: 1 })), notes().includes(tt("cleanup.tmpNone")), notes().includes(tt("cleanup.tmpHostOff", { project: "proj" }))]).toEqual([true, true, true]);
     act(() => closeCleanup(false));
   });
 });

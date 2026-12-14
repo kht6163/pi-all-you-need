@@ -104,6 +104,8 @@ export type RemotePrompt = {
   skills?: (cwd: string, root: string, top?: string) => Promise<string | undefined>;
   /** (Stage 11.1k, D564) the project's .piayn/SYSTEM.md and APPEND_SYSTEM.md, read on the host */
   system?: (root: string) => Promise<SystemFiles>;
+  /** (Stage 12.3g, D627) the host's temporary folders, its home and alias folders: the session_tmp guard's */
+  tmp?: () => { roots: string[]; home: string; aliases: string[] } | undefined;
 };
 /** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
 /** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
@@ -591,12 +593,22 @@ export async function openAgent(opts: AgentOptions) {
   // (Stage 5.6j, D293: a workflow node's writes and, since, a subagent's its spawn named: one guard)
   // (Stage 12.1v, D624, src/session-tmp.ts) temporary files go to the session's folder in its project: write and edit
   // under the system's temporary folders are refused (a local project's session; not one whose project is not known)
-  const tmpOf = (meta: any, cid: unknown): { root: string; dir: string } | undefined => {
+  // (Stage 12.3g, D627) an SSH project's session too: the host's temporary folders, its home and its alias folders
+  // (no real path on this machine: the alias by its name; a Windows host's, or one whose platform is not known: none)
+  const tmpOf = (meta: any, cid: unknown): Parameters<typeof tmpWriteRefusal>[2] | undefined => {
     const pid = meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : "";
-    const root = pid && !opts.projectRemote?.(pid) ? opts.projectPath?.(pid) : undefined;
-    return root ? { root, dir: sessionTmpDir(root, String(cid)) } : undefined;
+    if (!pid) return undefined;
+    const r = opts.projectRemote?.(pid);
+    if (r) {
+      const g = r.root ? r.tmp?.() : undefined;
+      return g ? { dir: `${r.root}/.piayn/tmp/${String(cid)}`, projects: [r.root!], roots: g.roots, home: g.home, fits: true, remote: { aliases: g.aliases } } : undefined;
+    }
+    const root = opts.projectPath?.(pid);
+    if (!root) return undefined;
+    const dir = sessionTmpDir(root, String(cid));
+    return { dir, projects: [root], fits: tmpFits(dir, root, String(cid)) };
   };
-  toolGuards.register("session_tmp", { order: 37, reason: "temporary file outside the project", check: (call, meta, cid) => { const t = tmpOf(meta, cid); return t ? tmpWriteRefusal(String(call?.name), call?.arguments ?? {}, { dir: t.dir, projects: [t.root], fits: tmpFits(t.dir, t.root, String(cid)) }) : undefined; } });
+  toolGuards.register("session_tmp", { order: 37, reason: "temporary file outside the project", check: (call, meta, cid) => { const t = tmpOf(meta, cid); return t ? tmpWriteRefusal(String(call?.name), call?.arguments ?? {}, t) : undefined; } });
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // (Stage 11.9x, D606, src/work-gate.ts) plan first: the table's last guard (what an earlier one blocked never counts);
   // beforeTool prepares the call's turn before the guards (async reads), afterTool counts it once it ran

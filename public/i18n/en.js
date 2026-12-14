@@ -1002,6 +1002,8 @@
     "cleanup.tmpLoading": "Looking at the temporary folders…",
     "cleanup.tmpFailed": "Could not look at the temporary folders: {error}",
     "cleanup.tmpNone": "No session has temporary files.",
+    "cleanup.tmpHostOff": "{project}: its SSH host is not connected — its temporary files are not listed.",
+    "cleanup.tmpHostFailed": "{project}: the temporary files on its SSH host could not be listed.",
     "cleanup.tmpSummary": "{count, plural, one {# folder} other {# folders}}, {size}, the most recently changed first.",
     "cleanup.tmpMore": "Only the first {count} are shown.",
     "cleanup.tmpGoneSession": "Deleted session",

@@ -19,18 +19,19 @@
  *   deleted: whose worktree is whose, live ones' folders) come from here (gitHome).
  * - (Stage 12.1v, D624) The sessions' temporary folders (<root>/.piayn/tmp/<id>, src/session-tmp.ts) of every local
  *   project: GET /api/cleanup/tmp lists them, POST /api/cleanup/tmp removes the picked ones (a live session's only
- *   when the request says `live`: a command of it may be writing there).
+ *   when the request says `live`: a command of it may be writing there). (Stage 12.3g, D627) An SSH project's too, on
+ *   its host by its helper when the host is ready (quietBackend); one that is not: a line of its own, not waited for.
  * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
  * gone since Stage 7.0d, D377.)
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
-import type { Backends } from "../backend.ts";
+import type { Backends, ProjectBackend } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
 import { hiddenLink, linkKind } from "../links.ts";
-import { maskAll } from "../mask.ts";
-import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
+import { errLine, maskAll } from "../mask.ts";
+import { PROJECT_ID, ProjectError, type Project, type ProjectStore } from "../projects.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
 import { lookTmp, removeSessionTmp, sessionTmpDir, tmpSessionIds, type TmpLook } from "../session-tmp.ts";
@@ -52,7 +53,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type CleanupRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError; agent: Agent;
-  projects: Pick<ProjectStore, "get" | "resolveFor" | "list">; backends: Pick<Backends, "get">;
+  projects: Pick<ProjectStore, "get" | "resolveFor" | "list" | "listAll">; backends: Pick<Backends, "get">;
+  /** (Stage 12.3g) an SSH project's backend once its host is ready, else undefined (src/server.ts quietBackend) */
+  quietBackend?: (p: Project) => ProjectBackend | undefined;
   /**
    * src/server.ts deleteWhole: a session's delete as POST /api/sessions/:id/delete does it (its worktree goes too); `by`
    * (Stage 11.2d): its trash item's, as if that session's delete had taken it along.
@@ -117,7 +120,7 @@ async function archivedSessions(agent: Agent, before: number): Promise<Archived[
   return out.sort((a, b) => a.updatedAt - b.updatedAt || Number(a.id) - Number(b.id));
 }
 
-export function registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }: CleanupRouteDeps): void {
+export function registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend }: CleanupRouteDeps): void {
   /** The worktrees of these sessions' own (a linked session's in its parent's is the parent's), each looked at. */
   const losses = async (ids: readonly string[]): Promise<(WorktreeLoss | undefined)[]> => {
     const jobs: (() => Promise<WorktreeLoss>)[] = [];
@@ -275,10 +278,26 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   const tmpPlan = async () => {
     const t0 = Date.now();
     const items: Record<string, any> = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
-    const found: { projectId: string; root: string; id: string }[] = [];
-    for (const p of projects.list()) for (const id of await tmpSessionIds(p.path)) found.push({ projectId: p.id, root: p.path, id });
+    // (Stage 12.3g, D627) an SSH project's folders: listed and looked at on its host (its look within the budget); its
+    // host not ready: {projectId, why: offline}, its list failing: why failed — not waited for
+    const found: { projectId: string; root: string; id: string; look?: TmpLook | null }[] = [];
+    const hosts: { projectId: string; why: "offline" | "failed" }[] = [];
+    const all = projects.listAll();
+    await Promise.all(all.filter((p) => p.host).map(async (p) => {
+      const b = quietBackend?.(p);
+      if (!b?.tmp) { hosts.push({ projectId: p.id, why: "offline" }); return; }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const r = await Promise.race([b.tmp.list({ ms: PLAN_BUDGET_MS - 2_000 }), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("timed out")), PLAN_BUDGET_MS); })]);
+        for (const f of r.folders) found.push({ projectId: p.id, root: p.path, id: f.id, look: f.look ?? null });
+      } catch (e: any) {
+        hosts.push({ projectId: p.id, why: "failed" });
+        log(`cleanup of sessions' temporary folders: the host of project ${p.id}: ${errLine(e)}`);
+      } finally { clearTimeout(timer); }
+    }));
+    for (const p of all) if (!p.host) for (const id of await tmpSessionIds(p.path)) found.push({ projectId: p.id, root: p.path, id });
     const picked = found.slice(0, CLEANUP_MAX);
-    const looks = await lossesWithin<TmpLook>(picked.map((f) => () => lookTmp(sessionTmpDir(f.root, f.id))), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
+    const looks = await lossesWithin<TmpLook>(picked.map((f) => () => (f.look !== undefined ? Promise.resolve(f.look as TmpLook) : lookTmp(sessionTmpDir(f.root, f.id)))), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
     const now = Date.now();
     const folders = await Promise.all(picked.map(async (f, i) => {
       const m = await metaOf(f.id);
@@ -291,14 +310,17 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       };
     }));
     folders.sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || Number(b.id) - Number(a.id));
-    return { ms: Date.now() - t0, folders, more: found.length > picked.length };
+    hosts.sort((a, b) => a.projectId.localeCompare(b.projectId));
+    return { ms: Date.now() - t0, folders, more: found.length > picked.length, hosts };
   };
   route("/api/cleanup", { tree: true }, async ({ req, url, smallJson }) => {
     try {
       // (Stage 12.1v, D624) GET /api/cleanup/tmp -> {ms, folders: [{projectId, id, state: live | trash | deleted, title?,
-      // busy?, bytes | null, files | null, modifiedAt | null, partial? (a limit cut its look: at least these)}], more};
+      // busy?, bytes | null, files | null, modifiedAt | null, partial? (a limit cut its look: at least these)}], more,
+      // hosts: [{projectId, why: offline | failed}] (Stage 12.3g: an SSH project whose host was not looked at)};
       // POST {folders: [{projectId, id}] (1 to CLEANUP_MAX), live?: true} -> {done: [{projectId, id}], stayed:
-      // [{projectId, id, why: live (asked without live) | no_such_project | failed}]}; 400 bad_cleanup.
+      // [{projectId, id, why: live (asked without live) | no_such_project | offline (its host not ready) | failed}]};
+      // 400 bad_cleanup.
       if (url.pathname === "/api/cleanup/tmp") {
         if (req.method === "GET") return json(200, await tmpPlan());
         if (req.method !== "POST") return json(405, { error: "method not allowed" });
@@ -312,10 +334,12 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         const done: { projectId: string; id: string }[] = [], stayed: { projectId: string; id: string; why: string }[] = [];
         for (const { projectId, id } of list as { projectId: string; id: string }[]) {
           const p = projects.get(projectId);
-          if (!p || p.host) { stayed.push({ projectId, id, why: "no_such_project" }); continue; }
+          if (!p) { stayed.push({ projectId, id, why: "no_such_project" }); continue; }
+          const hb = p.host ? quietBackend?.(p) : undefined;
+          if (p.host && !hb?.tmp) { stayed.push({ projectId, id, why: "offline" }); continue; }
           const m = await metaOf(id);
           if (m?.createdAt && !m.deletedAt && !live) { stayed.push({ projectId, id, why: "live" }); continue; }
-          const r = await removeSessionTmp(p.path, id);
+          const r = hb?.tmp ? await hb.tmp.remove(id).catch(() => ({ left: "failed" })) : await removeSessionTmp(p.path, id);
           if (r === "done") done.push({ projectId, id }); else stayed.push({ projectId, id, why: "failed" });
         }
         log(`cleanup of sessions' temporary folders: ${done.length} removed, ${stayed.length} stayed${live ? " (live sessions' too)" : ""}`);

@@ -125,8 +125,10 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
       const cwd = await sessionFolder(agent, conv, p.path, p.host ? (backends.get(p).path ?? true) : false); // (its worktree, or a team member's own folder: Stage 3.8f)
       const b = backends.get(p);
-      // (Stage 12.1v, D624) the session's temporary folder as TMPDIR, TMP and TEMP (a local project's)
-      const all = { ...(p.host ? {} : sessionTmpEnv(p.path, String(conv.id), { log })), ...env };
+      // (Stage 12.1v, D624) the session's temporary folder as TMPDIR, TMP and TEMP; (Stage 12.3g, D627) an SSH project's
+      // made on its host by its helper (none when that fails: the command runs as before)
+      const tmp = p.host ? ((await b.tmp?.env(String(conv.id)).catch((e: any) => { log(`session ${conv.id}: its temporary folder on the host: ${errLine(e)}`); return undefined; })) ?? {}) : sessionTmpEnv(p.path, String(conv.id), { log });
+      const all = { ...tmp, ...env };
       const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal, ...(Object.keys(all).length ? { env: all } : {}) });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };

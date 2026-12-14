@@ -26,6 +26,7 @@ export const hostFlavor = (platform: string = process.platform): ConfineFlavor =
 import { NONCE, syncLine } from "./frames.ts";
 import { LineSplitter } from "../line-split.ts";
 import { SSH_LIMITS } from "./types.ts";
+import { hostTmp } from "../session-tmp.ts";
 import type { HelperErrorCode } from "./helper-codes.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
@@ -174,6 +175,8 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     copyInto: async (o) => copyInto(o),
     /** worktrees.ts excludeDataFolder: "/.piayn/" once in <root>/.git/info/exclude. */
     appendExclude: async () => appendExclude(),
+    /** (Stage 12.3g, D627) the sessions' temporary folders in this root (src/session-tmp.ts hostTmp: make, list, remove, prune). */
+    tmp: async (o) => hostTmp(root, o ?? {}, appendExclude),
     /** changes.ts countNew: the lines of new files (all added), binary ones (a NUL in the first 8000 bytes) without counts. */
     countNew: async (o, c) => countNew(await folder(o, c), o?.paths),
   };

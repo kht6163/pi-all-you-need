@@ -1000,6 +1000,8 @@
     "cleanup.tmpLoading": "正在查看临时文件夹…",
     "cleanup.tmpFailed": "无法查看临时文件夹：{error}",
     "cleanup.tmpNone": "没有会话有临时文件。",
+    "cleanup.tmpHostOff": "{project}：SSH 主机未连接，无法列出其临时文件。",
+    "cleanup.tmpHostFailed": "{project}：无法列出 SSH 主机上的临时文件。",
     "cleanup.tmpSummary": "{count, plural, other {# 个}}文件夹，{size}（最近修改的在前）。",
     "cleanup.tmpMore": "只显示前 {count} 个。",
     "cleanup.tmpGoneSession": "已删除的会话",

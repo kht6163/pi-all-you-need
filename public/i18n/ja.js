@@ -999,6 +999,8 @@
     "cleanup.tmpLoading": "一時フォルダーを確認中…",
     "cleanup.tmpFailed": "一時フォルダーを確認できませんでした: {error}",
     "cleanup.tmpNone": "一時ファイルのあるセッションはありません。",
+    "cleanup.tmpHostOff": "{project}: SSH ホストが接続されていないため、一時ファイルを表示できません。",
+    "cleanup.tmpHostFailed": "{project}: SSH ホストの一時ファイルの一覧を読めませんでした。",
     "cleanup.tmpSummary": "フォルダー {count, plural, other {# 件}}、{size} (最近変更された順)。",
     "cleanup.tmpMore": "最初の {count} 件だけ表示しています。",
     "cleanup.tmpGoneSession": "削除されたセッション",

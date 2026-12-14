@@ -12,6 +12,7 @@ import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import type { SshWorktreeStep } from "./ssh/types.ts";
 import { refuse } from "./refusal.ts";
+import type { HostTmpFolder } from "./session-tmp.ts";
 
 /** What is at a path (lstat: a symbolic link is "link", whatever it points to, unless followed; "missing": nothing there). */
 export type PathKind = "file" | "dir" | "link" | "other" | "missing";
@@ -73,7 +74,19 @@ export interface ProjectBackend {
    * there, downloaded / uploaded on first use. Absent: none can be installed.
    */
   lspBinary?(name: BinaryName): Promise<string>;
+  /** (Stage 12.3g, D627) An SSH project's session temporary folders on its host (its helper: src/session-tmp.ts hostTmp). */
+  tmp?: HostTmp;
 }
+/** (Stage 12.3g, D627) A host's session temporary folders (src/ssh/remote.ts; a Windows host: none made, none listed). */
+export type HostTmp = {
+  /** The folder made (700), its TMPDIR, TMP and TEMP: the folder or its short alias ({}: none — a log line once). */
+  env(id: string): Promise<Record<string, string>>;
+  /** The folders there, a look at each within `ms` when asked. */
+  list(look?: { ms: number }): Promise<{ folders: HostTmpFolder[]; more: boolean }>;
+  remove(id: string): Promise<"done" | { left: string }>;
+  /** Dangling aliases removed: how many. */
+  prune(): Promise<number>;
+};
 /** What replaces the server's bash scripts on a remote project's host (src/ssh/remote-fs.ts copyNew / appendExclude / countNew). */
 export type RemoteBatch = {
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;

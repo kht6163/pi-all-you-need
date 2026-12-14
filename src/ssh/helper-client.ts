@@ -698,6 +698,16 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     copyInto: (v) => plainObj(v) && copiedFiles(v.copied) && typeof v.more === "boolean" && Object.keys(v).length === 3 && Array.isArray(v.skipped)
       && v.skipped.every((s: any) => plainObj(s) && str(s.path) && ["link", "exists", "size", "not_file", "outside", "failed"].includes(s.why) && Object.keys(s).length === 2),
     appendExclude: (v) => plainObj(v) && typeof v.changed === "boolean" && Object.keys(v).length === 1,
+    // (Stage 12.3g, D627) src/session-tmp.ts hostTmp: make {tmpdir?, why?, bases}, list {folders, more}, remove "done" |
+    // {left}, prune (a count) — strings, numbers and plain objects of known keys only
+    tmp: (v) => v === "done" || num(v)
+      || (plainObj(v) && Object.keys(v).length === 1 && said(v.left))
+      || (plainObj(v) && Array.isArray(v.bases) && v.bases.length <= 4 && v.bases.every(absolute) && (v.tmpdir === undefined || absolute(v.tmpdir)) && (v.why === undefined || said(v.why))
+        && Object.keys(v).every((k) => ["tmpdir", "why", "bases"].includes(k)))
+      || (plainObj(v) && typeof v.more === "boolean" && Array.isArray(v.folders) && v.folders.length <= 1000 && Object.keys(v).length === 2 && v.folders.every((f: any) => plainObj(f)
+        && str(f.id) && /^\d{1,15}$/.test(f.id) && (f.newest === null || num(f.newest))
+        && (f.look === undefined || f.look === null || (plainObj(f.look) && num(f.look.bytes) && num(f.look.files) && num(f.look.modifiedAt) && typeof f.look.more === "boolean" && Object.keys(f.look).length === 4))
+        && Object.keys(f).every((k) => ["id", "newest", "look"].includes(k)))),
     countNew: (v) => Array.isArray(v) && v.length <= 200 && v.every((x: any) => plainObj(x) && str(x.path) && (
       (Number.isInteger(x.added) && x.added >= 0 && x.removed === 0 && Object.keys(x).length === 3) || (x.binary === true && Object.keys(x).length === 2))),
     worktreeAdd: (v) => plainObj(v) && worktreeSteps(v.steps) && num(v.carryMs) && (

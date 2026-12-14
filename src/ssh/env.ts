@@ -53,6 +53,11 @@ export type RemoteEnvOptions = {
   log?: (line: string) => void;
   /** remote project files for the prompt sections (3.9e2) */
   files?: unknown;
+  /**
+   * (Stage 12.3g, D627) the session's temporary folder on the host (src/ssh/remote.ts HostTmp env): made before every
+   * exec, its TMPDIR, TMP and TEMP under the caller's options.env; piaynTmp for the prompt's line
+   */
+  tmp?: { dir: string; env: () => Promise<Record<string, string>> };
 };
 
 /** The variables a caller's options.env may not set on a remote host (its login environment's own; review I5). */
@@ -131,6 +136,7 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
     piaynHome: o.home,
     piaynRemote: { hostId: o.hostId, name: o.name },
     piaynFiles: o.files,
+    ...(o.tmp ? { piaynTmp: { dir: o.tmp.dir, fits: true } } : {}),
     async joinPath(parts: string[]) { return ok(P.join(...parts)); },
     async renameFile(a: string, b: string, ctx: any) {
       const x = aborted(ctx);
@@ -177,7 +183,9 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
       const timeoutMs = timeout === undefined ? NO_TIMEOUT_MS : Math.min(NO_TIMEOUT_MS, Math.max(1, Math.round(timeout * 1000)));
       let argv: string[];
       try { argv = argvForm ? [...command] : o.shellArgv(command as string); } catch (e: any) { return err(new ExecutionError("shell_unavailable", String(e?.message ?? e))); }
-      const extra: Record<string, string> = {};
+      // (Stage 12.3g, D627) the session's temporary folder made on the host: its TMPDIR, TMP and TEMP (none when it fails:
+      // the command runs as before)
+      const extra: Record<string, string> = o.tmp ? await o.tmp.env().catch((e: any) => { o.log?.(`temporary folder: ${maskClip(String(e?.message ?? e), 300, ONE_LINE)}`); return {}; }) : {};
       for (const [k, v] of Object.entries((options?.env ?? {}) as Record<string, unknown>)) if (!KEPT.has(k) && typeof v === "string") extra[k] = v;
       const dir = typeof options?.cwd === "string" ? P.resolve(cwd, options.cwd) : undefined;
       const cwds = dir === undefined ? c : [...new Set([dir, ...c])];

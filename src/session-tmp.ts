@@ -295,6 +295,65 @@ export async function removeSessionTmp(root: string, id: string, bases: readonly
   try { await rm(dir, { recursive: true, force: true }); return "done"; } catch (e: any) { return { left: String(e?.code ?? errLine(e)) }; }
 }
 
+/** A folder's newest change: its own and its top entries' (at most 1000); undefined: it cannot be read. */
+export async function folderNewest(dir: string): Promise<number | undefined> {
+  try {
+    let newest = (await stat(dir)).mtimeMs;
+    for (const n of (await readdir(dir)).slice(0, 1000)) { const s = await lstat(join(dir, n)).catch(() => undefined); if (s && s.mtimeMs > newest) newest = s.mtimeMs; }
+    return Math.round(newest);
+  } catch { return undefined; }
+}
+
+/**
+ * (Stage 12.3g, D627) What an SSH project's host is sent for its session folders (src/ssh/remote-fs.ts tmp, run by its
+ * helper with this file's functions): the session id, the socket room (the host's OS's), its XDG_RUNTIME_DIR (its login
+ * environment's), a tests' bases (else aliasBases of the host: its uid), a look's limits.
+ */
+export type HostTmpArgs = { op?: string; id?: string; max?: number; runtimeDir?: string; bases?: string[]; look?: { maxFiles?: number; ms?: number } };
+/** One folder of a host's list: its session, newest change, a look when asked (null: past the budget). */
+export type HostTmpFolder = { id: string; newest: number | null; look?: TmpLook | null };
+/** At most this many session folders listed from one host. */
+export const HOST_TMP_LIST_MAX = 1000;
+/**
+ * (Stage 12.3g, D627) The host side of an SSH project's session folders, in its helper (root: the confined project root):
+ * make (the folder 700, /.piayn/ excluded when it is a git checkout — `exclude` —, its TMPDIR: the folder or its alias;
+ * {tmpdir?, why?, bases}), list ({folders: HostTmpFolder[], more}), remove (the folder and its alias: "done" | {left}),
+ * prune (dangling aliases: a count). A bad id: an "invalid" error.
+ */
+export async function hostTmp(root: string, o: HostTmpArgs, exclude?: () => Promise<unknown>): Promise<unknown> {
+  const bases = Array.isArray(o?.bases) ? o.bases.filter((b) => typeof b === "string" && isAbsolute(b) && !b.includes("\0")).slice(0, 4)
+    : aliasBases({ ...(typeof o?.runtimeDir === "string" ? { runtimeDir: o.runtimeDir } : {}), env: {} });
+  const idOf = () => { const id = String(o?.id ?? ""); if (!NUM_ID.test(id)) throw Object.assign(new Error("not a session id"), { code: "invalid" }); return id; };
+  switch (o?.op) {
+    case "make": {
+      const id = idOf(), dir = sessionTmpDir(root, id);
+      // (never the root itself: a project folder removed behind the server's back stays gone)
+      if (!(await stat(root).catch(() => undefined))?.isDirectory()) throw Object.assign(new Error("the project folder is gone"), { code: "ENOENT" });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (exclude && (await stat(join(root, ".git")).catch(() => undefined))?.isDirectory()) await exclude().catch(() => {});
+      const max = Number.isInteger(o.max) && o.max! > 0 && o.max! <= 4096 ? o.max! : TMP_PATH_MAX;
+      if (dir.length <= max) return { tmpdir: dir, bases };
+      const a = makeAlias(dir, root, id, { max, bases });
+      return { ...(a.alias ? { tmpdir: a.alias } : {}), ...(a.why ? { why: a.why } : {}), bases };
+    }
+    case "list": {
+      const ids = await tmpSessionIds(root);
+      const ms = Math.min(10_000, Math.max(1, Number(o.look?.ms) || TMP_LOOK_MS)), until = Date.now() + ms;
+      const maxFiles = Math.min(TMP_LOOK_FILES, Math.max(1, Number(o.look?.maxFiles) || TMP_LOOK_FILES));
+      const folders: HostTmpFolder[] = [];
+      for (const id of ids.slice(0, HOST_TMP_LIST_MAX)) {
+        const dir = sessionTmpDir(root, id);
+        const left = until - Date.now();
+        folders.push({ id, newest: (await folderNewest(dir)) ?? null, ...(o.look ? { look: left > 0 ? await lookTmp(dir, { maxFiles, budgetMs: left }) : null } : {}) });
+      }
+      return { folders, more: ids.length > HOST_TMP_LIST_MAX };
+    }
+    case "remove": return removeSessionTmp(root, idOf(), bases);
+    case "prune": return pruneAliases(bases);
+  }
+  throw Object.assign(new Error(`unknown tmp op: ${String(o?.op)}`), { code: "invalid" });
+}
+
 /** A folder newer than this (its own or a top entry's change) is left by the start's sweep: another home using the same project may own it. */
 export const ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 /**
@@ -309,12 +368,8 @@ export async function sweepOrphanTmp(roots: readonly string[], keep: (id: string
     for (const id of await tmpSessionIds(root)) {
       if (await keep(id).catch(() => true)) continue;
       const dir = sessionTmpDir(root, id);
-      let newest = 0;
-      try {
-        newest = (await stat(dir)).mtimeMs;
-        for (const n of (await readdir(dir)).slice(0, 1000)) { const s = await lstat(join(dir, n)).catch(() => undefined); if (s && s.mtimeMs > newest) newest = s.mtimeMs; }
-      } catch { continue; }
-      if (now - newest < minAge) continue;
+      const newest = await folderNewest(dir);
+      if (newest === undefined || now - newest < minAge) continue;
       const r = await removeSessionTmp(root, id, bases);
       if (r === "done") gone.push(dir); else failed++;
     }
