@@ -49,12 +49,11 @@ const procsWith = (s: string) => procs().filter((x) => x[2].includes(s) && !x[2]
 const keepers = () => procsWith(" bg keep ").filter((x) => x[2].includes(tmp));
 /**
  * (Stage 12.3m, D629, FL2) what a failed run of the background test left on the host: its tasks' groups and their
- * keepers; and the fake ssh master of a server started again on this home, which that server's stop leaves (main's
- * code too: a test server restarted on one home and connected — .wt/notes/12.3/bg-remote.md) — after the stop above
+ * keepers — after the stop above. (Stage 12.3o: the fake ssh master it also ended here was the switch's off-and-on
+ * right before the server's stop, whose stop of the master the server did not wait for — src/ssh/transport.ts close)
  */
 afterAll(() => {
   for (const [, g] of [...procsWith(BG_MARK), ...keepers()]) { try { process.kill(-g, "SIGKILL"); } catch {} }
-  for (const [p] of procsWith("fixtures/fake-ssh").filter((x) => x[2].includes(`${tmp}/`) && x[2].includes(" -M "))) { try { process.kill(p, "SIGTERM"); } catch {} }
 });
 let rust: ReturnType<typeof rustRelease>;
 /** (Stage 10.6e) The fake host is this machine: macOS on a Mac. */

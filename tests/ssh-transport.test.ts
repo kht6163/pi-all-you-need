@@ -335,6 +335,21 @@ describe("with the fake ssh", () => {
     await off;
     expect(b.t.state(hid)!.state).toBe("idle");
     expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
+    // (Stage 12.3o) the server stopping while the off still stops the master (its -O exit held by the fake): close()
+    // ends that master and waits for it — it left the master running for good (CI 49208378534: tests/mcp-ssh's switch
+    // off right before its server's stop; tests/ssh-remote's off and on)
+    expect(b.t.state(hid)!.state).toBe("ready");
+    const pid = JSON.parse(readFileSync(join(b.run, `${hid}.sock.fake`), "utf8")).pid as number;
+    f.fail("exit_hold");
+    b.on.v = false;
+    const off2 = b.t.setEnabled(false);
+    await poll("the -O exit held", () => f.calls().some((x) => x.mode === "exit_held"), { ms: 10_000 });
+    await b.t.close();
+    const left = procRunning(pid);
+    writeFileSync(join(f.dir, "exit-go"), "");
+    await off2;
+    if (left) try { process.kill(pid, "SIGKILL"); } catch {}
+    expect(left).toBe(false);
   });
 });
 

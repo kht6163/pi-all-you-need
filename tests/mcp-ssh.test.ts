@@ -241,5 +241,9 @@ describe("a stdio MCP server of an SSH host", () => {
     const off = await c.post("/api/mcp", { name: "roff", scope: "host", hostId, transport: "stdio", stdio: { launch: { kind: "command", command: "bun", args: [] } } });
     expect([off.status, off.j.code, off.j.params]).toEqual([409, "mcp_ssh_unavailable", { reason: "ssh_off" }]);
     expect((await c.get("/api/mcp")).j.servers.map((s: any) => s.name).filter((n: string) => n === "roff" || n === "rnone")).toEqual([]);
+    // (Stage 12.3o) the server stopped right after the switch's off: no ssh of its left (the off's stop of the master
+    // was still under way and the server's stop did not wait for it: CI 49208378534's leftover master)
+    await srv.stop();
+    expect(pidsOf(`fixtures/fake-ssh -F ${tmp}/`)).toEqual([]);
   }, 60_000);
 });

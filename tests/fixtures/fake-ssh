@@ -39,7 +39,8 @@
 //   stdout before the command, as a .bashrc may), rotate (the host's key is another one), noforward (Stage 7.6e: the
 //   host refuses forwardings: a forwarded connection is reset at once), hostkey_hold (Stage 10.6ab: a host-key check
 //   that fails — FAKE_SSH_HOSTKEYS=check — has read the key files, logs `hostkey_held` and waits for the file
-//   <FAKE_SSH_DIR>/hostkey-go (at most 20 s) before ssh says so: a trust lands while the connection is in flight).
+//   <FAKE_SSH_DIR>/hostkey-go (at most 20 s) before ssh says so: a trust lands while the connection is in flight),
+//   exit_hold (Stage 12.3o: an `-O exit` waits for <FAKE_SSH_DIR>/exit-go, at most 20 s, before it asks the master).
 // - FAKE_SSH_HOSTKEYS=check: check the host key against the UserKnownHostsFile list (as StrictHostKeyChecking says;
 //   accept-new appends to the first file). The key of host:port is a fixed ed25519 key derived from them.
 // - FAKE_SSH_AUTH: key (default) | password:<s> | kbd:<s> | passphrase:<s>: what the host takes; the last three ask
@@ -464,6 +465,12 @@ async function control() {
   const fw = one.L === undefined ? undefined : /^(\/[^:]+):(\[[^\]]+\]|[^:[\]]+):(\d+)$/.exec(one.L);
   if (one.L !== undefined && !fw) die(`fake-ssh: a -L piayn would not make: ${one.L}`);
   const word = one.O === "forward" ? `forward ${fw[1]} ${fw[2]}:${fw[3]}` : one.O === "cancel" ? `cancel ${fw[1]}` : one.O;
+  // (Stage 12.3o) exit_hold: an -O exit waits for <FAKE_SSH_DIR>/exit-go (at most 20 s) before it reaches the master — a
+  // stop under way when the server stops (tests/ssh-transport.test.ts)
+  if (one.O === "exit" && DIR && failItems().some((f) => f.kind === "exit_hold")) {
+    log("exit_held", {});
+    for (let i = 0; i < 400 && !existsSync(join(DIR, "exit-go")); i++) await sleep(50);
+  }
   const m = ctl === "none" ? null : await mux(ctl, word);
   if (!m) die(`Control socket connect(${ctl}): No such file or directory`);
   if (one.O === "forward" || one.O === "cancel") {

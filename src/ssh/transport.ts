@@ -336,6 +336,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
   // (Stage 6.6e, D359) the short calls in flight (run.ts runShort): close() ends each with its process group
   const shortCalls = new Set<() => void>();
+  /** (Stage 12.3o) the masters a stop is ending now, and that stop */
+  const stopping = new Map<MasterProc, Promise<void>>();
   const runCtx = (ssh: SshRunContext["ssh"]): SshRunContext => ({ ssh, cwd: run, from: env, pgids, calls: shortCalls });
   const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? runCtx(c.ssh) : undefined; };
   void clientP.then((c) => {
@@ -392,9 +394,17 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const m = c.master;
     c.master = undefined;
     dropForwards(c);
-    const ctx = await ctxOf();
-    if (m && ctx) await stopMaster(ctx, m, { hostId: c.id, sock: socketPath(run, c.id), graceMs: closed ? 500 : 2_000 }).catch(() => killMaster(m));
-    else if (m) killMaster(m);
+    if (m) {
+      // (Stage 12.3o) a stop under way is known to close(): the server's stop (the switch off, a disconnect or an idle
+      // stop still at its -O exit) waits for it, its master killed at once — it no longer outlives the server
+      const ending = (async () => {
+        const ctx = await ctxOf();
+        if (ctx) await stopMaster(ctx, m, { hostId: c.id, sock: socketPath(run, c.id), graceMs: closed ? 500 : 2_000 }).catch(() => killMaster(m));
+        else killMaster(m);
+      })();
+      stopping.set(m, ending);
+      await ending.finally(() => stopping.delete(m));
+    }
     if (then !== "keep" && states.get(c.id)) {
       const s = stateOf(c.id);
       // (Stage 10.9q) the switch's off writes "off" only while the switch is still off: an on that came while this stop
@@ -871,7 +881,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       closed = true;
       for (const end of [...shortCalls]) end();
       relay.close();
-      await Promise.all([...conns.values()].map((c) => stop(c, "keep", refuse(SshError, "ssh_off", "the server is stopping"))));
+      // (Stage 12.3o) the masters a stop still ends (its -O exit cut above): killed now and waited for
+      const under = [...stopping];
+      for (const [m] of under) killMaster(m);
+      await Promise.all([...conns.values()].map((c) => stop(c, "keep", refuse(SshError, "ssh_off", "the server is stopping"))).concat(under.map(([, p]) => p.catch(() => {}))));
     },
   };
   return transport;
