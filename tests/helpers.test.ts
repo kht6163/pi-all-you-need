@@ -69,7 +69,8 @@ const testText = (f: string) => { let s = texts.get(f); if (s === undefined) tex
  * own work (a port picked again, a fixed one not, a test server's tracking and its parent-death signal), where a real
  * server's start (bun loading the app, ~0.4 CPU-s each) checked nothing more: it binds --host/--port (exit 4 and the
  * server's "already in use" when taken: tests/cli.test.ts pins the real server's), answers /api/version, prints
- * "piayn listening", and on SIGTERM exits after FAKE_SERVE_STOP_MS (a server writing its home as it stops). Its command
+ * "piayn listening", and on SIGTERM exits after FAKE_SERVE_STOP_MS (a server writing its home as it stops) — with
+ * FAKE_SERVE_HOLD set, only when GET /fake-exit asks (a stop held until the test lets it end, Stage 12.3j). Its command
  * line has `serve --home <home>` as a server's. Every start appends its port to FAKE_SERVE_LOG when set.
  */
 const FAKE_SERVE = join(tmp, "fake-serve");
@@ -77,9 +78,13 @@ writeFileSync(`${FAKE_SERVE}.ts`, `import { appendFileSync } from "node:fs";
 const a = process.argv, at = (k: string) => a[a.indexOf(k) + 1]!;
 const host = at("--host"), port = Number(at("--port"));
 if (process.env.FAKE_SERVE_LOG) appendFileSync(process.env.FAKE_SERVE_LOG, port + "\\n");
-try { Bun.serve({ hostname: host, port, fetch: (r) => new Response(new URL(r.url).pathname === "/api/version" ? "{}" : "", { status: new URL(r.url).pathname === "/api/version" ? 200 : 404 }) }); }
+const answer = (path: string) => {
+  if (path === "/fake-exit") { setTimeout(() => process.exit(0), 0); return new Response(""); }
+  return new Response(path === "/api/version" ? "{}" : "", { status: path === "/api/version" ? 200 : 404 });
+};
+try { Bun.serve({ hostname: host, port, fetch: (r) => answer(new URL(r.url).pathname) }); }
 catch { process.stderr.write("piayn: port " + port + " on " + host + " is already in use\\n"); process.exit(4); }
-process.on("SIGTERM", () => { setTimeout(() => process.exit(0), Number(process.env.FAKE_SERVE_STOP_MS ?? 0)); });
+process.on("SIGTERM", () => { if (!process.env.FAKE_SERVE_HOLD) setTimeout(() => process.exit(0), Number(process.env.FAKE_SERVE_STOP_MS ?? 0)); });
 console.log("piayn listening on http://" + host + ":" + port);
 `);
 writeFileSync(FAKE_SERVE, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(`${FAKE_SERVE}.ts`)} "$@"\n`, { mode: 0o755 });
@@ -169,21 +174,27 @@ describe("env", () => {
 
   // (Stage 11.9g) Stage 11.9f's race: an afterAll that called a server's stop() without awaiting it let tmpHome's
   // removal run while the server wrote its home as it stopped; macOS' rmSync then left the folder (CI only)
-  test("tmpHome (Stage 11.9g): a test server whose home is in its folder stopping (stop() not awaited) at the removal fails the file, on every OS; an awaited stop() or a SIGKILL does not, nor one a later afterAll of the scope stops (the folder is removed after the file's hooks)", () => {
+  test("tmpHome (Stage 11.9g): a test server whose home is in its folder stopping (stop() not awaited) at the removal fails the file, on every OS, also when its process is gone and the stop() still at work; an awaited stop() or a SIGKILL does not, nor one a later afterAll of the scope stops (the folder is removed after the file's hooks)", () => {
     const fx = join(tmp, "tmphome-srv");
     mkdirSync(fx);
     const helpers = (f: string) => JSON.stringify(join(ROOT, "tests", "helpers", f));
     // (bun runs a scope's afterAll hooks in the order they were registered: `end` before tmpHome's, or after it when `later`)
-    // (Stage 12.1a) the servers are the stand-in (FAKE_SERVE), 300 ms from SIGTERM to its exit: still stopping when
-    // tmpHome's removal comes right after an unawaited stop() (a real server's start was ~0.8 CPU-s each)
-    const scope = (name: string, end: string, later = false) =>
-      `describe(${JSON.stringify(name)}, () => { let s: any; ${later ? "" : `afterAll(${end}); `}const top = tmpHome("piayn-fx-srv-"); ${later ? `afterAll(${end}); ` : ""} beforeAll(async () => { s = await startServer({ home: join(top, ${JSON.stringify(name)}), bin: ${JSON.stringify(FAKE_SERVE)}, env: { FAKE_SERVE_STOP_MS: "300" } }); }, 30_000); test("${name}: up", () => { expect(s.pid > 0).toBe(true); }); });`;
+    // (Stage 12.1a) the servers are the stand-in (FAKE_SERVE), 300 ms from SIGTERM to its exit (a real server's start
+    // was ~0.8 CPU-s each). (Stage 12.3j) The unawaited one holds its stop until the file's afterAll lets it end (after
+    // the scopes' hooks): with 300 ms it had exited before tmpHome's ps looked under load (ps alone took 320–480 ms on one
+    // busy CPU) and the file passed. `reaping`: a stand-in server already gone (its pid this process, no `serve`) whose
+    // stop() is still at work (a real stop() reaps what the server left after its exit) — stopping all the same
+    const scope = (name: string, end: string, later = false, env: Record<string, string> = { FAKE_SERVE_STOP_MS: "300" }) =>
+      `describe(${JSON.stringify(name)}, () => { let s: any; ${later ? "" : `afterAll(${end}); `}const top = tmpHome("piayn-fx-srv-"); ${later ? `afterAll(${end}); ` : ""} beforeAll(async () => { s = await startServer({ home: join(top, ${JSON.stringify(name)}), bin: ${JSON.stringify(FAKE_SERVE)}, env: ${JSON.stringify(env)} }); }, 30_000); test("${name}: up", () => { expect(s.pid > 0).toBe(true); }); });`;
     writeFileSync(join(fx, "srv.test.ts"), [
       `import { afterAll, beforeAll, describe, expect, test } from "bun:test";`,
       `import { join } from "node:path";`,
-      `import { tmpHome } from ${helpers("env.ts")};`,
+      `import { tmpHome, trackServer, trackStop } from ${helpers("env.ts")};`,
       `import { startServer } from ${helpers("server.ts")};`,
-      scope("unawaited", "() => { s?.stop(); }"),
+      `const held: { s?: any; stop?: Promise<void>; release?: () => void; reaping?: Promise<void> } = {};`,
+      `afterAll(async () => { await fetch(held.s.base + "/fake-exit").catch(() => {}); await held.stop; held.release!(); await held.reaping; });`,
+      scope("unawaited", "() => { held.s = s; held.stop = s?.stop(); }", false, { FAKE_SERVE_HOLD: "1" }),
+      `describe("reaping", () => { afterAll(() => { const t = trackServer(join(top, "reaping"), { pid: process.pid, exited: new Promise(() => {}) }); held.reaping = trackStop(t, () => new Promise<void>((r) => { held.release = r; })); }); const top = tmpHome("piayn-fx-srv-"); test("reaping: up", () => { expect(held.reaping).toBeUndefined(); }); });`,
       scope("awaited", "() => s?.stop()"),
       scope("killed", "() => { process.kill(s.pid, \"SIGKILL\"); }"),
       scope("later", "() => s?.stop()", true),
@@ -195,7 +206,7 @@ describe("env", () => {
     const r = Bun.spawnSync([process.execPath, "test", join(fx, "srv.test.ts")], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 50_000 });
     const err = r.stderr.toString();
     const said = [...err.matchAll(/a test server \(home \S+\/(\w+), pid \d+\) (was stopping|still running)/g)].map((m) => `${m[1]} ${m[2]}`);
-    expect({ code: r.exitCode, said, pass: err.match(/^\(pass\) .*/gm)?.length, left: readdirSync(t) }).toEqual({ code: 1, said: ["unawaited was stopping"], pass: 4, left: [] });
+    expect({ code: r.exitCode, said, pass: err.match(/^\(pass\) .*/gm)?.length, left: readdirSync(t) }).toEqual({ code: 1, said: ["unawaited was stopping", "reaping was stopping"], pass: 5, left: [] });
   }, 60_000);
 });
 

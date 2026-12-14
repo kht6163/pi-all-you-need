@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { LINUX_PATH } from "../../src/platform/path-env.ts";
 import { reapHostSessions, type Reaped } from "../../src/reap.ts";
 import { NO_AGY } from "./agy.ts";
-import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST, trackServer } from "./env.ts";
+import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST, trackServer, trackStop } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 import { serverFaults, setupLog, startsInFlight } from "./setup-log.ts";
 
@@ -421,7 +421,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const read = (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} noteFaults(o, out); })();
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
   // (stop: SIGCONT first, Stage 6.0f: a server a test left stopped with SIGSTOP would never take the SIGTERM)
-  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { tracked.stopping = true; try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; await reaped; await Promise.race([read, Bun.sleep(5000)]); } } };
+  return { srv: { base, port, pid: p.pid, log: () => out, stop: () => trackStop(tracked, async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; await reaped; await Promise.race([read, Bun.sleep(5000)]); }) } };
 }
 
 export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };

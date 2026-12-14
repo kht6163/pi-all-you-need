@@ -104,14 +104,15 @@ export function tmpHome(prefix: string): string {
   left.add(dir);
   made.push(dir);
   afterAll(() => {
-    // (Stage 11.9g) a test server whose home is in here still serving (serversIn): one whose stop() was called and not
-    // awaited is stopping now, writing its home, and fails the file; one not stopped yet is stopped by a later afterAll
-    // of this scope (bun runs a scope's afterAll hooks in the order they were registered, this one first when tmpHome
-    // is called first), so the folder is left to removeLeftFolders, after the file's hooks
-    const alive = serversIn(dir);
-    const stopping = alive.filter((s) => s.stopping);
+    // (Stage 11.9g) a test server whose home is in here: one whose stop() was called and has not finished (not awaited)
+    // is stopping now, writing its home, and fails the file; one still serving (serversIn) and not stopped yet is
+    // stopped by a later afterAll of this scope (bun runs a scope's afterAll hooks in the order they were registered,
+    // this one first when tmpHome is called first), so the folder is left to removeLeftFolders, after the file's hooks.
+    // (Stage 12.3j) stopping is the stop() call's own state, not ps': a server that had exited by the time ps looked
+    // (under load ps took longer than a stop) was passed while its stop() still reaped what it left and read its output
+    const stopping = [...stopsPending].filter((s) => inside(s, dir));
     if (stopping.length) throw new Error(stopping.map((s) => `${s.file}: a test server (home ${s.home}, pid ${s.pid}) was stopping when tmpHome came to remove its folder: its stop() was not awaited — return or await it in the afterAll (\`afterAll(() => s?.stop())\`, \`afterAll(async () => { await Promise.all([a?.stop(), b?.stop()]); })\`)`).join("\n"));
-    if (alive.length) return;
+    if (serversIn(dir).length) return;
     rmSync(dir, { recursive: true, force: true });
     // (Stage 10.3y) bun's rmSync({recursive, force}) returns without an error but leaves the rest of the tree when an
     // entry goes under it (another process removed it): say so here, not later as "written again" by the preload
@@ -128,25 +129,36 @@ export function tmpHome(prefix: string): string {
  * its home as it stops (its log, the database, data/lock) while rmSync runs; macOS' rmSync then left the folder (Stage
  * 11.9f: an afterAll that did not await stop()), Linux' did not, so the race showed on macOS CI only.
  */
-export type LiveServer = { home: string; arg: string; pid: number; file: string; stopping: boolean };
+export type LiveServer = { home: string; arg: string; pid: number; file: string };
 const liveServers = new Set<LiveServer>();
+/** (Stage 12.3j) The servers whose stop() (trackStop) has begun and not finished, whether or not the process is gone. */
+const stopsPending = new Set<LiveServer>();
+const inside = (s: LiveServer, dir: string) => s.home === dir || s.home.startsWith(dir + sep);
 /**
- * Records a test server until it exits: `home` as given to --home, `file` the test file that started it. The caller sets
- * `stopping` when its stop() has signalled it (startServer's; a spawnServe process' signals are the test's own).
+ * Records a test server until it exits: `home` as given to --home, `file` the test file that started it. Its stop()
+ * runs in trackStop (startServer's; a spawnServe process' signals are the test's own).
  */
 export function trackServer(home: string, p: { pid: number; exited: Promise<unknown> }): LiveServer {
-  const s: LiveServer = { home: resolve(home), arg: home, pid: p.pid, file: new Error().stack?.match(/tests\/(?!helpers\/)[\w./-]+\.tsx?/)?.[0] ?? "a test file", stopping: false };
+  const s: LiveServer = { home: resolve(home), arg: home, pid: p.pid, file: new Error().stack?.match(/tests\/(?!helpers\/)[\w./-]+\.tsx?/)?.[0] ?? "a test file" };
   try { s.home = realpathSync(home); } catch {}
   liveServers.add(s);
   void p.exited.then(() => liveServers.delete(s), () => liveServers.delete(s));
   return s;
 }
 /**
+ * (Stage 12.3j) Runs a tracked server's stop: from its call until it settles the server is stopping (tmpHome's afterAll
+ * fails its file then — the stop was not awaited), however soon the process itself is gone.
+ */
+export async function trackStop(s: LiveServer, stop: () => Promise<void>): Promise<void> {
+  stopsPending.add(s);
+  try { await stop(); } finally { stopsPending.delete(s); }
+}
+/**
  * The recorded servers whose home is in `dir` that still serve: the pid's command line (ps) has `serve --home <home> `.
  * Gone, a zombie, another program in the pid or no ps to ask: not (a check that cannot tell fails nothing).
  */
 function serversIn(dir: string): LiveServer[] {
-  return [...liveServers].filter((s) => (s.home === dir || s.home.startsWith(dir + sep)) && !!argsOf(s.pid)?.includes(` serve --home ${s.arg} `));
+  return [...liveServers].filter((s) => inside(s, dir) && !!argsOf(s.pid)?.includes(` serve --home ${s.arg} `));
 }
 /**
  * (Stage 11.9g) The test servers still serving in a folder removeLeftFolders is about to remove: never stopped, or
