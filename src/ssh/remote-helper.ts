@@ -22,6 +22,8 @@
 //   server's connections carried over the channel when the host's sshd refuses forwardings (src/ssh/remote-relay.ts);
 //   (Stage 7.7b, D406) op tidy; (Stage 7.7d, D407) op containers: what docker MCP runs that are gone left in the
 //   host's docker (this home's label and name only), and a docker run's container removed at its run's end.
+// - bg (Stage 12.3m, D629): a session's background task (src/ssh/remote-bg.ts): op start (its keeper started as
+//   `bg keep <serverId> <host> <task>`, detached), watch (its output followed over the channel), stop, sweep.
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";
@@ -39,6 +41,7 @@ import { hostAdapter, type OsAdapter } from "./remote-os.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, runMcp } from "./remote-mcp.ts";
 import { checkHostTarget, reachTarget } from "./remote-reach.ts";
 import { relayMode } from "./remote-relay.ts";
+import { BgOpError, bgKeep, bgStart, bgStop, bgSweep, bgWatch, checkBgStart } from "./remote-bg.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree } from "./remote-tree.ts";
 import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
@@ -144,6 +147,21 @@ async function mcp(os: OsAdapter) {
   }
   try { return answer(io, await mcpOp(p, os, home())); } catch (e: any) {
     if (e instanceof McpOpError) return refuse(io, e.code, e.message, e.params ? { params: e.params } : {});
+    return refuse(io, "unknown", String(e?.message ?? e));
+  }
+}
+
+/** (Stage 12.3m, D629) The bg mode: a background task's start, watch, stop, sweep (src/ssh/remote-bg.ts; the test build takes __tickMs). */
+async function bg(os: OsAdapter) {
+  const { p, io } = await boot();
+  try {
+    if (p?.op === "start") return answer(io, await bgStart(checkBgStart(p), os, home()));
+    if (p?.op === "stop") return answer(io, await bgStop(p, os, home()));
+    if (p?.op === "sweep") return answer(io, bgSweep(p, os, home()));
+    if (p?.op === "watch") return await bgWatch(p, io, home(), { ...(testBuild && Number.isFinite(p.__tickMs) ? { tickMs: Number(p.__tickMs) } : {}) });
+    return refuse(io, "invalid", "unknown bg op");
+  } catch (e: any) {
+    if (e instanceof BgOpError) return refuse(io, e.code, e.message);
     return refuse(io, "unknown", String(e?.message ?? e));
   }
 }
@@ -334,4 +352,6 @@ export async function main() {
   if (mode === "env") return env(os);
   if (mode === "reap") return reap(os);
   if (mode === "mcp") return mcp(os);
+  // (Stage 12.3m) the keeper of a background task: its arguments only, no channel (no sync line, no frames)
+  if (mode === "bg") return process.argv[3] === "keep" ? bgKeep(process.argv.slice(4), os, home()) : bg(os);
 }

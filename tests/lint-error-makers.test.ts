@@ -29,8 +29,9 @@ const HOME = "src/refusal.ts";
  * (Stage 11.8k) Rule 3's few: classes inside the SSH remote helper bundle (src/ssh/remote-main.ts and what it imports)
  * that keep their code field — making them Refusal subclasses would change the helper's bytes (every host uploads it
  * again); their codes are typed by src/ssh/helper-codes.ts HELPER_ERRORS (or a literal union), declared outside the bundle.
+ * (Stage 12.3m) The bg mode's BgOpError likewise: a Refusal would bring src/refusal.ts and its mask.ts into the bundle.
  */
-const WIRE = new Set(["src/ssh/frames.ts FrameError", "src/ssh/remote-keys.ts KeyError", "src/ssh/remote-mcp.ts McpOpError"]);
+const WIRE = new Set(["src/ssh/frames.ts FrameError", "src/ssh/remote-keys.ts KeyError", "src/ssh/remote-mcp.ts McpOpError", "src/ssh/remote-bg.ts BgOpError"]);
 
 const extendsOf = (c: ts.ClassLikeDeclaration): string => {
   const h = c.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;

@@ -580,7 +580,7 @@
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "진행 없음 시간은 0(멈추지 않음)부터 {max}분까지의 정수예요",
     "err.background_off": "백그라운드 작업이 꺼져 있어요(설정 > 확장)",
-    "err.background_remote": "SSH 호스트의 프로젝트에서는 백그라운드 작업을 쓸 수 없어요",
+    "err.background_remote": "이 SSH 호스트에서는 이 백그라운드 작업을 쓸 수 없어요 (Windows 호스트, 또는 이 컴퓨터에서만 도는 종류의 작업)",
 
     // ---- board
     "board.view": "목록 또는 보드",

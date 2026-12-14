@@ -557,7 +557,7 @@
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "進捗なしの時間は 0（止めない）から {max} 分までの整数です",
     "err.background_off": "バックグラウンドタスクはオフです（設定 > 拡張）",
-    "err.background_remote": "SSH ホストのプロジェクトではバックグラウンドタスクを使えません",
+    "err.background_remote": "この SSH ホストではこのバックグラウンドタスクを使えません（Windows ホスト、またはこのコンピューターでだけ動く種類のタスク）",
 
     // ---- board
     "board.view": "リストまたはボード",

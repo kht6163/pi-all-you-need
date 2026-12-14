@@ -157,7 +157,7 @@ describe("an SSH host whose login PATH has empty, \".\" and relative entries", (
     expect([st.cwd, absoluteOnly(st.env.PATH), st.env.PATH.split(":").filter((e: string) => RELATIVE.includes(e))]).toEqual([root, true, []]);
   }, 60_000);
 
-  // (a background task is refused on an SSH host: background_remote; its userCommand is the lint's)
+  // (a background task on an SSH host (Stage 12.3m) gets the login environment as given: tests/ssh-remote.test.ts; its userCommand is the lint's)
   test("the user's own commands keep the login PATH as it is (D351): !cmd and the bash tool", async () => {
     const sh = await c.post(`/api/sessions/${sid}/shell`, { command: 'printf "%s" "$PATH"' });
     expect(sh.status).toBe(202);

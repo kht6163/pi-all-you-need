@@ -558,7 +558,7 @@
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "The no-progress time is a whole number of minutes from 0 (never) to {max}",
     "err.background_off": "Background tasks are off (Settings > Extensions)",
-    "err.background_remote": "Background tasks are not available for a project on an SSH host",
+    "err.background_remote": "This background task cannot run on this SSH host (a Windows host, or a task of a kind that runs only on this computer)",
 
     // ---- board
     // The board view (Stage 10.0c): the sidebar's List | Board, four columns, the sidebar its filter

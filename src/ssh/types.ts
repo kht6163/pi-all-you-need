@@ -238,7 +238,7 @@ export const SSH_MIN_VERSIONS = { openssh: [8, 7], bun: [1, 2], node: [20, 0] } 
  * The helper's modes (the last word of its command). env-dump is the login shell's own run of the helper (§6.8); mcp
  * (Stage 7.6c, D394) an MCP stdio server on the host and its ops (src/ssh/remote-mcp.ts).
  */
-export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap", "hash", "mcp"] as const;
+export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap", "hash", "mcp", "bg"] as const;
 export type SshHelperMode = (typeof SSH_HELPER_MODES)[number];
 /**
  * (Stage 7.6c, D394) The helper's mcp mode (src/ssh/remote-mcp.ts; the wave 7.6 design §4.1): a stderr line sent at
@@ -254,6 +254,8 @@ export const SSH_MCP_LIMITS = {
 } as const;
 /** (Stage 7.6c) The session the mcp mode's long channels count against (SSH_LIMITS.longRunsPerSession: 3 servers a host). */
 export const MCP_SSH_SESSION = "piayn-mcp";
+/** (Stage 12.3m, D629) The session the bg mode's watch channel counts against (one a host: src/ssh/helper-bg.ts). */
+export const BG_SSH_SESSION = "piayn-bg";
 /**
  * The steps of the fs mode's worktreeAdd (Stage 6.8d, src/ssh/remote-worktree.ts): the one an answer names when it
  * failed — the order src/worktrees.ts createWorktree takes them in. (Stage 6.9a, D368) claim: the file that names the

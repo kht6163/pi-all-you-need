@@ -558,7 +558,7 @@
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "没有进展的时间是 0（从不）到 {max} 之间的整数分钟",
     "err.background_off": "后台任务已关闭（设置 > 扩展）",
-    "err.background_remote": "SSH 主机上的项目不能使用后台任务",
+    "err.background_remote": "此 SSH 主机上不能运行该后台任务（Windows 主机，或只在本机运行的任务类型）",
 
     // ---- board
     "board.view": "列表或看板",

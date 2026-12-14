@@ -76,7 +76,17 @@ export interface ProjectBackend {
   lspBinary?(name: BinaryName): Promise<string>;
   /** (Stage 12.3g, D627) An SSH project's session temporary folders on its host (its helper: src/session-tmp.ts hostTmp). */
   tmp?: HostTmp;
+  /** (Stage 12.3m, D629) An SSH project's background tasks on its host (src/ssh/helper-bg.ts); a local project's: spawn. */
+  bg?: RemoteBg;
 }
+/** (Stage 12.3m, D629) A host's background tasks: whether it can run them (Linux, macOS), and one started there. */
+export type RemoteBg = {
+  supported(): boolean;
+  /** `bytes`: the host's log of it (the server's log size); its env over the host's login environment. */
+  spawn(argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; bytes: number }): Promise<LongProc & { blind(): boolean }>;
+  /** The host connected (not interactive): its probe kills what an earlier server run left there. Never throws. */
+  sweep(): Promise<void>;
+};
 /** (Stage 12.3g, D627) A host's session temporary folders (src/ssh/remote.ts; a Windows host: none made, none listed). */
 export type HostTmp = {
   /** The folder made (700), its TMPDIR, TMP and TEMP: the folder or its short alias ({}: none — a log line once). */

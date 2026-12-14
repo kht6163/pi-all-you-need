@@ -116,6 +116,11 @@ export type BgRecord = {
    */
   heavy?: true;
   waiting?: true;
+  /**
+   * (Stage 12.3m, D629) It runs on an SSH host: its project (a restart that finds it lost connects the host, whose probe
+   * kills it there). Absent on a local project's.
+   */
+  projectId?: string;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
 export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string; heavy?: true; waiting?: true };

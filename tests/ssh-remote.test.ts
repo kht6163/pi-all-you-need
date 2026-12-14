@@ -35,6 +35,27 @@ afterAll(async () => { await srv?.stop(); rust?.close(); });
 const tmp = tmpHome("piayn-ssh-remote-");
 const home = join(tmp, "home");
 let srv: Srv, c: Client, f: FakeSsh;
+let srvOpts: Parameters<typeof startServer>[0];
+/** (Stage 12.3m) this file's background task marker (random: a run's own processes only, D591) */
+const BG_MARK = randomBytes(16).toString("hex");
+/** (Stage 12.3m) the processes on the host (this machine): [pid, pgid, command line] */
+const procs = (): [number, number, string][] => (spawnSync("ps", ["-ww", "-eo", "pid=,pgid=,args="], { encoding: "utf8" }).stdout ?? "").split("\n").map((l) => {
+  const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l);
+  return m ? [Number(m[1]), Number(m[2]), m[3]!] as [number, number, string] : undefined;
+}).filter((x): x is [number, number, string] => !!x && x[0] !== process.pid);
+/** (Stage 12.3m) those whose command line holds `s` */
+const procsWith = (s: string) => procs().filter((x) => x[2].includes(s) && !x[2].includes("pid=,pgid=,args="));
+/** (Stage 12.3m) this file's tasks' keepers on the host (its helper bundle is in the fake host's home, in this file's folder) */
+const keepers = () => procsWith(" bg keep ").filter((x) => x[2].includes(tmp));
+/**
+ * (Stage 12.3m, D629, FL2) what a failed run of the background test left on the host: its tasks' groups and their
+ * keepers; and the fake ssh master of a server started again on this home, which that server's stop leaves (main's
+ * code too: a test server restarted on one home and connected — .wt/notes/12.3/bg-remote.md) — after the stop above
+ */
+afterAll(() => {
+  for (const [, g] of [...procsWith(BG_MARK), ...keepers()]) { try { process.kill(-g, "SIGKILL"); } catch {} }
+  for (const [p] of procsWith("fixtures/fake-ssh").filter((x) => x[2].includes(`${tmp}/`) && x[2].includes(" -M "))) { try { process.kill(p, "SIGTERM"); } catch {} }
+});
 let rust: ReturnType<typeof rustRelease>;
 /** (Stage 10.6e) The fake host is this machine: macOS on a Mac. */
 const MAC = process.platform === "darwin";
@@ -98,7 +119,8 @@ beforeAll(async () => {
   // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
   // (Stage 12.3g) a socket room shorter than the host's session folders: each gets a short alias, in this test's folder
   aliasMax = join(aliasBase, aliasName(root, "123456")).length;
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET, PIAYN_TMP_ALIAS_BASES: aliasBase, PIAYN_TMP_PATH_MAX: String(aliasMax) }, seedProject: true, args: ["--code-mode", "off"] });
+  srvOpts = { home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET, PIAYN_TMP_ALIAS_BASES: aliasBase, PIAYN_TMP_PATH_MAX: String(aliasMax), PIAYN_BG_GATHER_MS: "0", PIAYN_BG_LOG_BYTES: "16384" }, seedProject: true, args: ["--code-mode", "off"] };
+  srv = await startServer(srvOpts);
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -572,6 +594,87 @@ describe("a remote project", () => {
     await poll("the host's own helper stopped", () => hostPids.every((x) => !alive(x)), { ms: 5000 });
     expect(await rows()).toEqual(["ok", "ok"]);
   }, 60_000);
+
+  test("(Stage 12.3m, D629) background tasks on the host: output (masked) and TMPDIR, the list, a person's stop ends its whole group, the limit, a dropped connection, a deleted session, a server stop and a restart", async () => {
+    const M = BG_MARK;
+    const s1 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const bg = async (s: string, args: Record<string, unknown>) => String((await runTools(c, s, `STUB_TOOL:background ${JSON.stringify(args)}`, 30_000))[0].output ?? "");
+    const idOf = (text: string) => /\b(bg[a-z0-9]+)\b/.exec(text)?.[1] ?? "";
+    const task = async (s: string, t: string) => (await c.get(`/api/sessions/${s}/background`)).j.tasks.find((x: any) => x.id === t);
+    const output = async (s: string, t: string) => (await c.get(`/api/sessions/${s}/background/${t}`)).j.text as string;
+    const groupLive = (g: number) => procs().filter((x) => x[1] === g).length;
+    // its own output and its TMPDIR (the session's on the host, as its bash gets), a known value masked; it ends by itself
+    const [tb] = await runTools(c, s1, 'STUB_BASH:printf "%s" "$TMPDIR"');
+    const t1 = idOf(await bg(s1, { action: "start", command: `printf 'tmp=%s\\n' "$TMPDIR"; echo "${SECRET}"; pwd; exit 4`, notify: false }));
+    expect(t1).not.toBe("");
+    await poll("the first task's end", async () => (await task(s1, t1))?.status === "exited", { ms: 15_000 });
+    expect(await task(s1, t1)).toMatchObject({ status: "exited", code: 4 });
+    expect(await output(s1, t1)).toBe(`tmp=${tb.output}\n[REDACTED]\n${root}\n`);
+    expect(tb.output).toBe(aliasOf(s1));
+    // a long one: its group (bash and the sleep it started) on the host; a person's stop ends all of it
+    const t2 = idOf(await bg(s1, { action: "start", command: `echo up-${M}; sleep 300 & sleep 300; : ${M}`, notify: false }));
+    await poll("its output", async () => (await output(s1, t2)) === `up-${M}\n`, { ms: 15_000 });
+    const group = procsWith(M)[0]![1];
+    expect(groupLive(group)).toBeGreaterThanOrEqual(3);
+    expect(await bg(s1, { action: "list" })).toContain(t2);
+    expect((await c.get("/api/background")).j.running.map((x: any) => x.id)).toContain(t2);
+    expect((await c.post(`/api/sessions/${s1}/background/stop`, { id: t2 })).j.task).toMatchObject({ id: t2, status: "stopped" });
+    await poll("its group gone on the host", () => groupLive(group) === 0, { ms: 10_000 });
+    await poll("its keeper gone", () => keepers().length === 0, { ms: 10_000 });
+    // the session's limit, as a local one's
+    expect((await c.post("/api/background", { limit: 1 })).status).toBe(200);
+    const away = join(tmp, `bg-away-${M}`);
+    const t3 = idOf(await bg(s1, { action: "start", command: `for i in $(seq 1 30); do echo n$i; sleep 0.1; done; while [ ! -e '${away}' ]; do sleep 0.05; done; head -c 40000 /dev/zero | tr '\\0' z; echo; echo end-${M}; sleep 300; : ${M}`, notify: false }));
+    expect(await bg(s1, { action: "start", command: "echo never", notify: false })).toContain("1 background tasks at once");
+    expect((await c.post("/api/background", { limit: 10 })).status).toBe(200);
+    // the connection drops and stays down a while: the task goes on there; back: what it printed meanwhile, in order
+    await poll("its first lines", async () => (await output(s1, t3)).startsWith("n1\n"), { ms: 15_000 });
+    f.fail("unreachable");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    await Bun.sleep(3500);
+    expect([procsWith(M).length > 0, (await task(s1, t3)).status]).toEqual([true, "running"]);
+    f.fail("");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status.state).toBe("ready");
+    const all = Array.from({ length: 30 }, (_, i) => `n${i + 1}\n`).join("");
+    await poll("the lines printed while it was away", async () => (await output(s1, t3)) === all, { ms: 15_000 });
+    // more than the host's log keeps (twice its half, 16 KiB here as this server's) while away: its end, the rest skipped
+    f.fail("unreachable");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    writeFileSync(away, "");
+    await Bun.sleep(1000);
+    f.fail("");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status.state).toBe("ready");
+    await poll("its end after the skip", () => output(s1, t3), { ms: 15_000, ok: (x: string) => x.endsWith(`zzz\nend-${M}\n`) });
+    await waitLog(srv, "of a task's output were not kept on the host while it was not followed");
+    // a deleted session's task: stopped on the host
+    expect((await c.post(`/api/sessions/${s1}/delete`, {})).status).toBe(200);
+    await poll("the deleted session's task gone on the host", () => procsWith(M).length === 0 && keepers().length === 0, { ms: 10_000 });
+    // a server stop: its tasks lost and stopped on the host; a restart says so
+    const s2 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const t4 = idOf(await bg(s2, { action: "start", command: `sleep 300; : ${M}`, notify: false }));
+    await poll("the task on the host", () => procsWith(M).length > 0, { ms: 10_000 });
+    await srv.stop();
+    expect([procsWith(M), keepers()]).toEqual([[], []]);
+    srv = await startServer(srvOpts);
+    c = client(srv.base);
+    expect(await task(s2, t4)).toMatchObject({ status: "lost" });
+    // one a stop could not reach (the host down as the server stops): killed at the host's connection after the restart
+    await poll("the host ready", async () => (await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status?.state === "ready", { ms: 30_000 });
+    const t5 = idOf(await bg(s2, { action: "start", command: `sleep 300; : ${M}`, notify: false }));
+    await poll("the task on the host", () => procsWith(M).length > 0, { ms: 10_000 });
+    f.fail("unreachable");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    await srv.stop();
+    expect(procsWith(M).length).toBeGreaterThan(0);
+    f.fail("");
+    srv = await startServer(srvOpts);
+    c = client(srv.base);
+    expect(await task(s2, t5)).toMatchObject({ status: "lost" });
+    // (nothing else uses the host: the start connects it for its lost tasks)
+    await poll("the last server's task killed by the sweep", () => procsWith(M).length === 0 && keepers().length === 0, { ms: 15_000 });
+    expect(await hostState()).toBe("ready");
+    await waitLog(srv, "background: 1 task(s) of a stopped server");
+  }, 120_000);
 
   test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {
     expect((await c.post("/api/extensions", { id: "ssh", on: false })).status).toBe(200);

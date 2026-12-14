@@ -39,9 +39,20 @@
  * batch under the same id again, which the conversation places once (an admitted request id is an idempotent retry):
  * an end is told once, never twice and never not at all.
  *
- * Refused: an SSH remote project's session (its processes would run on the host, beyond piayn's reach to stop them:
- * background_remote), the switch off (background_off), the session's limit (background_limit). Plan
- * mode and read-only sessions block the tool (plan.ts: it is not in ALWAYS_ALLOWED), as the other tool guards do.
+ * Stage 12.3m (D629; before, D180 refused them: background_remote): a project on a Linux or macOS SSH host runs its
+ * tasks on the host (ProjectBackend.bg, src/ssh/helper-bg.ts and the helper's src/ssh/remote-bg.ts): each under a
+ * keeper of its own there, in a process group of its own, with the host's login environment and the session's TMPDIR
+ * there (D627); its output (into the host's log, of the size of this server's) comes through the host's watch into
+ * the same BgOutput, log, runaway and quiet checks as a local one's (the CPU looks see none of it: the quiet limit
+ * goes by output, and does not count while the host is not followed). A dropped connection leaves it running there;
+ * the watch takes up where it was once the host is back. A stop is the host's (op stop); one that cannot reach it ends
+ * the task here and the host's next connection kills it. A server stop marks them lost as it does local ones and
+ * stops them on their hosts (at most BG_CLOSE_GRACE_MS); what a stop or crash could not reach is killed at the host's
+ * next connection (another server run's tasks: the probe's sweep).
+ *
+ * Refused: a Windows SSH host's project and a kind's start (startArgv) on any SSH host (background_remote), the
+ * switch off (background_off), the session's limit (background_limit). Plan mode and read-only sessions block the
+ * tool (plan.ts: it is not in ALWAYS_ALLOWED), as the other tool guards do.
  *
  * Routes:
  *  - GET /api/sessions/<id>/background -> {enabled, limit, tasks: [view]}; GET .../background/<task>[?from=<byte>] -> the
@@ -99,6 +110,8 @@ type Live = {
   done: Promise<void>;
   /** (Stage 9.5i) its kind's observer, fed line by line (BgLines). */
   lines?: BgLines;
+  /** (Stage 12.3m, D629) it runs on an SSH host (its stop is the host's: close() asks for it). */
+  remote?: true;
 };
 
 /**
@@ -116,7 +129,9 @@ export type BgArgvStart = {
  * Where a session's task runs: its id, folder and backend; (Stage 10.9g) the folder its shell writes its pidfile in
  * (src/host-shell.ts hostPidDir: the lifeline's .seen beside it), when known.
  */
-export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell">; pidDir?: string; /** (Stage 12.1v, D624) TMPDIR, TMP, TEMP: the session's temporary folder */ tmp?: Record<string, string> };
+export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell">; pidDir?: string; /** (Stage 12.1v, D624) TMPDIR, TMP, TEMP: the session's temporary folder */ tmp?: Record<string, string>; /** (Stage 12.3m, D629) on an SSH host: the project's id */ remote?: string };
+/** (Stage 12.3m) A task's process as spawnTask holds it: an SSH host's says when its output cannot be seen (blind). */
+type BgProc = LongProc & { blind?(): boolean };
 
 export type BackgroundDeps = {
   projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
@@ -132,6 +147,8 @@ export class BackgroundTasks {
   private live = new Map<string, Live>();
   private seq = 0;
   private closing = false;
+  /** (Stage 12.3m, D629) the SSH projects whose tasks the last server run left running: their hosts connected by resume(). */
+  private lostOn: string[] = [];
   limit = DEFAULT_BG_LIMIT;
   /** (Stage 4.9k, D255) the quiet limit a start without its own gets (minutes; 0: none). */
   quietMinutes = DEFAULT_BG_QUIET_MINUTES;
@@ -185,9 +202,11 @@ export class BackgroundTasks {
     const now = Date.now();
     this.recs = (Array.isArray(list) ? list : []).filter((r: any) => r && typeof r.id === "string" && TASK_ID.test(r.id) && typeof r.sid === "string" && typeof r.command === "string");
     let lost = 0;
+    const hosts = new Set<string>();
     // (Stage 11.2b, D566) the agent's own commands are told once (resume's courier: one message per session); a kind's
     // (Antigravity) goes on by itself and says so on its own
-    for (const r of this.recs) if (bgLive(r.status)) { r.status = "lost"; r.code = null; r.endedAt = now; r.told = !!r.kind; delete r.tellId; lost++; }
+    for (const r of this.recs) if (bgLive(r.status)) { r.status = "lost"; r.code = null; r.endedAt = now; r.told = !!r.kind; delete r.tellId; lost++; if (r.projectId) hosts.add(r.projectId); }
+    this.lostOn = [...hosts];
     // logs no record names (a crash between a removal's two steps) go
     const keep = new Set(this.recs.map((r) => r.id));
     try { for (const d of readdirSync(this.logsDir)) if (!keep.has(d)) rmSync(join(this.logsDir, d), { recursive: true, force: true }); } catch {}
@@ -268,6 +287,8 @@ export class BackgroundTasks {
     const had = this.findKey(sid, o.key);
     if (had) return had;
     const place = await this.place(conversationId);
+    // (Stage 12.3m) a kind's program is this computer's (agy), and its folder is looked at here
+    if (place.remote) throw refuse(BgRefused, "background_remote", "This kind of background task runs only for a project on this computer.");
     const cwd = o.folder === undefined ? place.cwd : this.folderIn(place.cwd, o.folder);
     return this.launch({ ...place, cwd }, { argv: o.argv, command: o.command, notify: o.notify !== false, quietMinutes: o.quietMinutes, kind: o.kind, key: o.key, ...(o.env ? { env: o.env } : {}) });
   }
@@ -297,8 +318,17 @@ export class BackgroundTasks {
       if (e instanceof ProjectError) throw refuse(BgRefused, e.code, maskAll(e.message), { status: e.status });
       throw e;
     }
-    if (p.host) throw refuse(BgRefused, "background_remote", "Background tasks are not available for a project on an SSH host: their processes would run on the host, where piayn cannot stop them. Run the command with bash instead (with a timeout), or start it on the host yourself.");
     const b = this.deps.backends.get(p);
+    if (p.host) {
+      // (Stage 12.3m, D629) on the host: its keeper there (see the head comment); a Windows host runs none
+      const rb = b.bg;
+      if (!rb?.supported()) throw refuse(BgRefused, "background_remote", "Background tasks are not available for a project on a Windows SSH host. Run the command with bash instead (with a timeout).");
+      const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
+      const tmp = await b.tmp?.env(sid).catch(() => ({} as Record<string, string>)) ?? {};
+      const logBytes = this.logBytes;
+      const spawn: NonNullable<ProjectBackend["spawn"]> = (argv, so) => rb.spawn(argv, { ...(so?.cwd !== undefined ? { cwd: so.cwd } : {}), ...(so?.env ? { env: so.env } : {}), bytes: logBytes });
+      return { sid, cwd, backend: { spawn, ...(b.shell ? { shell: b.shell } : {}) }, remote: p.id, ...(Object.keys(tmp).length ? { tmp } : {}) };
+    }
     if (!b.spawn) throw refuse(BgRefused, "background_remote", "This project cannot run background tasks.");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
     // (Stage 11.9p, D597) its worktree removed behind its back: no task, and none in the project root instead
@@ -315,7 +345,7 @@ export class BackgroundTasks {
     if (this.running(sid).length >= this.limit) throw refuse(BgRefused, "background_limit", `A session can run ${this.limit} background tasks at once. Stop one first.`, { status: 409, params: { limit: this.limit } });
     // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
     const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
-    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}) };
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}), ...(place.remote ? { projectId: place.remote } : {}) };
     this.recs.push(rec);
     // (Stage 10.9g, D542) a heavy one takes a free slot, else waits for one (in the order started); the start answers now
     if (o.heavy && (this.queue.length || this.slots.size >= this.heavy)) {
@@ -338,7 +368,7 @@ export class BackgroundTasks {
     const { sid, cwd, backend: b } = place, { command } = o, quiet = rec.quietMinutes ?? 0;
     this.save();
     this.onChange(sid);
-    let proc: LongProc;
+    let proc: BgProc;
     try {
       if (this.closing) throw new Error("the server is stopping");
       if (!b.spawn) throw new Error("this project cannot run background tasks");
@@ -368,14 +398,14 @@ export class BackgroundTasks {
       fail: (e: any) => { if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); } },
     });
     let ended!: () => void;
-    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }), ...(lines ? { lines } : {}) };
+    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }), ...(lines ? { lines } : {}), ...(place.remote ? { remote: true as const } : {}) };
     // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (its whole process group)
     if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
       if (live.reason) return;
       live.reason = "quiet";
       this.deps.log(`session ${sid} background task ${rec.id} stopped: no output for ${quiet} min, its quiet limit (its processes at work by CPU: no, or ps could not tell)`);
       live.proc.kill();
-    }, { busy: () => this.cpu.busyNow(rec.id) });
+    }, { busy: async () => !!proc.blind?.() || this.cpu.busyNow(rec.id) }); // (Stage 12.3m: a host not followed now: nothing can be seen)
     // (Stage 10.9g, D541) its processes at work: its quiet limit counts again (the looks start after the spawn, never at it)
     if (live.quiet && proc.pid) live.unwatch = this.cpu.add(rec.id, { pid: proc.pid, quietMs: rec.quietMs!, ...(place.pidDir ? { pidfile: join(place.pidDir, String(proc.pid)) } : {}) }, () => live.quiet?.grew());
     this.live.set(rec.id, live);
@@ -527,7 +557,13 @@ export class BackgroundTasks {
     this.save();
   }
   /** Messages a stop or a crash kept from being sent (called once the server is up). */
-  resume(): void { for (const sid of new Set(this.recs.filter((r) => !bgLive(r.status) && r.told === false).map((r) => r.sid))) this.tellSoon(sid); }
+  resume(): void {
+    for (const sid of new Set(this.recs.filter((r) => !bgLive(r.status) && r.told === false).map((r) => r.sid))) this.tellSoon(sid);
+    // (Stage 12.3m, D629) the hosts of SSH tasks the last run left running: connected now, so their probe kills them there
+    for (const id of this.lostOn.splice(0)) {
+      try { void this.deps.backends.get(this.deps.projects.resolveChecked(id)).bg?.sweep(); } catch { /* gone or unavailable: its next connection */ }
+    }
+  }
 
   /**
    * Stops `id` of the session: resolves once it has ended (at most 5 s). `by` (Stage 4.9l, D256): "person" from the
@@ -640,7 +676,9 @@ export class BackgroundTasks {
     for (const l of all) { l.quiet?.stop(); l.unwatch?.(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: !!l.rec.kind }); }
     // (Stage 10.9g, D542) the heavy tasks that wait for a slot never start
     for (const q of [...this.queue]) this.endWaiting(q.rec, "lost");
-    const soft = all.filter((l) => interruptOf(l.rec));
+    // (Stage 12.3m, D629) a host's tasks are stopped there (no runner's stop reaches them); one not reached in time: the
+    // host's next connection after the restart kills it (another server run's)
+    const soft = all.filter((l) => interruptOf(l.rec) || l.remote);
     if (soft.length) {
       for (const l of soft) l.proc.kill(interruptOf(l.rec));
       await Promise.race([Promise.all(soft.map((l) => l.done)), Bun.sleep(BG_CLOSE_GRACE_MS)]);

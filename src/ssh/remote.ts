@@ -25,7 +25,7 @@ import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "../git-safe.ts";
 import { pathsOf } from "../path-flavor.ts";
 import { utf8Locale } from "../platform/index.ts";
 import { envPath } from "../search-path.ts";
-import { BackendError, type FsCalls, type HostTmp, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
+import { BackendError, type FsCalls, type HostTmp, type RemoteBg, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
 import type { HostTmpArgs, HostTmpFolder } from "../session-tmp.ts";
 import { ProjectError, type Project } from "../projects.ts";
@@ -48,6 +48,7 @@ import {
   platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
   windowsBashParams, windowsShellArgv, type HelperBundle, type HelperHost,
 } from "./helper-client.ts";
+import { bgSpawnRemote, bgSweep, HostBg } from "./helper-bg.ts";
 import {
   mcpContainers, mcpPin, mcpPrep, mcpResolve, mcpStart, mcpTidy, mcpWhich, type McpContainersParams, type McpContainersResult, type McpPinned, type McpPrep,
   type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
@@ -252,6 +253,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const bundle = () => (bundleP ??= remoteHelperBundle());
   const nameOf = (hostId: string) => o.hosts.get(hostId)?.name ?? hostId;
   const keychain = createKeychain({ transport: t, hosts: o.hosts, log: (l) => o.log(l), env });
+  /** (Stage 12.3m, D629) each host's watch of this server's background tasks there (src/ssh/helper-bg.ts) */
+  const bgHosts = new Map<string, HostBg>();
+  /** (Stage 12.3m) the tasks a stop could not reach on each host: killed by its next probe's sweep */
+  const bgPending = new Map<string, Set<string>>();
 
   // ---- the probe on a master that just came up (§5.3, §6.2): platform -> install -> env -> reap -> keychain ---------
   t.setProbe(async ({ hostId, host, master, open }) => {
@@ -291,6 +296,16 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const r = await reapRemote(h);
       if (r.killed) o.log(`[ssh ${nameOf(hostId)}] reaped ${r.killed} command(s) a previous connection left`);
     } catch { /* a reap that fails leaves the pidfiles for the next one */ }
+    // (Stage 12.3m, D629) the background tasks of a server run that is gone (lost: as a local task's group dies with its
+    // server) and those a stop could not reach killed there
+    if (family === "posix") {
+      const stop = [...(bgPending.get(hostId) ?? [])];
+      try {
+        const r = await bgSweep(h, stop);
+        for (const x of stop) bgPending.get(hostId)?.delete(x);
+        if (r.killed) o.log(`[ssh ${nameOf(hostId)}] background: ${r.killed} task(s) of a stopped server, or stopped while the host could not be reached, killed`);
+      } catch (e) { o.log(`[ssh ${nameOf(hostId)}] background: the host's tasks could not be swept (${errLine(e, 200)})`); }
+    }
     const shellPath = pa.platform.os === "windows" ? pa.shellPath : (info.bash && SSH_RUNTIME_POSIX.test(info.bash) ? info.bash : undefined);
     infos.set(hostId, { family, runtime: pa.platform.runtime.path, platform: pa.platform, ...(shellPath ? { shellPath } : {}), env: captured.env, envSource: captured.source });
     for (const p of o.projects.listAll()) if (p.host === hostId) missing.delete(p.id);
@@ -304,6 +319,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       if (pin === "darwin") await keychain.probe(hostId, master, pa.platform.home, open);
       else o.log(`[ssh ${nameOf(hostId)}] says it is macOS but was first seen as ${pin ?? "unknown"}: its keychain is not used until the owner confirms the change ([Edit])`);
     }
+    bgHosts.get(hostId)?.poke(); // (Stage 12.3m) its tasks' watch opened again now
     o.log(`[ssh ${nameOf(hostId)}] helper ready (${pa.platform.os} ${pa.platform.arch}, ${pa.platform.runtime.kind} ${pa.platform.runtime.version}${captured.source === "login" ? "" : ", no login environment"})`);
   });
 
@@ -668,8 +684,30 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       },
       prune: async () => (posixHost() ? num(await value(fs, "tmp", tmpArgs("prune"), [root])) : 0),
     };
+    // (Stage 12.3m, D629) a session's background task on the host: its keeper there, its output through the host's watch
+    const bg: RemoteBg = {
+      supported: posixHost,
+      // (the probe of a master that comes up sweeps; one already up swept at its own start, this run's)
+      sweep: async () => { if (posixHost()) await ready(hostId, false).catch(() => undefined); },
+      spawn: async (argv, so) => {
+        const { i } = await helperHost(hostId, interactive);
+        if (i.family !== "posix") throw new Error("background tasks need a Linux or macOS host");
+        let w = bgHosts.get(hostId);
+        if (!w) { w = new HostBg({ host: async () => (await helperHost(hostId, false)).h, log: (l) => o.log(`[ssh ${nameOf(hostId)}] ${l}`) }); bgHosts.set(hostId, w); }
+        try {
+          return await bgSpawnRemote(async () => (await helperHost(hostId, false)).h, w, { argv, cwd: so.cwd !== undefined ? [so.cwd] : [], root, env: { ...i.env, ...(so.env ?? {}) }, bytes: so.bytes }, {
+            log: (l) => o.log(`[${p.id}] ${l}`),
+            pending: (x) => { let s = bgPending.get(hostId); if (!s) bgPending.set(hostId, (s = new Set())); s.add(x); },
+          });
+        } catch (e) {
+          const x = toServerError(e);
+          if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
+          throw x;
+        }
+      },
+    };
     const b: RemoteBackend = {
-      kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) }, tmp,
+      kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) }, tmp, bg,
       // the host's path flavor (Windows: win32), from its stored platform (§4.1: a flavor change latches config_changed)
       get path() { return pathsOf(o.hosts.get(hostId)?.platform?.flavor); },
       fs,
@@ -885,6 +923,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       filesOf.delete(hostId);
       noHostLook.delete(hostId);
       dropHostPool(hostId);
+      bgHosts.get(hostId)?.stop();
+      bgHosts.delete(hostId);
       for (const [id, e] of [...pools]) if (e.hostId === hostId) { e.pool.stop(); pools.delete(id); }
       for (const [k, v] of [...backends]) if (v.at.startsWith(`${hostId}\0`)) backends.delete(k);
     },
@@ -942,7 +982,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         tmp: () => tmpGuard(hostId), // (Stage 12.3g, D627) the session_tmp guard on this host
       };
     },
-    stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },
+    stop: () => { for (const w of bgHosts.values()) w.stop(); bgHosts.clear(); keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },
   };
   return remote;
 }
