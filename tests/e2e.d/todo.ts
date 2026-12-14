@@ -59,7 +59,7 @@ export default [
       try {
         await page.eval(`PiaynI18n.setLocale("en")`);
         await page.until(`document.documentElement.lang === "en" && document.querySelector("#ov-progress .ov-k")?.textContent === "To-do"`, "the row in English");
-        expect(await page.eval<string>(`document.getElementById("ov-progress-map").getAttribute("aria-label")`)).toBe("Map");
+        expect(await page.eval<string>(`document.getElementById("ov-progress-map").getAttribute("aria-label")`)).toBe("Work map");
       } finally {
         await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
       }

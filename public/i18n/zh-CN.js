@@ -103,14 +103,14 @@
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
-    "ag.title": "智能体图",
-    "ag.resize": "调整地图宽度",
-    "ag.switch": "在对话和地图之间切换",
+    "ag.title": "Work map",
+    "ag.resize": "调整 Work map 宽度",
+    "ag.switch": "在对话和 Work map 之间切换",
     "ag.chat": "对话",
-    "ag.map": "地图",
-    "ag.mapChanged": "地图 — 计划已更改",
+    "ag.map": "Work map",
+    "ag.mapChanged": "Work map — 计划已更改",
     "ag.open": "图",
-    "ag.openTitle": "以图查看此会话的待办和智能体",
+    "ag.openTitle": "在 Work map 中查看此会话的待办和智能体",
     "ag.viewList": "列表",
     "ag.viewGraph": "图",
     "ag.follow": "跳到运行中",
@@ -4646,7 +4646,7 @@
     "todo.handed": "已委派 {count}",
     "todo.check": "待核对 {count}",
     "todo.src": "智能体的待办图",
-    "todo.openMap": "图", // SHORT
+    "todo.openMap": "Work map", // SHORT
     "todo.card": "待办 {done}/{total}",
     "todo.next": "下一步: {step}",
 

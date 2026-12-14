@@ -1,7 +1,8 @@
-// The top bar's map button (#amap-btn, Stage 12.0c, D610): shown on a desktop while the open session has something the
+// The top bar's Work map button (#amap-btn, Stage 12.0c, D610; Stage 12.2a, D621: its icon and the name "Work map", the
+// icon alone in a narrow top bar): shown on a desktop while the open session has something the
 // map shows (or the pane is open); it opens or closes the pane (aria-pressed). In the pane's lazy chunk (fetched at the
 // first idle): until then the button stays hidden.
-// (Stage 12.0d, D611) A phone's switch instead (#amap-sw, under 900 px, on the same terms): [Conversation | Map], two
+// (Stage 12.0d, D611) A phone's switch instead (#amap-sw, under 900 px, on the same terms): [Chat | Work map], two
 // 44 px buttons (aria-pressed): Map shows the map screen in the log's and the composer's place (Pane.tsx — one history
 // step: Back, Esc or Conversation return), Conversation the conversation again. A plan that changed while the
 // conversation showed: a dot on Map (store `dot`, ./auto.ts) — no automatic switch.
@@ -26,7 +27,7 @@ export function MapToggle({ el }: { el: HTMLButtonElement }) {
     el.title = t("ag.title");
     el.onclick = () => { if (agm.getState().open) closeAgentMap(); else { el.focus(); openAgentMap(); } };
   }, [el, any, open, wide, t]);
-  return <Icon name="map" />;
+  return <><Icon name="map" /><span className="amap-btn-t" aria-hidden="true">{t("ag.title")}</span></>;
 }
 
 export function MapSwitch({ el }: { el: HTMLElement }) {

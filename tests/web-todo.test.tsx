@@ -70,7 +70,7 @@ describe("the todo plan in the chat (Stage 12.0a, D608)", () => {
       .toEqual(["To-do", "1/5", [tt("progress.now", { step: "build" }), tt("todo.handed", { count: 1 })]]);
     const map = $("ov-progress-map");
     expect([[...row.querySelectorAll(".ov-a")].map((b) => b.id), map.getAttribute("aria-label"), map.textContent, !!map.querySelector("svg.i")])
-      .toEqual([["ov-progress-more", "ov-progress-map"], "Map", "", true]);
+      .toEqual([["ov-progress-more", "ov-progress-map"], "Work map", "", true]);
     await click(map);
     expect(agm.getState().open).toBe(true);
     await act(async () => { closeAgentMap(); });

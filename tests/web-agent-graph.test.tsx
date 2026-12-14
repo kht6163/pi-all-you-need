@@ -71,6 +71,11 @@ describe("the agent map pane", () => {
     await setState(done);
     await act(async () => { agmState(done); });
     await waitFor(() => expect([btn.hidden, agm.getState().open]).toEqual([false, false])); // (the button: the pane's chunk, fetched at the first idle)
+    // (Stage 12.2a, D621) its name: "Work map" as it is in every language (a tool's name), the button its icon and the name
+    const L = (globalThis as any).PiaynLocales;
+    expect(Object.keys(L).sort().map((l) => [l, L[l]["ag.title"], L[l]["ag.map"], L[l]["todo.openMap"], ["ag.switch", "ag.resize", "ag.mapChanged", "ag.openTitle"].filter((k) => !L[l][k].includes("Work map"))]))
+      .toEqual(["en", "ja", "ko", "zh-CN"].map((l) => [l, "Work map", "Work map", "Work map", []]));
+    expect([btn.getAttribute("aria-label"), btn.querySelector(".amap-btn-t")?.textContent, !!btn.querySelector("svg.i")]).toEqual(["Work map", "Work map", true]);
     // open steps: it opens by itself, the focus stays where it was; the column on #app, the edge a separator
     const s = mapState();
     await setState(s);

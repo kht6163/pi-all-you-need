@@ -124,14 +124,14 @@
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
-    "ag.title": "에이전트 지도",
-    "ag.resize": "지도 폭 조절",
-    "ag.switch": "대화와 지도 전환",
+    "ag.title": "Work map",
+    "ag.resize": "Work map 폭 조절",
+    "ag.switch": "대화와 Work map 전환",
     "ag.chat": "대화",
-    "ag.map": "지도",
-    "ag.mapChanged": "지도 — 계획이 바뀌었어요",
+    "ag.map": "Work map",
+    "ag.mapChanged": "Work map — 계획이 바뀌었어요",
     "ag.open": "그래프",
-    "ag.openTitle": "이 세션의 할 일과 에이전트를 그래프로 봐요",
+    "ag.openTitle": "이 세션의 할 일과 에이전트를 Work map에서 봐요",
     "ag.viewList": "목록",
     "ag.viewGraph": "그래프",
     "ag.follow": "실행 중으로",
@@ -4673,7 +4673,7 @@
     "todo.handed": "맡김 {count}",
     "todo.check": "확인 필요 {count}",
     "todo.src": "에이전트의 할 일 그래프",
-    "todo.openMap": "지도", // SHORT
+    "todo.openMap": "Work map", // SHORT
     "todo.card": "할 일 {done}/{total}",
     "todo.next": "다음: {step}",
 

@@ -1537,22 +1537,23 @@ plan with the tool, and an approved plan asks the agent to keep it current. Suba
 scripts (`tools.todo`) can use it too. Its card says `To-do 1/3 · Next: fix it` (Stage 12.0a). In the overview the
 row is named To-do, with what is next and how many steps are handed off or back with a report to check; its Details
 lists the nodes in the plan's order (a mark, the id, the title, the state or `← t2, t4` while one waits, whose it is
-and its note) with Hide and Map, and the row's map icon opens the agent map on the plan. The switch adds about 2,300
+and its note) with Hide and Work map, and the row's map icon opens the Work map on the plan. The switch adds about 2,300
 characters to every session's prompt; off, progress comes from the checklists in the agent's messages only. (It
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
-**Agent map** (Stage 11.9y; a pane since Stage 12.0c): the open session's to-do plan as a graph (columns by what
+**Work map** (Stage 11.9y as the agent map; a pane since Stage 12.0c; named Work map in every language since Stage
+12.2a): the open session's to-do plan as a graph (columns by what
 waits for what), a workflow run a step handed work to under that step, the other runs, the agents no step names and
 the ended runs; a linked session's card previews it. On a desktop it is a pane right of the conversation (the right
-panel, Overview / Changes, stays right of it): the top bar's map button opens and closes it, as do a workflow card's
+panel, Overview / Changes, stays right of it): the top bar's Work map button (its icon and the name, the icon alone in a narrow top bar) opens and closes it, as do a workflow card's
 Graph, the overview's map icon and the Agents group's link. Drag its left edge (or focus it and press ← →) to size it;
 the width is kept in this browser (`piayn.agmap.w`, 360 px at least, the conversation keeps 480). With the right panel
 open too and no room for the three, the one opened earlier closes. It opens by itself when a session's to-do plan with
 open steps first shows; once closed there it stays closed for that session (`piayn.agmap.pane`). Narrow, it shows a
-list ("← t1, t2"), wide enough a graph (List | Graph). On a phone (Stage 12.0d) the top bar has a [Chat | Map]
-switch while the session has a plan, a workflow run or other agents: Map shows the map in the conversation's place
+list ("← t1, t2"), wide enough a graph (List | Graph). On a phone (Stage 12.0d) the top bar has a [Chat | Work map]
+switch while the session has a plan, a workflow run or other agents: Work map shows the map in the conversation's place
 (the top bar stays), Chat, Back or Esc return. It never switches by itself: when the plan changes while the
-conversation shows, Map gets a dot until you look. The ways in (the overview's map icon, a workflow card's Graph, the
+conversation shows, Work map gets a dot until you look. The ways in (the overview's map icon, a workflow card's Graph, the
 Agents link) switch to the map.
 
 **Plan first and going on** (Stage 11.9x): in a session you started (not a subagent, team member, workflow node or

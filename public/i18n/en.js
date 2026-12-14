@@ -102,14 +102,14 @@
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
-    "ag.title": "Agent map",
-    "ag.resize": "Resize the map",
-    "ag.switch": "Switch between the conversation and the map",
+    "ag.title": "Work map",
+    "ag.resize": "Resize the Work map",
+    "ag.switch": "Switch between the conversation and the Work map",
     "ag.chat": "Chat",
-    "ag.map": "Map",
-    "ag.mapChanged": "Map — the plan changed",
+    "ag.map": "Work map",
+    "ag.mapChanged": "Work map — the plan changed",
     "ag.open": "Graph",
-    "ag.openTitle": "See this session's to-do and agents as a graph",
+    "ag.openTitle": "See this session's to-do and agents in the Work map",
     "ag.viewList": "List",
     "ag.viewGraph": "Graph",
     "ag.follow": "Go to running",
@@ -4650,7 +4650,7 @@
     "todo.handed": "{count} handed off",
     "todo.check": "{count} to check",
     "todo.src": "The agent's to-do graph",
-    "todo.openMap": "Map", // SHORT
+    "todo.openMap": "Work map", // SHORT
     "todo.card": "To-do {done}/{total}",
     "todo.next": "Next: {step}",
 

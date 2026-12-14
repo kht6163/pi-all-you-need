@@ -14,8 +14,11 @@
   #app.amap-on.amap-beside .main{ margin-right:0; }
   .amap-pane:not([hidden]){ grid-column:-2; grid-row:1; margin:8px var(--amap-r, 8px) 8px 0; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-sm, none); }
 }
-/* the top bar's button (#amap-btn): a 44 px target, pressed while the pane is open */
-.topbar .amap-btn{ width:44px; height:44px; flex:none; border-radius:var(--r-full); }
+/* the top bar's button (#amap-btn): a 44 px target, pressed while the pane is open; its icon and "Work map" (Stage 12.2a,
+   D621), the icon alone in a narrow top bar */
+.topbar .amap-btn{ display:inline-flex; align-items:center; justify-content:center; gap:6px; width:auto; min-width:44px; height:44px; padding:0 12px; flex:none; border-radius:var(--r-full); white-space:nowrap; font-size:var(--fs-md); font-weight:600; }
+.amap-btn-t{ white-space:nowrap; }
+@container topbar (max-width: 479px){ .topbar .amap-btn{ padding:0; } .amap-btn-t{ display:none; } }
 .topbar .amap-btn[aria-pressed=true]{ background:var(--active); color:var(--fg); }
 /* its edge: a separator dragged (or ← →), the pointer's 8 px over the pane's border */
 .amap-sep{ position:absolute; left:0; top:0; bottom:0; z-index:2; width:8px; cursor:col-resize; touch-action:none; }

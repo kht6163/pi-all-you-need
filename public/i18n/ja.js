@@ -102,14 +102,14 @@
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph
-    "ag.title": "エージェントマップ",
-    "ag.resize": "マップの幅を変える",
-    "ag.switch": "会話とマップの切り替え",
+    "ag.title": "Work map",
+    "ag.resize": "Work map の幅を変える",
+    "ag.switch": "会話と Work map の切り替え",
     "ag.chat": "会話",
-    "ag.map": "マップ",
-    "ag.mapChanged": "マップ — 計画が変わりました",
+    "ag.map": "Work map",
+    "ag.mapChanged": "Work map — 計画が変わりました",
     "ag.open": "グラフ",
-    "ag.openTitle": "このセッションのやることとエージェントをグラフで見ます",
+    "ag.openTitle": "このセッションのやることとエージェントを Work map で見ます",
     "ag.viewList": "リスト",
     "ag.viewGraph": "グラフ",
     "ag.follow": "実行中へ",
@@ -4645,7 +4645,7 @@
     "todo.handed": "委任 {count}",
     "todo.check": "確認待ち {count}",
     "todo.src": "エージェントのやることグラフ",
-    "todo.openMap": "マップ", // SHORT
+    "todo.openMap": "Work map", // SHORT
     "todo.card": "やること {done}/{total}",
     "todo.next": "次: {step}",
 
