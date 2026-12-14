@@ -96,6 +96,7 @@ import { designArchifyDelivered, registerDesignRoutes } from "./features/design.
 import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFastRoutes } from "./features/fast.ts";
+import { registerFeedbackRoutes } from "./features/feedback.ts";
 import { registerFilesRoutes } from "./features/files.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerForkRoutes } from "./features/fork.ts";
@@ -1343,6 +1344,7 @@ export async function serve(opts: ServeOptions) {
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState, extensions });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerProgressRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState }); // plan progress (Stage 5.2d, D274)
+  registerFeedbackRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState }); // a person's Work map feedback (Stage 12.2d, D623)
   registerHeldRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState, modelGate, maxQueued: MAX_QUEUED }); // what a person's Stop held (Stage 5.0d)
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)

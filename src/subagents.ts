@@ -853,5 +853,7 @@ export function createSubagents(deps: SubagentDeps) {
     }
     return names.length ? `Your subagents (the subagent tool's list action says which work now): ${names.join(", ")}.` : undefined;
   };
-  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled, workflows: workflows.byPerson };
+  // (Stage 12.2d, D623: putReports also carries a child's answer to a person's feedback to its parent, src/feedback.ts —
+  // D343's delivery, from a person: the same outbox and courier as its reports)
+  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled, putReports, workflows: workflows.byPerson };
 }

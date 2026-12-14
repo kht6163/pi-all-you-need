@@ -40,7 +40,7 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerOpenTool } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
-import { createTodoTool, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
+import { createTodoTool, reopenTodo, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
 import { todoOpen } from "./shared/todo.ts";
 import { createMcpTools, MCP_PROJECT, mcpOrigin, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f)
@@ -52,6 +52,7 @@ import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type Pi
 import { defsSection } from "./agent-defs.ts";
 import { blockedWrite, scratchWrite, WorkflowDoc, type NodeWorktreeDeps } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, SubagentsDoc, type StallNews } from "./subagents.ts";
+import { createFeedback, type FeedbackAsk } from "./feedback.ts"; // a person's Work map feedback (Stage 12.2d, D623)
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION, TeamDoc, type TeamDeps } from "./teams.ts";
@@ -1190,6 +1191,8 @@ export async function openAgent(opts: AgentOptions) {
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
+  // (Stage 12.2d, D623) a person's feedback on a Work map node: its follower task (src/feedback.ts), always installed
+  const feedback = createFeedback({ meta: SessionMeta, harness: () => harnessRef, log: opts.log, send: sendInto, putReports: subagents.putReports });
   // ---- PR watch (Stage 3.3j, pr-watch.ts; adapted from pi-pocket (MIT) watches.ts) ----
   // A session watches PRs of its own repository (several since Stage 3.4k): a background task per PR looks with the
   // host's read-only gh (github.ts) and sends one follow-up (entry kind piayn.pr-watch-report) when something needs the
@@ -1409,6 +1412,7 @@ export async function openAgent(opts: AgentOptions) {
   switched(MEMORY_EXTENSION, memoryExt);
   /** The subagent tool follows its switch the same way (Stage 3.2h); its tasks stay installed. */
   if (opts.subagents) registry.install(subagents.taskExtension);
+  registry.install(feedback.taskExtension); // (Stage 12.2d, D623)
   switched(SUBAGENTS_EXTENSION, opts.subagents ? subagents.toolExtension : undefined);
   // PiP's tools and its tasks (Stage 3.3h): always installed; only PiP's conversation selects the tools (its agent's
   // extensions: [pip.toolExtension]), so no other session gets them, whatever the "pip" switch says
@@ -1633,6 +1637,19 @@ export async function openAgent(opts: AgentOptions) {
     tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
     /** A person's retry and cancel of a workflow (Stage 5.2h, D276, src/features/workflows.ts; src/workflows.ts). */
     workflows: { retry: (conv: any, run: string, nodes: unknown) => subagents.workflows.retry(conv, context, run, nodes), cancel: (conv: any, run: string, nodes: unknown) => subagents.workflows.cancel(conv, context, run, nodes) },
+    /**
+     * (Stage 12.2d, D623, src/features/feedback.ts) A person's feedback: `start` (src/feedback.ts) and `reopen`, a done or
+     * dropped to-do node reopened by a person's redo (src/todo.ts reopenTodo, its row and push as the todo tool's).
+     */
+    feedback: {
+      start: (conv: any, ask: FeedbackAsk) => feedback.start(conv, context, ask),
+      reopen: (cid: unknown, node: string): Promise<"doing" | "open" | "no_plan" | "no_node" | "not_ended" | undefined> => {
+        let to: "doing" | "open" | "no_plan" | "no_node" | "not_ended" | undefined;
+        return progressQueue(String(cid), async () => {
+          await progressWrite(cid, (d) => { const r = reopenTodo(d, node, (opts.now ?? Date.now)()); to = "refuse" in r ? r.refuse : r.to; return !("refuse" in r); });
+        }).then(() => to);
+      },
+    },
     /** The stall watch's news for a team's lead (Stage 5.0i, D265; teams.ts tellStalled). */
     tellTeamStalled: (leadId: string, news: readonly StallNews[]) => teams.tellStalled(leadId, news, context),
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),

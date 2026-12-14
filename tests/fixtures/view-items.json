@@ -2463,6 +2463,75 @@
       "base": "main",
       "at": 1760000079000
      }
+    },
+    {
+     "id": 443,
+     "kind": "piayn.feedback",
+     "data": {
+      "feedback": 3,
+      "step": "build",
+      "title": "Build it",
+      "text": "rebuild with -O2",
+      "fromId": "9",
+      "reopened": true
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[piayn] The user's feedback on the work you were given (step build \"Build it\"): rebuild with -O2"
+        }
+       ],
+       "timestamp": 1760000080000
+      }
+     ]
+    },
+    {
+     "id": 444,
+     "kind": "piayn.feedback",
+     "data": {
+      "feedback": 3,
+      "at": 1760000079500,
+      "step": "build",
+      "title": "Build it",
+      "text": "rebuild with -O2",
+      "to": {
+       "kind": "subagent",
+       "name": "helper",
+       "sessionId": "16"
+      }
+     }
+    },
+    {
+     "id": 445,
+     "kind": "piayn.feedback",
+     "data": {
+      "feedback": 4,
+      "text": "no receiver",
+      "to": {
+       "kind": "workflow",
+       "sessionId": "x"
+      }
+     }
+    },
+    {
+     "id": 446,
+     "kind": "piayn.feedback",
+     "data": {
+      "feedback": "x",
+      "step": "Bad Step",
+      "text": "mine",
+      "fromId": "x9"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[piayn] The user's feedback on your to-do plan: mine",
+       "timestamp": 1760000081000
+      }
+     ]
     }
    ],
    "docs": {
@@ -3991,6 +4060,38 @@
     "text": "Opened pull request #3 on acme/api (piayn/4 → trunk).",
     "entryId": 441,
     "at": 1760000078000
+   },
+   {
+    "type": "feedback",
+    "feedback": 3,
+    "text": "rebuild with -O2",
+    "step": "build",
+    "title": "Build it",
+    "reopened": true,
+    "fromId": "9",
+    "entryId": 443,
+    "at": 1760000080000
+   },
+   {
+    "type": "feedback",
+    "feedback": 3,
+    "text": "rebuild with -O2",
+    "step": "build",
+    "title": "Build it",
+    "to": {
+     "kind": "subagent",
+     "name": "helper",
+     "sessionId": "16"
+    },
+    "entryId": 444,
+    "at": 1760000079500
+   },
+   {
+    "type": "feedback",
+    "feedback": 0,
+    "text": "mine",
+    "entryId": 446,
+    "at": 1760000081000
    },
    {
     "type": "thinking",

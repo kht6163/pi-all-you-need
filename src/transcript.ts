@@ -34,6 +34,7 @@ import { context } from "./session-base.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts";
 import { REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, type ReportStatus } from "./subagents.ts";
+import { FEEDBACK_ENTRY_KIND } from "./feedback.ts"; // a person's Work map feedback (Stage 12.2d, D623)
 import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, STOP_ENTRY_KIND, TEAM_NOTES, teamMessageParts, teamStopText } from "./teams.ts";
 import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
@@ -284,6 +285,25 @@ entryViews.register(SUBAGENT_MESSAGE_KIND, {
   view: (entry, { items, message, src }) => {
     const fromId = String(entry.data?.fromId ?? "");
     items.push({ type: "subagent-message", fromId: NUM_ID.test(fromId) ? fromId : "", text: textOf(message?.content), ...src });
+  },
+});
+// (Stage 12.2d, D623, src/feedback.ts) a person's feedback on a Work map node: in the session that gets it, its message
+// (item "feedback": what the person wrote, not the frame its model reads; fromId: the parent's session when it came from
+// there); in the parent, when another session got it, a display-only card (to: {kind, name, sessionId}). Both: feedback
+// (its id in the parent's FeedbackDoc), step and title (the to-do node), reopened (a person's redo reopened it).
+const FEEDBACK_TO = ["subagent", "team"];
+entryViews.register(FEEDBACK_ENTRY_KIND, {
+  view: (entry, { items, message, src }) => {
+    const d = entry.data ?? {};
+    const base = {
+      type: "feedback", feedback: Number.isSafeInteger(d.feedback) ? d.feedback : 0, text: maskAll(String(d.text ?? "")),
+      ...(typeof d.step === "string" && /^[a-z0-9][a-z0-9-]{0,29}$/.test(d.step) ? { step: d.step, title: maskClip(String(d.title ?? ""), 120) } : {}),
+      ...(d.reopened === true ? { reopened: true } : {}),
+    };
+    if (message) { items.push({ ...base, ...(NUM_ID.test(String(d.fromId ?? "")) ? { fromId: String(d.fromId) } : {}), ...src }); return; }
+    const to = d.to ?? {};
+    if (!FEEDBACK_TO.includes(to.kind) || !NUM_ID.test(String(to.sessionId ?? ""))) return;
+    items.push({ ...base, to: { kind: to.kind, name: String(to.name ?? "").slice(0, 40), sessionId: String(to.sessionId) }, ...stamp(entry, d) });
   },
 });
 // PiP's reports (Stage 3.3h, src/pip.ts): the batched report message in PiP's conversation (item "pip-report": which
