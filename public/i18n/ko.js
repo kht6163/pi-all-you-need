@@ -3584,6 +3584,7 @@
     "err.when_window_days": "시간 창의 요일은 weekdays, weekends, mon,wed, day처럼 쓰세요",
     "err.when_window_clock": "시간 창은 몇 분마다 반복하는 예약에만 쓸 수 있어요: every 30m between 9:00 and 17:00",
     "err.when_window_long": "시간 창은 하루보다 짧은 간격에만 써요. 대신 시각을 쓰세요: every day 9:00",
+    "err.work_gone": "이 카드의 작업이 이 세션에 더 이상 없어요(계획·워크플로·에이전트가 바뀌었어요).",
     "err.schedule_text_required": "시각 뒤에 에이전트에게 보낼 메시지를 쓰세요",
     "err.too_many_schedules": "세션 하나에 예약 메시지는 최대 {max}개예요",
     "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",

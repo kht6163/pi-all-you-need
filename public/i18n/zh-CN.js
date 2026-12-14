@@ -3561,6 +3561,7 @@
     "err.when_window_days": "时间段的日期请写成 weekdays、weekends、mon,wed 或 day",
     "err.when_window_clock": "只有按分钟间隔重复的定时才能有时间段：every 30m between 9:00 and 17:00",
     "err.when_window_long": "时间段只用于短于一天的间隔；请改用时刻：every day 9:00",
+    "err.work_gone": "此卡片的工作已不在此会话中（计划、工作流或代理已更改）。",
     "err.schedule_text_required": "请在时间后写上要发给代理的消息",
     "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
     "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",

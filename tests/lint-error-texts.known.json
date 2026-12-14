@@ -31,6 +31,7 @@
   "bad_team_action": "a request the page never builds (its body or query is the page's own)",
   "bad_toolset": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)",
   "bad_url": "text: spend.priceErr.bad_url (the price list's lastError, a refused PIAYN_PRICES_URL; web/lib/spend.ts priceErrorText)",
+  "bad_work_since": "a request the page never builds (its body or query is the page's own)",
   "bad_worktree_settings": "text: settings.projects.wt.bad (web/features/worktree-setup Sheet·Panel, {field})",
   "brief_too_long": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)",
   "check_taken": "a design check's claim / result: web/features/design/check-run.ts says nothing (another tab took it)",

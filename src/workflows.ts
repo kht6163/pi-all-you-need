@@ -1337,7 +1337,11 @@ export type NodeView = {
   model?: string;
   /** (Stage 12.0g, D615) a worktree node's branch (display-masked), once its worktree is there. */
   branch?: string;
+  /** (Stage 12.2c, D622) its brief (display-masked, the first NODE_BRIEF characters; the whole: GET …/work/wf:<run>:<node>). */
+  brief?: string;
 };
+/** How much of a node's brief the state carries (the Work map's card detail). */
+export const NODE_BRIEF = 600;
 export type RunView = {
   id: string; name?: string; status: RunStatus; pauseWhy?: WorkflowRun["pauseWhy"]; gen: number; createdAt: number; endedAt?: number;
   counts: ReturnType<typeof nodeCounts>; waves: { total: number; current: number }; nodes: NodeView[];
@@ -1364,6 +1368,7 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
         ...(n.skippedFor ? { skippedFor: n.skippedFor } : {}), ...(n.modelFailed ? { modelFailed: true as const } : {}),
         ...(["failed", "stopped", "cancelled", "skipped"].includes(n.state) ? { retryable: true as const } : {}),
         ...modelOf(models ? own(models, nd.id) : undefined), ...(n.branch ? { branch: maskClip(n.branch, 200) } : {}),
+        ...(typeof nd.brief === "string" && nd.brief.trim() ? { brief: maskClip(nd.brief.trim(), NODE_BRIEF, { more: "…" }) } : {}),
       });
     }
     out.push({

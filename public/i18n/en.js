@@ -3564,6 +3564,7 @@
     "err.when_window_days": "Say the window's days as weekdays, weekends, mon,wed or day",
     "err.when_window_clock": "Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00",
     "err.when_window_long": "A window is for repeats under a day; say a clock time instead: every day 9:00",
+    "err.work_gone": "This card's work is no longer in this session (its plan, workflows or agents changed).",
     "err.schedule_text_required": "Say what the agent should get, after when",
     "err.too_many_schedules": "A session can have {max} scheduled messages at most",
     "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",

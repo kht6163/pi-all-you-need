@@ -140,6 +140,7 @@ import { registerSystemFileRoutes } from "./features/system-files.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { createUpdateBook, createUpdater, packageInstaller, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
+import { registerWorkDetailRoutes } from "./features/work-detail.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
 import { makeSessionWorktree, registerWorktreeRoutes, sweepWorktreeClaims, type Made } from "./features/worktree.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
@@ -1367,6 +1368,7 @@ export async function serve(opts: ServeOptions) {
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   workflowsChanged = registerWorkflowRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // workflows' state, a person's retry and cancel (Stage 5.2h, D276)
+  registerWorkDetailRoutes({ sessionRoute, json, agent }); // the Work map's card detail (Stage 12.2c, D622)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend
   agent.cacheKeeper.setAllowed(spendAllows(spend.ledger, () => extensions.isEnabled(SPEND_EXTENSION))); // (Stage 3.9w) no prompt cache refresh past a token limit

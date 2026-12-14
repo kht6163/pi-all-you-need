@@ -18,7 +18,8 @@
  * says idle). State linkedProgress (order 81, hub): {linkedProgress: {[childId]: RunProgress}} (src/live-now.ts
  * runProgress: turns, tools, more?, since?, now?; Stage 11.9s, D600, the agent map's cards: tokens?, ctxTokens?, lastAt?,
  * and here stalled? (since when the stall watch calls it stalled, agent.activity's mark as the board's, D291) and todo?
- * {done, total} (its own plan's row, its meta.progress)) for the session's subagents and team members at work now (a
+ * {done, total} (its own plan's row, its meta.progress); Stage 12.2c, D622, the cards' badges: work? {files, commits,
+ * testsPass?, testsFail?} of the run, src/work-detail.ts) for the session's subagents and team members at work now (a
  * lead's: its members'); absent when none works. Loaded again every PROGRESS_MS (PIAYN_SUBAGENT_PROGRESS_MS in tests) for the
  * parents and leads of the linked sessions at work, once more when they stop: refreshState loads only for open hubs,
  * and pushes only what changed.
@@ -112,7 +113,7 @@ export async function linkedProgressField(agent: Pick<Agent, "harness" | "activi
     const act = ID.test(id) ? agent.activity.field(id) : undefined;
     if (act?.busy !== true) continue;
     const live = await agent.harness.snapshot(LiveDoc, Number(id) as any, context).catch(() => undefined);
-    const p = await runProgress(agent.harness, String(Number(id)), live, context, { usage: true }).catch(() => undefined);
+    const p = await runProgress(agent.harness, String(Number(id)), live, context, { usage: true, work: true }).catch(() => undefined);
     if (!p) continue;
     const row = (await metaOf(id))?.progress;
     const todo = row && Number.isSafeInteger(row.total) && row.total > 0 && Number.isSafeInteger(row.done) && row.done >= 0 ? { done: Math.min(row.done, row.total), total: row.total } : undefined;

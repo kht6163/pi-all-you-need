@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { FIX_PATCH, nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
+import { FIX_PATCH, NODE_BRIEF, nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -125,6 +125,9 @@ describe("the pure parts", () => {
     const two: any = { next: 1, tick: 0, runs: { wf1: { gen: 1, round: 1, status: "running", createdAt: 1, waves: 1, nodes: { a: old, b: at({ state: "running" }) } } } };
     const [mv] = workflowsView(two, { runs: { wf1: { gen: 1, def: { nodes: [{ id: "a", brief: "x" }, { id: "b", brief: "y" }] }, fp: {}, models: { a: { provider: "anthropic", modelId: "claude-x", thinking: "high" }, b: { provider: "p", modelId: `m-${TOKEN}`, thinking: "off", other: true } } } } } as any);
     expect(mv!.nodes.map((n) => n.model)).toEqual(["anthropic/claude-x", "p/m-[REDACTED]"]);
+    // (Stage 12.2c, D622) a node's brief: display-masked, its first NODE_BRIEF characters; none when empty
+    const [bv] = workflowsView(two, { runs: { wf1: { gen: 1, def: { nodes: [{ id: "a", brief: `  use ${TOKEN} ${"w".repeat(700)}` }, { id: "b", brief: " " }] }, fp: {}, models: {} } } } as any);
+    expect([bv!.nodes[0]!.brief!.startsWith("use [REDACTED] www"), bv!.nodes[0]!.brief!.length <= NODE_BRIEF, bv!.nodes[0]!.brief!.endsWith("…"), "brief" in bv!.nodes[1]!]).toEqual([true, true, true, false]);
     // every other line, byte for byte (the model reads them; Stage 11.0b changes the slot line only)
     const nd = { id: "a", brief: "x", dependsOn: ["p", "q"] };
     const lines = [

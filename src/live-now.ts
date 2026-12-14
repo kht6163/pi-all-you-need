@@ -6,6 +6,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { lineTidy } from "./fence.ts";
 import { maskClip } from "./mask.ts";
+import { newTally, tallyCounts, tallyEntry, type WorkTally } from "./work-detail.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
 
@@ -71,15 +72,17 @@ const withArg = (tool: string, arg: string): BoardNow => (arg ? { tool, arg } : 
  * (Stage 11.9s, D600) Asked for (`usage`, the agent map's cards: src/features/subagents.ts linkedProgress): `tokens` the
  * run's answers' usage summed (input + output + cacheRead + cacheWrite; absent when none says), `ctxTokens` the last
  * answer's (how full its context is), `lastAt` the time of the newest entry counted ("quiet for"); counted in the same
- * read, never twice.
+ * read, never twice. (Stage 12.2c, D622) Asked for (`work`, the cards' badges): `work` {files (distinct paths edited or
+ * written), commits, testsPass?, testsFail? (the last test command's)} of the run (src/work-detail.ts tallyEntry); absent
+ * when it counted none.
  */
-export type RunProgress = { turns: number; tools: number; more?: true; since?: number; now?: BoardNow; tokens?: number; ctxTokens?: number; lastAt?: number };
+export type RunProgress = { turns: number; tools: number; more?: true; since?: number; now?: BoardNow; tokens?: number; ctxTokens?: number; lastAt?: number; work?: { files: number; commits: number; testsPass?: number; testsFail?: number } };
 /** How many entries a run's first read looks through (later reads take only the new ones). */
 export const PROGRESS_SCAN = 500;
 /** How many sessions' counts are kept per harness (the least recently read go first). */
 const PROGRESS_KEEP = 500;
 const PROGRESS_PAGE = 100;
-type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown>; tokens: number; ctx?: number; lastAt?: number };
+type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown>; tokens: number; ctx?: number; lastAt?: number; work: WorkTally };
 /** An answer's tokens (its usage's four counts; 0 when it has none). */
 const usageTokens = (u: any): number => {
   if (!u || typeof u !== "object") return 0;
@@ -96,9 +99,10 @@ const reading = new WeakMap<object, Map<string, Promise<unknown>>>();
  * entries (not events), so a restart counts the same: a run's first read takes up to PROGRESS_SCAN entries from
  * `run.first`, later reads only those after the newest one counted (kept in memory per harness, PROGRESS_KEEP
  * sessions); a new `run.first` counts again from it. A run without `first` (one started before pi-durable recorded it)
- * has its `run.turns` and no tools. Reads only; numbers and the masked `now`. `o.usage`: with tokens, ctxTokens, lastAt.
+ * has its `run.turns` and no tools. Reads only; numbers and the masked `now`. `o.usage`: with tokens, ctxTokens, lastAt;
+ * `o.work`: with work.
  */
-export async function runProgress(harness: any, id: string, live: any, ctx: any = BACKGROUND_CONTEXT, o: { usage?: boolean } = {}): Promise<RunProgress | undefined> {
+export async function runProgress(harness: any, id: string, live: any, ctx: any = BACKGROUND_CONTEXT, o: { usage?: boolean; work?: boolean } = {}): Promise<RunProgress | undefined> {
   const run = live && typeof live === "object" ? live.run : undefined;
   if (!run || typeof run !== "object") return undefined;
   const first = Number(run.first);
@@ -116,7 +120,8 @@ export async function runProgress(harness: any, id: string, live: any, ctx: any 
     const c = await mine;
     const n = await nowOf(c.calls);
     const usage = o.usage ? { ...(c.tokens > 0 ? { tokens: c.tokens } : {}), ...(c.ctx ? { ctxTokens: c.ctx } : {}), ...(c.lastAt !== undefined ? { lastAt: c.lastAt } : {}) } : {};
-    return { turns: c.turns, tools: c.tools, ...(c.more ? { more: true as const } : {}), ...(c.since !== undefined ? { since: c.since } : {}), ...(n ? { now: n } : {}), ...usage };
+    const work = o.work ? tallyCounts(c.work) : undefined;
+    return { turns: c.turns, tools: c.tools, ...(c.more ? { more: true as const } : {}), ...(c.since !== undefined ? { since: c.since } : {}), ...(n ? { now: n } : {}), ...usage, ...(work ? { work } : {}) };
   } finally {
     if (locks.get(id) === mine) locks.delete(id);
   }
@@ -127,7 +132,7 @@ async function count(harness: any, id: string, first: number, ctx: any): Promise
   let keep = counted.get(harness);
   if (!keep) counted.set(harness, (keep = new Map()));
   const was = keep.get(id);
-  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {}, tokens: 0 };
+  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {}, tokens: 0, work: newTally() };
   const fresh = c !== was;
   const conv: any = await harness.conversation(Number(id) as any, ctx).catch(() => undefined);
   if (conv) {
@@ -139,6 +144,7 @@ async function count(harness: any, id: string, first: number, ctx: any): Promise
         const eid = Number(e?.id);
         if (!Number.isSafeInteger(eid) || eid <= c.newest) continue;
         c.newest = eid;
+        tallyEntry(c.work, e);
         for (const m of Array.isArray(e.model) ? e.model : []) {
           const ts = typeof m?.timestamp === "number" && Number.isFinite(m.timestamp) && m.timestamp > 0 ? m.timestamp : undefined;
           if (eid === first && c.since === undefined && ts !== undefined) c.since = ts;

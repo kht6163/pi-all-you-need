@@ -3560,6 +3560,7 @@
     "err.when_window_days": "時間帯の曜日は weekdays, weekends, mon,wed, day のように書いてください",
     "err.when_window_clock": "時間帯を付けられるのは数分ごとの繰り返しだけです: every 30m between 9:00 and 17:00",
     "err.when_window_long": "時間帯は 1 日より短い間隔だけです。代わりに時刻を書いてください: every day 9:00",
+    "err.work_gone": "このカードの作業はもうこのセッションにありません(計画・ワークフロー・エージェントが変わりました)。",
     "err.schedule_text_required": "時刻の後にエージェントへのメッセージを書いてください",
     "err.too_many_schedules": "1 つのセッションの予約は最大 {max} 件です",
     "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
