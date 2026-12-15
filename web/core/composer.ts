@@ -11,7 +11,7 @@ import type { ComposerState, SessionState } from "./stores";
 import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
-import { renameTokens, tokensIn } from "./att-tokens.ts";
+import { TOKEN_RE, renameTokens, tokensIn } from "./att-tokens.ts";
 import { chunk } from "./chunk.ts";
 
 export type Msg = string | (() => string);
@@ -332,11 +332,56 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
      */
     keydown(e: KeyboardEvent) {
       if (e.isComposing || e.keyCode === 229) return;
+      if (c.tokenKey(e)) return;
       if (env.commandKey?.(e)) return;
       if (env.mentionKey?.(e)) return;
       if (c.historyKey(e)) return;
       const send = sendKey(e, { mac: env.mac(), touch: env.touch() });
       if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }
+    },
+
+    /**
+     * (Stage 12.4x, D641) Backspace with the caret right after a token of the draft's files (no selection, no modifier),
+     * Delete right before one: the whole token goes at once (its file off: the input event's followTokens), as a
+     * browser edit where it can (the undo brings it back). A touch keyboard's Backspace that is no key event (keyCode
+     * 229, "Unidentified") comes as beforeinput: tokenInput.
+     */
+    tokenKey(e: KeyboardEvent): boolean {
+      if ((e.key !== "Backspace" && e.key !== "Delete") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+      const r = c.tokenAtCaret(e.key === "Backspace");
+      if (!r) return false;
+      e.preventDefault();
+      c.deleteToken(r[0], r[1], true);
+      return true;
+    },
+    tokenInput(e: InputEvent) {
+      if (e.isComposing || (e.inputType !== "deleteContentBackward" && e.inputType !== "deleteContentForward")) return;
+      const r = c.tokenAtCaret(e.inputType === "deleteContentBackward");
+      if (!r) return;
+      e.preventDefault();
+      c.deleteToken(r[0], r[1], false); // (an edit inside beforeinput: by hand)
+    },
+    /** The draft's token that ends at the caret (back) or starts there: its range. */
+    tokenAtCaret(back: boolean): [number, number] | null {
+      const el = box(), id = sid(), A = env.attachments?.();
+      if (!el || !id || !A || el.readOnly || el.selectionStart !== el.selectionEnd) return null;
+      const at = el.selectionStart, have = new Set(A.list(id).map((a) => a.token));
+      for (const m of el.value.matchAll(TOKEN_RE)) {
+        const s = m.index!, end = s + m[0].length;
+        if (have.has(m[0]) && (back ? end === at : s === at)) return [s, end];
+      }
+      return null;
+    },
+    deleteToken(s: number, end: number, edit: boolean) {
+      const el = box()!;
+      el.setSelectionRange(s, end);
+      let done = false;
+      if (edit && el.ownerDocument.activeElement === el) { try { done = el.ownerDocument.execCommand("delete"); } catch {} }
+      if (!done || el.selectionStart !== el.selectionEnd) {
+        el.setRangeText("", s, end, "end");
+        el.setSelectionRange(s, s);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
     },
 
     // ---- pastes: files (screenshots) are attachments; a long text goes in as a token. When the clipboard also has text

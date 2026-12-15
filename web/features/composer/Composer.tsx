@@ -41,10 +41,12 @@ export function ComposerBox(): ReactNode {
   useLayoutEffect(() => {
     const el = ref.current!;
     const input = () => actions()?.input(), key = (e: KeyboardEvent) => actions()?.keydown(e), paste = (e: ClipboardEvent) => actions()?.paste(e);
+    const before = (e: InputEvent) => actions()?.tokenInput(e); // (Stage 12.4x) a touch keyboard's Backspace at a token
     el.addEventListener("input", input);
     el.addEventListener("keydown", key);
     el.addEventListener("paste", paste);
-    return () => { el.removeEventListener("input", input); el.removeEventListener("keydown", key); el.removeEventListener("paste", paste); };
+    el.addEventListener("beforeinput", before);
+    return () => { el.removeEventListener("input", input); el.removeEventListener("keydown", key); el.removeEventListener("paste", paste); el.removeEventListener("beforeinput", before); };
   }, []);
   return (
     <>

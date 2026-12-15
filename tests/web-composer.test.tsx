@@ -515,6 +515,39 @@ describe("(Stage 12.4p, D639) attachment tokens in the text", () => {
     expect([sent()[0]![1].text, sent()[0]![1].attachments]).toEqual(["just words [Image#2]", [{ name: "a-1.png", display: "a.png", token: "[Image#2]" }]]);
   });
 
+  test("(Stage 12.4x, D641) Backspace right after a token of the draft's (Delete right before one) takes the whole token (its file off); not inside one, with a selection or a modifier, while composing, or a token no file has; a touch keyboard's beforeinput too", async () => {
+    const list = [{ key: 1, status: "done", name: "a-1.png", display: "a.png", token: "[Image#1]" }, { key: 2, status: "done", name: "b-1.txt", display: "b.txt", token: "[File#1]" }];
+    const gone: string[][] = [];
+    const p = page({ attachments: () => ({ ...draftAtts(list), tokensGone: (_s: string, t: string[]) => { gone.push(t); } }) });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    await p.type("a [Image#1] b [File#1] [File#7]");
+    const at = async (s: number, e = s) => { p.text().setSelectionRange(s, e); };
+    const none = async (o: Parameters<typeof p.key>[0], s: number, e = s) => { await at(s, e); expect((await p.key(o)).defaultPrevented).toBe(false); };
+    await none({ key: "Backspace" }, 6); // (inside it)
+    await none({ key: "Backspace" }, 2, 11); // (a selection)
+    await none({ key: "Backspace", ctrlKey: true }, 11); // (a modifier: the browser's word delete)
+    await none({ key: "Backspace", isComposing: true }, 11);
+    await none({ key: "Delete" }, 11); // (Delete after it)
+    await none({ key: "Backspace" }, 31); // ([File#7]: no file)
+    await at(11);
+    expect((await p.key({ key: "Backspace" })).defaultPrevented).toBe(true);
+    expect([p.text().value, p.text().selectionStart, gone]).toEqual(["a  b [File#1] [File#7]", 2, [["[Image#1]"]]]);
+    await at(5);
+    expect((await p.key({ key: "Delete" })).defaultPrevented).toBe(true);
+    expect([p.text().value, gone.at(-1)]).toEqual(["a  b  [File#7]", ["[File#1]"]]);
+    // a touch keyboard: no key event, its beforeinput (not while composing)
+    list.push({ key: 3, status: "done", name: "c-1.txt", display: "c.txt", token: "[File#7]" });
+    const before = async (inputType: string, isComposing = false) => {
+      const e = new Event("beforeinput", { bubbles: true, cancelable: true });
+      Object.assign(e, { inputType, isComposing });
+      await act(async () => { p.text().dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    await at(14);
+    expect([await before("deleteContentBackward", true), await before("insertText"), p.text().value]).toEqual([false, false, "a  b  [File#7]"]);
+    expect([await before("deleteContentBackward"), p.text().value, gone.at(-1)]).toEqual([true, "a  b  ", ["[File#7]"]]);
+  });
+
   test("(Stage 12.4w, D641) a file added while a message is on its way: its token goes in when that send ends, not when its file was taken off meanwhile", async () => {
     const list: any[] = [];
     const p = page({ attachments: () => draftAtts(list) });

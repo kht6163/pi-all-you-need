@@ -496,6 +496,7 @@
     "att.retryLabel": "再試行: {name}",
     "att.remove": "添付を外す (ファイルは作業フォルダに残ります)",
     "att.removeLabel": "添付を外す: {name}",
+    "att.caretCard": "添付 {token}: {name}、{meta}",
     "att.noProvider": "プロバイダーが設定されていないため添付できません",
     "att.sessionFailed": "セッションを作成できませんでした: {error}",
     "att.loginRequired": "ログインが必要です",

@@ -497,6 +497,7 @@
     "att.retryLabel": "Retry: {name}",
     "att.remove": "Remove attachment (the file stays in the project folder)",
     "att.removeLabel": "Remove attachment: {name}",
+    "att.caretCard": "Attachment {token}: {name}, {meta}",
     "att.noProvider": "No provider is set up, so files cannot be attached",
     "att.sessionFailed": "Could not create a session: {error}",
     "att.loginRequired": "Sign-in required",

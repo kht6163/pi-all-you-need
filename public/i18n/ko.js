@@ -519,6 +519,7 @@
     "att.retryLabel": "다시 시도: {name}",
     "att.remove": "첨부 빼기 (파일은 작업 폴더에 남아요)",
     "att.removeLabel": "첨부 빼기: {name}",
+    "att.caretCard": "첨부 {token}: {name}, {meta}",
     "att.noProvider": "프로바이더가 설정되지 않아 첨부할 수 없어요",
     "att.sessionFailed": "세션을 만들지 못했어요: {error}",
     "att.loginRequired": "로그인이 필요해요",

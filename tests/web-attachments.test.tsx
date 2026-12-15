@@ -274,6 +274,64 @@ describe("(Stage 12.4p, D639) the tokens drawn", () => {
     expect([p.toks(), removedToks, p.xhrs[0]!.aborted, host.querySelector(".att-mirror"), document.body.querySelector(".att-pop")]).toEqual([[], [["11", "[Image#1]"]], true, null, null]);
   });
 
+  test("(Stage 12.4x, D641) the box's caret on a token opens its card (not while typing, composing or selecting; off it: closed); Tab to its button, Shift+Tab or Esc back to the caret; Esc in the box closes only the card; a screen reader hears it", async () => {
+    const p = page();
+    const box = createRef<HTMLTextAreaElement>();
+    const host = document.createElement("div");
+    document.body.append(host);
+    render(<><TokenMirror box={box} /><textarea ref={box} /></>, { container: host });
+    await act(async () => { await p.a.add([file("a.png", 10, "image/png")], false); });
+    await p.settle(1);
+    await act(async () => { p.xhrs[0]!.answer(201, { name: "a-1.png", size: 10, image: true }); });
+    const el = box.current!;
+    act(() => { el.value = "see [Image#1] x"; stores().composer.setState({ value: el.value }); el.focus(); });
+    const card = () => document.body.querySelector<HTMLElement>(".att-pop .att-card-tok")?.textContent ?? null;
+    const live = () => host.querySelector<HTMLElement>(".att-live")!;
+    const caret = (s: number, e = s, ev = "keyup") => act(() => { el.setSelectionRange(s, e); el.dispatchEvent(new Event(ev)); });
+    const key = (k: string, o: KeyboardEventInit = {}, at: Element = el) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o }); act(() => { at.dispatchEvent(e); }); return e; };
+    caret(1);
+    expect([card(), live().textContent]).toEqual([null, ""]);
+    caret(6); // (inside it)
+    expect([card(), live().getAttribute("aria-live"), live().textContent]).toEqual(["[Image#1]", "polite", T("att.caretCard", { token: "[Image#1]", name: "a.png", meta: `${L().formatBytes(10)} · PNG` })]);
+    caret(0, 0, "click");
+    expect(card()).toBe(null);
+    caret(13, 13, "click"); // (its end)
+    expect(card()).toBe("[Image#1]");
+    caret(4, 8);
+    expect(card()).toBe(null); // (a selection)
+    // typing right after it: no card until a caret key moves
+    act(() => { el.setSelectionRange(13, 13); el.dispatchEvent(new Event("input")); });
+    caret(13);
+    expect(card()).toBe(null);
+    key("ArrowLeft");
+    caret(12);
+    expect(card()).toBe("[Image#1]");
+    act(() => { el.dispatchEvent(new Event("compositionstart")); });
+    caret(12);
+    expect(card()).toBe(null);
+    act(() => { el.dispatchEvent(new Event("compositionend")); });
+    key("ArrowRight");
+    caret(13);
+    // Tab: its first button (the focus leaves the box, the card stays); Shift+Tab there: back at the same caret
+    const tab = key("Tab");
+    expect([tab.defaultPrevented, document.activeElement?.classList.contains("att-card-remove"), card()]).toEqual([true, true, "[Image#1]"]);
+    key("Tab", { shiftKey: true }, document.activeElement!);
+    caret(el.selectionStart);
+    expect([document.activeElement, el.selectionStart, card()]).toEqual([el, 13, "[Image#1]"]);
+    // Esc in the box: the card only (taken: Esc twice does not count it); it stays closed while the caret stays on it
+    const esc = key("Escape");
+    caret(12);
+    expect([esc.defaultPrevented, card(), live().textContent]).toEqual([true, null, ""]);
+    caret(0);
+    caret(5);
+    key("Tab");
+    key("Escape", {}, document.activeElement!);
+    caret(el.selectionStart);
+    expect([document.activeElement, el.selectionStart, card()]).toEqual([el, 5, null]);
+    caret(0);
+    expect([key("Tab").defaultPrevented, key("Escape").defaultPrevented]).toEqual([false, false]); // (no card: as ever)
+  });
+
   test("a sent message's text: its files' tokens as tokens (a mouse or a tap opens the card: the image, its name and size), other text and unknown tokens as they are", () => {
     W.stores();
     const host = document.createElement("div");

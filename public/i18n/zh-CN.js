@@ -497,6 +497,7 @@
     "att.retryLabel": "重试：{name}",
     "att.remove": "移除附件（文件仍保留在工作目录中）",
     "att.removeLabel": "移除附件：{name}",
+    "att.caretCard": "附件 {token}：{name}，{meta}",
     "att.noProvider": "尚未设置提供商，无法添加附件",
     "att.sessionFailed": "无法创建会话：{error}",
     "att.loginRequired": "需要登录",
