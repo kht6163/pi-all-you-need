@@ -115,7 +115,8 @@ export function insertTokens(c: Composer, env: ComposerEnv, open: string | null,
   if (!label) return;
   if (id !== open || !el) { const old = parked(c, env, id); park(c, env, id, old ? `${old}${/\s$/.test(old) ? "" : " "}${label} ` : `${label} `); return; }
   const hold = c.store.getState().hold;
-  if (el.readOnly || (hold && hold.sid === id)) { c.put(id, { text: label }); return; } // (its message on its way: after it)
+  // (its message on its way: after it — Stage 12.4w, D641: those whose file is still in the draft then)
+  if (el.readOnly || (hold && hold.sid === id)) { c.put(id, { text: label, tokens }); return; }
   const s = el.selectionStart ?? el.value.length, end = el.selectionEnd ?? s;
   const text = `${s > 0 && !/\s/.test(el.value[s - 1]!) ? " " : ""}${label}${/\s/.test(el.value[end] ?? "") ? "" : " "}`;
   let done = false;

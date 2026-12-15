@@ -150,6 +150,23 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       return tok;
     },
     /**
+     * (Stage 12.4w, D641) Words not the draft's own came into session `id`'s box (a recalled text) holding `clash`, tokens
+     * of its files: those files take the next numbers free of the draft, the files kept aside and `avoid` (the words'
+     * tokens). Old token -> new (the composer renames the kept draft's words with it).
+     */
+    renumber(id: string, clash: string[], avoid: string[]): Record<string, string> {
+      const map: Record<string, string> = {};
+      for (const a of c.list(id)) {
+        if (!a.token || !clash.includes(a.token)) continue;
+        const kind: TokenKind = a.token.slice(1, 6) === "Image" ? "Image" : "File";
+        const tok = tokenOf(kind, nextNumber(kind, [...c.list(id), ...(gone.get(id) || [])].map((b) => b.token).concat(avoid)));
+        map[a.token] = tok;
+        a.token = tok;
+      }
+      if (Object.keys(map).length) c.touched(id);
+      return map;
+    },
+    /**
      * (Stage 12.4p, D639) The person deleted these tokens from session `id`'s text: their files leave the draft (an upload
      * is called off; an uploaded one is kept aside, `tokensBack` brings it back with its token). Not while they go with a
      * message (the box holds still then). (Their code: ./att-later.ts.)

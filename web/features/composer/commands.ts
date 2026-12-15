@@ -29,7 +29,7 @@ const box = () => document.getElementById("text") as HTMLTextAreaElement | null;
 const sid = () => stores().session.getState().sid;
 const get = () => stores().composer.getState().cmd;
 const set = (cmd: CmdPop | null) => { stores().composer.setState({ cmd }); syncAria(); };
-type ComposerLike = { autosize(): void; sync(): void; scheduleDraft(): void; dropDraft(id: string): void; setPastes(id: string | null, o: Record<string, string>): void; texts: Map<string, string>; notice(m: string | (() => string), kind?: string): void; clearNotice(): void };
+type ComposerLike = { autosize(): void; sync(): void; scheduleDraft(): void; dropDraft(id: string): void; setPastes(id: string | null, o: Record<string, string>): void; texts: Map<string, string>; notice(m: string | (() => string), kind?: string): void; clearNotice(): void; reattach?(): void };
 const composer = () => (globalThis as { __piaynPageComposer?: ComposerLike }).__piaynPageComposer;
 const notice = (m: string | (() => string), kind?: string) => composer()?.notice(m, kind);
 
@@ -163,9 +163,11 @@ export function clearText(id: string | null, typed: string): void {
   if (!el || el.value !== typed) return; // replaced meanwhile (/help, typing)
   el.value = "";
   close(); // (the session's template list may have arrived while it ran and opened the popup on "/name" again)
-  c.autosize(); c.sync();
   stores().composer.setState({ browsing: null });
+  c.reattach?.(); // (Stage 12.4w, D641) the draft's files the command's text had pushed out: their tokens back
+  c.autosize(); c.sync();
   if (id) c.dropDraft(id);
+  if (el.value) c.scheduleDraft();
   c.setPastes(id, {});
 }
 /** Runs a parsed command typed as `typed`; the box is emptied when it worked and still holds that text. */

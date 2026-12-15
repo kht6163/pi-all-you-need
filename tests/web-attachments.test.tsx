@@ -201,6 +201,12 @@ describe("kept with the draft (Stage 4.6b, D213) and put back (Stage 4.1g)", () 
     expect(p.toks().at(-1)).toBe("[Image#3]");
     await act(async () => { await p.a.tokensBack("11", ["[File#4]", "[Image#7]"]); });
     expect(p.chips().map((c) => c.split(":")[1])).toEqual(["a.png", "d.txt", "e-1.txt", "f.png", "c.txt"]);
+    // (Stage 12.4w, D641) a recalled text holds [Image#1] and [Image#4]: the draft's [Image#1] takes the next number free
+    // of the draft, the files kept aside ([Image#2]) and that text; stored so
+    let map: any;
+    act(() => { map = p.a.renumber("11", ["[Image#1]", "[File#9]"], ["[Image#1]", "[Image#4]"]); });
+    expect([map, p.toks()]).toEqual([{ "[Image#1]": "[Image#5]" }, ["[Image#5]", "[File#5]", "[File#6]", "[Image#3]", "[File#4]"]]);
+    expect(L().readAttached(storage, "11").map((x: any) => x.token)).toContain("[Image#5]");
     await p.settle(1);
   });
 

@@ -28,6 +28,8 @@ export type DraftAtts = {
   /** (Stage 12.4p, D639) Tokens deleted from / back in session `sid`'s text: their files leave / return. */
   tokensGone?: (sid: string, tokens: string[]) => void;
   tokensBack?: (sid: string, tokens: string[]) => void;
+  /** (Stage 12.4w, D641) Session `sid`'s files holding `clash` take the next numbers free of `avoid`: old -> new. */
+  renumber?: (sid: string, clash: string[], avoid: string[]) => Record<string, string>;
 };
 export type Gate = { ready: boolean; blocked: string; pending: boolean; failed: boolean; done: boolean };
 
@@ -83,7 +85,8 @@ export type ComposerEnv = {
   clear?: (id: unknown) => void;
 };
 
-type Put = { text?: string; attachments?: unknown[] };
+/** tokens: (Stage 12.4w) the words are these new files' tokens: only those whose file is still in the draft go in. */
+type Put = { text?: string; attachments?: unknown[]; tokens?: string[] };
 type CX = { phase: string; sid: string | null; text: string; sent?: ((sid: string) => void)[] };
 type Err = Error & { code?: string; params?: Record<string, unknown> };
 
@@ -188,14 +191,41 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
      */
     insertTokens(id: string, tokens: string[]): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.insertTokens(c, env, sid(), id, tokens)); },
     removeToken(id: string, token: string): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.removeToken(c, env, sid(), id, token)); },
-    /** Words into the open box (a suggestion chip, a command's text): the caret at their end. */
+    /** Words into the open box (a suggestion chip, a command's text): the caret at their end (the draft's tokens after them). */
     fill(words: string, focus = true) {
       const el = box();
       if (!el || el.readOnly) return;
       el.value = words;
       if (focus) el.focus();
+      c.reattach(true);
       el.setSelectionRange(words.length, words.length);
       c.autosize(); c.sync(); c.scheduleDraft();
+    },
+    /**
+     * (Stage 12.4w, D641) The open box's words changed with no typing (a recall, a fill, a put; a command's text cleared)
+     * or go now (a send): the draft's files whose token they lack get it back at their end (a space before it) — never
+     * taken off unseen. `foreign`: the words are not the draft's own (a recalled text, a fill): a token of the draft's in
+     * them is another file's, so the draft's file takes the next free number (the kept draft's words follow: ↓ brings
+     * them back holding it, nothing added twice). Typing is followTokens' (a deleted token takes its file off).
+     */
+    reattach(foreign = false) {
+      const id = sid(), A = env.attachments?.(), el = box();
+      if (!id || !A || !el || el.readOnly) return;
+      const toks = () => A.list(id).map((a) => a.token).filter((t): t is string => !!t);
+      if (!toks().length) return;
+      const v = el.value;
+      if (foreign && A.renumber) {
+        const shown = tokensIn(v), clash = toks().filter((t) => shown.includes(t));
+        const map = clash.length ? A.renumber(id, clash, shown) : {};
+        const b = get().browsing;
+        if (b && Object.keys(map).length) {
+          const draft = renameTokens(b.draft, map);
+          set({ browsing: { ...b, draft } });
+          writeDraft(env.storage(), id, draft); // (stored at the first recall: the same words, the new numbers)
+        }
+      }
+      const missing = toks().filter((t) => !v.includes(t));
+      if (missing.length) el.value = `${v}${v && !/\s$/.test(v) ? " " : ""}${missing.join(" ")}`;
     },
 
     // ---- drafts (Stage 2.4e): piayn.draft.<sid> ("new" with none open) 400 ms after the last keystroke, at once on
@@ -287,7 +317,8 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       if (!b) c.flushDraft(); // the typed draft is stored before the first recall replaces it in the box
       set({ browsing: r.state && { ...r.state, list } });
       el.value = r.text;
-      el.setSelectionRange(r.text.length, r.text.length);
+      c.reattach(!!r.state); // (Stage 12.4w) the draft's files with a recalled text too (↓ to the draft: its own words)
+      el.setSelectionRange(el.value.length, el.value.length);
       c.autosize();
       c.sync();
       env.closePopups?.(); // (not stored as the draft: the typed one stays stored until the recalled text is edited)
@@ -363,6 +394,12 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     put(id: string, put: Put = {}) {
       const hold = get().hold;
       if (hold && hold.sid === id) { putsWaiting.push({ sid: id, put }); return; }
+      if (put?.tokens) { // (Stage 12.4w, D641) files added while a message was on its way: those not taken off since
+        const have = new Set((env.attachments?.()?.list(id) ?? []).map((a) => a.token));
+        const kept = put.tokens.filter((t) => have.has(t));
+        if (!kept.length) return;
+        put = { ...put, text: kept.join(" ") };
+      }
       const { text: words0 = "", attachments = [] } = put || {};
       const x: CX = { phase: "put", sid: id, text: String(words0 || "") };
       env.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
@@ -382,6 +419,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       set({ browsing: null });
       if (el) {
         el.value = join(base);
+        c.reattach(); // (Stage 12.4w) a box that lost the draft's tokens gets them back
         el.setSelectionRange(words.length, words.length);
       }
       c.autosize();
@@ -414,6 +452,10 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const making = env.creating();
       if (!sid() && making) { try { await making; } catch { /* ensureSession below tries again */ } }
       if (get().sending) { c.notice(stillSending, "info"); return; } // another submit went first while this one waited
+      // (Stage 12.4w, D641) every file goes with its token in the words (the bubble and the model's note line show it)
+      const before = value();
+      c.reattach();
+      if (value() !== before) { c.autosize(); c.sync(); c.scheduleDraft(); }
       const v = value(), atts = env.attachments?.()?.list(sid()) ?? [];
       // what goes out: the box with its paste tokens replaced, then what the "composeText" handlers make of it
       const cx: CX = { phase: "send", sid: sid(), text: expandPastes(v, pastesOf(sid())), sent: [] };

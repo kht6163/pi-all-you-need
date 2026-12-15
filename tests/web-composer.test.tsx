@@ -451,11 +451,11 @@ describe("(Stage 12.4p, D639) attachment tokens in the text", () => {
     await p.type("see [File#1] this [File#2] ");
     await p.type("see [Image#1] [File#1] this [File#2] ");
     expect([A.gone, A.back]).toEqual([[["[Image#1]"]], [["[Image#1]"]]]);
-    // a recalled text (↑) replaces the words without an edit: nothing leaves
+    // a recalled text (↑) replaces the words without an edit: nothing leaves (Stage 12.4w: the draft's files' tokens after it)
     await p.type("");
     expect(A.gone.at(-1)).toEqual(["[Image#1]", "[File#1]", "[File#2]"]);
     await p.key({ key: "ArrowUp" });
-    expect([p.text().value, A.gone.length]).toEqual(["second sent", 2]);
+    expect([p.text().value, A.gone.length]).toEqual(["second sent [Image#1]", 2]);
     await p.type("[Image#1] x [File#1] y");
     await act(async () => { await p.c.removeToken("s1", "[File#1]"); });
     expect([p.text().value, stores().composer.getState().value]).toEqual(["[Image#1] x y", "[Image#1] x y"]);
@@ -468,6 +468,68 @@ describe("(Stage 12.4p, D639) attachment tokens in the text", () => {
     await act(async () => { p.form.requestSubmit(); });
     await p.settle();
     expect(sent()[0]![1].attachments).toEqual([{ name: "a-1.png", display: "a.png", token: "[Image#1]" }, { name: "n-1.md", display: "n.md" }]);
+  });
+
+  /** (Stage 12.4w, D641) A draft's attachments as the real ones renumber: a clash takes the next number free of the list and `avoid`. */
+  const draftAtts = (list: any[]) => ({
+    list: () => list, sent: () => {}, add: () => {}, put: () => ({ renames: {}, added: [] }), tokensGone: () => {}, tokensBack: () => {},
+    renumber: (_s: string, clash: string[], avoid: string[]) => {
+      const map: Record<string, string> = {};
+      for (const a of list) if (clash.includes(a.token)) {
+        const kind = a.token.slice(1, 6) === "Image" ? "Image" : "File";
+        let n = 1;
+        while ([...list.map((b) => b.token), ...avoid].includes(`[${kind}#${n}]`)) n++;
+        map[a.token] = a.token = `[${kind}#${n}]`;
+      }
+      return map;
+    },
+  });
+
+  test("(Stage 12.4w, D641) a change that is no typing (a recall, a fill, a put) and the send put back the tokens the text lost; a recalled text's token the draft has: the draft's file takes the next number; ↓ back to the draft: no token twice", async () => {
+    const list = [{ key: 1, status: "done", name: "a-1.png", display: "a.png", token: "[Image#1]" }];
+    const p = page({ attachments: () => draftAtts(list), sessionSent: () => ["plain old", "old [Image#1] text"] });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    await p.type("look [Image#1]");
+    p.text().setSelectionRange(0, 0);
+    await p.key({ key: "ArrowUp" });
+    // the old text's [Image#1] is another file: the draft's is [Image#2] now, in the kept draft too, and after the words
+    expect([p.text().value, list[0]!.token, stores().composer.getState().browsing?.draft, stores().composer.getState().value]).toEqual(["old [Image#1] text [Image#2]", "[Image#2]", "look [Image#2]", "old [Image#1] text [Image#2]"]);
+    expect(p.text().selectionStart).toBe(p.text().value.length);
+    p.c.flushDraft();
+    expect(storage.getItem("piayn.draft.s1")).toBe("look [Image#2]");
+    await p.key({ key: "ArrowUp" });
+    expect(p.text().value).toBe("plain old [Image#2]");
+    await p.key({ key: "ArrowDown" });
+    await p.key({ key: "ArrowDown" });
+    expect([p.text().value, stores().composer.getState().browsing, list[0]!.token]).toEqual(["look [Image#2]", null, "[Image#2]"]);
+    // a fill: after its words (the caret at their end)
+    act(() => { p.c.fill("suggested"); });
+    expect([p.text().value, p.text().selectionStart]).toEqual(["suggested [Image#2]", 9]);
+    // a put into a box that lost them (set with no input)
+    act(() => { p.text().value = ""; p.c.put("s1", { text: "> quoted" }); });
+    expect(p.text().value).toBe("> quoted [Image#2]");
+    // the send: the box's words lost them (no input heard): they go with the words
+    act(() => { p.text().value = "just words"; });
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent()[0]![1].text, sent()[0]![1].attachments]).toEqual(["just words [Image#2]", [{ name: "a-1.png", display: "a.png", token: "[Image#2]" }]]);
+  });
+
+  test("(Stage 12.4w, D641) a file added while a message is on its way: its token goes in when that send ends, not when its file was taken off meanwhile", async () => {
+    const list: any[] = [];
+    const p = page({ attachments: () => draftAtts(list) });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    let take!: (v: unknown) => void;
+    answer = (path) => (path.endsWith("/messages") ? new Promise((r) => { take = r; }) : {});
+    await p.type("first words");
+    await act(async () => { p.form.requestSubmit(); });
+    list.push({ key: 5, status: "done", name: "b-1.txt", display: "b.txt", token: "[File#1]" }, { key: 6, status: "done", name: "c-1.txt", display: "c.txt", token: "[File#2]" });
+    await act(async () => { await p.c.insertTokens("s1", ["[File#1]", "[File#2]"]); });
+    expect(p.text().value).toBe("first words");
+    list.splice(0, 1); // ([File#1]'s card: Remove)
+    await act(async () => { take({}); });
+    await p.settle();
+    expect(p.text().value).toBe("[File#2]");
   });
 });
 
