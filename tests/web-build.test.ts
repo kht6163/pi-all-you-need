@@ -3,8 +3,8 @@
 // fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module (no lib IIFE since 8.8o),
 // the cache (reuse, one build under the lock, a stale lock, a failed build served by the last good one, pruning), the
 // page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
-// or style on the page) and the first stylesheet's and dictionary part's size budget (no first-screen JS size limit
-// since Stage 12.4r, D640).
+// or style on the page) and the first stylesheet and dictionary part the page carries (no size limit on the first
+// screen's JS since Stage 12.4r, nor on the first stylesheet and dictionary part since 12.4t, D640).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,15 +18,6 @@ import { callsIn } from "./helpers/fn-ast.ts";
 import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
-/**
- * (Stage 8.8x, wave-8.8 decisions 3 and 10) the first stylesheet the page links and the first dictionary part it
- * carries, each at most this, gzip KB (8.8 end: 34.0 and 32.6 in ko). The dictionary is 40, not 32: err.* is in its
- * first part so an error right after boot reads in the page's language.
- */
-export const FIRST_CSS_KB = 40;
-export const FIRST_DICT_KB = 40;
-
-const gz = (b: Uint8Array) => Bun.gzipSync(b, { level: 9 }).length;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const write = (root: string, rel: string, s: string) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), s); };
 
@@ -473,24 +464,17 @@ describe("a server", () => {
   });
 });
 
-describe("the first stylesheet's and dictionary part's size budget (gzip)", () => {
-  test(`(Stage 8.8x) the first stylesheet at most ${FIRST_CSS_KB} KB, the page's first dictionary part at most ${FIRST_DICT_KB} KB, in every language`, async () => {
+describe("the first stylesheet and dictionary part", () => {
+  test("(Stage 8.8x) every language: the page links one stylesheet and carries one first dictionary part, its language's (no size limit since Stage 12.4t, D640)", async () => {
     const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
     expect(r.ok).toBe(true);
     const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
-    const size = async (url: string) => gz(new Uint8Array(await serve(new Request(`http://x${url}`), url)!.arrayBuffer()));
-    const kb = (n: number) => Math.round(n / 102.4) / 10;
-    const seen: string[] = [];
     for (const lang of ["ko", "en", "ja", "zh-CN"]) {
       const page = await serve(new Request("http://x/", { headers: { cookie: `piayn-lang=${lang}` } }), "/")!.text();
       const css = [...page.matchAll(/<link rel="stylesheet" href="(\/assets\/[^"]+\.css)">/g)].map((m) => m[1]!);
       const dict = [...page.matchAll(/<script src="(\/assets\/web\/dict-[^"]+\.js)"/g)].map((m) => m[1]!);
       expect([lang, css.length, dict.length, dict[0]?.includes(`dict-${lang}-`)]).toEqual([lang, 1, 1, true]);
-      const [c, d] = [await size(css[0]!), await size(dict[0]!)];
-      seen.push(`${lang} css ${kb(c)} dict ${kb(d)}`);
-      expect([lang, c <= FIRST_CSS_KB * 1024, d <= FIRST_DICT_KB * 1024]).toEqual([lang, true, true]);
     }
-    console.log(`first stylesheet / dictionary part, KB gzip (budgets ${FIRST_CSS_KB} / ${FIRST_DICT_KB}): ${seen.join("; ")}`);
   });
   test("(Stage 10.3z) the switches' texts (ext.<id>.title / .desc: only Settings > Extensions, a lazy pane, draws them) are in the rest, not the first part", async () => {
     const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });

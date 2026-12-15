@@ -17,9 +17,6 @@ import { pageDoc } from "./helpers/sheet.ts";
 import { pageFiles } from "./helpers/ast-names.ts";
 import { TEST_WEB_CACHE } from "./helpers/server.ts";
 
-/** wave 8.8 decision 3: err.* in the first part, the dictionary's first part at most this, gzip KB (every language). */
-const DICT_FIRST_KB = 40;
-const gz = (b: Uint8Array) => Bun.gzipSync(b, { level: 9 }).length;
 /** A part's entries (the script run on an object of its own). */
 const entries = (b: WebBundle, name: string, l: string): Record<string, string> => {
   const r: any = {};
@@ -31,22 +28,17 @@ const literalKeys = (src: string, keys: Set<string>) => [...src.matchAll(/["'`](
 
 describe("the build's parts", () => {
   let b: WebBundle;
-  test("every language: its first part and its rest are its dictionary (disjoint, the same values), the same keys in every language; err.*, think.hint.* and lang.name first; the first part at most 40 KB gzip", async () => {
+  test("every language: its first part and its rest are its dictionary (disjoint, the same values), the same keys in every language; err.*, think.hint.* and lang.name first (no size limit on the first part since Stage 12.4t, D640)", async () => {
     const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
     b = r.bundle!;
     expect(Object.keys(b.dict!)).toEqual([...I18N_LOCALES]);
     const firstKeys = Object.keys(entries(b, b.dict!.ko!.first, "ko"));
-    const sizes: string[] = [];
     for (const l of I18N_LOCALES) {
       const d = readDict(ROOT, l), first = entries(b, b.dict![l]!.first, l), rest = entries(b, b.dict![l]!.rest, l);
       expect([l, Object.keys(first).filter((k) => k in rest)]).toEqual([l, []]);
       expect([l, { ...first, ...rest }]).toEqual([l, d]);
       expect([l, Object.keys(first)]).toEqual([l, firstKeys]);
-      const kb = gz(b.files.find((f) => f.name === b.dict![l]!.first)!.body);
-      sizes.push(`${l} ${(kb / 1024).toFixed(1)}`);
-      expect([l, kb <= DICT_FIRST_KB * 1024]).toEqual([l, true]);
     }
-    console.log(`dictionary first parts (gzip KB, budget ${DICT_FIRST_KB}): ${sizes.join(", ")}; keys ${firstKeys.length} first, ${Object.keys(readDict(ROOT, "ko")).length - firstKeys.length} rest`);
     const ko = Object.keys(readDict(ROOT, "ko"));
     for (const k of ko) if (DICT_FIRST.some((re) => re.test(k))) expect([k, firstKeys.includes(k)]).toEqual([k, true]);
     expect(ko.filter((k) => k.startsWith("err.")).length).toBeGreaterThan(50);
