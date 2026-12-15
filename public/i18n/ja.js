@@ -2590,6 +2590,7 @@
     "meter.billedPart": "一部はプロバイダーが報告した請求額です",
     "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
     "meter.clickDetail": "クリックするとコンテキストの中身を確認できます",
+    "meter.label": "コンテキスト {pct} 使用",
     "meter.soon": "もうすぐ満杯",
     "meter.full": "満杯",
 

@@ -25,7 +25,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 document.body.innerHTML = `<div id="app"><header><button id="meter" class="meter" type="button" aria-expanded="false" hidden></button>
   <button id="instr-chip" type="button" hidden></button></header><button id="opener">o</button><section id="log"></section>
-  <button id="elsewhere">x</button></div><div id="ctx-dialog" class="confirm" hidden></div>`;
+  <button id="elsewhere">x</button><div id="row-end"></div></div><div id="ctx-dialog" class="confirm" hidden></div>`;
 type Answer = unknown | Error | ((body: any) => unknown);
 const page = {
   layers: [] as string[], occasions: [] as string[], gets: [] as string[], posts: [] as { path: string; body: any }[],
@@ -63,6 +63,8 @@ const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes
 await act(async () => { await import("../web/features/ctx/index.ts"); });
 // (Stage 8.9f, D438) the places' parts in this page: the meter, the dialog's inside
 await W.partsKept("meter", document.getElementById("meter")!); await W.partsKept("ctx-dialog", document.getElementById("ctx-dialog")!);
+await W.partsKept("composer.rowEnd", document.getElementById("row-end")!); // (Stage 12.4o) the composer row's gauge: its lazy chunk come
+await act(async () => { await import("../web/features/ctx/ComposerMeter.tsx"); for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
 const D = await import("../web/features/ctx/dialog.ts");
 const F = await import("../web/features/ctx/flows.ts");
 const P = await import("../web/features/ctx/panel.ts");
@@ -117,13 +119,14 @@ describe("(Stage 10.9c) web/features/ctx's chunks", () => {
 describe("web/features/ctx", () => {
   test("registered at app.d's numbers; the overlays and what the page calls", async () => {
     // (Stage 10.4k, D501) no panel of its own: no overlay "cxp", no sessionOpen 191 / sessionClose 186 (the overview's body
-    // starts and stops the reads), no #cxp at #app's end, no openCtxPanel
-    expect([App.orders("sessionMenu"), App.orders("launcher"), App.orders("state"), App.orders("sessionOpen"), App.orders("sessionClose")]).toEqual([[80, 120, 130], [60], [160, 191], [], []]);
+    // starts and stops the reads), no #cxp at #app's end, no openCtxPanel. (Stage 12.4o) sessionMenu 3: the overview's
+    // (web/features/overview, imported by the composer gauge's chunk for its click)
+    expect([App.orders("sessionMenu"), App.orders("launcher"), App.orders("state"), App.orders("sessionOpen"), App.orders("sessionClose")]).toEqual([[3, 80, 120, 130], [60], [160, 191], [], []]);
     expect(Object.fromEntries(page.overlays)).toEqual({ "ctx-dialog": { login: 30 } });
     for (const n of ["openCtxDialog", "closeCtxDialog", "renderCtxDialog", "cxFailed", "editInstructions", "compactDialog", "resetDialog", "runCompact", "runReset", "stopCompaction"]) expect([n, typeof provided[n]]).toEqual([n, "function"]);
     expect([provided.openCtxPanel, document.getElementById("cxp"), "openCtxPanel" in P, "closeCtxPanel" in P]).toEqual([undefined, null, false, false]);
     expect([provided.cxMax, (await import("../web/features/ctx/dialog.ts")).CX_MAX]).toEqual([undefined, { instructions: 8000, compact: 8000, reset: 20000 }]); // (Stage 8.9i: web/features/pip imports CX_MAX)
-    expect(collect("sessionMenu", { id: "1" }).map((e: any) => [e.act, e.icon, e.label])).toEqual([["instructions", "file", "menu.instructions"], ["compact", "shrink", "menu.compact"], ["reset", "rotate-ccw", "menu.reset"]]); // (Stage 8.9c: the icons were ui-context's source check)
+    expect(collect("sessionMenu", { id: "1" }).map((e: any) => [e.act, e.icon, e.label])).toEqual([["overview", "gauge", "overview.tab"], ["instructions", "file", "menu.instructions"], ["compact", "shrink", "menu.compact"], ["reset", "rotate-ccw", "menu.reset"]]); // (Stage 8.9c: the icons were ui-context's source check)
   });
 
   test("the dialog: opened over the page with the field focused; the count against the cap; Esc (not while composing) gives the focus back", async () => {
@@ -286,16 +289,26 @@ describe("web/features/ctx", () => {
     expect([tt("meter.soon") !== "meter.soon", tt("meter.full") !== "meter.full"]).toEqual([true, true]);
   });
 
-  test("the meter: hidden with no session or state; the totals, the bar, the level and the tooltip", async () => {
-    expect($("meter").hidden).toBe(true);
+  test("the meter: hidden with no session or state; the totals, the bar, the level and the tooltip; the composer row's gauge", async () => {
+    expect([$("meter").hidden, $("composer-meter").hidden]).toEqual([true, true]);
     await session({ state: { items: [], usage: { ...USAGE, context: 183_616 } } });
     const v = W.lib.meterView({ ...USAGE, context: 183_616 });
     expect([$("meter").hidden, $("meter-tokens").textContent, $("meter-ctx").hidden, $("meter-pct").textContent, $("meter-fill").getAttribute("stroke-dasharray"), $("meter").dataset.level, $("meter").title])
       .toEqual([false, v.short, false, v.pctText, `${v.pct} 100`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
+    // (Stage 12.4o) the composer row's gauge (a lazy chunk, drawn once it came): the same %, ring, level, word and
+    // tooltip, its totals hidden; labelled; its click is the top meter's (the overview, aria-expanded while it shows)
+    const cm = $("composer-meter"), q = (s: string) => cm.querySelector(s)!;
+    expect([cm.hidden, q(".meter-pct").textContent, q(".meter-fill").getAttribute("stroke-dasharray"), cm.dataset.level, (q(".meter-word") as HTMLElement).hidden, q(".meter-word").textContent, cm.title, decls(".composer-meter .meter-tokens", { file: "features/ctx/ctx.css" }), cm.getAttribute("aria-label"), cm.querySelector("[id]")])
+      .toEqual([false, v.pctText, `${v.pct} 100`, "high", false, tt("meter.full"), $("meter").title, { display: "none" }, tt("meter.label", { pct: v.pctText }), null]);
+    const { asideOpen } = await import("../web/features/aside/aside.ts");
+    await click(cm);
+    expect([asideOpen(), cm.getAttribute("aria-expanded"), $("meter").getAttribute("aria-expanded")]).toEqual(["overview", "true", "true"]);
+    await click(cm);
+    expect([asideOpen() === "overview", cm.getAttribute("aria-expanded")]).toEqual([false, "false"]);
     await session({ state: { items: [], usage: { ...USAGE, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 } } });
-    expect([$("meter").hidden, $("meter-ctx").hidden]).toEqual([false, true]);
+    expect([$("meter").hidden, $("meter-ctx").hidden, cm.hidden]).toEqual([false, true, true]); // (the % unknown: no gauge)
     await session({ sid: null, state: null });
-    expect($("meter").hidden).toBe(true);
+    expect([$("meter").hidden, cm.hidden]).toEqual([true, true]);
   });
 
   // (Stage 10.4k, D501) the context's breakdown is drawn in the overview (no panel of its own): watchCtx(sid) reads it

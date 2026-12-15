@@ -131,6 +131,7 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
                 <HostPart tag="span" id="chip-host" className="host-part" />
                 <HostPart tag="span" id="plan-chip-host" className="plan-chip-host" />
                 <span className="row-push" aria-hidden="true"></span>
+                <Place name="composer.rowEnd" />{/* (Stage 12.4o) the context gauge: web/features/ctx ComposerMeter */}
                 <HostPart tag="span" id="composer-send" className="host-part" />
               </div>
             </form>

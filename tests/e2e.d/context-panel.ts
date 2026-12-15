@@ -99,8 +99,19 @@ export default [
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the phone layout");
-        await page.until(`!document.getElementById("meter").hidden`, "the meter");
-        await page.eval(`(() => { if (!document.getElementById("ov")) document.getElementById("meter").click(); })()`); // (open since the step before)
+        await page.until(`!document.getElementById("meter").hidden && document.getElementById("composer-meter")?.hidden === false`, "the meter and the composer row's gauge");
+        // (Stage 12.4o) the composer row stays one line at 390 px with the gauge in it, between the chips and Send, none overlapping
+        const row = await page.eval<{ oneLine: boolean; inside: boolean; overlap: boolean; wide: boolean; order: boolean }>(`(() => {
+          const row = document.querySelector("#form .composer-row"), g = document.getElementById("composer-meter"), r = row.getBoundingClientRect(), gr = g.getBoundingClientRect();
+          const kids = [...row.querySelectorAll(":scope > *, :scope > .host-part > *, :scope > .plan-chip-host > *")].filter((n) => n.getClientRects().length && n.getBoundingClientRect().width > 0 && !n.classList.contains("host-part") && !n.classList.contains("plan-chip-host") && !n.classList.contains("row-push"));
+          const rs = kids.map((n) => n.getBoundingClientRect()), mid = gr.top + gr.height / 2;
+          const send = document.getElementById("send").getBoundingClientRect();
+          return { oneLine: rs.every((x) => x.top < mid && x.bottom > mid), inside: gr.left >= r.left && gr.right <= r.right && gr.width > 20,
+            overlap: rs.some((x, i) => kids[i] !== g && !g.contains(kids[i]) && !kids[i].contains(g) && x.left < gr.right - 0.5 && x.right > gr.left + 0.5),
+            wide: row.scrollWidth > row.clientWidth + 1, order: gr.right <= send.left };
+        })()`);
+        expect(row).toEqual({ oneLine: true, inside: true, overlap: false, wide: false, order: true });
+        await page.eval(`(() => { if (!document.getElementById("ov")) document.getElementById("composer-meter").click(); })()`); // (open since the step before; the gauge opens what the meter opens)
         await page.until(loaded, "the overview with the context's rows");
         const m = await page.eval<{ left: number; right: number; wide: boolean }>(`(() => {
           const r = document.getElementById("ov-cx").getBoundingClientRect(), a = document.querySelector("#aside .aside-body") || document.getElementById("aside");

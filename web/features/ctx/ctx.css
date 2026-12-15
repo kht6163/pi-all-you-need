@@ -105,3 +105,7 @@ button.cxp-row:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
   .cxp-row{ min-height:44px; }
 }
 @media (prefers-reduced-motion: reduce){ .cxp-chev{ transition:none; } }
+/* (Stage 12.4o) the same gauge at the composer row's right end, before Stop / Send: ring + % (+ the level's word), no
+   totals (MeterFace draws them: hidden here); it never shrinks — the model chip before it does */
+.composer-meter{ margin:0; padding:4px 6px; min-height:var(--control-h); min-width:var(--control-h); justify-content:center; font-variant-numeric:tabular-nums; } /* (44 px on touch: --control-h) */
+.composer-meter .meter-tokens{ display:none; }

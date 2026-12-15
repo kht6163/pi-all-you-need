@@ -14,6 +14,7 @@ import { createElement, type ComponentType } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { fill } from "../../core/ports.ts";
 import { entry } from "../../core/entries.ts";
 import { onState } from "../../core/lifecycle.ts";
@@ -40,6 +41,8 @@ if (typeof document !== "undefined" && page.has("on")) {
   if (box) box.addEventListener("keydown", ctxKeys); // (its inside: ./Dialog.tsx, a lazy chunk drawn at the first opening)
   // (Stage 8.9f, D438) the frame's #meter and #ctx-dialog
   part("meter", Meter, { props: () => ({}) });
+  // (Stage 12.4o) the same gauge at the composer row's right end (the top one stays)
+  part("composer.rowEnd", lazyPart(() => import("./ComposerMeter.tsx").then((m) => m.ComposerMeter)), { order: 10 });
   part("ctx-dialog", drawnPart(ctxDialogDrawn), { props: () => ({}) });
   // (Stage 9.9a, D464) the meter's click opens the session overview (web/features/overview), which draws what fills the
   // context under its context row (Stage 10.4k, D501)
