@@ -2228,6 +2228,7 @@ with its own default and warning).
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `antigravity` | off | the `antigravity` tool (with `background` on): the agent hands a whole task to Google's Antigravity CLI (`agy`), signed in as you on this computer, as a background task in the session's folder. You approve how piayn runs it (its path, permission mode, isolation, agent) and, by default, allow each run on a card; a run cut off by a server restart goes on in the same conversation at the next start (three times in a row at most). What it is sent goes to Google, which may review it; anyone who can open piayn can approve and allow runs on your Antigravity account. Sign in by running `agy` once in a terminal |
 | `web-fetch` | on | the `web_fetch` tool: the agent reads a public web page as Markdown, part by part (see [Web fetch](#web-fetch)) |
+| `web-search` | off | the `web_search` tool: the agent searches the web through your own SearXNG and gets a list of results (title, link, snippet, engines, date) to open with `web_fetch`; set SearXNG's URL on the switch's card (see [Web search with SearXNG](#web-search-with-searxng)) |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 | `skills-install` | off | skills from a public https git repository (Settings > Skills): the server runs git on this computer (fixed commands, no credentials, public addresses only, no checkout) and writes the skills you pick into `$PIAYN_HOME/skills`; with `--auth off` anyone who can reach the server can install one |
@@ -2339,6 +2340,63 @@ A GitHub file's page is read as its raw text.
   it is not available yet (`render: "always"` answers that the renderer is not installed). A bot check (Cloudflare's
   "Just a moment…") is said as such.
 - On the conversation the call's card shows where the page came from, its status and the part read.
+
+### Web search with SearXNG
+
+With `web-search` on (off by default), the agent's `web_search` tool asks your own [SearXNG](https://docs.searxng.org/)
+(a self-hosted metasearch engine) for `GET /search?format=json` and gets a list of results: title, URL, a snippet of
+up to 300 characters, the engines that found it and a date when there is one (8 by default, up to 20; pages 1–5;
+`language`, `time_range` and `category` general / news / it / science). Results with the same URL become one; only
+http(s) links are kept. The list arrives inside a `<web-results …>` fence with known secret values masked, and the agent
+opens the results worth reading with `web_fetch`. Your search words go only to that SearXNG (it then asks the engines it
+is set up with).
+
+**Set up SearXNG** (Docker; matches the container guide at
+[docs.searxng.org](https://docs.searxng.org/admin/installation-docker.html), without its Valkey service: a private
+instance needs no rate limiter). Port 8899 on this computer only (8888 is often taken):
+
+```yaml
+# ~/searxng/docker-compose.yml
+services:
+  core:
+    container_name: searxng-core
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8899:8080"   # this computer only
+    volumes:
+      - ./core-config/:/etc/searxng/
+      - core-data:/var/cache/searxng/
+volumes:
+  core-data:
+```
+
+```yaml
+# ~/searxng/core-config/settings.yml
+use_default_settings: true
+server:
+  secret_key: "change-me"   # e.g. the output of: openssl rand -hex 32
+  limiter: false            # a private instance: no rate limiter (it needs Valkey and blocks API clients)
+  image_proxy: false
+search:
+  formats:
+    - html
+    - json                  # piayn reads format=json; without it SearXNG answers 403
+```
+
+Then `docker compose up -d` in `~/searxng`. In piayn, Settings > Extensions > Web search: give
+`http://127.0.0.1:8899`, **Save**, confirm the address (below), **Test**, and turn the switch on.
+
+- **Address kinds.** As with an OpenAI-compatible endpoint: an address on this computer, your home or work network
+  or your tailnet is asked about when you save it (piayn will send search words there); one on the internet needs
+  `https://` (search words never cross the internet in clear text). piayn itself, a model provider's port (CLIProxyAPI),
+  DevTools, docker and a cloud's service addresses are refused. Every search resolves the name again and goes only to
+  an address of the kind you saved (else: save it again), directly to that address; redirects are never followed.
+- **Limits.** 10 s to the first answer, 15 s in all, 2 MiB.
+- **When it fails** the agent reads why and what to tell you: SearXNG did not answer (is it running?), it refuses JSON
+  (`json` missing from `search.formats`), its address changed, or it is not set up. **Test** on the card says the same.
+- The settings are in `$PIAYN_HOME/data/webtools.json` (no secret). On the conversation a search's card lists the
+  results as links (opened in a new tab without a referrer).
 
 ### Time-gap note
 

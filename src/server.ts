@@ -144,6 +144,7 @@ import { registerSystemFileRoutes } from "./features/system-files.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { createUpdateBook, createUpdater, packageInstaller, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
+import { registerWebtoolsRoutes } from "./features/webtools.ts";
 import { registerWorkDetailRoutes } from "./features/work-detail.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
 import { makeSessionWorktree, registerWorktreeRoutes, sweepWorktreeClaims, type Made } from "./features/worktree.ts";
@@ -158,12 +159,14 @@ import { registerSendGate } from "./agent.ts"; // (a session that opens before i
 import { addrClass, bindRefusal, hostRules, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
 export { addrClass, bindRefusal, canonicalHost, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
+import { selfTargets } from "./mcp/fetch.ts"; // (the targets SearXNG may never be, Stage 12.4h)
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 import { badRequestId, isJsonObject, Refusal, refusalBody, refusalReply, refuse } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
+import { WebtoolsStore } from "./webtools/store.ts"; // the web tools' settings: data/webtools.json (Stage 12.4h, D637)
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -378,6 +381,9 @@ export async function serve(opts: ServeOptions) {
     return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
   };
   const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, transpilerCache: paths.transpilerCache, pgids: paths.pgids, projects, runners, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
+  // (Stage 12.4h, D637) the web tools' settings (SearXNG's URL and address class) and the targets SearXNG may never be
+  const webtools = new WebtoolsStore({ dataDir: paths.data, log: (l) => log(l) });
+  const webSearchDeps = { saved: () => webtools.searxng(), self: () => selfTargets({ root: paths.root, data: paths.data }) };
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, log }); // an HTML design's self-check (Stage 4.0e, D189), measured in the user's piayn tab (10.5h, D521)
   const headFresh = headFreshMs(!!opts.stub); // HEAD_FRESH_MS; a stub server's PIAYN_HEAD_FRESH_MS (Stage 7.8d, D409)
@@ -565,6 +571,7 @@ export async function serve(opts: ServeOptions) {
     teams: true,
     teamWorktree: (o) => memberWorktree(o), // a team member's own worktree (Stage 11.9u, D603); called only on a tool call, after memberWorktree exists
     thinkingLevel: opts.thinkingLevel,
+    webSearch: webSearchDeps, // web_search's saved SearXNG (Stage 12.4h, D637)
     workflowWorktree: { check: (p) => nodeWorktrees.check(p), make: (o) => nodeWorktrees.make(o), take: (o) => nodeWorktrees.take(o), tip: (o) => nodeWorktrees.tip(o) }, // worktree nodes' worktrees (Stage 12.0g, D615); called only by a workflow, after nodeWorktrees exists
     worktreeGone, // the todo waking skips a session whose worktree folder is gone (Stage 11.9x, D606)
   });
@@ -1113,6 +1120,7 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
+  registerWebtoolsRoutes({ route, json, log, store: webtools, searxng: webSearchDeps }); // Settings > Extensions > Web search: SearXNG (Stage 12.4h, D637)
   const capable = worktreeCapable(projects, backends); // (Stage 12.4m, D638: a row's env when none was picked)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends, capable }), capable });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend: (p) => quietBackend(p) }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)

@@ -8,6 +8,7 @@ import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.
 import { BACKGROUND_EXTENSION, BACKGROUND_TOOL, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createWebFetchTool, WEB_FETCH_EXTENSION } from "./webtools/fetch-tool.ts"; // web_fetch (Stage 12.4g, D637)
 import { renderPage } from "./webtools/renderer.ts"; // its JavaScript renderer (Stage 12.4i, D637)
+import { createWebSearchTool, WEB_SEARCH_EXTENSION, type WebSearchDeps } from "./webtools/search-tool.ts"; // web_search (Stage 12.4h, D637)
 import { createLspTools, LSP_EXTENSION, LSP_RENAME_TOOL, LSP_TOOL, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool, keepOutput } from "./bash-tool.ts";
 import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
@@ -281,6 +282,11 @@ export type AgentOptions = {
    * switches are on. Absent (tests of a bare agent): no tool.
    */
   antigravity?: Omit<AgyToolDeps, "meta">;
+  /**
+   * (Stage 12.4h, D637, src/webtools/search-tool.ts) web_search's saved SearXNG and its refused targets while the
+   * "web-search" switch is on. Absent (tests of a bare agent): the tool says SearXNG is not set up.
+   */
+  webSearch?: WebSearchDeps;
   /**
    * The projects' language servers (Stage 3.9p, D176, src/lsp/): the lsp and lsp_rename tools while the lsp switch is
    * on, and the errors a write / edit added appended to its result. Absent (tests): neither.
@@ -1474,6 +1480,9 @@ export async function openAgent(opts: AgentOptions) {
   /** (Stage 12.4g, D637) web_fetch (src/webtools/fetch-tool.ts: public pages as Markdown) follows the web-fetch switch the same way (on by default). */
   const webFetchExt = defineExtension({ name: "piayn-web-fetch", tools: [createWebFetchTool({ render: renderPage }) as any] }); // (12.4i: Obscura, src/webtools/renderer.ts)
   switched(WEB_FETCH_EXTENSION, webFetchExt);
+  /** (Stage 12.4h, D637) web_search (src/webtools/search-tool.ts: the owner's SearXNG) the same way (off by default). */
+  const webSearchExt = defineExtension({ name: "piayn-web-search", tools: [createWebSearchTool(opts.webSearch) as any] });
+  switched(WEB_SEARCH_EXTENSION, webSearchExt);
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
@@ -1499,6 +1508,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(agyExt ? [agyExt] : []),
     todoExt,
     webFetchExt,
+    webSearchExt,
     ...(opts.extraExtensions ?? []),
   ];
   // (Stage 5.4h, D284) sleeping tasks are woken by piayn's timer (src/durable-wake.ts): pi-durable's own could be
