@@ -35,7 +35,7 @@ import { hostOs } from "./platform/index.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, scanExhausted } from "./mask.ts";
 import { readDefaultModel, type DefaultModel } from "./provider.ts";
-import { fullWorktreeSettings, mergeWorktreeSettings, readWorktreeSettings, type WorktreeEnv, type WorktreeSettings } from "./worktree-settings.ts";
+import { envOf, mergeWorktreeSettings, readWorktreeSettings, type WorktreeEnv, type WorktreeSettings } from "./worktree-settings.ts";
 import { refuse } from "./refusal.ts";
 
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
@@ -89,8 +89,12 @@ export type ProjectRow = {
   sessions?: { active: number; archived: number };
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
-  /** (Stage 10.3a, D484) what a new session starts in, and whether the project has worktree settings of its own (the rest: GET /api/projects/:id/worktree) */
-  worktree: { env: WorktreeEnv; set: boolean };
+  /**
+   * (Stage 10.3a, D484) what a new session starts in, and whether the project has worktree settings of its own (the rest:
+   * GET /api/projects/:id/worktree); (Stage 12.4m, D638) chosen: env is the owner's pick, else the default (ask where a
+   * worktree can be made, here elsewhere: envOf)
+   */
+  worktree: { env: WorktreeEnv; set: boolean; chosen: boolean };
 };
 type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string; worktree?: unknown };
 
@@ -165,6 +169,11 @@ export class ProjectStore {
   unreadable = false;
   /** The remote projects' file exists but cannot be used: no remote project is listed and the file is never written over. */
   remoteUnreadable = false;
+  /**
+   * (Stage 12.4m, D638) Whether each project can have a worktree, as last found (src/worktree-capable.ts fills it): a row's
+   * env when none was picked (envOf). Not known: here.
+   */
+  readonly capable = new Map<string, boolean>();
   private remote: RemoteProjects | undefined;
   private chain: Promise<unknown> = Promise.resolve();
   private loggedCwd = new Set<string>();
@@ -392,7 +401,7 @@ export class ProjectStore {
       available: c.available, ...(c.available ? {} : { reason: c.reason, ...("retry" in c && c.retry ? { retry: true as const } : {}) }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
       ...(sessions ? { sessions } : {}),
       ...(p.host ? { host: { id: p.host, name: maskAll(this.remote?.hostName?.(p.host) ?? p.host) } } : {}),
-      worktree: { env: fullWorktreeSettings(p.worktree).env, set: !!p.worktree },
+      worktree: { env: envOf(p.worktree, this.capable.get(p.id)), set: !!p.worktree, chosen: p.worktree?.env !== undefined },
     };
   }
 

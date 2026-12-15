@@ -244,9 +244,12 @@ function makeApp(): PageApp {
 
   // back/forward or an edited URL: the #hash's session or settings (web/core/page/sessions.ts onHashChange)
   addEventListener("hashchange", onHashChange);
-  /** A new session in a project (default: the new-session target), opened at once (web/features/new-session); its id. */
-  function newSession(projectId?: string): Promise<unknown> { return Promise.resolve(callPort("newSession", projectId)); }
-  $("new").onclick = () => newSession();
+  /**
+   * A new session in a project (default: the new-session target), opened at once (web/features/new-session); its id.
+   * `at`: the button that asked (a project that asks each time: its menu there, Stage 12.4m; none: under New session).
+   */
+  function newSession(projectId?: string, at?: Element | null): Promise<unknown> { return Promise.resolve(callPort("newSession", projectId, at)); }
+  $("new").onclick = () => newSession(); // (a project that asks: its menu under whichever shows)
   $("new-top").onclick = () => newSession();
   function syncNewTarget() { callPort("syncNewTarget"); }
   /** The project chooser (web/features/menus/ProjectMenu.tsx). */

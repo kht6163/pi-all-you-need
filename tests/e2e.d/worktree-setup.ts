@@ -1,7 +1,9 @@
 // Stage 10.3e (design .wt/notes/10.3/design/01-choice-ui.md §2–3, §5; 04 §3): the "New worktree session" sheet. The
 // module makes a git repository with a local bare remote (origin: a path, no network) whose origin/main is a commit
-// ahead of the checkout, and a project whose new sessions ask each time, with a setup command that waits for a gate
-// file. New session there (the sidebar's "+", New, Alt N) opens the sheet (a glass sheet, the base focused); origin/main as the base, a fetch first, a
+// ahead of the checkout, and a project whose new sessions ask each time (Stage 12.4m, D638: its default, never picked:
+// a git repository with a commit), with a setup command that waits for a gate file. New session there (the sidebar's
+// "+", New, Alt N) opens the env menu under its button (This folder / New worktree / Worktree settings…; Esc closes it,
+// nothing made), whose Worktree settings… opens the sheet (a glass sheet, the base focused); origin/main as the base, a fetch first, a
 // branch name; Create: the session opens, the header's pill says the setup command runs (the running command's bar
 // too), then the branch; the file only origin/main has is there. The home's environment chip's "Worktree settings…"
 // opens the same sheet whose Apply keeps the choices for this tab's next session there (Stage 10.8d: with ten more
@@ -43,7 +45,7 @@ async function settingsBase(page: Parameters<E2EStep["run"]>[0]["page"], pid: st
 
 export default [
   {
-    name: "worktree-setup (Stage 10.3e): a project that asks — New session opens the sheet; a remote base fetched first, a branch name; Create: the pill says the setup command runs, then the branch",
+    name: "worktree-setup (Stage 10.3e): a project that asks (by default, Stage 12.4m) — New session opens its menu under the button, Worktree settings… the sheet; a remote base fetched first, a branch name; Create: the pill says the setup command runs, then the branch",
     timeout: 45_000,
     async run(ctx) {
       const { page } = ctx;
@@ -71,12 +73,25 @@ export default [
       const pid = String(p.project?.id ?? p.id);
       made = { pid, gate, repo, other, git };
       const setup = `i=0; while [ ! -e ${JSON.stringify(join(gate, "open"))} ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done; echo set > setup-ran.txt`;
-      const s = await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "ask", setup: { command: setup } }) });
-      expect(s.status).toBe(200);
+      const s = await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ setup: { command: setup } }) });
+      expect([s.status, (await s.json() as any).settings.env]).toEqual([200, "ask"]); // (Stage 12.4m, D638: never picked, a repository with a commit)
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      // (the sidebar's +, New session, Alt N: newSession(pid) — a project with no session yet has no group head)
+      // (the sidebar's +, New session, Alt N: newSession(pid, its button) — a project with no session yet has no group head)
       const before = await page.eval<string>(`__piayn.current`);
-      await page.eval(`(__piayn.newSession(${JSON.stringify(pid)}), true)`);
+      const MENU = `document.getElementById("new-env-menu")`, NEW = `[...document.querySelectorAll("#new, #new-top")].find((b) => b.getBoundingClientRect().width > 0)`;
+      const openMenu = `(__piayn.newSession(${JSON.stringify(pid)}, ${NEW}), true)`;
+      await page.eval(openMenu);
+      await page.until(`!!${MENU} && !${MENU}.hidden && document.activeElement === ${MENU}.querySelector('[data-act="here"]')`, "the env menu, This folder focused");
+      expect(await page.eval<[string[], boolean, string]>(`[[...${MENU}.querySelectorAll("button")].map((b) => b.textContent), ${MENU}.getBoundingClientRect().top >= ${NEW}.getBoundingClientRect().bottom - 1, ${NEW}.getAttribute("aria-expanded")]`))
+        .toEqual([[await tr(page, "home.envHere"), await tr(page, "home.envWorktree"), await tr(page, "home.envSettings")], true, "true"]);
+      await page.key("ArrowDown", "ArrowDown", 40);
+      expect(await page.eval<string>(`document.activeElement.dataset.act`)).toBe("worktree");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${MENU}.hidden && document.activeElement === ${NEW} && ${SHEET}.hidden`, "Esc: closed, the focus back on New session, nothing made");
+      expect(await page.eval<string>(`__piayn.current`)).toBe(before);
+      await page.eval(openMenu);
+      await page.until(`!${MENU}.hidden`, "the env menu again");
+      await page.eval(`${MENU}.querySelector('[data-act="settings"]').click()`);
       await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-base") && document.activeElement === document.getElementById("wts-base")`, "the sheet, its base focused");
       expect(await page.eval<[string, boolean, string]>(`[__piayn.current, getComputedStyle(${SHEET}.querySelector(".cf-panel")).backdropFilter !== "none", document.getElementById("wts-title").textContent]`))
         .toEqual([before, true, await tr(page, "worktree.sheet.title")]);
@@ -187,8 +202,12 @@ export default [
       expect(sid).not.toBe("");
       await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
-        // the sheet's Fetch
+        // the sheet's Fetch (Stage 12.4m: no button named, at 390 px the env menu shows under the top bar's New session,
+        // inside the screen; its Worktree settings… opens the sheet)
         await page.eval(`(__piayn.newSession(${JSON.stringify(pid)}), true)`);
+        await page.until(`!document.getElementById("new-env-menu").hidden`, "the env menu");
+        expect(await page.eval<boolean>(`${fits("#new-env-menu")} && document.getElementById("new-env-menu").getBoundingClientRect().top >= document.getElementById("new-top").getBoundingClientRect().bottom - 1`)).toBe(true);
+        await page.eval(`document.querySelector('#new-env-menu [data-act="settings"]').click()`);
         await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-base-fetch") && !document.getElementById("wts-base-fetch").disabled`, "the sheet with Fetch");
         expect(await page.eval<boolean>(`${fits("#wts-sheet .cf-panel")} && ${fits("#wts-base-fetch")}`)).toBe(true);
         await page.eval(`document.getElementById("wts-base-fetch").click()`);

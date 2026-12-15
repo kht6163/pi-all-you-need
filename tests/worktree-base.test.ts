@@ -105,17 +105,17 @@ describe("a new worktree's base (Stage 10.3a, D485)", () => {
 });
 
 describe("the project's worktree settings (Stage 10.3a, D484)", () => {
-  test("GET: defaults filled (env here, base head, copy off), support, head, the default branch, remotes; a folder without git says why", async () => {
+  test("GET: defaults filled (env ask where a worktree can be made — D638, base head, copy off), support, head, the default branch, remotes; a folder without git says why (env here)", async () => {
     const r = await c.get(`/api/projects/${pid}/worktree`);
     expect(r.status).toBe(200);
-    expect(r.j.settings).toEqual({ env: "here", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" });
+    expect(r.j.settings).toEqual({ env: "ask", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" });
     expect(r.j.support).toEqual({ ok: true });
     expect(r.j.head).toEqual({ branch: "main" });
     expect(r.j.defaultBranch).toBe("origin/main");
     expect(r.j.remotes).toEqual(["origin"]);
     expect(r.j.include).toBe(false);
     const n = await c.get(`/api/projects/${nid}/worktree`);
-    expect([n.status, n.j.support]).toEqual([200, { ok: false, reason: "not_git" }]);
+    expect([n.status, n.j.support, n.j.settings.env]).toEqual([200, { ok: false, reason: "not_git" }, "here"]);
     expect((await c.get("/api/projects/pzzzzzzzzzz/worktree")).status).toBe(404);
   }, 30_000);
 
@@ -134,27 +134,34 @@ describe("the project's worktree settings (Stage 10.3a, D484)", () => {
     expect(r.j.more).toBe(0);
   }, 30_000);
 
-  test("POST: partial merge, null back to the default, refused fields; the row's worktree {env, set}", async () => {
+  test("POST: partial merge, null back to the default, refused fields; the row's worktree {env, set, chosen} (D638: env never picked = ask where a worktree can be made, else here; a picked here is kept)", async () => {
     let r = await c.post(`/api/projects/${pid}/worktree`, { base: { kind: "ref", ref: "refs/heads/topic" }, copy: { use: "custom", patterns: [".env", "!x"] }, setup: { command: "bun install" }, branchPrefix: "wip/" });
     expect(r.status).toBe(200);
-    expect(r.j.settings).toMatchObject({ env: "here", base: { kind: "ref", ref: "refs/heads/topic" }, copy: { use: "custom", patterns: [".env", "!x"] }, setup: { command: "bun install", timeoutS: 600 }, branchPrefix: "wip/" });
+    expect(r.j.settings).toMatchObject({ env: "ask", base: { kind: "ref", ref: "refs/heads/topic" }, copy: { use: "custom", patterns: [".env", "!x"] }, setup: { command: "bun install", timeoutS: 600 }, branchPrefix: "wip/" });
     for (const [body, field] of [[{ env: "maybe" }, "env"], [{ base: { kind: "ref", ref: "main" } }, "base"], [{ fetch: 1 }, "fetch"], [{ copy: { use: "custom", patterns: ["a\\b"] } }, "copy"],
       [{ setup: { command: "" } }, "setup"], [{ setup: { command: "x", timeoutS: 5 } }, "setup"], [{ branchPrefix: "-x/" }, "branchPrefix"], [{ nope: 1 }, "nope"]] as const) {
       const b = await c.post(`/api/projects/${pid}/worktree`, body);
       expect([body, b.status, b.j.code, b.j.params]).toEqual([body, 400, "bad_worktree_settings", { field }]);
     }
     r = await c.post(`/api/projects/${pid}/worktree`, { base: null, copy: null, setup: null, branchPrefix: null });
-    expect(r.j.settings).toEqual({ env: "here", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" });
+    expect(r.j.settings).toEqual({ env: "ask", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" });
     const row = (await c.get("/api/projects")).j.projects.find((x: any) => x.id === pid);
-    expect(row.worktree).toEqual({ env: "here", set: false });
-    expect((await c.get("/api/projects")).j.projects.find((x: any) => x.id === nid).worktree).toEqual({ env: "here", set: false });
+    expect(row.worktree).toEqual({ env: "ask", set: false, chosen: false });
+    expect((await c.get("/api/projects")).j.projects.find((x: any) => x.id === nid).worktree).toEqual({ env: "here", set: false, chosen: false });
+    // this folder picked: stored, so the default no longer applies (GET, POST's answer and the row say here)
+    r = await c.post(`/api/projects/${pid}/worktree`, { env: "here" });
+    expect(r.j.settings.env).toBe("here");
+    expect(JSON.parse(readFileSync(join(tmp, "home", "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === pid).worktree).toEqual({ env: "here" });
+    expect([(await c.get(`/api/projects/${pid}/worktree`)).j.settings.env, (await c.get("/api/projects")).j.projects.find((x: any) => x.id === pid).worktree]).toEqual(["here", { env: "here", set: true, chosen: true }]);
+    r = await c.post(`/api/projects/${pid}/worktree`, { env: null });
+    expect([r.j.settings.env, (await c.get("/api/projects")).j.projects.find((x: any) => x.id === pid).worktree]).toEqual(["ask", { env: "ask", set: false, chosen: false }]);
   }, 30_000);
 
   test("worktree left out = the project's env; an old client's explicit worktree: false / true as before; the project's base", async () => {
     let r = await c.post("/api/sessions", { projectId: pid }); // (an old tab: worktree off is left out)
     expect([r.status, r.j.worktree]).toEqual([201, undefined]);
     expect((await c.post(`/api/projects/${pid}/worktree`, { env: "worktree", base: { kind: "ref", ref: "refs/heads/topic" } })).status).toBe(200);
-    expect((await c.get("/api/projects")).j.projects.find((x: any) => x.id === pid).worktree).toEqual({ env: "worktree", set: true });
+    expect((await c.get("/api/projects")).j.projects.find((x: any) => x.id === pid).worktree).toEqual({ env: "worktree", set: true, chosen: true });
     r = await c.post("/api/sessions", { projectId: pid });
     expect(r.status).toBe(201);
     expect(r.j.worktree?.branch).toBe(`piayn/${r.j.id}`);
@@ -166,7 +173,9 @@ describe("the project's worktree settings (Stage 10.3a, D484)", () => {
     expect((await c.post(`/api/projects/${pid}/worktree`, { env: "ask", base: null })).status).toBe(200);
     r = await c.post("/api/sessions", { projectId: pid });
     expect([r.status, r.j.worktree]).toEqual([201, undefined]);
-    expect((await c.post(`/api/projects/${pid}/worktree`, { env: null })).j.settings.env).toBe("here");
+    expect((await c.post(`/api/projects/${pid}/worktree`, { env: null })).j.settings.env).toBe("ask");
+    r = await c.post("/api/sessions", { projectId: pid }); // (the default ask: the server still makes no worktree unasked)
+    expect([r.status, r.j.worktree]).toEqual([201, undefined]);
   }, 60_000);
 
   test("PiP session_start: base by its short name (a local, then a remote-tracking branch), refused when there is none", async () => {

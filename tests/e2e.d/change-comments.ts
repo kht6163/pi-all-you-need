@@ -34,6 +34,8 @@ export default [
       writeFileSync(join(repo, "a.txt"), "one\n2\nthree\n");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
+      // (Stage 12.4m, D638: a repository with a commit asks by default) this folder, picked
+      expect((await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "here" }) })).status).toBe(200);
       await page.eval(`(window.__lcId = undefined, __piayn.loadProjects().then(() => __piayn.newSession(${JSON.stringify(pid)})).then((id) => { window.__lcId = id || "none"; }), true)`);
       await page.until(`!!window.__lcId && __piayn.current === window.__lcId`, "a session in the repository open");
       const sid = await page.eval<string>(`__piayn.current`);

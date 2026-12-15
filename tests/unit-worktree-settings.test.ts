@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ProjectStore } from "../src/projects.ts";
 import { registerSecret } from "../src/mask.ts";
 import { MAX_SHELL_COMMAND } from "../src/shell.ts";
-import { fullWorktreeSettings, MAX_SETUP_COMMAND, mergeWorktreeSettings, readWorktreeSettings, refShape, REMOTE_NAME, WORKTREE_DEFAULTS } from "../src/worktree-settings.ts";
+import { envOf, fullWorktreeSettings, MAX_SETUP_COMMAND, mergeWorktreeSettings, readWorktreeSettings, refShape, REMOTE_NAME, WORKTREE_DEFAULTS } from "../src/worktree-settings.ts";
 import { tmpHome } from "./helpers/env.ts";
 
 const fail = (f: () => unknown) => { try { f(); } catch (e: any) { return [e.status, e.code, e.params]; } return "no error"; };
@@ -16,6 +16,10 @@ describe("worktree settings (Stage 10.3a)", () => {
   test("defaults: here, head, no fetch, carry, copy off (the owner's answer 3), no setup, piayn/", () => {
     expect(fullWorktreeSettings(undefined)).toEqual({ env: "here", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" });
     expect(WORKTREE_DEFAULTS.copy.use).toBe("off");
+    // (D638) env never picked: ask where a worktree can be made, else (or not known) here; a picked one as it is
+    expect([envOf(undefined, true), envOf({ base: { kind: "default" } }, true), envOf(undefined, false), envOf(undefined, undefined), envOf({ env: "here" }, true), envOf({ env: "worktree" }, false)])
+      .toEqual(["ask", "ask", "here", "here", "here", "worktree"]);
+    expect(mergeWorktreeSettings(undefined, { env: "here" })).toEqual({ env: "here" });
   });
   test("merge: partial, null = the default, defaults not stored, each bad field named", () => {
     const a = mergeWorktreeSettings(undefined, { env: "worktree", carry: true, fetch: false, base: { kind: "ref", ref: "refs/remotes/origin/main" } });
@@ -58,19 +62,25 @@ describe("worktree settings (Stage 10.3a)", () => {
     expect(readWorktreeSettings("junk")).toBeUndefined();
     expect(readWorktreeSettings(undefined)).toBeUndefined();
   });
-  test("ProjectStore: stored compact in projects.json, an old file = defaults, the row's {env, set}", () => {
+  test("ProjectStore: stored compact in projects.json (D638: a picked env kept, here too), an old file = defaults, the row's {env, set, chosen}", () => {
     const dir = tmpHome("piayn-unit-wts-"), file = join(dir, "projects.json"), folder = join(dir, "f");
     mkdirSync(folder);
     writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: "pabcdefghij", path: folder, name: "", color: null, createdAt: 1, lastUsed: 1 }] }));
     const st = new ProjectStore({ file });
     st.load();
     expect(st.get("pabcdefghij")!.worktree).toBeUndefined();
-    expect(st.row(st.get("pabcdefghij")!).worktree).toEqual({ env: "here", set: false });
+    expect(st.row(st.get("pabcdefghij")!).worktree).toEqual({ env: "here", set: false, chosen: false });
+    // (D638) never picked: ask where a worktree can be made (as the server last found), else here
+    st.capable.set("pabcdefghij", true);
+    expect(st.row(st.get("pabcdefghij")!).worktree).toEqual({ env: "ask", set: false, chosen: false });
+    st.setWorktree("pabcdefghij", { env: "here" });
+    expect(JSON.parse(readFileSync(file, "utf8")).projects[0].worktree).toEqual({ env: "here" });
+    expect(st.row(st.get("pabcdefghij")!).worktree).toEqual({ env: "here", set: true, chosen: true });
     st.setWorktree("pabcdefghij", { env: "ask", fetch: false });
     expect(JSON.parse(readFileSync(file, "utf8")).projects[0].worktree).toEqual({ env: "ask" });
     const again = new ProjectStore({ file });
     again.load();
-    expect(again.row(again.get("pabcdefghij")!).worktree).toEqual({ env: "ask", set: true });
+    expect(again.row(again.get("pabcdefghij")!).worktree).toEqual({ env: "ask", set: true, chosen: true });
     again.setWorktree("pabcdefghij", { env: null });
     expect("worktree" in JSON.parse(readFileSync(file, "utf8")).projects[0]).toBe(false);
     expect(fail(() => again.setWorktree("pzzzzzzzzzz", {}))).toEqual([404, "no_such_project", undefined]);

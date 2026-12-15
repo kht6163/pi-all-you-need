@@ -37,9 +37,11 @@ export const NEW_SAY_MS = 1000;
 export const newBusy = (pid: string): boolean => running.has(pid);
 
 // ---- What a new session starts in (Stage 10.3d, D484; was the browser-wide "Own git worktree", Stage 2.3b): each
-// project's own (its worktree settings' env, in its list row: here | worktree | ask), the home's chip choosing for this
-// tab's next session in a project (ui.homeEnv, with the home sheet's choices: opts). "ask": the immediate ways open the
-// "New worktree session" sheet (Stage 10.3e); the home's first message starts in this folder.
+// project's own (its worktree settings' env, in its list row: here | worktree | ask; Stage 12.4m, D638: never picked,
+// the server says ask where a worktree can be made, here elsewhere), the home's chip choosing for this tab's next
+// session in a project (ui.homeEnv, with the home sheet's choices: opts). "ask": the immediate ways open a small menu
+// (Stage 12.4m, D638; the "New worktree session" sheet at once since 10.3e): This folder / New worktree / Worktree
+// settings… (that sheet); the home's first message starts in this folder.
 type Env = "here" | "worktree" | "ask";
 /** A project's env from its list row (a server before Stage 10.3a has none: here). */
 export function projectEnv(pid: string | null | undefined): Env {
@@ -51,18 +53,6 @@ export function projectEnv(pid: string | null | undefined): Env {
 export function envFor(pid: string | null | undefined): Env {
   const h = stores().ui.getState().homeEnv;
   return h && pid && h.pid === pid ? h.env : projectEnv(pid);
-}
-/**
- * (Stage 10.3d, the owner's answer 4) The old browser-wide option is dropped, not carried over: its key goes; where it
- * was on, one info line once the projects are known says where the choice is now (each project's settings).
- */
-export function dropOldOption(): void {
-  let was: string | null = null;
-  try { was = localStorage.getItem("piayn.ownWorktree"); localStorage.removeItem("piayn.ownWorktree"); } catch {}
-  if (was !== "1") return;
-  const say = () => page.notice(() => t("worktree.moved"), "info");
-  if (stores().list.getState().projectsLoaded) { say(); return; }
-  const off = stores().list.subscribe((s) => { if (s.projectsLoaded) { off(); say(); } });
 }
 /**
  * (Stage 6.8k, D365: background) the server answers once the session exists; its worktree is made after (event:
@@ -200,10 +190,16 @@ export const newWorktreeSession = (pid: string, opts: WtOpts, before?: () => voi
 
 let waiting = false;
 /**
- * A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none).
- * (Stage 10.3e) A project whose new sessions ask each time: the "New worktree session" sheet opens instead.
+ * (Stage 12.4m, D638) ./late.ts, a lazy chunk fetched at the first idle after boot (so it is here by then): the env menu,
+ * the old option's drop.
  */
-export async function newSession(projectId?: string): Promise<string | undefined> {
+export const late = () => chunk(import("./late.ts"));
+/**
+ * A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none).
+ * A project whose new sessions ask each time (Stage 12.4m, D638; the sheet at once since 10.3e): the env menu opens
+ * instead, under `at` (the button that asked; again: it closes).
+ */
+export async function newSession(projectId?: string, at?: Element | null): Promise<string | undefined> {
   // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
   // session's, and Back returns to the one before
   page.leaveSettings(); page.closeProjectMenu(false);
@@ -217,7 +213,7 @@ export async function newSession(projectId?: string): Promise<string | undefined
   }
   const pid = typeof projectId === "string" ? projectId : newTarget();
   if (!pid) { page.setDrawer(false); askForProject(); return; }
-  if (envFor(pid) === "ask" && !running.has(pid)) { page.setDrawer(false); openWorktreeSheet(pid); return; }
+  if (envFor(pid) === "ask" && !running.has(pid)) { (await late()).openEnvMenu(pid, at); return; }
   const first = !running.has(pid); // (Stage 6.8g) else the one on its way there: nothing is sent again
   try {
     return await newOnce(pid, () => make(pid));

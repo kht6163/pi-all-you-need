@@ -89,7 +89,7 @@ export type PageApi = {
   modelsLoading: boolean | undefined;
   modelsStale(): void;
   newBusy(pid: string): boolean | undefined;
-  newSession(pid?: string): Promise<string | undefined>;
+  newSession(pid?: string, at?: Element | null): Promise<string | undefined>;
   newTarget(): string | null | undefined;
   nextAttKey(): any | undefined;
   notice(msg: string | (() => string), kind?: string, action?: unknown): void;

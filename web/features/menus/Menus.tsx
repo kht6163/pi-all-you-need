@@ -22,7 +22,8 @@ import { ProjectMenu } from "./ProjectMenu.tsx";
 import { iconHref } from "../../core/icons.ts";
 
 
-const ID: Record<MenuKind, string> = { session: "session-menu", head: "project-head-menu" };
+const ID: Record<MenuKind, string> = { session: "session-menu", head: "project-head-menu", env: "new-env-menu" };
+const LAYER: Record<MenuKind, string> = { session: "session-menu", head: "head-menu", env: "env-menu" };
 /** Where its opener was when it was placed at a point (followMenus moves the point with it). */
 let atBtn: { x: number; y: number } | null = null;
 
@@ -63,7 +64,7 @@ function Box({ kind, label, target }: { kind: MenuKind; label: string; target: E
   const m = menu && menu.kind === kind ? menu : null;
   const ref = useRef<HTMLDivElement>(null);
   const focused = useRef(0);
-  useLayer(!!m, kind === "session" ? "session-menu" : "head-menu", () => close(false));
+  useLayer(!!m, LAYER[kind], () => close(false));
   useLayoutEffect(() => {
     const box = ref.current;
     if (!m || !box) return;
@@ -121,7 +122,11 @@ function listen(): void {
   page.onViewportResize(() => close(false), follow);
 }
 
-/** Both menus and the project chooser, in their places (a page without them, a test: at the body's end). */
+/**
+ * Both menus and the project chooser, in their places (a page without them, a test: at the body's end). (Stage 12.4m,
+ * D638) The env menu (a new session in a project that asks: This folder / New worktree / Worktree settings…) at the
+ * body's end: over the phone's drawer when the sidebar's + opened it, under New session when no button did.
+ */
 export function Menus(): ReactNode {
   useEffect(listen, []);
   const app = document.getElementById("app") ?? document.body, side = document.getElementById("sidebar") ?? document.body;
@@ -129,6 +134,7 @@ export function Menus(): ReactNode {
     <>
       <Box kind="session" label="menu.label" target={app} />
       <Box kind="head" label="project.menuLabel" target={side} />
+      <Box kind="env" label="home.env" target={document.body} />
       <ProjectMenu />
     </>
   );

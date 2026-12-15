@@ -12,6 +12,7 @@ import { SshError } from "../ssh/errors.ts";
 import type { SshRemote } from "../ssh/remote.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
+import type { WorktreeCapable } from "../worktree-capable.ts";
 
 export type ProjectRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError;
@@ -28,6 +29,8 @@ export type ProjectRouteDeps = {
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
   /** (Stage 10.3a) the project's worktree settings and branches (src/features/worktree-settings.ts): asked first */
   worktree?: (c: RouteContext) => Promise<Response | undefined>;
+  /** (Stage 12.4m, D638) whether each project can have a worktree (src/worktree-capable.ts): a row's env when none was picked */
+  capable?: WorktreeCapable;
 };
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
@@ -47,7 +50,9 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
   return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
 }
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh, worktree }: ProjectRouteDeps): void {
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh, worktree, capable }: ProjectRouteDeps): void {
+  /** (Stage 12.4m, D638) the projects with no env picked, available, looked at again when their last look is old */
+  const freshCapable = async (ps: Project[]) => { await capable?.fresh(ps.filter((x) => x.worktree?.env === undefined && projects.row(x).available)); };
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
     if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw refuse(SshError, "no_such_host", "no such host");
@@ -73,7 +78,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (method === "GET") {
         await projects.freshen(); // (Stage 3.9o: a remote row whose folder came back is listed available)
         const withCounts = url.searchParams.get("counts") === "1";
-        const counts = withCounts ? await countByProject(agent) : undefined;
+        const [counts] = await Promise.all([withCounts ? countByProject(agent) : undefined, freshCapable(projects.listAll())]);
         const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, counts ? (counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
         return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable }));
       }
@@ -87,11 +92,13 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         if (!n || !str(n.path)) throw refuse(SshError, "ssh_helper_failed", "remote helper: a normalize answer of the wrong shape");
         const added = await projects.addRemote({ host: b.host, path: n.path, name: b.name, color: b.color });
         log(`project ${added.id} added: ${b.host}:${added.path}`);
+        await freshCapable([added]);
         return json(201, maskDeep(projects.row(added)));
       }
       // (Stage 6.5i, D354) holdsHome: true — the owner saw the picker's warning that the folder holds $PIAYN_HOME
       const added = await projects.add({ path: b.path, name: b.name, color: b.color, holdsHome: b.holdsHome === true });
       log(`project ${added.id} added: ${added.path}`);
+      await freshCapable([added]);
       if (projects.nearHome(added.path) === "holds") log(`project ${added.id}: it holds piayn's data folder (confirmed; from ${peer ?? "?"})`);
       return json(201, maskDeep(rowOf(added)));
     }

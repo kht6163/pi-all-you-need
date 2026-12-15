@@ -107,11 +107,12 @@ describe("its ways in", () => {
     expect([S.wtSheet.getState().open, S.wtSheet.getState().pid, S.wtSheet.getState().mode]).toEqual([true, "p2", "make"]);
   });
 
-  test("a project whose new sessions ask: New session opens the sheet and posts nothing; one that does not: a session at once", async () => {
+  test("a project whose new sessions ask: New session posts nothing and opens no sheet yet (Stage 12.4m, D638: its env menu, whose Worktree settings… opens it — tests/web-new-session.test.ts); one that does not: a session at once", async () => {
+    const menus = await import("../web/core/menus.ts");
     await act(async () => { await M.newSession("p1"); });
-    expect([sessionPosts(), S.wtSheet.getState().open, S.wtSheet.getState().pid]).toEqual([[], true, "p1"]);
+    expect([sessionPosts(), S.wtSheet.getState().open, menus.openMenu()?.kind]).toEqual([[], false, "env"]);
     await flush();
-    act(() => S.closeWorktreeSheet(false));
+    act(() => menus.close(false));
     answers["POST /api/sessions"] = { id: "8", projectId: "p2" };
     await act(async () => { await M.newSession("p2"); });
     await flush();

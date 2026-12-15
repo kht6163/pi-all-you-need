@@ -22,13 +22,17 @@ import { maskAll, maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project, type ProjectStore } from "../projects.ts";
 import { git } from "../project-runner.ts";
 import { checkWorktreeSupport, copyPreviews, WorktreeError } from "../worktrees.ts";
-import { fullWorktreeSettings, REMOTE_NAME, settingsChangeText } from "../worktree-settings.ts";
+import { envOf, fullWorktreeSettings, REMOTE_NAME, settingsChangeText, type WorktreeSettings } from "../worktree-settings.ts";
+import type { WorktreeCapable } from "../worktree-capable.ts";
 import type { Json, Log, RouteContext } from "./route.ts";
 
-export type WorktreeSettingsDeps = { json: Json; log: Log; projects: ProjectStore; backends: { get(p: Project): ProjectBackend } };
+export type WorktreeSettingsDeps = { json: Json; log: Log; projects: ProjectStore; backends: { get(p: Project): ProjectBackend }; capable?: WorktreeCapable };
+
+/** (Stage 12.4m, D638) The settings answered: env as the web is told (envOf: never picked, ask where a worktree can be made). */
+const answered = (s: WorktreeSettings | undefined, capable: boolean | undefined) => maskDeep({ ...fullWorktreeSettings(s), env: envOf(s, capable) });
 
 /** The handler projects' tree route calls first: an answer for these paths, else undefined. */
-export function worktreeSettingsRoutes({ json, log, projects, backends }: WorktreeSettingsDeps): (c: RouteContext) => Promise<Response | undefined> {
+export function worktreeSettingsRoutes({ json, log, projects, backends, capable }: WorktreeSettingsDeps): (c: RouteContext) => Promise<Response | undefined> {
   const short = async (b: ProjectBackend, root: string, args: string[]) => { const r = await git(b, root, args); return r.code === 0 ? r.stdout.trim() : ""; };
   const previews = copyPreviews();
   return async ({ req, url, smallJson, peer }) => {
@@ -62,16 +66,20 @@ export function worktreeSettingsRoutes({ json, log, projects, backends }: Worktr
       const p = projects.setWorktree(id, body);
       const patch = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
       log(`project ${id}: worktree settings changed (${settingsChangeText(patch)}) from ${peer ?? "?"}`);
-      return json(200, { settings: maskDeep(fullWorktreeSettings(p.worktree)) });
+      return json(200, { settings: answered(p.worktree, projects.capable.get(p.id)) });
     }
     if (method !== "GET") return json(405, { error: "method not allowed" });
     const p = projects.resolveChecked(id);
     const b = backends.get(p);
-    const settings = maskDeep(fullWorktreeSettings(p.worktree));
     try { await checkWorktreeSupport(b, p.path); } catch (e) {
-      if (e instanceof WorktreeError && e.code === "worktree_unavailable") return json(200, { settings, support: { ok: false, reason: e.params?.reason }, remotes: [], include: false, copyPreview: null });
+      if (e instanceof WorktreeError && e.code === "worktree_unavailable") {
+        capable?.note(p.id, false);
+        return json(200, { settings: answered(p.worktree, false), support: { ok: false, reason: e.params?.reason }, remotes: [], include: false, copyPreview: null });
+      }
       throw e;
     }
+    capable?.note(p.id, true);
+    const settings = answered(p.worktree, true);
     const copy = fullWorktreeSettings(p.worktree).copy;
     const [branch, sha, remoteList, kind, copyPreview] = await Promise.all([
       short(b, p.path, ["symbolic-ref", "-q", "--short", "HEAD"]),

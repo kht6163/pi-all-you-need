@@ -103,8 +103,12 @@ function checkField(k: (typeof FIELDS)[number], v: unknown, read = false): unkno
     }
   }
 }
-/** A field at its default is not stored. */
+/**
+ * A field at its default is not stored. (Stage 12.4m, D638) env is, whatever it is: a stored env is the owner's pick (this
+ * folder too), none is the default (envOf).
+ */
 function isDefault(k: (typeof FIELDS)[number], v: unknown): boolean {
+  if (k === "env") return false;
   if (k === "base") return (v as WorktreeBase).kind === "head";
   if (k === "copy") return (v as WorktreeCopy).use === "off" && !(v as WorktreeCopy).patterns;
   if (k === "setup") return false;
@@ -158,6 +162,14 @@ export function fullWorktreeSettings(s: WorktreeSettings | undefined): FullWorkt
     branchPrefix: s?.branchPrefix ?? d.branchPrefix,
   };
 }
+
+/**
+ * (Stage 12.4m, D638; D484's default was here) What a new session of a project starts in as the web is told: the env
+ * picked, or, never picked, ask where a worktree can be made (`capable`: checkWorktreeSupport passed, as last found)
+ * and here elsewhere or while not known. The server itself makes a worktree unasked only for a picked "worktree"
+ * (fullWorktreeSettings' env: here when none is stored).
+ */
+export const envOf = (s: WorktreeSettings | undefined, capable: boolean | undefined): WorktreeEnv => s?.env ?? (capable ? "ask" : "here");
 
 /** What changed, for a log line (never the setup command's text: its length only, as !cmd's). */
 export function settingsChangeText(patch: Record<string, unknown>): string {

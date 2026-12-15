@@ -36,6 +36,8 @@ export default [
       for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]]) git(repo, ...a);
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
+      // (Stage 12.4m, D638: a repository with a commit asks by default; the next step's New session lands here) this folder, picked
+      expect((await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "here" }) })).status).toBe(200);
       const s = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H(base), body: JSON.stringify({ projectId: pid, worktree: true }) })).json() as any;
       const sid = String(s.id), wt = join(repo, ".piayn", "worktrees", sid);
       made = { sid, pid };

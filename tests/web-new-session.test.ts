@@ -50,6 +50,7 @@ const { setStores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 await import("../web/features/new-session/index.ts");
 const M = await import("../web/features/new-session/model.ts");
+const Late = await import("../web/features/new-session/late.ts"); // (Stage 12.4m: the env menu, the old option's drop)
 const { port } = await import("../web/core/ports.ts");
 const P = new Proxy({}, { get: (_t, n: string) => port(n) }) as Record<string, unknown>; // (Stage 8.9g: the page's ports)
 const picker: unknown[][] = [];
@@ -81,18 +82,18 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     expect(["ownWorktree" in pageStores().ui.getState(), "loadOwnWorktree" in M]).toEqual([false, false]);
   });
 
-  test("(Stage 10.3d, D484, the owner's answer 4) the old browser-wide option is dropped: its key goes; where it was on, one line once the projects are known says where the choice is now", () => {
+  test("(Stage 10.3d, D484, the owner's answer 4) the old browser-wide option is dropped (at the first idle after boot since Stage 12.4m): its key goes; where it was on, one line once the projects are known says where the choice is now", () => {
     L().setState({ projectsLoaded: false });
     localStorage.setItem("piayn.ownWorktree", "1");
-    M.dropOldOption();
+    Late.dropOldOption();
     expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
     L().setState({ projectsLoaded: true });
     L().setState({ rev: 1 });
     expect(page.log).toEqual([["notice", tt("worktree.moved"), "info"]]);
     page.log = [];
     localStorage.setItem("piayn.ownWorktree", "0");
-    M.dropOldOption();
-    M.dropOldOption();
+    Late.dropOldOption();
+    Late.dropOldOption();
     expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
   });
 
@@ -116,12 +117,40 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     page.current = "8"; page.pid = "pB";
     M.syncNewTarget();
     expect(document.getElementById("new-top")!.getAttribute("aria-label")).toBe(tt("project.newSessionIn", { name: "Beta" }));
-    // "ask" (Stage 10.3e): the "New worktree session" sheet opens for that project, nothing is sent
+    // "ask" (Stage 12.4m, D638; the sheet at once until then, 10.3e): a small menu under the button that asked — This
+    // folder / New worktree / Worktree settings… (the home chip's words) — nothing sent until one is picked
     posts = [];
     const { wtSheet, closeWorktreeSheet } = await import("../web/features/worktree-setup/store.ts");
-    expect(await M.newSession("pA")).toBe(undefined);
+    const { openMenu, close } = await import("../web/core/menus.ts");
+    const btn = document.body.appendChild(document.createElement("button"));
+    const menu = () => { const m = openMenu(); return m && [m.kind, m.arg, m.button === btn, m.entries.map((e: any) => (e.sep ? "-" : `${e.act} ${e.icon} ${e.label}`))]; };
+    const pick = async (act: string) => { const m = openMenu()!, e = m.entries.find((x: any) => x.act === act) as any; close(false); await e.run(m.arg); };
+    expect(await M.newSession("pA", btn)).toBe(undefined);
+    expect([posts, wtSheet.getState().open, menu(), btn.getAttribute("aria-expanded")])
+      .toEqual([[], false, ["env", "pA", true, ["here folder home.envHere", "worktree git-branch home.envWorktree", "-", "settings settings home.envSettings"]], "true"]);
+    // the same button again closes it
+    await M.newSession("pA", btn);
+    expect([openMenu(), btn.getAttribute("aria-expanded")]).toEqual([null, "false"]);
+    // This folder: the project folder; New worktree: a worktree by the project's settings (in the background)
+    answers = [() => ({ id: 11 }), () => ({ id: 12, worktreePending: true })];
+    page.log = [];
+    await M.newSession("pA", btn);
+    await pick("here");
+    await M.newSession("pA", btn);
+    await pick("worktree");
+    expect(posts).toEqual([["/api/sessions", { projectId: "pA" }], ["/api/sessions", { projectId: "pA", worktree: true, background: true }]]);
+    expect(page.log.filter((x) => x[0] === "open").map((x) => x[1])).toEqual(["11", "12"]);
+    // Worktree settings…: the "New worktree session" sheet, as before
+    posts = [];
+    await M.newSession("pA", btn);
+    await pick("settings");
     expect([posts, wtSheet.getState().open, wtSheet.getState().pid]).toEqual([[], true, "pA"]);
     closeWorktreeSheet(false);
+    // no button (Alt N, the launcher): under New session where it shows, else at a point; never without a place
+    await M.newSession("pA");
+    expect([openMenu()?.kind, !!(openMenu()?.button || openMenu()?.at)]).toEqual(["env", true]);
+    close(false);
+    btn.remove();
     // the home's chip: this tab's next session in that project only; another project's keeps its own
     pageStores().ui.setState({ homeEnv: { pid: "pB", env: "here" } } as never);
     expect([M.envFor("pA"), M.envFor("pB")]).toEqual(["ask", "here"]);

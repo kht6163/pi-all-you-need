@@ -58,7 +58,7 @@ export type Ports = {
   modelsTaken(r: { codeMode?: unknown; codeModePinned?: unknown; autoTitles?: unknown; } | null): void;
   newBusy(pid: string): boolean;
   newOnce(pid: string, make: () => Promise<string | undefined>): Promise<any>;
-  newSession(projectId?: string): Promise<string | undefined>;
+  newSession(projectId?: string, at?: Element | null): Promise<string | undefined>;
   newTarget(): string | null;
   noteServerClock(at: unknown): void;
   openCtxDialog(o: unknown): void;

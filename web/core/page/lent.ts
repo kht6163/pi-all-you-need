@@ -86,7 +86,7 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     openHeadMenu: (x: unknown, btn: unknown) => p.openHeadMenu(x, btn), handlers: (name: string) => App.handlers(name),
     setOwnTitle: (id: string, raw: unknown) => { p.LIST.setTitle(id, rawTitle(raw)); p.syncHeader(); },
     // (Stage 8.5d) the sidebar's list: a feature's filter, a project's "+" and its busy mark, a row's rename, the tab's marks
-    first: (name: string, ...a: unknown[]) => App.first(name, ...a), newSession: (pid: string) => p.newSession(pid), newBusy: (pid: string) => p.newPending.has(pid),
+    first: (name: string, ...a: unknown[]) => App.first(name, ...a), newSession: (pid: string, at?: Element | null) => p.newSession(pid, at), newBusy: (pid: string) => p.newPending.has(pid),
     renameSession: p.renameSession, syncRowStates: () => p.syncRowStates(),
     // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
     renderCtxDialog: () => p.renderCtxDialog(),

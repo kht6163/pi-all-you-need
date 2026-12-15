@@ -10,7 +10,8 @@ import { createStore } from "zustand/vanilla";
 import { collect, type MenuEntry } from "./entries.ts";
 import { page } from "./page-ref.ts";
 
-export type MenuKind = "session" | "head";
+/** (Stage 12.4m, D638) "env": what a new session in a project that asks starts in (web/features/new-session: its entries given). */
+export type MenuKind = "session" | "head" | "env";
 /** Where it opens: the button that opened it (focus back there on close), and for the session menu a point instead. */
 export type MenuAnchor = { button?: Element | null; at?: { x: number; y: number } | null };
 export type OpenMenu = {
@@ -41,14 +42,15 @@ export const openMenu = (): OpenMenu | null => menuStore.getState().menu;
 
 /**
  * Opens menu `kind` for `arg` (the session row; the project) at `anchor`. The same button again closes it (a toggle, as a
- * ⋯ click), except when opened at a point. The head menu closes the page's "open:overlay" overlays first.
+ * ⋯ click), except when opened at a point. The head menu closes the page's "open:overlay" overlays first. (Stage 12.4m)
+ * The env menu's entries are its opener's (`given`), not an entry hook's.
  */
-export function open(kind: MenuKind, arg: unknown, anchor: MenuAnchor = {}): void {
+export function open(kind: MenuKind, arg: unknown, anchor: MenuAnchor = {}, given?: MenuEntry[]): void {
   const btn = (anchor.button as HTMLElement | null | undefined) ?? null, at = anchor.at ?? null, cur = openMenu();
   if (cur && cur.kind === kind && cur.button === btn && (kind === "head" || (!at && !cur.at))) { close(true); return; }
   if (kind === "head") page.closeOverlays("open:overlay");
   close(false);
-  const entries = collect(kind === "session" ? "sessionMenu" : "headMenu", arg);
+  const entries = given ?? collect(kind === "session" ? "sessionMenu" : "headMenu", arg);
   now(() => menuStore.setState({ menu: { kind, arg, button: btn, at, entries, hidden: {}, n: ++opened } }));
   expanded(btn, true);
 }
@@ -92,10 +94,11 @@ const SESSIONS = () => document.getElementById("sessions");
 /**
  * Before the sidebar's rows are replaced (app.js renderSessions, Stage 3.7n / 4.1k): a session menu opened elsewhere (a
  * card's ⋯, still in the page) stays; one a row's ⋯ opened stays too and its session id is returned (keepRow puts it on
- * the new row's ⋯); any other (the project header menu, a menu whose ⋯ is gone) closes. Returns the id, or "".
+ * the new row's ⋯); any other (the project header menu, a menu whose ⋯ is gone) closes, the env menu aside. Returns the id, or "".
  */
 export function closeRow(): string {
   const cur = openMenu(), list = SESSIONS();
+  if (cur?.kind === "env") return ""; // (Stage 12.4m: the env menu stays — its + is the same element after a redraw)
   if (cur && cur.kind === "session" && cur.button && cur.button.isConnected && !(list && list.contains(cur.button))) return "";
   if (cur && cur.kind === "session" && cur.button && list && list.contains(cur.button)) return String(cur.arg.id);
   close(false);

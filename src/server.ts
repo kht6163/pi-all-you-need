@@ -20,6 +20,7 @@ import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./br
 import { checkWorktreeSupport, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { excludePiaynData, newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a; /.piayn/ excluded for a session's temporary folder, 12.1v)
 import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
+import { worktreeCapable } from "./worktree-capable.ts"; // (whether each project can have a worktree: its default env, Stage 12.4m)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
 import { POSIX_PATHS } from "./path-flavor.ts"; // (a team member's worktree folder, Stage 11.9u)
 import { attachWorktree, handOverWorktree, setWorktreeClaim } from "./session-folder.ts"; // (a worktree node's worktree, Stage 12.0g)
@@ -1112,7 +1113,8 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends }) });
+  const capable = worktreeCapable(projects, backends); // (Stage 12.4m, D638: a row's env when none was picked)
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends, capable }), capable });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend: (p) => quietBackend(p) }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)

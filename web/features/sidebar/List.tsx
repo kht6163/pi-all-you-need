@@ -221,7 +221,7 @@ function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; know
     {/* aria-disabled, not disabled: the tooltip saying why must still show */}
     <button className="proj-btn proj-plus" type="button" aria-label={t("project.newSession", { name })} aria-disabled={down && !retry ? "true" : undefined}
       title={retry ? t("project.retryNew", { name, reason: why }) : down ? t("project.unavailable", { reason: why }) : t("project.newSession", { name })} aria-busy={busy ? "true" : undefined}
-      onClick={() => { if (!down || retry) page.newSession(p.id); }}><Icon name="plus" /></button>
+      onClick={(e) => { if (!down || retry) page.newSession(p.id, e.currentTarget); }}><Icon name="plus" /></button>
     {known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.stopPropagation(); openMenu("head", known, { button: e.currentTarget }); }}><Icon name="more" /></button> : null}
     {p.display || p.path ? <PathTail cls="proj-path" text={projectPlace(p)} title={tip} onClick={fold} /> : null}
