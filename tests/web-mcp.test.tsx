@@ -209,6 +209,46 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(key(`proto:${ID}:2026-07-28`)!.getAttribute("aria-checked")).toBe("true");
   });
 
+  test("Stage 12.5b (D644): how the tools reach the model — auto for a server without the field; the ⋯ switch and the edit form post only tools.exposure (the filters stay on the server), a saved one shows again; the add form sends a picked one", async () => {
+    const checked = (k: string) => ["auto", "inline", "deferred"].filter((v) => key(`${k}:${v}`)!.getAttribute("aria-checked") === "true");
+    let s = view({ ...ready, tools: { list: [tool("mcp__e2e__a", "a", { disabled: true })], at: 1, disabled: ["a", "x*"] } });
+    let rev = 5;
+    const h = setup((path, o) => (path === "/api/mcp" && (o.method ?? "GET") === "GET" ? list([s], { rev: rev++ }) : path === "/api/mcp" ? { server: { id: "mnewnewnewn", approval: { state: "needed" } } } : { ok: true }));
+    pane();
+    S.get().open.add(ID);
+    await run(() => S.load());
+    expect(checked(`expose:${ID}`)).toEqual(["auto"]);
+    expect(card(ID).textContent).toContain(T("mcp.exposeHint"));
+    await click(`expose:${ID}:inline`);
+    expect(h.posts().map((c) => c.body)).toEqual([{ rev: 3, tools: { exposure: "inline" } }]);
+    // the edit form: the stored choice, a change saved as tools.exposure only (no disabled: the server keeps the list)
+    s = view({ ...ready, tools: { list: [tool("mcp__e2e__a", "a", { disabled: true })], at: 1, disabled: ["a", "x*"], exposure: "inline" } });
+    await run(() => S.load());
+    expect(checked(`expose:${ID}`)).toEqual(["inline"]);
+    await click(`edit:${ID}`);
+    expect(checked("e:expose")).toEqual(["inline"]);
+    await click("e:save"); // (nothing changed: nothing sent)
+    expect(h.posts().length).toBe(1);
+    await click(`edit:${ID}`);
+    await click("e:expose:deferred");
+    await click("e:save");
+    expect(h.posts().map((c) => c.body).at(-1)).toEqual({ rev: 3, tools: { exposure: "deferred" } });
+    s = view({ ...ready, tools: { list: [], at: 1, disabled: ["a", "x*"], exposure: "deferred" } });
+    await run(() => S.load());
+    await click(`edit:${ID}`);
+    expect(checked("e:expose")).toEqual(["deferred"]);
+    await click("e:cancel");
+    // the add form: auto sends nothing, another choice goes with the create
+    act(() => A.addOpen());
+    await click("a:mode:direct");
+    expect(checked("a:expose")).toEqual(["auto"]);
+    type("a:d:name", "pw");
+    type("a:d:line", "npx @playwright/mcp@1.0.0");
+    await click("a:expose:inline");
+    await click("a:ok");
+    expect(h.posts().at(-1)!.body).toMatchObject({ name: "pw", transport: "stdio", tools: { exposure: "inline" } });
+  });
+
   test("revoke: the card says needs approval (not changed); a project's view: shadowed rows; accept reads every server, also from a project's view; on / off always shows", async () => {
     let approved = true;
     const glob = view({ enabled: true, status: { config: "ok" } });

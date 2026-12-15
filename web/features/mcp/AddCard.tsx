@@ -7,7 +7,7 @@ import { t } from "../../core/i18n.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
-import { Btn, Field, Pill } from "./parts.tsx";
+import { Btn, exposureChoices, Field, Pill } from "./parts.tsx";
 import { redraw, type McpState } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { mcpVersionExact } from "../../lib/mcp.ts";
@@ -39,6 +39,10 @@ export function AddCard({ st, options }: { st: McpState; options: Option[] }) {
             <UiSeg uiKey="a:mode" label={t("mcp.addMode")} choices={[["paste", t("mcp.addPaste")], ["direct", t("mcp.addDirect")]]} value={a.mode} onPick={(v) => ch(() => { a.mode = v; })} disabled={busy} />
           </div>
           {a.mode === "paste" ? <Paste a={a} st={st} options={options} /> : <Direct a={a} st={st} options={options} />}
+          {/* (Stage 12.5b, D644) how the new servers' tools reach the model */}
+          <Field label={t("mcp.expose")} hint={t("mcp.exposeHint")} wide>
+            <UiSeg uiKey="a:expose" label={t("mcp.expose")} choices={exposureChoices()} value={a.exposure || "auto"} onPick={(v) => ch(() => { a.exposure = v; a.dirty = true; })} disabled={busy} />
+          </Field>
           <div className="smc-actions">
             <span className="smc-spacer" />
             <Btn k="a:cancel" text={t("mcp.cancel")} cls="btn-ghost" run={A.addClose} busy={busy} />

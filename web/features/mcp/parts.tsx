@@ -6,6 +6,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { get } from "./store.ts";
 import { mcpWhere } from "../../lib/mcp.ts";
 
+/** (Stage 12.5b, D644) How the server's tools reach the model (tools.exposure; src/mcp/tools.ts deferPlan). */
+export const exposureChoices = () => [["auto", t("mcp.exposeAuto")], ["inline", t("mcp.exposeInline")], ["deferred", t("mcp.exposeDeferred")]] as [string, string][];
 /** A labelled field: the label (a span: the control names itself), the control, an optional hint. `wide`: across both columns. */
 export function Field({ label, hint, hintKind, mono, wide, children }: { label: string; hint?: string; hintKind?: string; mono?: boolean; wide?: boolean; children: ReactNode }) {
   return (

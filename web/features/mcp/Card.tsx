@@ -8,10 +8,10 @@ import { Fragment, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../../core/i18n.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
-import { Btn, Field, hostInstalls, Pill, scopeText, transportText } from "./parts.tsx";
+import { Btn, exposureChoices, Field, hostInstalls, Pill, scopeText, transportText } from "./parts.tsx";
 import { get, loadLog, redraw, scopeNow, type McpState } from "./store.ts";
 import { fullTime } from "../../lib/core-sessions.ts";
-import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVersionExact, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
+import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpExposure, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVersionExact, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
 
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];
@@ -212,6 +212,10 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
           <UiSeg uiKey={`instr:${s.id}`} label={t("mcp.instructions")} choices={on(true)} value={!!s.instructions} onPick={(v) => save("instructions", v)} disabled={busy} />
           <span className="field-label">{t("mcp.protocol")}</span>
           <UiSeg uiKey={`proto:${s.id}`} label={t("mcp.protocol")} choices={protocolChoices()} value={s.protocol === "2026-07-28" ? "2026-07-28" : "auto"} onPick={(v) => save("protocol", v)} disabled={busy} />
+          <span className="field-label">{t("mcp.expose")}</span>
+          <UiSeg uiKey={`expose:${s.id}`} label={t("mcp.expose")} choices={exposureChoices()} value={mcpExposure(s)} disabled={busy}
+            onPick={(v) => A.change(`/api/mcp/${id}`, "POST", { rev: s.rev, tools: { exposure: v } }, () => t("mcp.saved", { name: s.name }))} />
+          <p className="field-hint">{t("mcp.exposeHint")}</p>
         </div>
       </div>
       {s.scope === "global" && s.transport === "stdio" ? <p className="field-hint">{t("mcp.sharedNote")}</p> : null}
@@ -368,6 +372,9 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
         </Field>
         <Field label={t("mcp.instructions")} hint={t("mcp.instructionsHint")}>
           <UiSeg uiKey="e:instr" label={t("mcp.instructions")} choices={on(true)} value={!!d.instructions} onPick={(v) => ch(() => { d.instructions = v; })} disabled={busy} />
+        </Field>
+        <Field label={t("mcp.expose")} hint={t("mcp.exposeHint")} wide>
+          <UiSeg uiKey="e:expose" label={t("mcp.expose")} choices={exposureChoices()} value={d.exposure} onPick={(v) => ch(() => { d.exposure = v; })} disabled={busy} />
         </Field>
       </div>
       <DetailsBox k={`${s.id}:limits`} summary={t("mcp.limits")} st={st}>

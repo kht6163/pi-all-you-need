@@ -373,8 +373,11 @@ export type McpView = {
   shadowedBy?: string;
   projectsOff: string[];
   instances: McpInstanceView[];
-  /** `disabled`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). */
-  tools: McpToolsView & { disabled: string[] };
+  /**
+   * `disabled`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). (Stage 12.5b, D644)
+   * `exposure`: how the tools reach the model (src/mcp/tools.ts deferPlan), chosen on the card.
+   */
+  tools: McpToolsView & { disabled: string[]; exposure: ToolExposure };
   instructions: boolean;
   maskPatterns: boolean;
   /** (Stage 9.6f, D453) "auto" or "2026-07-28" (the stateless revision only). */

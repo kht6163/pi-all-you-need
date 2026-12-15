@@ -278,7 +278,7 @@ export async function saveEdit(s: any): Promise<void> {
 export function addOpen(): void {
   if (get().add) { addClose(); return; }
   set({ add: { mode: "paste", text: "", parsed: null, scope: scopeNow(), dirty: false,
-    direct: { transport: "stdio", name: "", line: "", url: "", bearer: "", env: [], headers: [] } } });
+    direct: { transport: "stdio", name: "", line: "", url: "", bearer: "", env: [], headers: [] }, exposure: "auto" } });
   focusNext(q("a:text"));
 }
 export function addClose(): void {
@@ -362,6 +362,8 @@ export async function addSubmit(): Promise<void> {
     } else {
       body.http = { url: x.url.trim(), auth: x.bearer ? "bearer" : "none", ...(x.bearer ? { bearer: x.bearer } : {}), headers: x.headers.filter((h: any) => h.name.trim()).map((h: any) => (h.value ? { name: h.name.trim(), value: h.value } : { name: h.name.trim() })) };
     }
+    // (Stage 12.5b, D644) the tools' exposure picked in the form (auto: the server's default, not sent)
+    if (a.exposure && a.exposure !== "auto") body.tools = { exposure: a.exposure };
     // (Stage 3.7r) "needs approval" only when the server says so (a public https server needs none)
     const r = await change("/api/mcp", "POST", body, (res) => t(res && res.server && res.server.approval && res.server.approval.state === "not_needed" ? "mcp.addedOff" : "mcp.added", { name: body.name }),
       { keepDraft: true, noReload: true, inline: x.transport === "stdio" });
@@ -395,6 +397,7 @@ export async function addSubmit(): Promise<void> {
     values[c.name] = v;
     const fix: any = {};
     if (p.allowInstallScripts || p.allowBuild) fix.stdio = { ...(p.allowInstallScripts ? { allowInstallScripts: true } : {}), ...(p.allowBuild ? { allowBuild: true } : {}) };
+    if (a.exposure && a.exposure !== "auto") fix.tools = { exposure: a.exposure }; // (Stage 12.5b, D644: import takes no tools)
     after.push([name, fix]);
   });
   const r = await change("/api/mcp/import", "POST", { text: parsed.text, ...where, apply: true, pick, values }, null, { keepDraft: true, noReload: true });

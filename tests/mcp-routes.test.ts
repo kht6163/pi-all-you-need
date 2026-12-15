@@ -150,6 +150,15 @@ describe("auth off", () => {
     await c.post(`/api/mcp/${s.id}`, { tools: { disabled: ["ec*", "gone"], readOnly: ["read*"] } });
     v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
     expect([v.tools.disabled, v.tools.readOnly, diskServer(s.id).tools]).toEqual([["ec*", "gone"], undefined, { exposure: "auto", disabled: ["ec*", "gone"] }]); // (an older client's readOnly: taken, not stored)
+    // (Stage 12.5b, D644) the view says the exposure; one saved alone keeps the filters, and the filters alone keep it;
+    // not hashed (still approved)
+    expect(v.tools.exposure).toBe("auto");
+    await c.post(`/api/mcp/${s.id}`, { tools: { exposure: "inline" } });
+    v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
+    expect([v.tools.exposure, v.tools.disabled, diskServer(s.id).tools, v.approval.state]).toEqual(["inline", ["ec*", "gone"], { exposure: "inline", disabled: ["ec*", "gone"] }, "approved"]);
+    await c.post(`/api/mcp/${s.id}`, { tools: { disabled: ["ec*"] } });
+    expect(diskServer(s.id).tools).toEqual({ exposure: "inline", disabled: ["ec*"] });
+    expect((await c.post(`/api/mcp/${s.id}`, { tools: { exposure: "always" } })).status).toBe(400);
     // revoke: no confirmation, stops it
     const r = await c.post(`/api/mcp/${s.id}/approve`, { hash: null });
     expect([r.status, r.j.server.approval.state, diskServer(s.id).approval]).toEqual([200, "needed", undefined]);
