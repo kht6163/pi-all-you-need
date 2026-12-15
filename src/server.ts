@@ -1437,6 +1437,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
+    await webRenderer.renderer.close().catch(() => {}); // (Stage 12.5c) renderings and canaries under way: their groups killed, their run folders removed
     await background.close(); // (Stage 3.9v) running background tasks marked lost: the runners' stop below ends them (Stage 9.5i: a kind's with interruptMs get SIGINT first, at most 3 s)
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped

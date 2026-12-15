@@ -152,6 +152,17 @@ console.log(JSON.stringify({ url: u.href, title: "x", html: html + JSON.parse(m)
     expect(Date.now() - t0).toBeLessThan(20_000);
     expect(got.text).toContain('via="http"');
     expect(got.text).toMatch(/rendering failed: rendering timed out/);
+
+    // (Stage 12.5c) close() (the server stopping) with a rendering under way: the run ends then (not at its limit), the
+    // rendering says Stopped, a later one is refused; ④ finds its folder and its process gone
+    const c = createRenderer({ pgids, net: () => net, lookup, envPath: () => join(BIN, ".."), dir: join(work, "none"), runMs: 60_000 });
+    expect((await c.check())?.ok).toBe(true);
+    const going = c.render(new URL(`http://page.test:${site.port}/hang-spa`));
+    for (let i = 0; i < 1000 && !readdirSync(pgids).length; i++) await Bun.sleep(10);
+    expect(readdirSync(pgids).length).toBe(1);
+    await c.close();
+    await expect(going).rejects.toThrow("Stopped.");
+    await expect(c.render(new URL(`http://page.test:${site.port}/spa`))).rejects.toBeInstanceOf(RenderUnavailable);
   }, 60_000);
 
   rtest("④ nothing is left: run folders, group files, renderer processes", async () => {

@@ -63,6 +63,8 @@ export const RENDER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KH
 /** What --eval prints: the page's final URL, title and HTML as one JSON line. */
 export const RENDER_EVAL = "JSON.stringify({url: location.href, title: document.title, html: document.documentElement.outerHTML})";
 
+/** (Stage 12.5c) Why a run, a canary or a rendering asked for while the server stops did not happen. */
+const STOPPED = "the server is stopping";
 export const NOT_INSTALLED = "the renderer is not installed (Settings > Extensions > Web fetch > Install the renderer)";
 
 export type RendererFound = { path: string; source: "setting" | "piayn" | "path" };
@@ -232,16 +234,26 @@ export function createRenderer(d: RendererDeps) {
   // the canary's answer for one binary (path, size, mtime), and the version it printed
   let known: { key: string; version?: string; result?: CanaryResult; at: number; pending?: Promise<CanaryResult> } | undefined;
 
+  // (Stage 12.5c) What runs now (renderings, canaries, --version looks): close() aborts them all and waits until each
+  // has ended — its group killed, its run folder removed. A server that exited with one under way left the folder in the
+  // system's temp folder and the renderer running in its own group (CI 49472062610, macos-b: piayn-render-*/{bin,home,tmp}).
+  const closing = new AbortController();
+  const runs = new Set<Promise<unknown>>();
+  const tracked = <T>(p: Promise<T>): Promise<T> => { runs.add(p); void p.finally(() => runs.delete(p)).catch(() => {}); return p; };
+  const closed = () => closing.signal.aborted;
   const keyOf = (p: string) => { try { const s = statSync(p); return `${p}|${s.size}|${s.mtimeMs}`; } catch { return undefined; } };
   const find = () => findRenderer({ setting: d.setting?.(), installed: d.installed ? d.installed() : d.dir ? installedPath(d.dir) : undefined, envPath: (d.envPath ?? (() => process.env.PATH))() });
 
-  async function versionOf(bin: string): Promise<string | undefined> {
-    const run = mkdtempSync(join(tmpdir(), "piayn-render-"));
-    try {
-      const r = await hostRun({ argv: [bin, "--version"], env: { PATH: run, HOME: run, TMPDIR: run, LANG: "C.UTF-8" }, cwd: run, pgids: d.pgids, tag: "obscura", timeoutMs: 5000, maxBytes: 4096 });
-      const v = /^obscura (\S{1,40})/.exec(r.stdout.trim());
-      return r.code === 0 && v ? v[1] : undefined;
-    } catch { return undefined; } finally { rmSync(run, { recursive: true, force: true }); }
+  function versionOf(bin: string): Promise<string | undefined> {
+    return tracked((async () => {
+      if (closed()) return undefined;
+      const run = mkdtempSync(join(tmpdir(), "piayn-render-"));
+      try {
+        const r = await hostRun({ argv: [bin, "--version"], env: { PATH: run, HOME: run, TMPDIR: run, LANG: "C.UTF-8" }, cwd: run, pgids: d.pgids, tag: "obscura", timeoutMs: 5000, maxBytes: 4096, signal: closing.signal });
+        const v = /^obscura (\S{1,40})/.exec(r.stdout.trim());
+        return r.code === 0 && v ? v[1] : undefined;
+      } catch { return undefined; } finally { rmSync(run, { recursive: true, force: true }); }
+    })());
   }
 
   /** The canary for `bin`: done when its key changed, a day passed, or `again`; failed stays failed until then. */
@@ -251,16 +263,18 @@ export function createRenderer(d: RendererDeps) {
     if (!again && known?.key === key && known.result && (!known.result.ok || now() - known.at < RENDER_LIMITS.canaryMs)) return { ...(known.version ? { version: known.version } : {}), result: known.result };
     const entry: NonNullable<typeof known> = { key, at: now() };
     known = entry;
-    entry.pending = (async (): Promise<CanaryResult> => {
+    entry.pending = tracked((async (): Promise<CanaryResult> => {
       const version = await versionOf(bin);
       if (version) entry.version = version;
+      if (closed()) return { ok: false, why: STOPPED, ms: 0 };
       if (!version) return { ok: false, why: "not Obscura: its --version does not start with \"obscura \"", ms: 0 };
-      return checkRenderer(bin, { pgids: d.pgids, ...(d.canaryScheme ? { scheme: d.canaryScheme } : {}) });
-    })();
+      return checkRenderer(bin, { pgids: d.pgids, signal: closing.signal, ...(d.canaryScheme ? { scheme: d.canaryScheme } : {}) });
+    })());
     const result = await entry.pending;
     entry.result = result;
     entry.at = now();
     delete entry.pending;
+    if (closed()) return { ...(entry.version ? { version: entry.version } : {}), result: { ok: false, why: STOPPED, ms: result.ms } }; // (no line: the server is stopping)
     d.log?.(result.ok ? `webtools renderer canary passed: ${bin} ${entry.version ?? "?"} (${result.ms} ms)` : `webtools renderer canary failed: ${bin}: ${result.why}`);
     return { ...(entry.version ? { version: entry.version } : {}), result };
   }
@@ -282,20 +296,25 @@ export function createRenderer(d: RendererDeps) {
   const give = () => { slots--; queue.shift()?.(); };
 
   /** web_fetch's renderer (src/webtools/fetch-tool.ts WebFetchDeps.render). */
-  async function render(url: URL, signal?: AbortSignal): Promise<Rendered> {
+  function render(url: URL, signal?: AbortSignal): Promise<Rendered> {
+    return tracked(renderOnce(url, signal ? AbortSignal.any([signal, closing.signal]) : closing.signal));
+  }
+  async function renderOnce(url: URL, signal: AbortSignal): Promise<Rendered> {
+    if (closed()) throw new RenderUnavailable(STOPPED);
     const net = (d.net ?? webNet)();
     if (net.kind === "off") throw new RenderUnavailable("web requests are off on this server");
     const found = find();
     if (!found) throw new RenderUnavailable(NOT_INSTALLED);
     const c = await canary(found.path);
+    if (closed()) throw new RenderUnavailable(STOPPED);
     if (!c.result.ok) throw new RenderUnavailable(`the renderer failed its isolation check (${c.result.why}); see Settings > Extensions > Web fetch`);
     await take(signal);
     try {
-      const base = { bin: found.path, url: url.toString(), net, pgids: d.pgids, ...(d.lookup ? { lookup: d.lookup } : {}), ...(signal ? { signal } : {}), ...(d.runMs ? { runMs: d.runMs } : {}) };
+      const base = { bin: found.path, url: url.toString(), net, pgids: d.pgids, ...(d.lookup ? { lookup: d.lookup } : {}), signal, ...(d.runMs ? { runMs: d.runMs } : {}) };
       let r = await runObscura(base);
       // (a page that never goes quiet — long polling: networkidle0 fails with no DOM; then once with load + 3 s)
-      if (r.code !== 0 && !r.why && !r.timedOut && !signal?.aborted && /network idle exceeded/i.test(r.stderr)) r = await runObscura({ ...base, waitUntil: "load" });
-      if (signal?.aborted) throw new WebFailure("Stopped.");
+      if (r.code !== 0 && !r.why && !r.timedOut && !signal.aborted && /network idle exceeded/i.test(r.stderr)) r = await runObscura({ ...base, waitUntil: "load" });
+      if (signal.aborted) throw new WebFailure("Stopped.");
       const refused = r.log.filter((e) => !e.ok).length;
       if (refused) d.log?.(`webtools renderer: ${refused} request(s) refused by the proxy for ${url.origin}`);
       if (r.why) throw new WebFailure(`rendering stopped: ${r.why}`);
@@ -318,7 +337,12 @@ export function createRenderer(d: RendererDeps) {
     const found = find();
     return found ? (await canary(found.path, true)).result : undefined;
   }
-  return { render, state, check, find, version: versionOf };
+  /** (Stage 12.5c) The server stops (src/server.ts teardown): every run under way aborted and waited for; none after. */
+  async function close(): Promise<void> {
+    closing.abort();
+    while (runs.size) await Promise.allSettled([...runs]);
+  }
+  return { render, state, check, find, version: versionOf, close };
 }
 export type Renderer = ReturnType<typeof createRenderer>;
 

@@ -3,10 +3,11 @@
 // manifest pin (PIAYN_WEB_RENDERER_MANIFEST). The ustar reader's refusals; the install (sha256 match: its place, 755,
 // no .part; mismatch: nothing; a redirect off loopback refused; busy; remove), no download without a manifest on a test
 // server; the finding order (the owner's path, piayn's install, PATH's absolute entries); the fixed argv; the routes
-// (GET's renderer, the owner's path refused or saved, install, unverified version, remove).
+// (GET's renderer, the owner's path refused or saved, install, unverified version, remove); (12.5c) a server that stops
+// while the install's canary runs ends that run and removes its folder.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -145,19 +146,25 @@ describe("finding and the argv", () => {
 });
 
 describe("the routes (stub server)", () => {
-  let srv: Srv, rel: ReturnType<typeof Bun.serve>;
-  const home = join(tmp, "home");
-  const gz = gzipSync(tar(entry("o/obscura", script(VERSION))));
+  let srv: Srv | undefined, rel: ReturnType<typeof Bun.serve>, left: number | undefined;
+  const home = join(tmp, "home"), srvTmp = join(tmp, "srv-tmp");
+  // (12.5c) the release's obscura: its --version; a run (the install's canary) writes its pid into its TMPDIR and waits
+  const gz = gzipSync(tar(entry("o/obscura", enc(`#!/bin/sh\nif [ "$1" = "--version" ]; then echo "obscura ${VERSION}"; exit 0; fi\necho $$ > "$TMPDIR/pid.part" && /bin/mv "$TMPDIR/pid.part" "$TMPDIR/pid"\nexec /bin/sleep 60\n`))));
   beforeAll(async () => {
+    mkdirSync(srvTmp);
     rel = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(gz) });
     const m = join(tmp, "m-srv.json");
     writeFileSync(m, JSON.stringify({ version: VERSION, assets: { [target]: { url: `http://127.0.0.1:${rel.port}/r.tgz`, sha256: createHash("sha256").update(gz).digest("hex"), size: gz.length } } }));
-    srv = await startServer({ home, env: { PIAYN_WEB_RENDERER_MANIFEST: m } });
+    srv = await startServer({ home, env: { PIAYN_WEB_RENDERER_MANIFEST: m, TMPDIR: srvTmp } });
   }, 30_000);
-  afterAll(async () => { await srv?.stop(); rel?.stop(true); });
+  afterAll(async () => {
+    await srv?.stop();
+    rel?.stop(true);
+    if (left) try { process.kill(-left, "SIGKILL"); } catch {} // (a run the stop left: its own group)
+  });
 
   test("GET's renderer; the owner's path refused or saved (unverified); install, then remove", async () => {
-    const c = client(srv.base);
+    const c = client(srv!.base);
     const info = async () => (await c.get("/api/webtools")).j.renderer;
     expect(await info()).toMatchObject({ state: "none", pinned: false, pinnedVersion: VERSION, canary: "untested" });
     expect((await c.post("/api/webtools/renderer", { path: "obscura" })).j.code).toBe("web_renderer_bad_path");
@@ -181,7 +188,23 @@ describe("the routes (stub server)", () => {
     let r: any;
     for (let i = 0; i < 200 && (r = await info()).state === "installing"; i++) await Bun.sleep(25);
     expect(r).toMatchObject({ state: "installed", source: "piayn", path: installedPath(join(home, "data", "webtools"), target, VERSION) });
+    // (12.5c) the install's canary is rendering now (its run waits)
+    const pidOf = () => readdirSync(srvTmp).map((n) => join(srvTmp, n, "tmp", "pid")).find((f) => existsSync(f));
+    let pidFile: string | undefined;
+    for (let i = 0; i < 400 && !(pidFile = pidOf()); i++) await Bun.sleep(25);
+    expect(pidFile).toBeDefined();
+    const pid = Number(readFileSync(pidFile!, "utf8"));
+    left = pid;
     expect((await c.del("/api/webtools/renderer")).status).toBe(200);
     expect((await info()).state).toBe("none");
+
+    // the server stops with that run under way: the run is ended (its group), its folder removed before the server exits
+    const s = srv!;
+    srv = undefined;
+    await s.stop();
+    expect(readdirSync(srvTmp)).toEqual([]);
+    const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
+    expect(alive(pid)).toBe(false);
+    left = undefined;
   }, 30_000);
 });
