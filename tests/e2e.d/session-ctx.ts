@@ -149,6 +149,21 @@ export default [
         await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: tx, y: ty }] });
         await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await page.until(`location.hash === ${JSON.stringify(`#${other}`)} && !${ROW(other)}.dataset.state && localStorage.getItem("piayn.unread.${other}") === null`, "a tap opens it, unread no more");
+        // (Stage 12.5g) in a short window the menu's entries scroll inside it; the glass with the rim (.rim::before, an
+        // absolute inset:0 box) does not scroll — a scrolling .rim carried its rim up with the entries, the last ones
+        // (Delete) below it (the user's phone)
+        await viewport(page, { width: 390, height: 360, deviceScaleFactor: 1, mobile: true });
+        await page.eval(`document.getElementById("top-more").click()`);
+        await page.until(`!${MENU}.hidden && ${MENU}.contains(document.activeElement)`, "the top bar's session menu in a short window");
+        const end = await page.eval<{ over: boolean; last: string }>(`(() => { const all = [${MENU}, ...${MENU}.querySelectorAll("*")]; const over = all.some((e) => e.scrollHeight > e.clientHeight + 1); for (const e of all) e.scrollTop = e.scrollHeight; return { over, last: [...${MENU}.querySelectorAll("button")].filter((b) => !b.hidden).pop().dataset.act }; })()`);
+        expect(end).toEqual({ over: true, last: "delete" });
+        await page.eval(`new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))`);
+        const rim = await page.eval<{ n: number; top: number; still: boolean }>(`(() => { const r = [${MENU}, ...${MENU}.querySelectorAll(".rim")].filter((e) => e.classList.contains("rim")); return { n: r.length, top: r[0] ? r[0].scrollTop : -1, still: !!r[0] && r[0].scrollHeight <= r[0].clientHeight }; })()`);
+        expect(rim).toEqual({ n: 1, top: 0, still: true });
+        const del = await page.eval<Box>(box(`${MENU}.querySelector('[data-act="delete"]')`)), frame = await page.eval<Box>(box(`[${MENU}, ...${MENU}.querySelectorAll(".rim")].find((e) => e.classList.contains("rim"))`));
+        expect([del.y >= frame.y - 0.5, del.bottom <= frame.bottom + 0.5, frame.bottom <= 360 - 8 + 0.5]).toEqual([true, true, true]);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${MENU}.hidden`, "Esc closed it");
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);

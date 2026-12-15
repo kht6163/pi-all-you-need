@@ -31,7 +31,7 @@ export default [
       // are not here, one PiP entry; a line after Overview; at 1280 x 800 it ends above a session's composer (692: no
       // glass on glass — it was 22 entries, 48 to 780)
       expect(await page.eval(`(() => {
-        const shown = [...${MENU}.children].filter((n) => !n.hidden), m = ${MENU}.getBoundingClientRect();
+        const shown = [...${MENU}.querySelectorAll("[data-act], .menu-sep")].filter((n) => !n.hidden), m = ${MENU}.getBoundingClientRect();
         const acts = shown.filter((n) => n.dataset.act).map((n) => n.dataset.act);
         return [["spend", "instructions", "changes", "pip"].filter((a) => acts.includes(a)), shown[1] && shown[1].classList.contains("menu-sep"), acts.length <= 17, m.height <= 600];
       })()`)).toEqual([[], true, true, true]);

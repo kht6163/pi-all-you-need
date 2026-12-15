@@ -90,16 +90,19 @@ function Box({ kind, label, target }: { kind: MenuKind; label: string; target: E
     close(kind === "head" ? true : !r || r.refocus);
     if (r) r.run(cur.arg, row);
   };
+  const items = m ? m.entries.map((e: MenuEntry, i) => ("sep" in e
+    ? <div key={`sep${i}`} className="menu-sep" role="separator" />
+    : (
+      <button key={e.act} type="button" role="menuitem" data-act={e.act} className={e.cls} hidden={isHidden(m, e)}>
+        <svg className="i"><use href={iconHref(e.icon)} /></svg>
+        <span className={e.labelClass}>{e.label ? t(e.label) : e.text}</span>
+      </button>
+    ))) : null;
+  // (Stage 12.5g) the session menu's glass does not scroll: its rim (.rim::before, absolute inset:0) would scroll up with
+  // the entries and end above the last ones; they scroll in .menu-scroll (role none: the menuitems stay the menu's own)
   return createPortal(
     <div id={ID[kind]} className={kind === "session" ? "menu glass rim" : "menu"} role="menu" aria-label={t(label)} hidden={!m} ref={ref} onKeyDown={key} onClick={click}>
-      {m ? m.entries.map((e: MenuEntry, i) => ("sep" in e
-        ? <div key={`sep${i}`} className="menu-sep" role="separator" />
-        : (
-          <button key={e.act} type="button" role="menuitem" data-act={e.act} className={e.cls} hidden={isHidden(m, e)}>
-            <svg className="i"><use href={iconHref(e.icon)} /></svg>
-            <span className={e.labelClass}>{e.label ? t(e.label) : e.text}</span>
-          </button>
-        ))) : null}
+      {kind === "session" && items ? <div className="menu-scroll" role="none">{items}</div> : items}
     </div>,
     target,
   );

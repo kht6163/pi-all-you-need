@@ -112,7 +112,7 @@ const A = await import("../web/features/menus/actions.ts");
 
 const menu = () => document.getElementById("session-menu")!;
 const head = () => document.getElementById("project-head-menu")!;
-const acts = (m: HTMLElement) => [...m.children].map((n) => (n.classList.contains("menu-sep") ? "-" : `${(n as HTMLElement).dataset.act}${(n as HTMLElement).hidden ? ":hidden" : ""}`));
+const acts = (m: HTMLElement) => [...m.querySelectorAll<HTMLElement>("[data-act], .menu-sep")].map((n) => (n.classList.contains("menu-sep") ? "-" : `${(n as HTMLElement).dataset.act}${(n as HTMLElement).hidden ? ":hidden" : ""}`));
 function button(id: string, where: Element = document.body): HTMLButtonElement {
   const b = document.createElement("button");
   b.id = id;

@@ -113,8 +113,11 @@
   .s-row a.session{ -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 }
 /* the session menu grew (Copy link, Copy folder path, Mark unread): in a short window it scrolls instead of leaving it
-   (placeMenu keeps it inside by its offsetHeight) */
-#session-menu{ max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); overflow-y:auto; overscroll-behavior:contain; }
+   (placeMenu keeps it inside by its offsetHeight). (Stage 12.5g) The entries scroll in .menu-scroll, not the glass: a
+   scrolling .rim carries its ::before rim up with them (web/styles/glass.css) */
+#session-menu{ max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); flex-direction:column; }
+#session-menu:not([hidden]){ display:flex; }
+#session-menu .menu-scroll{ min-height:0; overflow-y:auto; overscroll-behavior:contain; }
 /* ---- session tree (Stage 3.6a, D125): a lead's fold button, its members' indent (data-depth: app.js sessionRow) */
 .st-toggle{ flex:none; width:24px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); }
 .st-toggle:hover{ background:var(--active); color:var(--fg); }

@@ -51,7 +51,7 @@ export const shown = `(document.querySelector("#sessions .s-row.active") || {dat
 /** The folder the picker lists: its last breadcrumb (the title is the full path). */
 export const listed = `(document.querySelector('#pk-crumbs .pk-crumb[aria-current="location"]') || {}).title`;
 /** A shared menu's entries as they show: data-act ("<act>:hidden" for a hidden one), "-" for a separator line. */
-export const menuActs = (id: string) => `[...document.getElementById(${JSON.stringify(id)}).children].map((n) => n.classList.contains("menu-sep") ? "-" : n.dataset.act + (n.hidden ? ":hidden" : ""))`;
+export const menuActs = (id: string) => `[...document.getElementById(${JSON.stringify(id)}).querySelectorAll("[data-act], .menu-sep")].map((n) => n.classList.contains("menu-sep") ? "-" : n.dataset.act + (n.hidden ? ":hidden" : ""))`;
 /** The Projects view, then the first project header's ⋯ (the menu open, its history entry written). */
 export async function headMenu(p: Page): Promise<void> {
   await p.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
