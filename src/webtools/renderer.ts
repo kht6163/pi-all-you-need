@@ -2,8 +2,9 @@
 // (./obscura-pin.ts), one `obscura fetch` process per page, every connection it makes through a SOCKS5 proxy of
 // piayn's that checks every address (./socks.ts, `socks5h`: names are resolved by the proxy, never by Obscura).
 //
-// - Finding it: the folder piayn installs into ($PIAYN_HOME/data/webtools/obscura-<version>/<target>/obscura), then an
-//   `obscura` in an absolute entry of the server's PATH. (12.4l puts the owner's own path from the settings first.)
+// - Finding it: (12.4l) the owner's own path from the settings, then the folder piayn installs into
+//   ($PIAYN_HOME/data/webtools/obscura-<version>/<target>/obscura, ./install.ts), then an `obscura` in an absolute
+//   entry of the server's PATH. Any version is taken; the canary must pass whichever it is.
 // - Running it: runObscura is the ONE place it is started (a future OS jail, D637 Q9, wraps this place alone): argv from
 //   rendererArgv (fixed: socks5h, no --stealth / --identity / --storage-dir; --allow-private-network only for the canary
 //   and the tests' loopback network, where the proxy alone must block), an environment piayn builds whole (PATH an empty
@@ -64,14 +65,17 @@ export const RENDER_EVAL = "JSON.stringify({url: location.href, title: document.
 
 export const NOT_INSTALLED = "the renderer is not installed (Settings > Extensions > Web fetch > Install the renderer)";
 
-export type RendererFound = { path: string; source: "piayn" | "path" };
-/** Where piayn installs the pinned version for `target` under `dir` (data/webtools). */
-export const installedPath = (dir: string, target = rendererTarget()) => target ? join(dir, `obscura-${OBSCURA_PINNED.version}`, target, "obscura") : undefined;
-const runnable = (p: string) => { try { if (!statSync(p).isFile()) return false; accessSync(p, constants.X_OK); return true; } catch { return false; } };
-/** The renderer to use: piayn's install under `dir`, else `obscura` in an absolute entry of `envPath`. */
-export function findRenderer(o: { dir?: string; envPath?: string }): RendererFound | undefined {
-  const mine = o.dir ? installedPath(o.dir) : undefined;
-  if (mine && runnable(mine)) return { path: mine, source: "piayn" };
+export type RendererFound = { path: string; source: "setting" | "piayn" | "path" };
+/** Where piayn installs `version` (the pinned one) for `target` under `dir` (data/webtools). */
+export const installedPath = (dir: string, target = rendererTarget(), version: string = OBSCURA_PINNED.version) => target ? join(dir, `obscura-${version}`, target, "obscura") : undefined;
+export const runnable = (p: string) => { try { if (!statSync(p).isFile()) return false; accessSync(p, constants.X_OK); return true; } catch { return false; } };
+/**
+ * The renderer to use: (12.4l, D637 Q11) the owner's own path from the settings, then piayn's install, then `obscura`
+ * in an absolute entry of `envPath`. A setting that is no longer runnable is passed over (the card says so).
+ */
+export function findRenderer(o: { setting?: string | undefined; installed?: string | undefined; envPath?: string | undefined }): RendererFound | undefined {
+  if (o.setting && runnable(o.setting)) return { path: o.setting, source: "setting" };
+  if (o.installed && runnable(o.installed)) return { path: o.installed, source: "piayn" };
   for (const d of absolutePathEntries(o.envPath)) { const p = join(d, "obscura"); if (runnable(p)) return { path: p, source: "path" }; }
   return undefined;
 }
@@ -199,13 +203,17 @@ export async function checkRenderer(bin: string, o: { pgids: string; scheme?: "s
   } finally { t.close(); }
 }
 
-export type RendererState = { found?: RendererFound; version?: string; canary: "pass" | "fail" | "untested"; why?: string };
+/** pinned: piayn's own hash-checked install of the pinned version; anything else is shown as an unverified version (Q11). */
+export type RendererState = { found?: RendererFound; version?: string; pinned: boolean; canary: "pass" | "fail" | "untested"; why?: string };
 export type RendererDeps = {
   /** data/webtools (piayn's install), data/run/pgids (hostRun), the server log. */
   dir?: string;
   pgids: string;
   log?: (line: string) => void;
   net?: () => WebNet;
+  /** (12.4l) The owner's own path (data/webtools.json renderer.path), and piayn's install's place (default: installedPath(dir)). */
+  setting?: () => string | undefined;
+  installed?: () => string | undefined;
   /** The server's PATH (an `obscura` in one of its absolute entries). */
   envPath?: () => string | undefined;
   lookup?: LookupFn;
@@ -225,7 +233,7 @@ export function createRenderer(d: RendererDeps) {
   let known: { key: string; version?: string; result?: CanaryResult; at: number; pending?: Promise<CanaryResult> } | undefined;
 
   const keyOf = (p: string) => { try { const s = statSync(p); return `${p}|${s.size}|${s.mtimeMs}`; } catch { return undefined; } };
-  const find = () => findRenderer({ ...(d.dir ? { dir: d.dir } : {}), envPath: (d.envPath ?? (() => process.env.PATH))() });
+  const find = () => findRenderer({ setting: d.setting?.(), installed: d.installed ? d.installed() : d.dir ? installedPath(d.dir) : undefined, envPath: (d.envPath ?? (() => process.env.PATH))() });
 
   async function versionOf(bin: string): Promise<string | undefined> {
     const run = mkdtempSync(join(tmpdir(), "piayn-render-"));
@@ -303,13 +311,14 @@ export function createRenderer(d: RendererDeps) {
     const found = find();
     const k = found ? keyOf(found.path) : undefined;
     const same = known && k && known.key === k ? known : undefined;
-    return { ...(found ? { found } : {}), ...(same?.version ? { version: same.version } : {}), canary: same?.result ? (same.result.ok ? "pass" : "fail") : "untested", ...(same?.result && !same.result.ok ? { why: same.result.why } : {}) };
+    const pinned = found?.source === "piayn" && (!same?.version || same.version === OBSCURA_PINNED.version);
+    return { ...(found ? { found } : {}), ...(same?.version ? { version: same.version } : {}), pinned, canary: same?.result ? (same.result.ok ? "pass" : "fail") : "untested", ...(same?.result && !same.result.ok ? { why: same.result.why } : {}) };
   }
   async function check(): Promise<CanaryResult | undefined> {
     const found = find();
     return found ? (await canary(found.path, true)).result : undefined;
   }
-  return { render, state, check, find };
+  return { render, state, check, find, version: versionOf };
 }
 export type Renderer = ReturnType<typeof createRenderer>;
 

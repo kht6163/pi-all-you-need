@@ -3,7 +3,8 @@
 // the call's name — web_fetch (./FetchCard.tsx) and (Stage 12.4h) web_search (./SearchCard.tsx: the results).
 // (Stage 12.4h) extCard 15: SearXNG under the web-search switch of Settings > Extensions (./SearxngCard.tsx). All
 // three are one lazy chunk (./lazy.ts), fetched the first time a web tool's card or SearXNG's card is drawn (12.4h: the
-// first JS was at its budget, tests/web-build.test.ts WEB_FIRST_KB).
+// first JS was at its budget, tests/web-build.test.ts WEB_FIRST_KB). (Stage 12.4l) extCard 16: the renderer under the
+// web-fetch switch (./RendererCard.tsx), in the same chunk.
 import { hook } from "../../core/hub.ts";
 import { chunk } from "../../core/chunk.ts";
 import { domRoot } from "../../core/dom-root.ts";
@@ -35,7 +36,16 @@ function searxngExtCard(row: { id: string }, card: HTMLElement): void {
   void load().then((m) => m.searxngCard(host));
 }
 
+function rendererExtCard(row: { id: string }, card: HTMLElement): void {
+  if (row.id !== "web-fetch") return;
+  const host = document.createElement("div");
+  host.className = "wt-rd-host";
+  card.append(host);
+  void load().then((m) => m.rendererCard(host));
+}
+
 if (page.has("on")) {
   hook("toolCard", 55, webToolCard);
   hook("extCard", 15, searxngExtCard);
+  hook("extCard", 16, rendererExtCard);
 }

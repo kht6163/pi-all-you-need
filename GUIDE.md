@@ -2336,9 +2336,25 @@ A GitHub file's page is read as its raw text.
   and the final URL.
 - **Requests** carry `User-Agent: Mozilla/5.0 (compatible; piayn/<version>; +https://github.com/kht6163/pi-all-you-need)`,
   no cookies and no credentials.
-- **JavaScript pages.** A page that seems empty without JavaScript (an app shell) says so under its text; rendering
-  it is not available yet (`render: "always"` answers that the renderer is not installed). A bot check (Cloudflare's
-  "Just a moment…") is said as such.
+- **JavaScript pages.** A page that seems empty without JavaScript (an app shell) is rendered with
+  [Obscura](https://github.com/h4ckf0r0day/obscura) (Apache-2.0, a headless browser in Rust and V8) when a renderer is
+  there; `render: "always"` renders first, `render: "never"` never. A bot check (Cloudflare's "Just a moment…") is said
+  as such and not rendered. Without a renderer the result says the page may need JavaScript.
+- **The renderer.** Under the `web-fetch` switch in Settings > Extensions: **Install the renderer** downloads Obscura's
+  pinned release (0.2.9, no-render build, about 44 MB) from its GitHub release page, checks its pinned sha256 and keeps
+  the program in `$PIAYN_HOME/data/webtools/obscura-0.2.9/<os-cpu>/` (about 61 MB); **Remove the renderer** deletes it.
+  piayn does not ship Obscura: it is downloaded only when you press the button. You can instead give the path of an
+  Obscura you installed yourself, or put `obscura` on the server's `PATH` (order: your path, piayn's install, `PATH`);
+  a version other than the pinned one is shown as *unverified*.
+- **How rendering is kept to public addresses.** Each page is one short `obscura fetch` run (at most 25 s, 1 GiB of
+  memory, nothing kept: its home and temp folders are fresh and removed after) whose every connection goes through
+  piayn's own SOCKS5 proxy (`socks5h`): the proxy resolves each name once, checks every address with the same rule as
+  above, and connects to that checked address only. Before a renderer renders anything (and once a day, and when its
+  file changes) piayn runs an **isolation check**: a test page on this computer tries to reach loopback addresses with
+  fetch, XHR, scripts, styles, frames, WebSocket, WebRTC and a redirect; if anything gets through, or the page's name did
+  not reach the proxy as a name, rendering is turned off and the card says why (**Check again** repeats it). The risk
+  that remains: Obscura runs the page's JavaScript without an operating-system sandbox, as the account the piayn server
+  runs as.
 - On the conversation the call's card shows where the page came from, its status and the part read.
 
 ### Web search with SearXNG

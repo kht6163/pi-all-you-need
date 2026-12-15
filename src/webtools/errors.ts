@@ -25,6 +25,19 @@ export const WEBTOOLS_ERRORS = {
   web_searxng_bad_answer: { status: 502 },
   web_searxng_redirect: { status: 502 },
   web_save_failed: { status: 500 },
+  // (Stage 12.4l) the renderer (src/webtools/install.ts, src/features/webtools.ts)
+  /** No pinned build for this OS and CPU (or no download on this server). */
+  web_renderer_no_asset: { status: 409 },
+  /** An install's end (GET's renderer.why): the download failed, or its sha256 is not the pinned one. */
+  web_renderer_download_failed: { status: 502 },
+  web_renderer_hash_mismatch: { status: 502 },
+  web_renderer_busy: { status: 409 },
+  /** The owner's path: not absolute, or not a runnable file. */
+  web_renderer_bad_path: { status: 400 },
+  /** Its --version does not start with "obscura ". */
+  web_renderer_not_obscura: { status: 400 },
+  /** Remove: piayn has not installed it. */
+  web_renderer_none: { status: 409 },
 } as const;
 export type WebtoolsErrorCode = keyof typeof WEBTOOLS_ERRORS;
 

@@ -74,6 +74,7 @@ import { SSE_RETRY_MS, type Early } from "./early-listen.ts"; // the port, open 
 import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { setRendererHome } from "./webtools/renderer.ts"; // web_fetch's renderer (Stage 12.4i, D637)
+import { RendererInstaller } from "./webtools/install.ts"; // its install (Stage 12.4l)
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
 import { skillJobRunning } from "./skills/job.ts";
 import { createSkillModes } from "./skills/modes.ts";
@@ -468,7 +469,9 @@ export async function serve(opts: ServeOptions) {
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
-  setRendererHome({ dir: join(paths.data, "webtools"), pgids: paths.pgids, log }); // web_fetch's renderer (Stage 12.4i, D637, src/webtools/renderer.ts)
+  // web_fetch's renderer (Stage 12.4i, D637, src/webtools/renderer.ts): the owner's own path first (12.4l), its install (./webtools/install.ts)
+  const webInstaller = new RendererInstaller({ dir: join(paths.data, "webtools"), log });
+  const webRenderer = { renderer: setRendererHome({ dir: join(paths.data, "webtools"), pgids: paths.pgids, log, setting: () => webtools.rendererPath(), installed: () => webInstaller.pinned()?.path }), installer: webInstaller };
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent, pgids: paths.pgids });
@@ -1120,7 +1123,7 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
-  registerWebtoolsRoutes({ route, json, log, store: webtools, searxng: webSearchDeps }); // Settings > Extensions > Web search: SearXNG (Stage 12.4h, D637)
+  registerWebtoolsRoutes({ route, json, log, store: webtools, searxng: webSearchDeps, renderer: webRenderer }); // Settings > Extensions > Web search: SearXNG (Stage 12.4h, D637)
   const capable = worktreeCapable(projects, backends); // (Stage 12.4m, D638: a row's env when none was picked)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends, capable }), capable });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend: (p) => quietBackend(p) }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)

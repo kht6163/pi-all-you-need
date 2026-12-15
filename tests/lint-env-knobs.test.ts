@@ -51,6 +51,7 @@ const OPS: Record<string, string> = {
   UPDATE_NPM: "pin (NO_UPDATE)", HOST_HOME: "pin (the commands' HOME: hostHomeEnv)", ARCHIFY_DIR: "pin (vendor/archify elsewhere)",
   WEB_CACHE: "pin (the web build's cache folder, shared by a test run)",
   WEB_NET: "pin (off; loopback ports with PIAYN_STUB only: src/webtools/limits.ts webNet)",
+  WEB_RENDERER_MANIFEST: "pin (a manifest file, loopback URLs, no network: src/webtools/install.ts rendererManifest)",
 };
 /** Read where it is not guarded, but is guarded where it comes from: `file name` → why. */
 const KNOWN: Record<string, string> = {

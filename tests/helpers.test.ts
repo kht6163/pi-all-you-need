@@ -706,10 +706,10 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(where.sort()).toEqual(["endpoints.test.ts", "helpers/server.ts"]);
   }, TREE_LINT_MS);
 
-  test("NO_WEB (Stage 12.4g, D637): every test server's web tools refuse every request; only tests/webtools-fetch.test.ts and (Stage 12.4h) tests/webtools-search.test.ts name the limit themselves", () => {
+  test("NO_WEB (Stage 12.4g, D637): every test server's web tools refuse every request; only tests/webtools-fetch.test.ts and (Stage 12.4h) tests/webtools-search.test.ts and (12.4l) tests/webtools-renderer.test.ts (no download without a manifest) name the limit themselves", () => {
     expect(NO_WEB).toEqual({ PIAYN_WEB_NET: "off" });
     const where = withHelpers().filter((f) => /PIAYN_WEB_NET["']?\]?\s*[:=](?!=)/.test(testText(f)));
-    expect(where.sort()).toEqual(["helpers/server.ts", "webtools-fetch.test.ts", "webtools-search.test.ts"]);
+    expect(where.sort()).toEqual(["helpers/server.ts", "webtools-fetch.test.ts", "webtools-renderer.test.ts", "webtools-search.test.ts"]);
   }, TREE_LINT_MS);
 
   test("(Stage 6.3e) no test names the production server's address or port: nothing keeps a test's command or request off the host's network (no sandbox from wave 6.3 on), so none may point at it", () => {

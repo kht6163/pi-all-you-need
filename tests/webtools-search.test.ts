@@ -121,7 +121,7 @@ describe("the routes (stub server)", () => {
 
   test("save asks first for loopback, refuses public http, its own port and bad URLs; [Test]: results, 403, bad JSON, no list, redirect; forget", async () => {
     const c = client(srv.base);
-    expect((await c.get("/api/webtools")).j).toEqual({});
+    expect((await c.get("/api/webtools")).j.searxng).toBeUndefined();
     expect([(await c.post("/api/webtools/searxng/test", {})).status, c.bodies.at(-1)]).toEqual([409, expect.stringContaining("web_searxng_none")]);
     const ask = await c.post("/api/webtools/searxng", { url: `${fake.base}/` });
     expect([ask.status, ask.j.code, ask.j.params]).toEqual([409, "web_confirm_local", { net: "loopback" }]);
@@ -156,7 +156,7 @@ describe("the routes (stub server)", () => {
     expect((await c.get("/api/webtools/searxng")).status).toBe(405);
     expect((await c.post("/api/webtools/nope", {})).status).toBe(404);
     expect((await c.post("/api/webtools/searxng", { url: "" })).status).toBe(200);
-    expect((await c.get("/api/webtools")).j).toEqual({});
+    expect((await c.get("/api/webtools")).j.searxng).toBeUndefined();
     await waitLog(srv, `webtools: SearXNG saved at ${fake.base} (loopback`);
   }, 30_000);
 });

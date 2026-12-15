@@ -82,6 +82,13 @@ example the Vue.js mark under CC BY-NC-SA 4.0), the JetBrains Mono font (SIL OFL
 Some workflow, progress and subagent features take ideas from oh-my-openagent. No code from it is copied; its code is
 under the Sustainable Use License (SUL-1.0).
 
+### Obscura (`web_fetch`'s renderer, Stage 12.4i)
+
+[Obscura](https://github.com/h4ckf0r0day/obscura) 0.2.9 (Apache-2.0) is not part of piayn and not distributed with it:
+it is downloaded at the owner's request (Settings > Extensions > Web fetch > Install the renderer) from its GitHub
+release, checked against a pinned sha256 (`src/webtools/obscura-pin.ts`), or is a copy the owner installed. piayn runs it
+as a separate program and does not modify it.
+
 ## npm dependencies
 
 Packages installed from npm at install time (for example pi-durable and pi-ai) are not part of this repository and are

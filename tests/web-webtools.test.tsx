@@ -3,7 +3,9 @@
 // call's card lists its results as links (new tab, no opener, no referrer; a non-http URL is no link); SearXNG's card
 // only under the web-search switch, its Save asking first for a loopback address (409 web_confirm_local -> the confirm
 // dialog -> the same save with allowLocal; declined: nothing more sent), Test's answer and a refusal said in words.
-// Server: tests/webtools-search.test.ts. Run: bun run t tests/web-webtools.test.tsx
+// (Stage 12.4l) The renderer's card (extCard 16) under web-fetch only: none -> Install (progress polled) -> installed,
+// an unverified version, a failed isolation check said with its reason, Check again, Remove.
+// Server: tests/webtools-search.test.ts, tests/webtools-renderer.test.ts. Run: bun run t tests/web-webtools.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
@@ -36,8 +38,8 @@ function fake(answer: (path: string, body: any) => unknown): Asked[] {
 const err = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(code), { code, params });
 
 describe("web tools (page)", () => {
-  test("registered at toolCard 55 and extCard 15", () => {
-    expect(page.hooks).toEqual([["toolCard", 55], ["extCard", 15]]);
+  test("registered at toolCard 55 and extCard 15, 16", () => {
+    expect(page.hooks).toEqual([["toolCard", 55], ["extCard", 15], ["extCard", 16]]);
   });
 
   test("a web_search call's card: the line and the results as safe links", async () => {
@@ -97,5 +99,46 @@ describe("web tools (page)", () => {
     await act(async () => { card.querySelector<HTMLButtonElement>("#wt-sx-test")!.click(); });
     await waitFor(() => expect(card.querySelector(".wt-sx-msg")!.textContent).toBe(tt("err.web_searxng_json_off")));
     card.remove();
+  });
+
+  test("the renderer's card: only under web-fetch; install with its progress; unverified; the canary's failure; check; remove", async () => {
+    const other = document.createElement("div");
+    page.fns.get("extCard:16")!({ id: "web-search" }, other);
+    expect(other.children.length).toBe(0);
+    let r: any = { state: "none", pinned: false, pinnedVersion: "0.2.9", canary: "untested" };
+    const asked = fake((path) => {
+      if (path === "/api/webtools") return { renderer: r };
+      if (path === "/api/webtools/renderer/install") { r = { ...r, state: "installing", got: 10 * 1048576, total: 44 * 1048576 }; return { ok: true }; }
+      if (path === "/api/webtools/renderer/check") return { canary: "fail", why: "(b) the page reached a loopback target: /css" };
+      if (path === "/api/webtools/renderer") { r = { state: "none", pinned: false, pinnedVersion: "0.2.9", canary: "untested" }; return { ok: true }; }
+      return undefined;
+    });
+    const card = document.createElement("div");
+    document.body.append(card);
+    await act(async () => { page.fns.get("extCard:16")!({ id: "web-fetch" }, card); });
+    await waitFor(() => expect(card.querySelector("#wt-rd-status")?.textContent).toBe(tt("wt.rd.none")));
+    expect(card.querySelector("#wt-rd-risk")!.textContent).toBe(tt("wt.rd.risk"));
+    expect(card.querySelector("#wt-rd-install")!.textContent).toBe(tt("wt.rd.install", { version: "0.2.9" }));
+    await act(async () => { card.querySelector<HTMLButtonElement>("#wt-rd-install")!.click(); });
+    await waitFor(() => expect(card.querySelector("#wt-rd-status")!.textContent).toBe(tt("wt.rd.installing", { got: "10.0", total: "44.0" })));
+    r = { state: "installed", source: "piayn", path: "/h/data/webtools/obscura-0.2.9/linux-x64/obscura", version: "0.2.9", pinned: true, pinnedVersion: "0.2.9", canary: "pass" };
+    await waitFor(() => expect(card.querySelector("#wt-rd-canary")!.textContent).toBe(tt("wt.rd.canaryOk")), { timeout: 3000 });
+    expect(card.querySelector("#wt-rd-unverified")).toBeNull();
+    expect(card.querySelector("#wt-rd-install")).toBeNull();
+    await act(async () => { card.querySelector<HTMLButtonElement>("#wt-rd-check")!.click(); });
+    await waitFor(() => expect(card.querySelector(".wt-sx-msg")!.textContent).toBe(tt("wt.rd.canaryFailed", { why: "(b) the page reached a loopback target: /css" })));
+    await act(async () => { card.querySelector<HTMLButtonElement>("#wt-rd-remove")!.click(); });
+    await waitFor(() => expect(card.querySelector("#wt-rd-status")!.textContent).toBe(tt("wt.rd.none")));
+    expect(asked.filter((a) => a.path !== "/api/webtools").map((a) => a.path)).toEqual(["/api/webtools/renderer/install", "/api/webtools/renderer/check", "/api/webtools/renderer"]);
+    card.remove();
+    // the owner's own (unverified) version
+    r = { state: "installed", source: "setting", path: "/opt/obscura", setting: "/opt/obscura", version: "0.3.0", pinned: false, canary: "untested" };
+    fake(() => ({ renderer: r }));
+    const own = document.createElement("div");
+    document.body.append(own);
+    await act(async () => { page.fns.get("extCard:16")!({ id: "web-fetch" }, own); });
+    await waitFor(() => expect(own.querySelector("#wt-rd-unverified")?.textContent).toContain(tt("wt.rd.unverified")));
+    expect(own.querySelector<HTMLInputElement>("#wt-rd-path")!.value).toBe("/opt/obscura");
+    own.remove();
   });
 });
