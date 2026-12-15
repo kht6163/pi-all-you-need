@@ -7,7 +7,8 @@
  *   working | idle | failed | stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters;
  *   model (Stage 3.4s): {provider, modelId} of a live child whose own model is not the parent's current one, none under
  *   a --model pin; toolset (Stage 3.4v): "read-only" for a live child spawned so, from its meta), in spawn order; absent
- *   for a session that never had one.
+ *   for a session that never had one. (Stage 12.5d, D645) waking: true on an idle child one of its own background tasks
+ *   will wake (agent.bgWaking; pushed again when that turns).
  * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone, toolset?, workflow?}} (title: the parent's, display-masked;
  *   ownTitle: the child's own, its name until a rename, which the header shows: children are in no list; gone: the
  *   parent deleted; toolset: "read-only" when it is, Stage 3.4v; workflow: {run, node} of a workflow node's child, Stage 5.2h).
@@ -59,7 +60,7 @@ const MAX_ASKED = 300;
  * says (childStatus), so its meta is not read: a parent with many deleted children (a workflow's attempts) read each
  * one's at every load.
  */
-export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" | "activity">, conv: any, seen: Map<string, string> = new Map()): Promise<Record<string, unknown>> {
+export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" | "activity"> & Partial<Pick<Agent, "bgWaking">>, conv: any, seen: Map<string, string> = new Map()): Promise<Record<string, unknown>> {
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
   const meta = await metaOf(conv.id);
   const link = meta?.parent;
@@ -81,8 +82,11 @@ export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" 
     if (!deleted) seen.set(String(r.sessionId), String(conv.id));
     const busy = !deleted && agent.activity.field(String(r.sessionId)).busy === true;
     const status = childStatus(r, { deleted, busy });
+    const shown = status === "idle" && childQueued(r, busy) ? "queued" : status;
     subagents.push({
-      name, id: String(r.sessionId), status: status === "idle" && childQueued(r, busy) ? "queued" : status,
+      name, id: String(r.sessionId), status: shown,
+      // (Stage 12.5d, D645) an idle one its own background task will wake: its plan node is still at work (todoLive)
+      ...(shown === "idle" && agent.bgWaking?.of(String(r.sessionId)) ? { waking: true } : {}),
       ...(typeof r.asked === "string" ? { asked: maskClip(r.asked, MAX_ASKED) } : {}),
       ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
       ...(r.status === "failed" && r.error ? { error: maskClip(r.error, 300) } : {}),
@@ -180,6 +184,11 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   agent.activity.onChange((e) => {
     if (e.busy.length) startProgress();
     for (const p of touches(e)) changed(p);
+  });
+  // (Stage 12.5d, D645) a child's waking turned (its own background task started, ended, was told): its parent follows
+  agent.bgWaking.on((id) => {
+    const p = parents.get(String(Number(id)));
+    if (p) changed(p);
   });
 
   // a person changed a session's model (Stage 3.5u, D123): a parent's chips compare its children with its model now, so

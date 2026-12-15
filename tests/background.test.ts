@@ -516,6 +516,8 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
       const kt = (await until("the kid's task running", () => tasks(kid), (l: any[]) => l.length === 1 && l[0].status === "running"))[0];
       await until("its output", async () => (await c.get(`/api/sessions/${kid}/background/${kt.id}`)).j.text, (t: string) => t.includes("kid-out-3"));
       await idle(kid); // (its turn ends after the task started: on this computer the task can print before that)
+      // (Stage 12.5d, D645) idle with its own notify task running: its parent's state says the task will wake it
+      expect((await state(lead)).subagents.find((x: any) => x.name === "bg-kid")).toMatchObject({ status: "idle", waking: true });
       const all = await tool(lead, "subagent", { action: "list" });
       expect(all).toMatch(new RegExp(`^bg-kid \\(session ${kid}\\): idle\\n  background ${kt.id}: running, for \\S+ · echo kid-out-0; echo kid-out-1; echo kid \\[REDACTED\\]; echo kid-out-3; sleep 30$`, "m"));
       expect(all).not.toContain("kid-out-3\n"); // (no output without a name)
@@ -536,7 +538,11 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
       expect(await tool(lead, "team", { action: "list", name: "mate" })).toContain("its last output:\n```\nmate-out\n```");
       expect(await tool(mate, "team", { action: "list" })).not.toContain("background");
       expect(await tool(other, "team", { action: "list" })).not.toContain(mt);
+      await idle(mate);
+      expect((await state(lead)).team.members.find((x: any) => x.name === "mate")).toMatchObject({ status: "idle", waking: true });
       for (const [id, t] of [[kid, kt.id], [mate, mt]]) await c.post(`/api/sessions/${id}/background/stop`, { id: t });
+      // a person's stop is told (a turn of their own), then nothing wakes them: the marks go
+      await until("the marks gone", () => state(lead), (st: any) => !st.subagents.find((x: any) => x.name === "bg-kid").waking && !st.team.members.find((x: any) => x.name === "mate").waking);
     } finally { expect((await c.post("/api/extensions", { id: "teams", on: null })).status).toBe(200); }
   }, 60000);
 

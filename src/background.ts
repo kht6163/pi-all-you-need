@@ -633,6 +633,10 @@ export type BackgroundToolDeps = {
    * its running tasks stopped as the tool's stop does (nothing told), so none that ends later wakes it. How many ran.
    */
   stopSession?(sessionId: string): Promise<number>;
+  /** (Stage 12.5d, D645) Whether session `sessionId` will be woken by one of its tasks (BackgroundTasks.waking). */
+  waking?(sessionId: string): boolean;
+  /** (Stage 12.5d) `fn` hears every session whose waking turned; returns the unsubscribe. */
+  onWaking?(fn: (sessionId: string) => void): () => void;
 };
 
 const DESCRIPTION = [

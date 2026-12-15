@@ -881,7 +881,7 @@ export async function openAgent(opts: AgentOptions) {
     const plan = (await api.snapshot(ProgressDoc, api.conversationId, context).catch(() => undefined))?.todo;
     if (!plan?.nodes?.length) return undefined;
     const [subs, team, wf] = await Promise.all([SubagentsDoc, TeamDoc, WorkflowDoc].map((doc) => api.snapshot(doc, api.conversationId, context).catch(() => undefined)));
-    const due = todoDue(plan.nodes, todoWhoOf(subs, team, wf));
+    const due = todoDue(plan.nodes, todoWhoOf(subs, team, wf, (sid) => opts.background?.waking?.(sid) === true));
     if (!due.length) return undefined;
     // (design-fix §4.6, P16) its worktree folder gone: a tool said so in this turn, or a look now (as the goal's check, D605)
     const gone = t.gone || (typeof meta.worktree?.path === "string" && !meta.worktree.shared && await opts.worktreeGone?.({ conversationId: cid, projectId: projectOf(meta, opts.legacyProject?.()) || null, cwd: meta.worktree.path }).catch(() => false) === true);
@@ -1661,6 +1661,14 @@ export async function openAgent(opts: AgentOptions) {
     /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
      * task graph (activity.follow); until then every row is idle. */
     activity,
+    /**
+     * (Stage 12.5d, D645) Which sessions one of their own background tasks will wake (src/features/background.ts
+     * waking): a linked session's parent reads it as still at work (src/shared/todo.ts todoLive). `on`: hears a turn.
+     */
+    bgWaking: {
+      of: (id: string): boolean => opts.background?.waking?.(id) === true,
+      on: (fn: (id: string) => void): (() => void) => opts.background?.onWaking?.(fn) ?? (() => {}),
+    },
     /** The server shuts down (before it stops the runners): a check killed now is cut off, not a result (GoalCheckTask). */
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */

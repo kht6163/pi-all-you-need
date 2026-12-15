@@ -138,6 +138,7 @@
     "ag.follow": "Go to running",
     "ag.close": "닫기",
     "ag.wave": "{n}단계",
+    "ag.bgWaits": "백그라운드 작업 기다림",
     "ag.needs": "← {ids}",
     "ag.under": "{id} ⇢ {run}",
     "ag.agents": "Other agents",

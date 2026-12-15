@@ -90,6 +90,25 @@ describe("the bands", () => {
     s.subagents[0].status = "working";
     expect(agentMap(s).todo.find((c) => c.node.id === "t4")!.live).toBe("delegated");
   });
+  test("(Stage 12.5d, D645) one that answered while its own background task runs is still at work: handed off, not to check; the summary counts it so", () => {
+    const s = mka();
+    s.subagents[0].waking = true;
+    let m = agentMap(s);
+    expect(m.todo.find((c) => c.node.id === "t4")!.live).toBe("delegated");
+    expect(m.count).toEqual({ done: 2, total: 9, handed: 2, check: 0 });
+    expect(m.todo.find((c) => c.node.id === "t4")!.owner).toMatchObject({ child: { id: "11", waking: true } });
+    // a working one with a stale mark: working, the mark not kept
+    s.subagents[0].status = "working";
+    expect(agentMap(s).todo.find((c) => c.node.id === "t4")!.owner).not.toMatchObject({ child: { waking: true } });
+    // a team member (state.team): idle with the mark is handed off; without it, back with a report
+    const t = mka();
+    t.progress.nodes[8] = node("t9", "doing", { by: { team: "carol" }, since: 100 });
+    expect(agentMap(t).todo.find((c) => c.node.id === "t9")!.live).toBe("reported");
+    t.team.members[1].waking = true;
+    m = agentMap(t);
+    expect(m.todo.find((c) => c.node.id === "t9")!.live).toBe("delegated");
+    expect(m.todo.find((c) => c.node.id === "t9")!.owner).toMatchObject({ kind: "team", child: { id: "32", waking: true } });
+  });
   test("a to-do node by {workflow, node} is that run node's card (Stage 12.0f, D614): out of the run's band, the run's band gone when none is left", () => {
     const s = mka();
     // t7 hands the run wf1 its node a; a new t10 its node b: wf1 has nothing left for a band

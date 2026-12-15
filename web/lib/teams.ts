@@ -34,6 +34,8 @@ export function teamMembers(state: any) {
   return t.members.map((m: any, i: any) => ({
     kind: "team", ...m,
     ...(typeof raw[i].asked === "string" && raw[i].asked ? { asked: raw[i].asked } : {}),
+    // (Stage 12.5d, D645) an idle member its own background task will wake (the plan's node stays handed off)
+    ...(raw[i].waking === true && m.status === "idle" ? { waking: true } : {}),
     ...(ref(raw[i].model) ? { model: ref(raw[i].model) } : {}),
   }));
 }

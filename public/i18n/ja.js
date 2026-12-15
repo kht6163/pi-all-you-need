@@ -116,6 +116,7 @@
     "ag.follow": "Go to running",
     "ag.close": "閉じる",
     "ag.wave": "ウェーブ {n}",
+    "ag.bgWaits": "バックグラウンド処理を待機中",
     "ag.needs": "← {ids}",
     "ag.under": "{id} ⇢ {run}",
     "ag.agents": "Other agents",

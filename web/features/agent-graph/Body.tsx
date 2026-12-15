@@ -350,6 +350,8 @@ function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, 
   const third = [
     !rel && waits.length && (!graph || c.live === "waiting") ? t("ag.needs", { ids: waits.join(", ") }) : "",
     n.note || "",
+    // (Stage 12.5d, D645) handed off to one that answered but waits for its own background task
+    child?.waking && c.live === "delegated" ? t("ag.bgWaits") : "",
     p && child?.status === "working" && !c.turn ? subagentNowText(p.now, child.asked) : "",
     p?.todo ? `☑ ${p.todo.done}/${p.todo.total}` : "",
     rn ? rnLine.filter((x) => x.kind !== "elapsed" && x.kind !== "took" && x.kind !== "turn").map((x) => x.text).join(" · ") : o.kind === "workflow" && o.run ? wfHead(o.run) : "",
@@ -409,7 +411,8 @@ function agentFacts(t: T, c: MapChild, prog: Record<string, MapProgress>, fbs: R
   const w = p?.stalled ? "stalled" : c.status;
   const word = p?.stalled ? t("sb.stalled") : t(c.kind === "team" ? teamStatusKey(c.status) : subagentStatusKey(c.status));
   const time = p?.stalled ? "" : since(now, p?.since);
-  const line = [c.status === "working" ? subagentNowText(p?.now, c.asked) : c.status === "failed" ? c.error || "" : c.asked || "", p?.todo ? `☑ ${p.todo.done}/${p.todo.total}` : ""].filter(Boolean).join(" · ");
+  // (Stage 12.5d, D645) idle, but one of its own background tasks will wake it: says so first
+  const line = [c.waking ? t("ag.bgWaits") : "", c.status === "working" ? subagentNowText(p?.now, c.asked) : c.status === "failed" ? c.error || "" : c.asked || "", p?.todo ? `☑ ${p.todo.done}/${p.todo.total}` : ""].filter(Boolean).join(" · ");
   const fb = fbs[`agent:${c.kind}:${c.id}`];
   const chip = <span className="amap-by"><Icon name={c.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /><span className="amap-byn">{c.name}</span></span>;
   return { p, w, word, time, line, fb, chip };

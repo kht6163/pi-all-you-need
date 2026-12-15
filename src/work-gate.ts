@@ -391,15 +391,18 @@ export type WorkGate = ReturnType<typeof createWorkGate>;
 
 // ---- the waking -----------------------------------------------------------------------------------------------------
 
-/** What the owners do now, from the parent's docs (SubagentsDoc, TeamDoc, WorkflowDoc), for todoLive. */
-export function todoWhoOf(subagents: any, team: any, workflows: any): TodoWho {
+/**
+ * What the owners do now, from the parent's docs (SubagentsDoc, TeamDoc, WorkflowDoc), for todoLive. `waking` (Stage
+ * 12.5d, D645): whether a child's session will be woken by its own background task (TodoChild.waking).
+ */
+export function todoWhoOf(subagents: any, team: any, workflows: any, waking: (sessionId: string) => boolean = () => false): TodoWho {
   const agents: Record<string, TodoChild> = {}, members: Record<string, TodoChild> = {}, runs: Record<string, TodoRun> = {};
   for (const [name, c] of Object.entries<any>(subagents?.agents ?? {})) {
     if (!c || c.deletedAt) continue;
     const asked = Number(c.askedAt) || 0, answered = c.answeredAt === undefined ? undefined : Number(c.answeredAt);
     const status: TodoChild["status"] = asked && (answered === undefined || answered < asked) ? "working"
       : c.status === "failed" || c.status === "stalled" ? "failed" : c.status === "stopped" ? "stopped" : "idle";
-    agents[name] = { status, ...(answered !== undefined ? { answeredAt: answered } : {}), sessionId: String(c.sessionId) };
+    agents[name] = { status, ...(answered !== undefined ? { answeredAt: answered } : {}), sessionId: String(c.sessionId), ...(status === "idle" && waking(String(c.sessionId)) ? { waking: true as const } : {}) };
   }
   // (a member's answer is not kept here: its node reads as handed off; its report wakes the lead by itself)
   for (const [name, m] of Object.entries<any>(team?.members ?? {})) {

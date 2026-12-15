@@ -6,7 +6,8 @@
  * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?, model?}], relay: {sent, max, paused}}}
  *   (status working | idle | deleted; asked: the last message it was sent, display-masked, at most 300 characters; model
  *   (Stage 3.4t): {provider, modelId} of a live member whose own model is not the lead's current one, none under a
- *   --model pin), in start order; absent for a session that never started one.
+ *   --model pin; Stage 12.5d, D645, waking: true on an idle member one of its own background tasks will wake, pushed
+ *   again when that turns), in start order; absent for a session that never started one.
  * - a member: {team: {role: "member", name, lead: {id, title, gone}, members: [{name, id, status}] (the others, not
  *   deleted), relay}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
  * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), the relay
@@ -125,8 +126,11 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
         const deleted = !alive(m) || !!r.deletedAt;
         if (!deleted) seen.set(String(r.sessionId), leadId);
         if (link && (deleted || String(r.sessionId) === id)) continue; // a member sees the others still there
+        const status = memberStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true });
         members.push({
-          name, id: String(r.sessionId), status: memberStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
+          name, id: String(r.sessionId), status,
+          // (Stage 12.5d, D645) an idle one its own background task will wake: the lead's plan node is still at work
+          ...(!link && status === "idle" && agent.bgWaking.of(String(r.sessionId)) ? { waking: true } : {}),
           ...(!link && typeof r.asked === "string" ? { asked: maskClip(r.asked, MAX_ASKED) } : {}),
           ...(!link && r.askedAt ? { askedAt: r.askedAt } : {}),
           ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
@@ -140,6 +144,11 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
   // a team session started or stopped working: every session of its team follows (the lead's cards, the others' lines)
   agent.activity.onChange((e) => {
     for (const lead of touches(e)) changed(lead);
+  });
+  // (Stage 12.5d, D645) a member's waking turned (its own background task started, ended, was told): the lead follows
+  agent.bgWaking.on((id) => {
+    const lead = seen.get(String(Number(id)));
+    if (lead && lead !== String(Number(id))) changed(lead);
   });
 
   // a person wrote in a session of a team (POST /messages): its relay count starts again

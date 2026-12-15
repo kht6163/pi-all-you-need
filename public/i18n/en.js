@@ -116,6 +116,7 @@
     "ag.follow": "Go to running",
     "ag.close": "Close",
     "ag.wave": "Wave {n}",
+    "ag.bgWaits": "Waiting for its background task",
     "ag.needs": "← {ids}",
     "ag.under": "{id} ⇢ {run}",
     "ag.agents": "Other agents",

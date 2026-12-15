@@ -232,6 +232,11 @@ describe("the agent map pane", () => {
     s.subagents[0] = { name: "runner", id: "11", status: "idle", answeredAt: Date.now() };
     await setState(s);
     expect(band("todo")!.querySelector('[data-f="todo/t4"]')!.className).toBe("amap-n amap-t amap-n--reported");
+    // (Stage 12.5d, D645) its own background task will wake it: handed off, the card says what it waits for
+    await setState({ ...s, subagents: [{ ...s.subagents[0], waking: true }, ...s.subagents.slice(1)] });
+    const t4 = band("todo")!.querySelector('[data-f="todo/t4"]')!;
+    expect([t4.className, t4.querySelector(".amap-l3")?.textContent]).toEqual(["amap-n amap-t amap-n--delegated", `${tt("ag.bgWaits")} · ☑ 2/4`]);
+    await setState(s);
     W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": {} });
     await act(async () => { band("run:wf1")!.querySelector<HTMLElement>(".amap-retry")!.click(); });
     await waitFor(() => expect(W.calls).toEqual(["/api/sessions/5/workflows/wf1/retry"]));

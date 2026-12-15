@@ -56,7 +56,8 @@ export function mapTodo(state: any): TodoNode[] {
 }
 
 /** A linked session as the map shows it: a subagent's or a team member's. */
-export type MapChild = { kind: "subagent" | "team"; name: string; id: string; status: string; answeredAt?: number; asked?: string; error?: string };
+/** `waking` (Stage 12.5d, D645): idle, but one of its own background tasks will wake it (src/shared/todo.ts TodoChild). */
+export type MapChild = { kind: "subagent" | "team"; name: string; id: string; status: string; answeredAt?: number; asked?: string; error?: string; waking?: true };
 const SA_STATUSES = ["working", "queued", "idle", "failed", "stopped", "deleted"];
 /** The open session's children (state.subagents, with their answer's time) and team members (state.team). */
 export function mapChildren(state: any): MapChild[] {
@@ -66,8 +67,9 @@ export function mapChildren(state: any): MapChild[] {
     ...(Number.isSafeInteger(s.answeredAt) && s.answeredAt > 0 ? { answeredAt: s.answeredAt } : {}),
     ...(typeof s.asked === "string" && s.asked ? { asked: s.asked.slice(0, 300) } : {}),
     ...(typeof s.error === "string" && s.error ? { error: s.error.slice(0, 300) } : {}),
+    ...(s.waking === true && s.status === "idle" ? { waking: true as const } : {}),
   }));
-  const team: MapChild[] = teamMembers(state).map((m: any) => ({ kind: "team", name: String(m.name).slice(0, 64), id: m.id, status: m.status, ...(m.asked ? { asked: m.asked } : {}) }));
+  const team: MapChild[] = teamMembers(state).map((m: any) => ({ kind: "team", name: String(m.name).slice(0, 64), id: m.id, status: m.status, ...(m.asked ? { asked: m.asked } : {}), ...(m.waking === true ? { waking: true as const } : {}) }));
   return [...subs, ...team];
 }
 
@@ -111,7 +113,7 @@ export function mapWho(children: MapChild[], runs: MapRun[]): TodoWho {
   for (const c of children) {
     if (c.status === "deleted") continue;
     const status = (["working", "queued", "idle", "failed", "stopped"].includes(c.status) ? c.status : "idle") as TodoChild["status"];
-    (c.kind === "team" ? members : agents)[c.name] = { status, sessionId: c.id, ...(c.answeredAt ? { answeredAt: c.answeredAt } : {}) };
+    (c.kind === "team" ? members : agents)[c.name] = { status, sessionId: c.id, ...(c.answeredAt ? { answeredAt: c.answeredAt } : {}), ...(c.waking && status === "idle" ? { waking: true } : {}) };
   }
   for (const r of runs) rs[r.id] = { id: r.id, status: r.status as TodoRun["status"], ...(r.name ? { name: r.name } : {}), nodes: Object.fromEntries(r.nodes.map((n) => [n.id, n.state as TodoRunNode])) };
   return { agents, members, runs: rs };

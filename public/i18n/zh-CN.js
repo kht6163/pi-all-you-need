@@ -117,6 +117,7 @@
     "ag.follow": "Go to running",
     "ag.close": "关闭",
     "ag.wave": "第 {n} 波",
+    "ag.bgWaits": "等待其后台任务",
     "ag.needs": "← {ids}",
     "ag.under": "{id} ⇢ {run}",
     "ag.agents": "Other agents",

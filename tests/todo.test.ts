@@ -136,6 +136,11 @@ describe("the graph (src/shared/todo.ts)", () => {
       ["a child idle, answered after", base({ by: { subagent: "kid" }, since: 10 }), child("idle", 20), undefined, "reported"],
       ["a child idle, answered before", base({ by: { subagent: "kid" }, since: 30 }), child("idle", 20), undefined, "ready"],
       ["a child idle, no times", base({ by: { subagent: "kid" } }), child("idle"), undefined, "reported"],
+      // (Stage 12.5d, D645) answered while its own background task (notify) runs: that task's end wakes it — still at work
+      ["a child idle, answered after, its background task to wake it", base({ by: { subagent: "kid" }, since: 10 }), { agents: { kid: { status: "idle", answeredAt: 20, waking: true } } }, undefined, "delegated"],
+      ["a team member idle, its background task to wake it", base({ by: { team: "mate" } }), { members: { mate: { status: "idle", waking: true } } }, undefined, "delegated"],
+      ["a child idle, answered before the node was handed, waking", base({ by: { subagent: "kid" }, since: 30 }), { agents: { kid: { status: "idle", answeredAt: 20, waking: true } } }, undefined, "ready"],
+      ["a child failed, waking", base({ by: { subagent: "kid" } }), { agents: { kid: { status: "failed", waking: true } } }, undefined, "failed"],
       ["a child failed", base({ by: { subagent: "kid" } }), child("failed"), undefined, "failed"],
       ["a team member stopped", base({ by: { team: "mate" } }), child("stopped"), undefined, "failed"],
       ["a run running (the newest of its name)", base({ by: { workflow: "review" } }), run("running"), undefined, "delegated"],

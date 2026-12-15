@@ -175,6 +175,14 @@ describe("the waking's parts", () => {
     const working = todoWhoOf({ agents: { writer: { sessionId: "9", askedAt: 300, answeredAt: 200 } } }, undefined, undefined);
     expect(todoDue(plan, working).map((d) => d.id)).toEqual(["b"]);
     expect(todoDue(plan.map((n) => ({ ...n, state: n.state === "open" && !n.by ? "done" : n.state })), working)).toEqual([]);
+    // (Stage 12.5d, D645) the writer answered while its own background task (notify) runs: still at work, not "check it"
+    const docs = { agents: { writer: { sessionId: "9", askedAt: 100, answeredAt: 200 } } };
+    const waking = todoWhoOf(docs, undefined, undefined, (sid) => sid === "9");
+    expect(waking.agents?.writer).toEqual({ status: "idle", answeredAt: 200, sessionId: "9", waking: true });
+    expect(todoDue(plan, waking).map((d) => [d.id, d.live])).toEqual([["b", "ready"]]);
+    expect(todoWhoOf(docs, undefined, undefined, (sid) => sid === "8").agents?.writer?.waking).toBeUndefined();
+    // a working one is working: waking is not asked
+    expect(todoWhoOf({ agents: { writer: { sessionId: "9", askedAt: 300, answeredAt: 200 } } }, undefined, undefined, () => true).agents?.writer).toEqual({ status: "working", answeredAt: 200, sessionId: "9" });
   });
   test("a run's nodes (Stage 12.0f, D614): a node by {workflow, node} follows that node, not the run", () => {
     const who = todoWhoOf(undefined, undefined, { runs: { wf1: { name: "review", status: "running", nodes: { lint: { state: "completed" }, docs: { state: "running" }, bad: null } } } });

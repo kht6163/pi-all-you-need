@@ -172,6 +172,9 @@ export class BackgroundTasks {
   /** A session's tasks changed (state, counts); a task printed (the viewers). Set by the routes. */
   onChange: (sid: string) => void = () => {};
   onOutput: (sid: string, id: string, from: number, to: number, text: string) => void = () => {};
+  /** (Stage 12.5d, D645) The sessions waking now (waking), and who hears when one's turns (onWaking). */
+  private wakingNow = new Set<string>();
+  private wakingFns = new Set<(sid: string) => void>();
   /** (Stage 10.9g, D541) The CPU looks of the tasks with a quiet limit (src/bg-cpu.ts). */
   readonly cpu: BgCpu;
 
@@ -252,13 +255,32 @@ export class BackgroundTasks {
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} stopped while it waited for a heavy slot`);
-    this.onChange(r.sid);
+    this.changed(r.sid);
     if (!told) this.tellSoon(r.sid);
   }
   enabled(): boolean { return this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
   private logOf(id: string): OutputLog { return this.live.get(id)?.out.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
   of(sid: string): BgRecord[] { return this.recs.filter((r) => r.sid === sid).sort((a, b) => a.startedAt - b.startedAt); }
   running(sid?: string): BgRecord[] { return this.recs.filter((r) => bgLive(r.status) && (sid === undefined || r.sid === sid)); }
+  /**
+   * (Stage 12.5d, D645) Whether session `sid` will be woken by one of its tasks: one started with notify runs or waits
+   * for a heavy slot, or one ended and its message is still to go (told false). A task without notify (a dev server
+   * left running) wakes nobody. The todo plan of its parent or lead reads such a child as still at work
+   * (src/shared/todo.ts todoLive).
+   */
+  waking(sid: string): boolean {
+    return this.recs.some((r) => r.sid === sid && (bgLive(r.status) ? r.notify : r.told === false));
+  }
+  /** `fn` hears every session whose waking turned (on or off). */
+  onWaking(fn: (sid: string) => void): () => void { this.wakingFns.add(fn); return () => { this.wakingFns.delete(fn); }; }
+  /** A session's tasks changed: the routes' onChange, then the waking listeners when its waking turned. */
+  private changed(sid: string): void {
+    this.onChange(sid);
+    const w = this.waking(sid);
+    if (w === this.wakingNow.has(sid)) return;
+    if (w) this.wakingNow.add(sid); else this.wakingNow.delete(sid);
+    for (const fn of this.wakingFns) { try { fn(sid); } catch { /* its own */ } }
+  }
   find(sid: string, id: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.id === id); }
   /** (Stage 9.5i) The session's task its starter gave `key`. */
   findKey(sid: string, key: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.key === key); }
@@ -357,7 +379,7 @@ export class BackgroundTasks {
         void this.spawnTask(place, o, rec, true);
       } });
       this.save();
-      this.onChange(sid);
+      this.changed(sid);
       this.deps.log(`session ${sid} background task ${rec.id} waits for a heavy slot (${this.slots.size} of ${this.heavy} taken, ${this.queue.length} waiting)`);
       return rec;
     }
@@ -368,7 +390,7 @@ export class BackgroundTasks {
   private async spawnTask(place: BgPlace, o: Launch, rec: BgRecord, late: boolean): Promise<BgRecord> {
     const { sid, cwd, backend: b } = place, { command } = o, quiet = rec.quietMinutes ?? 0;
     this.save();
-    this.onChange(sid);
+    this.changed(sid);
     let proc: BgProc;
     try {
       if (this.closing) throw new Error("the server is stopping");
@@ -378,7 +400,7 @@ export class BackgroundTasks {
     } catch (e: any) {
       Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
       this.save();
-      this.onChange(sid);
+      this.changed(sid);
       this.deps.log(`session ${sid} background task ${rec.id} could not start`);
       this.freeSlot(rec.id);
       if (!rec.told) this.tellSoon(sid);
@@ -420,7 +442,7 @@ export class BackgroundTasks {
       this.finish(live, code);
       ended();
     });
-    this.onChange(sid);
+    this.changed(sid);
     return rec;
   }
   private async pump(live: Live, stream: ReadableStream<Uint8Array>): Promise<void> {
@@ -460,7 +482,7 @@ export class BackgroundTasks {
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
-    this.onChange(r.sid);
+    this.changed(r.sid);
     if (!r.told) this.tellSoon(r.sid);
   }
   /** Ended tasks past BG_KEEP_ENDED in the session go (the oldest first), with their logs. */
@@ -556,6 +578,7 @@ export class BackgroundTasks {
     for (const r of batch) { r.told = true; delete r.tellId; }
     this.prune(sid);
     this.save();
+    this.changed(sid); // (Stage 12.5d: told — its waking may end; the message started its run)
   }
   /** Messages a stop or a crash kept from being sent (called once the server is up). */
   resume(): void {
@@ -667,7 +690,7 @@ export class BackgroundTasks {
     await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000)]);
     const had = this.recs.some((r) => r.sid === sid);
     for (const r of this.recs.filter((x) => x.sid === sid)) this.drop(r);
-    if (had) { this.save(); this.onChange(sid); }
+    if (had) { this.save(); this.changed(sid); }
   }
   /**
    * The server stops: every running task is lost (the project runners stop right after); no message for them. (Stage
@@ -701,6 +724,8 @@ export class BackgroundTasks {
       list: async (cid) => this.of(sidOf(cid)),
       stop: (cid, id) => this.stop(sidOf(cid), id),
       stopSession: (id) => this.stopSession(sidOf(id)),
+      waking: (id) => this.waking(sidOf(id)),
+      onWaking: (fn) => this.onWaking(fn),
       // (Stage 6.0r, D338) a lead's list of a linked session's tasks: the end of each log, its read cursor left as it is
       supervise: async (cid, detail) => bgSupervision(this.of(sidOf(cid)), (r) => this.logOf(r.id).read(0, BG_SUPERVISE_CHARS * 4, true).text, Date.now(), detail),
     };

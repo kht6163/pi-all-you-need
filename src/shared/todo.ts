@@ -74,8 +74,12 @@ export const TODO_DECISION = 200;
 export const TODO_JOBS = 12;
 export const TODO_JOB_NAME = 40;
 
-/** An owner's state now: a child (subagent or team member) or a workflow run. */
-export type TodoChild = { status: "working" | "queued" | "idle" | "failed" | "stopped"; answeredAt?: number; sessionId?: string };
+/**
+ * An owner's state now: a child (subagent or team member) or a workflow run. `waking` (Stage 12.5d, D645): one of its
+ * own background tasks started with notify runs or waits for a heavy slot, or ended and its message is still to go
+ * (src/features/background.ts BackgroundTasks.waking): its end wakes the child, so an idle one is still at work.
+ */
+export type TodoChild = { status: "working" | "queued" | "idle" | "failed" | "stopped"; answeredAt?: number; sessionId?: string; waking?: true };
 /** A workflow node's state (src/workflows.ts NodeState). */
 export type TodoRunNode = "pending" | "queued" | "running" | "held" | "completed" | "failed" | "stopped" | "cancelled" | "skipped";
 export type TodoRun = { id: string; status: "running" | "paused" | "completed" | "failed" | "cancelled"; name?: string; nodes?: Record<string, TodoRunNode> };
@@ -135,7 +139,9 @@ export function todoLive(n: TodoNode, plan: readonly TodoNode[], who: TodoWho): 
   if (c.status === "failed" || c.status === "stopped") return "failed";
   // idle: back with a report — one after the node was handed (no `since`, or no answer time: idle alone)
   if (n.since !== undefined && c.answeredAt !== undefined && !(c.answeredAt > n.since)) return due ? "ready" : "waiting";
-  return "reported";
+  // (Stage 12.5d, D645) an answer while its own background task (notify) runs is a report on the way: that task's end
+  // wakes it, so it is still at work; "reported" once it answers with none left to wake it
+  return c.waking ? "delegated" : "reported";
 }
 
 /**
