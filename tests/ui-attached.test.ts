@@ -17,13 +17,15 @@ const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw 
 const chip = (name: string, more: object = {}) => ({ key: 1, sid: "5", file: null, name, display: name, size: 70, image: name.endsWith(".png"), status: "done", ...more });
 
 describe("lib.js kept attachments", () => {
-  test("writeAttached / readAttached: references only (name, display, size, image), per session, a name once, at most ATTACHED_MAX; none removes the key", () => {
+  test("writeAttached / readAttached: references only (name, display, size, image, token), per session, a name once, at most ATTACHED_MAX; none removes the key", () => {
     const s = new MemStorage();
     expect(UI.attachedKey("12")).toBe("piayn.attached.12");
     expect(UI.readAttached(s, "5")).toEqual([]);
-    expect(UI.writeAttached(s, "5", [chip("a.png", { display: "화면.png", xhr: {}, li: {}, progress: 1 }), chip("notes.txt", { size: 6 }), chip("a.png")])).toBe(true);
-    expect(JSON.parse(s.getItem("piayn.attached.5")!)).toEqual([{ name: "a.png", display: "화면.png", size: 70, image: true }, { name: "notes.txt", display: "notes.txt", size: 6, image: false }]);
-    expect(UI.readAttached(s, "5")).toEqual([{ name: "a.png", display: "화면.png", size: 70, image: true }, { name: "notes.txt", display: "notes.txt", size: 6, image: false }]);
+    expect(UI.writeAttached(s, "5", [chip("a.png", { display: "화면.png", xhr: {}, li: {}, progress: 1 }), chip("notes.txt", { size: 6, token: "[File#2]" }), chip("a.png"), chip("b.txt", { token: "[File#2] x" })])).toBe(true);
+    // (Stage 12.4p, D639) its token in the text kept with it, when it is one
+    const kept = [{ name: "a.png", display: "화면.png", size: 70, image: true }, { name: "notes.txt", display: "notes.txt", size: 6, image: false, token: "[File#2]" }, { name: "b.txt", display: "b.txt", size: 70, image: false }];
+    expect(JSON.parse(s.getItem("piayn.attached.5")!)).toEqual(kept);
+    expect(UI.readAttached(s, "5")).toEqual(kept);
     expect(UI.readAttached(s, "6")).toEqual([]);
     UI.writeAttached(s, "5", Array.from({ length: UI.ATTACHED_MAX + 3 }, (_, i) => chip(`f${i}.txt`)));
     expect(UI.readAttached(s, "5").length).toBe(UI.ATTACHED_MAX);

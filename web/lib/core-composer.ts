@@ -470,7 +470,9 @@ function attachedRef(a: any) {
   if (!a || typeof a !== "object" || typeof a.name !== "string" || !STORED_NAME.test(a.name)) return undefined;
   const display = typeof a.display === "string" && a.display && a.display.length <= 200 ? a.display : a.name;
   const size = Number(a.size);
-  return { name: a.name, display, size: Number.isFinite(size) && size >= 0 ? size : 0, image: a.image === true };
+  // (Stage 12.4p, D639) its token in the draft's text, when it is one
+  const token = typeof a.token === "string" && /^\[(Image|File)#[1-9]\d{0,2}\]$/.test(a.token) ? { token: a.token } : {};
+  return { name: a.name, display, size: Number.isFinite(size) && size >= 0 ? size : 0, image: a.image === true, ...token };
 }
 /** A session's kept references, each checked (attachedRef; a name once); garbage, a missing key or no session: none. */
 export function readAttached(storage: any, sid: any) {

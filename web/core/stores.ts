@@ -197,6 +197,8 @@ export type CmdPop = {
 export type AttView = {
   key: number; sid: string; display: string; size: number; status: "reading" | "uploading" | "done" | "error";
   progress: number; name?: string; image?: boolean; code?: string; detail?: string; retry: boolean;
+  /** (Stage 12.4p, D639) Its token in the draft's text ("[Image#1]"). */
+  token?: string;
 };
 /** (Stage 8.7b) An @ popup row: a file (lib suggestFiles) or a feature's item (an agent definition, Stage 3.9l). */
 export type MentionItem = {

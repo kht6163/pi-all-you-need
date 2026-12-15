@@ -37,7 +37,7 @@ import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts";
 import { REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, type ReportStatus } from "./subagents.ts";
 import { FEEDBACK_ENTRY_KIND } from "./feedback.ts"; // a person's Work map feedback (Stage 12.2d, D623)
 import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, STOP_ENTRY_KIND, TEAM_NOTES, teamMessageParts, teamStopText } from "./teams.ts";
-import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
+import { ATTACH_ENTRY_KIND, attToken, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
 
 /**
@@ -73,7 +73,7 @@ const userItem = (content: any, entry: any) => {
   const text = data.userText ? (typeof content === "string" ? content : String(first?.text ?? "")) : "";
   const attachments = (Array.isArray(data.attachments) ? data.attachments : []).slice(0, MAX_ATTACHMENTS).map((a: any) => ({
     name: String(a?.name ?? ""), display: String(a?.display ?? a?.name ?? ""), size: Number(a?.size) || 0, mime: String(a?.mime ?? ""), image: a?.image === true, sent: a?.sent === true,
-    ...uploadOwner(a),
+    ...uploadOwner(a), ...attToken(a?.token),
   }));
   // a typed template / skill command (Stage 2.5e): what was typed, shown with the text it became folded below it
   const c = data.command;

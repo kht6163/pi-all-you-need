@@ -1189,7 +1189,6 @@
     // ---- composer
     "composer.placeholder": "メッセージを入力",
     "composer.label": "メッセージ",
-    "composer.attachments": "添付ファイル",
     "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
     "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
     "composer.busyInterrupt": "作業中 · 送信すると作業を止めてすぐ送ります",

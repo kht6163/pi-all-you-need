@@ -193,11 +193,14 @@ describe("Feature 3: uploads", () => {
       expect(await up.readImage("7", "../x")).toBeUndefined();
       // forMessage: vision -> image part, note lists paths; no vision -> no part, the note says why
       const lim = { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 };
-      const v = await up.forMessage("7", [{ name: "a.png" }, { name: "notes.md", display: "노트.md" }], { vision: true, limits: lim, maxImages: 4 });
-      expect([v.images.length, v.images[0]?.mimeType, v.skipped, v.refs.map((r) => [r.name, r.sent, r.image])]).toEqual([1, "image/png", 0, [["a.png", true, true], ["notes.md", false, false]]]);
-      expect(v.note).toContain("- uploads/7/a.png (image/png, ");
+      // (Stage 12.4p, D639) a line starts with the file's token in the text; anything not a token is dropped
+      const v = await up.forMessage("7", [{ name: "a.png", token: "[Image#1]" }, { name: "notes.md", display: "노트.md", token: "[File#1]" }], { vision: true, limits: lim, maxImages: 4 });
+      expect([v.images.length, v.images[0]?.mimeType, v.skipped, v.refs.map((r) => [r.name, r.sent, r.image, r.token])]).toEqual([1, "image/png", 0, [["a.png", true, true, "[Image#1]"], ["notes.md", false, false, "[File#1]"]]]);
+      expect(v.note).toContain("- [Image#1] uploads/7/a.png (image/png, ");
       expect(v.note).toContain("shown to you as an image");
-      expect(v.note).toContain('- uploads/7/notes.md (5 bytes; original name "노트.md")');
+      expect(v.note).toContain('- [File#1] uploads/7/notes.md (5 bytes; original name "노트.md")');
+      const odd = await up.forMessage("7", [{ name: "notes.md", token: "[File#1] ../x" }, { name: "a.png", token: "[Image#0]" }], { vision: false, limits: lim, maxImages: 4 });
+      expect([odd.refs.map((r) => r.token), odd.note.split("\n").slice(1).map((l) => l.slice(0, 17))]).toEqual([[undefined, undefined], ["- uploads/7/notes", "- uploads/7/a.png"]]);
       const nv = await up.forMessage("7", [{ name: "a.png" }, { name: "a-2.png" }], { vision: false, limits: lim, maxImages: 4 });
       expect([nv.images.length, nv.skipped, nv.note.includes("the current model does not take images")]).toEqual([0, 2, true]);
       const capped = await up.forMessage("7", [{ name: "a.png" }, { name: "a-2.png" }], { vision: true, limits: lim, maxImages: 1 });
@@ -267,9 +270,9 @@ describe("Feature 3: uploads", () => {
       expect(require("node:fs").readdirSync(join(w, "uploads/5"))).toEqual(["file.png"]);
       // the note: the display name, the type and size, never a path or "project folder"
       writeFileSync(join(w, "uploads/5/notes.txt"), "x");
-      const m = await up.forMessage("5", [{ name: "file.png", display: "화면.png" }], { vision: true, limits: lim, maxImages: 4 });
+      const m = await up.forMessage("5", [{ name: "file.png", display: "화면.png", token: "[Image#2]" }], { vision: true, limits: lim, maxImages: 4 });
       expect([m.images.length, m.skipped, m.refs[0]!.path]).toEqual([1, 0, "uploads/5/file.png"]);
-      expect(m.note).toBe('[Attached images: the owner attached these to this message]\n- "화면.png" (image/png, 70 bytes; shown to you as an image in this message)');
+      expect(m.note).toBe('[Attached images: the owner attached these to this message]\n- [Image#2] "화면.png" (image/png, 70 bytes; shown to you as an image in this message)');
       // a name that is no image (even a file that exists), more than 4
       expect(await code(up.forMessage("5", [{ name: "notes.txt" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("400 pip_images_only");
       expect(await code(up.forMessage("5", [{ name: "noext" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("400 pip_images_only");
@@ -341,12 +344,12 @@ describe("Feature 3: uploads", () => {
 
   test("summarize: attachment entries show text + references only (no note, no base64), queued ones too", async () => {
     const { summarize } = await import("../src/agent.ts");
-    const att = { name: "a.png", display: "스크린샷.png", path: "uploads/3/a.png", size: 70, mime: "image/png", image: true, sent: true };
+    const att = { name: "a.png", display: "스크린샷.png", path: "uploads/3/a.png", size: 70, mime: "image/png", image: true, sent: true, token: "[Image#1]" };
     const content = (t: string | null) => [...(t ? [{ type: "text", text: t }] : []), { type: "text", text: "[Attached files: ...]\n- uploads/3/a.png" }, { type: "image", data: PNG_1x1, mimeType: "image/png" }];
     const v = {
       entries: [
         { kind: "piayn.user", data: { userText: 1, attachments: [att] }, model: [{ role: "user", content: content("look at this") }] },
-        { kind: "piayn.user", data: { userText: 0, attachments: [att, { name: "b.csv", size: 5 }] }, model: [{ role: "user", content: content(null) }] },
+        { kind: "piayn.user", data: { userText: 0, attachments: [att, { name: "b.csv", size: 5, token: "File#1" }] }, model: [{ role: "user", content: content(null) }] },
       ],
       docs: { "pi.inbox": { items: [{ id: 41, mode: "followUp", content: content("later"), entry: { kind: "piayn.user", data: { userText: 1, attachments: [att] } } }] } },
     };

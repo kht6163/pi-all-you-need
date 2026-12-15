@@ -21,25 +21,15 @@
 .notice{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--danger); }
 .notice.info{ color:var(--fg-muted); }
 .notice .notice-act{ color:inherit; font-size:inherit; }
-/* attachments: chips of the draft above the textarea; the drop target outline while files are dragged over the page */
-.attachments{ display:flex; flex-wrap:wrap; gap:var(--s-2); list-style:none; margin:0 0 var(--s-2); padding:0; }
-.att-chip{ display:flex; align-items:center; gap:var(--s-2); max-width:260px; padding:4px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); font-size:13px; }
-.att-chip[data-status=error]{ border-color:var(--danger); background:var(--surface); }
+/* an attachment's thumbnail, name and line (PiP's chips, web/features/pip; a token's card, web/features/att-tokens) */
 .att-thumb{ width:36px; height:36px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--active); display:grid; place-items:center; color:var(--fg-muted); }
 .att-text{ min-width:0; display:flex; flex-direction:column; }
-.att-chip .att-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .att-meta{ color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.att-chip[data-status=error] .att-meta{ color:var(--danger); }
-.att-chip .icon-btn{ width:28px; height:28px; flex:none; }
-.att-chip[data-going] .icon-btn{ pointer-events:none; }
 .attach{ margin-left:calc(-1 * var(--s-2)); }
 .esc-hint{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--fg-muted); }
 .paste-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
-/* touch targets next to each other (retry beside remove, the segment group beside "cancel all"): about 36px each */
 @media (max-width: 899px){
-  .att-chip .icon-btn{ width:max(36px, var(--control-h)); height:max(36px, var(--control-h)); }
   .composer-row{ margin-top:0; }
-  .attachments{ flex-basis:100%; margin-bottom:0; }
   .attach{ margin-left:0; flex:none; }
 }
 /* slash commands (#cmd shares the popup's look): /name, its argument hint, what it does */

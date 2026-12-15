@@ -87,16 +87,16 @@ export default [
       expect(await page.eval<string[]>(`[...${Q}.querySelectorAll(".q-menu button")].map((b) => b.dataset.to)`)).toEqual(["steer", "followUp", "interrupt", "edit"]);
       expect(await page.eval<string>(`${OPT("fix the title", "edit")}.textContent`)).toBe(await tr(page, "queue.edit"));
       await page.eval(`${OPT("fix the title", "edit")}.click()`);
-      await page.until(`!(${Q}) && document.getElementById("text").value === "fix the title\\ntyped meanwhile"`, "out of the queue, the words above the typed text");
-      const chips = await page.eval<string[]>(`[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + ":" + !!li.querySelector("img.att-thumb"))`);
-      expect(chips).toEqual(["done:shot.png:true"]);
-      expect(await page.eval<number[]>(`(() => { const x = document.getElementById("text"); return [x.selectionStart, x.selectionEnd, document.activeElement === x ? 1 : 0]; })()`)).toEqual([13, 13, 1]);
+      // (Stage 12.4p, D639) its file (sent without a token) gets one after its words, drawn behind the box
+      await page.until(`!(${Q}) && document.getElementById("text").value === "fix the title [Image#1]\\ntyped meanwhile"`, "out of the queue, the words above the typed text");
+      await page.until(`[...document.querySelectorAll("#form .att-mirror .att-tok")].map((s) => s.dataset.status + ":" + s.dataset.tok).join() === "done:[Image#1]"`, "its token drawn");
+      expect(await page.eval<number[]>(`(() => { const x = document.getElementById("text"); return [x.selectionStart, x.selectionEnd, document.activeElement === x ? 1 : 0]; })()`)).toEqual([23, 23, 1]);
       expect(await page.eval<boolean>(`document.getElementById("send").disabled`)).toBe(false);
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");
       // sent again as it is now: the file goes with it
       await page.eval(`document.getElementById("form").requestSubmit()`);
-      await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title\\ntyped meanwhile" && n.querySelector("img"))`, "sent with its file");
+      await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title [Image#1]\\ntyped meanwhile" && n.querySelector(".bubble .att-tok"))`, "sent with its file (its token in the text)");
     },
   },
   {

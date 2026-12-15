@@ -60,13 +60,13 @@
 .composer-wrap > *{ pointer-events:auto; }
 .composer{ position:relative; max-width:var(--col); margin:0 auto; border-radius:var(--r-composer); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
 .composer:focus-within{ outline:1px solid var(--border-strong); outline-offset:-1px; }
-.composer textarea{ display:block; width:100%; border:0; outline:0; resize:none; background:transparent; color:var(--fg); font:16px/1.5 var(--font-sans); min-height:24px; max-height:min(200px, 28dvh); padding:2px 0; }
+.composer textarea{ display:block; position:relative; width:100%; border:0; outline:0; resize:none; background:transparent; color:var(--fg); font:16px/1.5 var(--font-sans); min-height:24px; max-height:min(200px, 28dvh); padding:2px 0; }
 /* (Stage 4.8i) at most 28% of the visible height: with a phone's keyboard up (interactive-widget=resizes-content) a
    200 px box, the two-row top bar and the composer's rows were taller than the screen, and the page scrolled */
 .composer textarea::placeholder{ color:var(--fg-subtle); }
 /* a message on its way (Stage 4.6b, app.js syncComposer): what it says and the files it sends stay, dimmed and still,
    until the server took it; a file added meanwhile is not dimmed (it stays for the next message) */
-.composer[data-sending] #text, .att-chip[data-going]{ opacity:.5; transition:opacity var(--dur-fast) var(--ease-out); }
+.composer[data-sending] #text{ opacity:.5; transition:opacity var(--dur-fast) var(--ease-out); }
 .composer.dragover{ outline:2px dashed var(--ring); outline-offset:-2px; background:var(--active); }
 /* (Stage 12.4a, D631; mock composer-lines ②) the line above the composer: the composer's width, centred, glass, one pill
    of cells (web/core/Shell.tsx #run-line; its cells .rl-cell: web/styles/parts.css); none: no line. The first cell takes

@@ -39,7 +39,7 @@ export type HeldFrom = "person" | "team" | "schedule" | "webhook" | "subagent" |
 /** A held message in the session's state. */
 export type HeldView = { key: string; mode: "steer" | "followUp"; text: string; from: HeldFrom; editable: boolean };
 /** What an edit gives back (agent.ts EditedQueued's shape). */
-export type HeldEdit = { text: string; attachments: { name: string; display: string; size: number; mime: string; image: boolean }[] };
+export type HeldEdit = { text: string; attachments: { name: string; display: string; size: number; mime: string; image: boolean; token?: string }[] };
 
 export type QueueHoldDeps = {
   /** SessionMeta (agent.ts). */

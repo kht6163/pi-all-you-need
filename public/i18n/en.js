@@ -1192,7 +1192,6 @@
     // ---- composer
     "composer.placeholder": "Type a message",
     "composer.label": "Message",
-    "composer.attachments": "Attachments",
     "composer.busySteer": "Working · a message now goes into the next step",
     "composer.busyFollowUp": "Working · a message now runs when this one ends",
     "composer.busyInterrupt": "Working · a message now stops the work, then goes",

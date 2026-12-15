@@ -895,7 +895,7 @@ const steps = [
       for (const type of ["dragEnter", "dragOver"]) await page.send("Input.dispatchDragEvent", { type, x: lx + lw / 2, y: ly + lh / 2, data: drag });
       await page.until(`!document.getElementById("pip-err").hidden && document.getElementById("pip-err").dataset.kind === "info" && document.getElementById("pip-err").textContent === ${noFiles}`, "the drag's line");
       await page.send("Input.dispatchDragEvent", { type: "drop", x: lx + lw / 2, y: ly + lh / 2, data: drag });
-      expect(await page.eval(`[document.getElementById("attachments").hidden, document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), document.getElementById("pip-err").textContent === ${noFiles}]`)).toEqual([true, 0, false, true]);
+      expect(await page.eval(`[!document.querySelector("#form .att-mirror"), (/(Image|File)#/.test(document.getElementById("text").value) ? 1 : 0), document.getElementById("form").classList.contains("dragover"), document.getElementById("pip-err").textContent === ${noFiles}]`)).toEqual([true, 0, false, true]);
       const file = `(() => { const dt = new DataTransfer(); dt.items.add(new File(["x"], "a.txt", { type: "text/plain" })); return dt; })()`;
       await page.eval(`(() => { __piayn.pipSetErr(null); document.getElementById("pip-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: ${file}, bubbles: true, cancelable: true })); })()`);
       await page.until(`!document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${noFiles}`, "the paste's line");
@@ -939,7 +939,7 @@ const steps = [
       const chip = `document.querySelector("#pip-atts .att-chip[data-status=done]")`;
       const loaded = (img: string) => `(${img}) && (${img}).complete && (${img}).naturalWidth > 0`;
       await page.until(`${chip} && ${loaded(`${chip}.querySelector("img.att-thumb")`)}`, "the dropped image's chip and its thumbnail");
-      expect(await page.eval(`[document.getElementById("pip").classList.contains("pip-drop"), document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), ${chip}.querySelector(".att-name").textContent, document.getElementById("pip-send").disabled]`)).toEqual([false, 0, false, "pip-3.5f-shot.png", false]);
+      expect(await page.eval(`[document.getElementById("pip").classList.contains("pip-drop"), (/(Image|File)#/.test(document.getElementById("text").value) ? 1 : 0), document.getElementById("form").classList.contains("dragover"), ${chip}.querySelector(".att-name").textContent, document.getElementById("pip-send").disabled]`)).toEqual([false, 0, false, "pip-3.5f-shot.png", false]);
       // sent with a text: the chips go, PiP's bubble shows the image, the stub's answer echoes the note (no path)
       await page.eval(`(() => { ${setValue("#pip-text", "what is in it 3.5f")}; document.getElementById("pip-send").click(); })()`);
       const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => n.textContent.includes("stub reply: what is in it 3.5f"))`;

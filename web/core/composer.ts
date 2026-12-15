@@ -11,17 +11,23 @@ import type { ComposerState, SessionState } from "./stores";
 import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
+import { renameTokens, tokensIn } from "./att-tokens.ts";
+import { chunk } from "./chunk.ts";
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
 /** An attachment of a session's draft: what the send reads. */
-export type DraftAtt = { key: number; status: string; name?: string; display?: string };
+export type DraftAtt = { key: number; status: string; name?: string; display?: string; token?: string };
 export type DraftAtts = {
   list: (sid: string | null | undefined) => DraftAtt[];
   /** The sent ones leave session `sid`'s draft. */
   sent: (sid: string, keys: ReadonlySet<number>) => void;
-  put: (sid: string, attachments: unknown[]) => void;
+  /** (Stage 12.4p) Their tokens: renamed ones (the draft had them) and new ones (they had none) for the words. */
+  put: (sid: string, attachments: unknown[]) => { renames: Record<string, string>; added: string[] } | void;
   add: (files: File[], pasted: boolean) => void | Promise<void>;
+  /** (Stage 12.4p, D639) Tokens deleted from / back in session `sid`'s text: their files leave / return. */
+  tokensGone?: (sid: string, tokens: string[]) => void;
+  tokensBack?: (sid: string, tokens: string[]) => void;
 };
 export type Gate = { ready: boolean; blocked: string; pending: boolean; failed: boolean; done: boolean };
 
@@ -155,12 +161,33 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     input() {
       c.autosize();
       set({ browsing: null }); // (before the popups follow: a recalled "/name" being edited offers commands again)
+      c.followTokens(get().value, value());
       c.sync();
       env.typed?.();
       c.scheduleDraft();
       const id = sid();
       if (id) sendIdDrop(env.storage(), id); // (Stage 4.9d, D248) words edited: a kept request id ends
     },
+    /**
+     * (Stage 12.4p, D639) An edit of the box from `was` to `now`: the attachments whose token it deleted leave the draft,
+     * those whose token it brought back (an undo) return. Only typing does this: a recall, a switch or a fill is no edit.
+     */
+    followTokens(was: string, now: string) {
+      const id = sid(), A = env.attachments?.();
+      if (!id || !A || was === now) return;
+      const a = tokensIn(was), b = tokensIn(now);
+      const off = a.filter((t) => !b.includes(t)), back = b.filter((t) => !a.includes(t));
+      if (off.length) A.tokensGone?.(id, off);
+      if (back.length) A.tokensBack?.(id, back);
+    },
+    /**
+     * (Stage 12.4p) New attachments' tokens into session `id`'s text: at the open box's caret (a space where the words
+     * touch them; the browser's undo kept where it can), else after that session's parked words; while its message is
+     * on its way, when that send ends (put). Remove: its token (and a space after it) out of the text. Their code is a
+     * lazy chunk (./att-later.ts): both come after an upload's start or a click.
+     */
+    insertTokens(id: string, tokens: string[]): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.insertTokens(c, env, sid(), id, tokens)); },
+    removeToken(id: string, token: string): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.removeToken(c, env, sid(), id, token)); },
     /** Words into the open box (a suggestion chip, a command's text): the caret at their end. */
     fill(words: string, focus = true) {
       const el = box();
@@ -339,8 +366,10 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const { text: words0 = "", attachments = [] } = put || {};
       const x: CX = { phase: "put", sid: id, text: String(words0 || "") };
       env.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
-      const words = String(x.text || "");
-      env.attachments?.()?.put(id, Array.isArray(attachments) ? attachments : []);
+      // (Stage 12.4p) the files' tokens: one the draft had renamed in the words, one they lacked after them
+      const toks = env.attachments?.()?.put(id, Array.isArray(attachments) ? attachments : []);
+      let words = renameTokens(String(x.text || ""), toks ? toks.renames : {});
+      if (toks && toks.added.length) words = words ? `${words} ${toks.added.join(" ")}` : toks.added.join(" ");
       const join = (old: string) => (words && old ? `${words}\n${old}` : words || old);
       if (id !== sid()) {
         const v = join(texts.get(id) ?? readDraft(env.storage(), id));
@@ -402,7 +431,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         set({ hold: { ...get().hold!, sid: id } });
         c.sync();
         const body: Record<string, unknown> = { text: full, whenBusy: other ? otherMode(c.sendMode()) : c.sendMode() };
-        if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+        if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display, ...(a.token ? { token: a.token } : {}) }));
         // (Stage 4.9d, D248) one request id per message until it is known taken: the same message again after a lost
         // answer goes with the same id, which the server admits once
         const fp = sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);

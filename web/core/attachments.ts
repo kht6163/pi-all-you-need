@@ -12,14 +12,21 @@
 // them). A test makes its own with createAttachments.
 import type { StoreApi } from "zustand/vanilla";
 import type { AttView, ComposerState, SessionState } from "./stores";
-import { attachedBack, readAttached, writeAttached } from "../lib/core-composer.ts";
+import { readAttached, writeAttached } from "../lib/core-composer.ts";
 import { RETRYABLE, formatBytes, pasteName, requestErrorText, uploadErrorText } from "../lib/core-errors.ts";
+import { kindOfType, nextNumber, tokenOf, type TokenKind } from "./att-tokens.ts";
+import { chunk } from "./chunk.ts";
+
+/** (Stage 12.4p, D639) What put() made of the tokens of the files it put back: renamed (one the draft had), new (none). */
+export type PutTokens = { renames: Record<string, string>; added: string[] };
 
 /** An attachment of a draft: PiP's images are the same shape (they go through the same upload queue). */
 export type Att = {
   key: number; sid: string; file: File | null; uploadName: string; display: string; size: number;
   status: AttView["status"]; progress: number; name?: string; image?: boolean; code?: string; detail?: string;
-  xhr?: XMLHttpRequest | null; removed?: boolean; [k: string]: unknown;
+  xhr?: XMLHttpRequest | null; removed?: boolean;
+  /** (Stage 12.4p, D639) Its token in the draft's text (web/core/att-tokens.ts). */
+  token?: string; [k: string]: unknown;
 };
 
 export type AttachmentsEnv = {
@@ -41,6 +48,10 @@ export type AttachmentsEnv = {
   form?: () => HTMLElement | null;
   /** Test only: the XHR to upload with. */
   xhr?: () => XMLHttpRequest;
+  /** (Stage 12.4p, D639) New files' tokens into session `id`'s text (the composer: at the caret). */
+  insertTokens?: (id: string, tokens: string[]) => void;
+  /** (Stage 12.4p) A file taken off by its Remove: its token leaves session `id`'s text. */
+  tokenRemoved?: (id: string, token: string) => void;
 };
 
 /** At most this many files per message (the server's limit too). */
@@ -59,12 +70,18 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
   const drafts = new Map<string, Att[]>(); // session id -> its draft's entries
   const keptChecked = new Set<string>(); // sessions whose stored references this load has put back (or had none)
   const keptWaiting = new Map<string, any[]>(); // session id -> stored references read before they were put back
+  // (Stage 12.4p) session id -> uploaded files whose token was deleted from its text: an undo that brings the token back
+  // brings them back (they hold their numbers until the draft is sent)
+  const gone = new Map<string, Att[]>();
   let attKey = 0, chain: Promise<unknown> = Promise.resolve();
   const listOf = (id: string) => { let l = drafts.get(id); if (!l) drafts.set(id, (l = [])); return l; };
   const view = (a: Att): AttView => ({
     key: a.key, sid: a.sid, display: a.display, size: a.size, status: a.status, progress: a.progress, name: a.name, image: a.image,
-    code: a.code, detail: a.detail, retry: a.status === "error" && canRetry(a),
+    code: a.code, detail: a.detail, retry: a.status === "error" && canRetry(a), token: a.token,
   });
+  /** The next token of `kind` in session `id`'s draft (its files and those whose token was deleted). */
+  const nextToken = (id: string, kind: TokenKind) => tokenOf(kind, nextNumber(kind, [...c.list(id), ...(gone.get(id) || [])].map((a) => a.token)));
+  const taken = (id: string, tok: string) => c.list(id).some((a) => a.token === tok) || (gone.get(id) || []).some((a) => a.token === tok);
   const c = {
     /** Session `id`'s draft (the entries themselves). */
     list: (id: string | null | undefined): Att[] => (id && drafts.get(id)) || [],
@@ -92,35 +109,58 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
         if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed", { error: requestErrorText(e.code, e.message, e.params) }));
         return;
       }
-      const list = listOf(id);
+      const list = listOf(id), tokens: string[] = [];
       for (const file of files) {
         if (list.length >= MAX_ATTACH) { env.notice(() => uploadErrorText("too_many_attachments")); break; }
         const name = pasted ? pasteName(file.name, file.type, new Date()) : file.name || "file";
-        const a: Att = { key: ++attKey, sid: id, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
+        const a: Att = { key: ++attKey, sid: id, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0, token: nextToken(id, kindOfType(file.type)) };
         list.push(a);
+        tokens.push(a.token!);
         if (file.size > env.uploadMax()) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
         c.enqueue(id, a);
       }
       c.touched(id);
+      if (tokens.length) env.insertTokens?.(id, tokens);
     },
     /**
      * (Stage 4.1g, D195) Files put back into session `id`'s draft (a queued message taken back to edit: already
-     * uploaded to `id`, [{name, display, size, image}]) after the chips there, a name already there once, at most MAX_ATTACH.
+     * uploaded to `id`, [{name, display, size, image, token}]) after the chips there, a name already there once, at most
+     * MAX_ATTACH. (Stage 12.4p) Each keeps its token unless the draft has it (then the next one: `renames`, for the words
+     * that come with them); one without a token gets one (`added`: the words do not hold it).
      */
-    put(id: string, attachments: unknown[]) {
-      const list = listOf(id);
+    put(id: string, attachments: unknown[]): PutTokens {
+      const list = listOf(id), out: PutTokens = { renames: {}, added: [] };
       for (const x of Array.isArray(attachments) ? attachments : []) {
         const a = x as Record<string, unknown>;
         if (!a || typeof a.name !== "string" || list.some((b) => b.name === a.name)) continue;
         if (list.length >= MAX_ATTACH) { env.notice(() => uploadErrorText("too_many_attachments")); break; }
         const display = String(a.display || a.name);
-        list.push({ key: ++attKey, sid: id, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true });
+        const token = c.tokenFor(id, a.token, a.image === true, out);
+        list.push({ key: ++attKey, sid: id, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true, token });
       }
       c.touched(id);
+      return out;
     },
+    /** A file coming back into session `id`'s draft: its own token when it is free there, else the next one (put's rule). */
+    tokenFor(id: string, want: unknown, image: boolean, out: PutTokens): string {
+      const ok = typeof want === "string" && /^\[(Image|File)#[1-9]\d{0,2}\]$/.test(want);
+      if (ok && !taken(id, want)) return want;
+      const tok = nextToken(id, ok ? (want.slice(1, 6) === "Image" ? "Image" : "File") : image ? "Image" : "File");
+      if (ok) out.renames[want] = tok; else out.added.push(tok);
+      return tok;
+    },
+    /**
+     * (Stage 12.4p, D639) The person deleted these tokens from session `id`'s text: their files leave the draft (an upload
+     * is called off; an uploaded one is kept aside, `tokensBack` brings it back with its token). Not while they go with a
+     * message (the box holds still then). (Their code: ./att-later.ts.)
+     */
+    tokensGone(id: string, tokens: string[]): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.tokensGone(id, tokens, store, c, gone)); },
+    /** These tokens came back into session `id`'s text (an undo): the files kept aside for them return. */
+    tokensBack(id: string, tokens: string[]): Promise<void> { return chunk(import("./att-later.ts")).then((m) => m.tokensBack(id, tokens, c, gone)); },
     /** Exactly the sent attachments leave session `id`'s draft (files added meanwhile stay). */
     sent(id: string, keys: ReadonlySet<number>) {
       drafts.set(id, c.list(id).filter((a) => !keys.has(a.key)));
+      gone.delete(id); // (their numbers free again: a new draft counts from 1)
       c.touched(id);
     },
     /** A chip's Remove: off the draft, its upload called off (not while it goes with a message, Stage 4.6b). */
@@ -134,6 +174,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       a.xhr?.abort();
       list.splice(i, 1);
       c.touched(id);
+      if (a.token) env.tokenRemoved?.(id, a.token); // (Stage 12.4p) its token leaves the text
       env.focusBox?.();
     },
     /** A failed chip's Retry: its upload queued again. */
@@ -147,31 +188,21 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
     /** A session deleted: its uploads called off (the files stay in the project folder) and its stored references go. */
     forget(id: string) {
       for (const a of drafts.get(id) || []) { a.removed = true; a.xhr?.abort(); }
-      drafts.delete(id);
+      drafts.delete(id); gone.delete(id);
       keptWaiting.delete(id); keptChecked.delete(id);
       writeAttached(env.storage(), id, []);
       if (id === sid()) c.show();
     },
     /** The open session's first state since the load: its stored references back as chips (those still there). */
-    async restore(state: { items?: unknown[] } | null) {
-      const id = sid();
-      if (!id || keptChecked.has(id)) return;
-      keptChecked.add(id);
-      const kept = keptWaiting.get(id) || readAttached(env.storage(), id);
-      if (!kept.length) { keptWaiting.delete(id); return; }
-      keptWaiting.set(id, kept); // (a chip added meanwhile is stored with them)
-      let files: unknown;
-      try { ({ files } = await env.api(`/api/sessions/${id}/uploads?names=${kept.map((a: any) => a.name).join(",")}`)); }
-      catch { keptChecked.delete(id); return; } // (the next state asks again; the stored list stays)
-      if (!keptWaiting.has(id)) return; // forgotten meanwhile
-      keptWaiting.delete(id);
-      const list = listOf(id);
-      const back = attachedBack(kept, state && state.items, files, id).filter((a: any) => !list.some((b) => b.name === a.name));
-      list.unshift(...back.slice(0, Math.max(0, MAX_ATTACH - list.length)).map((a: any): Att => ({ key: ++attKey, sid: id, file: null, uploadName: a.display, display: a.display, size: a.size, status: "done", progress: 1, name: a.name, image: a.image })));
-      c.touched(id);
+    // (Stage 12.4p) its code a lazy chunk (./att-later.ts): it waits for the server's answer anyway
+    restore(state: { items?: unknown[] } | null): Promise<void> {
+      return chunk(import("./att-later.ts")).then((m) => m.restore(state, { env, sid, keptChecked, keptWaiting, listOf, nextKey: c.nextKey, tokenFor: c.tokenFor, touched: c.touched }));
     },
     /** Uploads `a` after the ones before it (one at a time per tab; PiP's images too: `after` follows its changes). */
-    enqueue(id: string, a: Att, after: () => void = () => c.touched(id)) { chain = chain.then(() => upload(id, a, after)).catch(() => {}); },
+    // (Stage 12.4p) the upload's code is a lazy chunk (./att-later.ts), fetched with the first file: the first screen's budget
+    enqueue(id: string, a: Att, after: () => void = () => c.touched(id)) {
+      chain = chain.then(() => chunk(import("./att-later.ts")).then((m) => m.upload(id, a, after, { env, show: () => { if (id === sid()) c.show(); } }))).catch(() => {});
+    },
     /** The paperclip, the file input and drag and drop anywhere in the window (a drop that misses the composer must never navigate to the file). */
     install(doc: Document = document) {
       const $ = (id: string) => doc.getElementById(id);
@@ -197,41 +228,6 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       });
     },
   };
-  /** detail: the server's message, shown only for a code without a text of its own. */
-  const fail = (a: Att, code: string, detail?: string) => { Object.assign(a, { status: "error", code, detail }); };
-  function upload(id: string, a: Att, after: () => void): Promise<void> {
-    return new Promise((resolve) => {
-      if (a.removed || !a.file) { resolve(); return; }
-      const fr = new FileReader();
-      fr.onerror = () => { fail(a, "bad_data"); after(); resolve(); };
-      fr.onload = () => {
-        if (a.removed) { resolve(); return; }
-        const r = String(fr.result || "");
-        const data = r.slice(r.indexOf(",") + 1); // "data:<type>;base64,<data>"
-        const xhr = env.xhr ? env.xhr() : new XMLHttpRequest(); // XHR, not fetch: upload progress. Same-origin POST: the browser sends Origin.
-        a.xhr = xhr;
-        a.status = "uploading";
-        after();
-        xhr.open("POST", `/api/sessions/${id}/uploads`);
-        xhr.setRequestHeader("content-type", "application/json");
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable) { a.progress = e.loaded / e.total; if (id === sid()) c.show(); } };
-        xhr.onload = () => {
-          a.xhr = null;
-          let body: Record<string, any> = {};
-          try { body = JSON.parse(xhr.responseText || "{}"); } catch {}
-          if (xhr.status === 201 && body.name) Object.assign(a, { status: "done", name: body.name, display: body.display || a.display, size: body.size, image: !!body.image, file: null });
-          else if (xhr.status === 401) { fail(a, "login"); env.showLogin(); }
-          else fail(a, body.code || `http_${xhr.status}`, body.error || `HTTP ${xhr.status}`);
-          after();
-          resolve();
-        };
-        xhr.onerror = () => { a.xhr = null; fail(a, "network"); after(); resolve(); };
-        xhr.onabort = () => { a.xhr = null; resolve(); }; // removed by the person: nothing to show
-        xhr.send(JSON.stringify({ name: a.uploadName, data }));
-      };
-      fr.readAsDataURL(a.file);
-    });
-  }
   // another session (or none): its chips
   session.subscribe((s, p) => { if (s.sid !== p.sid) c.show(); });
   return c;

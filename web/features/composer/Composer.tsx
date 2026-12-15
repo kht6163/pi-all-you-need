@@ -13,6 +13,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { parseShell } from "../../lib/shell.ts";
 import { useFootHasPrimary } from "../changes/slots.ts";
+import { TokenMirror } from "../att-tokens/index.ts";
 
 /** The page's composer actions (app.js made them; a test sets its own: web/core/composer.ts setPageComposer). */
 const actions = (): Composer | undefined => (globalThis as unknown as { __piaynPageComposer?: Composer }).__piaynPageComposer;
@@ -30,6 +31,7 @@ export function ComposerBox(): ReactNode {
   const busy = useStore(stores().session, (s) => s.busy), home = useStore(stores().session, (s) => !s.sid);
   const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode));
   const pasteHint = useStore(stores().composer, (s) => s.pasteHint);
+  const hasAtts = useStore(stores().composer, (s) => s.atts.length > 0);
   const value = useStore(stores().composer, (s) => s.value);
   const shell = parseShell?.(value) ?? null;
   const placeholder = !ready ? blocked : busy ? t(mode === "interrupt" ? "composer.busyInterrupt" : mode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t(home ? "home.placeholder" : "composer.placeholder"); // (Stage 10.1c, mock d2 / p2: the home's box)
@@ -46,6 +48,8 @@ export function ComposerBox(): ReactNode {
   }, []);
   return (
     <>
+      {/* (Stage 12.4p, D639) the attachments' tokens drawn behind the box's words, their cards on hover / tap */}
+      {hasAtts ? <TokenMirror box={ref} /> : null}
       <textarea ref={ref} id="text" rows={1} enterKeyHint="enter" role="combobox" aria-label={t("composer.label")} aria-autocomplete="list" aria-controls="mention"
         aria-expanded="false" placeholder={placeholder} readOnly={held} />
       {/* shown while the box holds a long paste's "[Pasted #n: …]" token (Stage 2.5n) */}

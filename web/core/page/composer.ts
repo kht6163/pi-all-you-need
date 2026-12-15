@@ -83,6 +83,8 @@ function makeComposer(env: PageComposerEnv) {
     t, storage: store, notice: (msg, kind) => notice(msg, kind), ready: () => M.s.providerReady, uploadMax: () => M.s.uploadMax,
     ensureSession: env.ensureSession, askedForProject: env.askedForProject, showLogin: env.showLogin, api: env.api,
     focusBox: () => { if (!env.mobile()) $("text").focus(); }, appShown: () => !$("app").hidden, form: () => $("form"),
+    // (Stage 12.4p, D639) the files' tokens in the box's text
+    insertTokens: (id, tokens) => COMPOSER.insertTokens(id, tokens), tokenRemoved: (id, token) => COMPOSER.removeToken(id, token),
   });
   /** Files for the open session's next message (a paste, a drop, the paperclip, the folder picker's Open; the e2e). */
   const addFiles = (files: File[], pasted?: boolean) => ATTS.add(files, !!pasted);

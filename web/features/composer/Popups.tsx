@@ -1,5 +1,5 @@
 // The rows of the composer's @ popup and / popup (Stage 8.7b, 8.7c; a lazy part since Stage 8.8g3, D432: their frames
-// div#mention and div#cmd are PopupFrames.tsx, in the first chunk; the attachment chips are AttChips.tsx):
+// div#mention and div#cmd are PopupFrames.tsx, in the first chunk; the attachments are tokens, web/features/att-tokens):
 //   MentionRows: the @ popup's rows (the store's `mention`; what a key or a pick does: ./mentions.ts;
 //     app.d/mentions.js's renderMention)
 //   CommandRows (Stage 8.7c; was app.d/commands.js renderCommands): the / popup's rows (the store's `cmd`;

@@ -446,7 +446,7 @@ export async function withdrawQueued(conv: any, id?: number): Promise<number> {
   }, context);
 }
 /** What editQueued gives back: the message's words and its attached files (this session's uploads). */
-export type EditedQueued = { text: string; attachments: { name: string; display: string; size: number; mime: string; image: boolean }[] };
+export type EditedQueued = { text: string; attachments: { name: string; display: string; size: number; mime: string; image: boolean; token?: string }[] };
 /**
  * Take a queued (not yet placed) message back to edit it (Stage 4.1g, D195; after pi-pocket (MIT) 0.27.0 #194 9a2ac92):
  * in ONE commit it leaves the queue as withdrawQueued does (settled unanswered/aborted, its inbox item removed) and its
@@ -491,5 +491,5 @@ export function queuedEdit(content: unknown, entry: any, convId: string): Edited
   const atts = (Array.isArray(item.attachments) ? item.attachments : []) as any[];
   if (atts.some((a) => !a.name || (a.owner !== undefined && a.owner !== convId))) return "not_editable";
   if (maskAll(text) !== text) return "masked";
-  return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true })) };
+  return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true, ...(a.token ? { token: String(a.token) } : {}) })) };
 }

@@ -133,7 +133,14 @@ const safeDisplay = (raw: string, slug: string) => {
 export class UploadError extends Refusal {
   static override mask = "none" as const;
 }
-export type AttachmentRef = { name: string; display: string; path: string; size: number; mime: string; image: boolean; sent: boolean };
+export type AttachmentRef = { name: string; display: string; path: string; size: number; mime: string; image: boolean; sent: boolean; token?: string };
+/**
+ * (Stage 12.4p, D639) An attachment's token in the message text ("[Image#1]", "[File#2]": the composer puts it where
+ * the file was attached); anything else is dropped (attToken). The note's line for the file starts with it, so the model
+ * can tell which file the text means.
+ */
+export const ATT_TOKEN = /^\[(?:Image|File)#[1-9]\d{0,2}\]$/;
+export const attToken = (v: unknown): { token?: string } => (typeof v === "string" && ATT_TOKEN.test(v) ? { token: v } : {});
 export type ImageContent = { type: "image"; data: string; mimeType: string };
 export type ModelImageInput = { vision: boolean; limits: ImageLimits; maxImages: number };
 type FsCall = { call(m: string, a: unknown[]): Promise<any> };
@@ -359,7 +366,7 @@ export class Uploads {
    * `absolute`: the note gives absolute paths (a session working in its worktree, where a path relative to the project
    * root would resolve elsewhere); the refs keep the root-relative path either way.
    */
-  async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput, absolute = false): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
+  async forMessage(id: string, atts: { name: string; display?: string; token?: string }[], model: ModelImageInput, absolute = false): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
     if (!Array.isArray(atts)) throw refuse(UploadError, "bad_attachment", "attachments must be an array", { status: 400 });
     const most = this.o.maxAttachments ?? MAX_ATTACHMENTS;
     if (atts.length > most) throw refuse(UploadError, "too_many_attachments", `at most ${most} attachments per message`, { status: 400 });
@@ -381,7 +388,7 @@ export class Uploads {
       if (!abs || !info?.ok || info.value?.kind !== "file") throw refuse(UploadError, "not_found", `attachment not found: ${a.name}`, { status: 400 });
       const display = safeDisplay(typeof a.display === "string" ? a.display : a.name, a.name);
       const path = abs.slice(this.conf.rootReal.length + (this.conf.rootReal.endsWith("/") || this.conf.rootReal.endsWith("\\") ? 0 : 1)); // <prefix>/<id>/<name>, either prefix
-      const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false };
+      const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false, ...attToken(a.token) };
       const ext = a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase();
       let why = "";
       if (a.name.includes(".") && IMAGE_EXTS.has(ext)) {
@@ -424,8 +431,9 @@ export class Uploads {
       } else if (ref.image) skipped++;
       const why = whys[i], kind = ref.mime ? `${ref.mime}, ` : "";
       const orig = ref.display !== ref.name ? `; original name ${JSON.stringify(ref.display)}` : "";
-      // (PiP: its name only, no path: PiP has no folder and nothing to read one with)
-      lines.push(this.o.noPaths ? `- ${JSON.stringify(ref.display)} (${kind}${ref.size} bytes${why ? `; ${why}` : ""})` : `- ${absolute ? abss[i] : ref.path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
+      // (PiP: its name only, no path: PiP has no folder and nothing to read one with; Stage 12.4p: its token first)
+      const tok = ref.token ? `${ref.token} ` : "";
+      lines.push(this.o.noPaths ? `- ${tok}${JSON.stringify(ref.display)} (${kind}${ref.size} bytes${why ? `; ${why}` : ""})` : `- ${tok}${absolute ? abss[i] : ref.path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
     });
     const head = this.o.noPaths ? "[Attached images: the owner attached these to this message]" : "[Attached files: the user saved these in the project folder]";
     return { refs, images, skipped, note: `${head}\n${lines.join("\n")}` };

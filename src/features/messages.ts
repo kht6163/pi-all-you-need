@@ -48,7 +48,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
     try { body = JSON.parse(raw); } catch { return json(...refusalReply(refuse(Refusal, "bad_json_body", "invalid JSON", { status: 400 }), "none")); }
     // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
     const atts = body?.attachments === undefined ? [] : body.attachments;
-    if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
+    if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)) && (a.token === undefined || (typeof a.token === "string" && a.token.length <= 32)))) {
       return json(...refusalReply(refuse(Refusal, Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment", atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", { status: 400 }), "none"));
     }
     if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(...refusalReply(refuse(Refusal, "text_required", "text is required", { status: 400 }), "none"));

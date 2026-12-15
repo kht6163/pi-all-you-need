@@ -18,6 +18,7 @@ import { cardChoice, foldActivity, foldStore, foldVersion, groupChoice, isWhole,
 import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
 import { JobChips } from "../progress/JobChips.tsx";
+import { TokenText } from "../att-tokens/index.ts";
 import { moreView } from "./more.tsx";
 import { json, type RowView } from "./rows.tsx";
 import { commandOfItem, longMessage } from "../../lib/core-composer.ts";
@@ -127,7 +128,7 @@ function Attachments({ sid, atts }: { sid: string | null; atts: unknown[] }): Re
  * A long message (Stage 2.5n, lib longMessage): folded to its first lines with Show more / Show less; a folded one that
  * fits after all (a wide column) shows whole, without the fade or the button (re-checked as its width changes).
  */
-function UserBubble({ rowKey, text }: { rowKey: string; text: string }): ReactNode {
+function UserBubble({ rowKey, text, atts = [], sid = null }: { rowKey: string; text: string; atts?: unknown[]; sid?: string | null }): ReactNode {
   useFolds(rowKey);
   const long = longMessage(text);
   const open = unfoldedText(rowKey) === text;
@@ -142,9 +143,11 @@ function UserBubble({ rowKey, text }: { rowKey: string; text: string }): ReactNo
     check();
     return () => ro.disconnect();
   }, [long, open, text]);
-  if (!long) return <div className="bubble">{text}</div>;
+  // (Stage 12.4p, D639) its files' tokens drawn as the composer's, each opening its file's card
+  const words = atts.some((a: any) => a && typeof a.token === "string" && text.includes(a.token)) ? <TokenText text={text} atts={atts as any[]} sid={sid} /> : text;
+  if (!long) return <div className="bubble">{words}</div>;
   return <>
-    <div ref={ref} className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}>{text}</div>
+    <div ref={ref} className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}>{words}</div>
     <button type="button" className="link-btn msg-more" aria-expanded={open} hidden={!open && fits} onClick={(e) => { e.stopPropagation(); setUnfolded(rowKey, open ? null : text); }}>{t(open ? "chat.showLess" : "chat.showMore")}</button>
   </>;
 }
@@ -153,18 +156,20 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
   useLocale();
   const atts: unknown[] = Array.isArray(item.attachments) ? item.attachments : [];
   const cmd = commandOfItem(item);
+  // (Stage 12.4p) the files whose token the text holds are drawn there, not in the row above it
+  const above = atts.filter((a: any) => !(a && typeof a.token === "string" && !cmd && (item.text || "").includes(a.token)));
   const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "" });
   useHostParts("userCard", item, () => [ref.current, item], () => ref.current);
   const sc = useScope();
   const queued = !!item.queued, stored = !queued && typeof item.entryId === "number" && !sc;
   return <div ref={cb} className={queued ? "msg-user queued" : "msg-user"} data-key={rowKey} {...eidOf(item)}>
-    {atts.length ? <Attachments sid={sid} atts={atts} /> : null}
+    {above.length ? <Attachments sid={sid} atts={above} /> : null}
     {/* (Stage 12.3c, D625) its job when it is not the one of the chip before (the open session's log only) */}
     <JobChips item={item} off={!!sc || queued} />
     {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
     {cmd
       ? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded"><summary>{t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })}</summary><div className="cmd-expanded-text">{item.text || ""}</div></details></div>
-      : item.text || !atts.length ? <UserBubble rowKey={rowKey} text={item.text || ""} /> : null}
+      : item.text || !atts.length ? <UserBubble rowKey={rowKey} text={item.text || ""} atts={atts} sid={sid} /> : null}
     {stored
       ? <div className="user-actions">
         <button type="button" className="msg-edit" title={t("resend.edit")} aria-label={t("resend.edit")}><Icon name="pencil" /></button>

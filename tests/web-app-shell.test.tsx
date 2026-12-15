@@ -21,13 +21,13 @@ const IDS = [
   "side-view", "sessions", "settings-btn", "logout", "scrim", "menu", "proj-chip-host", "title-host", "title-input", "tb-pills",
   "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "top-more-host", "find", "log", "forked", "earlier", "earlier-btn",
   "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "run-line", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
-  "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form", "attachments",
+  "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form",
   "composer-box", "attach", "file-input", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
   "ctx-dialog", "viewer",
 ];
 const HOSTS = ["tag-filter-slot", "tag-filter", "side-view", "sessions", "proj-chip-host", "title-host", "tb-pills", "goal-chip", "sched-chip", "meter",
   "changes-btn", "top-more-host", "find", "forked", "hist", "col", "ask-dock", "run-line", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
-  "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "settings",
+  "model-menu-host", "mention-host", "cmd-host", "composer-box", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "settings",
   "picker", "changes", "confirm", "ctx-dialog", "viewer", "login", "aside"];
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -101,8 +101,8 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     const send = $("send");
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     try {
-      expect([$("sidebar").getAttribute("aria-label"), $("new").textContent, $("new-top").title, ($("search") as HTMLInputElement).placeholder, $("setup-cta").textContent, $("instr-chip").textContent, $("attachments").getAttribute("aria-label")])
-        .toEqual(["sidebar.label", "session.new", "session.new", "search.placeholder", "empty.setupCta", "pill.instructions", "composer.attachments"].map((k) => W.I18N.t(k)));
+      expect([$("sidebar").getAttribute("aria-label"), $("new").textContent, $("new-top").title, ($("search") as HTMLInputElement).placeholder, $("setup-cta").textContent, $("instr-chip").textContent])
+        .toEqual(["sidebar.label", "session.new", "session.new", "search.placeholder", "empty.setupCta", "pill.instructions"].map((k) => W.I18N.t(k)));
       expect([W.I18N.t("sidebar.label") !== ko.side, W.I18N.t("session.new") !== ko.neu]).toEqual([true, true]);
       expect([$("send"), $("col").lastElementChild, $("app").hidden, $("new-pick").getAttribute("aria-expanded"), $("search-kbd").textContent, ($("search") as HTMLInputElement).value])
         .toEqual([send, row, false, "true", "⌘ K", "abc"]);

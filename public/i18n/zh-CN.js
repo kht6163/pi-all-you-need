@@ -1190,7 +1190,6 @@
     // ---- composer
     "composer.placeholder": "输入消息",
     "composer.label": "消息",
-    "composer.attachments": "附件",
     "composer.busySteer": "运行中 · 发送后将在下一步生效",
     "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
     "composer.busyInterrupt": "运行中 · 发送后将立即停止当前任务再发送",

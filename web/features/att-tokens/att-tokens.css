@@ -1,0 +1,21 @@
+/* (Stage 12.4p, D639; a lazy stylesheet: only ./AttTokens.tsx draws these) the attachments' tokens in the text: a layer behind the box (AttTokens.tsx TokenMirror: its font,
+   padding and wrapping copied from the box) with the words transparent, each token's span a tinted background — no
+   padding or border (they would move the words), its margin a box-shadow; reading / uploading: the tint fills as it goes,
+   an error: red with a wavy line. A sent message's tokens the same (TokenText). The card over a token: .att-pop */
+.att-mirror{ position:absolute; pointer-events:none; overflow:hidden; color:transparent; margin:0; border:0; box-sizing:border-box; }
+.att-tok{ --tok:color-mix(in srgb, var(--primary) 22%, transparent); background:var(--tok); box-shadow:0 0 0 2px var(--tok); border-radius:3px; }
+.att-tok[data-status=reading], .att-tok[data-status=uploading]{ --tok:color-mix(in srgb, var(--fg-muted) 16%, transparent); background:linear-gradient(90deg, color-mix(in srgb, var(--primary) 22%, transparent) var(--p, 0%), var(--tok) var(--p, 0%)); }
+.att-tok[data-status=error]{ --tok:color-mix(in srgb, var(--danger) 22%, transparent); text-decoration:underline wavy var(--danger); text-decoration-skip-ink:none; }
+.bubble .att-tok{ cursor:pointer; }
+.composer[data-sending] .att-mirror{ opacity:.5; } /* (its message on its way: dimmed with the box) */
+.att-pop{ position:fixed; z-index:60; max-width:min(320px, calc(100vw - 16px)); padding:var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); box-shadow:var(--shadow-md, 0 4px 16px rgb(0 0 0 / .18)); font-size:13px; color:var(--fg); }
+.att-card{ display:flex; flex-direction:column; gap:var(--s-2); }
+.att-preview{ display:block; max-width:100%; max-height:200px; border-radius:var(--r-sm); object-fit:contain; background:var(--active); }
+.att-card-row{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.att-card .att-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.att-card-tok{ font-weight:600; margin-right:var(--s-1); }
+.att-card[data-status=error] .att-meta{ color:var(--danger); }
+.att-card .icon-btn{ width:28px; height:28px; flex:none; }
+@media (max-width: 899px){
+  .att-card .icon-btn{ width:max(36px, var(--control-h)); height:max(36px, var(--control-h)); }
+}

@@ -11,7 +11,7 @@ import { Refusal, refuse } from "./refusal.ts";
 import { checkSendable, context, forkedField, getSession, redactions, SessionGone, SessionMeta, TITLE_MAX, type ForkedFrom } from "./session-base.ts";
 import { SUBAGENT_MESSAGE_KIND } from "./subagents.ts";
 import { HISTORY_PAGE, HISTORY_SCAN, isForkable, isUserEntry, uploadOwner, userItem } from "./transcript.ts";
-import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS } from "./upload.ts";
+import { ATTACH_ENTRY_KIND, attToken, MAX_ATTACHMENTS } from "./upload.ts";
 
 /**
  * A refused fork (POST /api/sessions/:id/fork): 404 no_such_entry (not an entry of this session's history), 400
@@ -163,7 +163,7 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
   const owner = refs.map((a: any) => uploadOwner(a).owner).find((x: any) => x !== undefined);
   return {
     entryId: id, ...(prev ? { at: Number(prev.id) } : {}), text: String(item.text ?? ""),
-    attachments: refs.filter((a: any) => typeof a?.name === "string").map((a: any) => ({ name: a.name, display: String(a.display ?? a.name) })),
+    attachments: refs.filter((a: any) => typeof a?.name === "string").map((a: any) => ({ name: a.name, display: String(a.display ?? a.name), ...attToken(a.token) })),
     ...(owner ? { owner } : {}), ...(item.command ? { command: item.command } : {}),
   };
 }

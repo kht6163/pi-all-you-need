@@ -118,9 +118,8 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <HostPart tag="span" id="mention-host" className="host-part" />
             <HostPart tag="span" id="cmd-host" className="host-part" />
             <form id="form" className="composer glass rim">
-              {/* the draft's attachment chips and the box (textarea#text, uncontrolled): web/features/composer */}
+              {/* the box (textarea#text, uncontrolled; its attachments are tokens in its text, Stage 12.4p): web/features/composer */}
               <Place name="form.beforeAtts" />
-              <HostPart tag="ul" id="attachments" className="attachments" aria-label={t("composer.attachments")} hidden />
               <HostPart tag="span" id="composer-box" className="host-part" />
               <div className="composer-row">
                 <button type="button" id="attach" className="icon-btn attach" aria-label={t("att.label")} title={t("att.title")}><I n="plus" /></button>{/* (Stage 9.9c, D466, F16) "+" */}

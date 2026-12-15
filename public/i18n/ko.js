@@ -1212,7 +1212,6 @@
     // ---- composer
     "composer.placeholder": "메시지를 입력하세요",
     "composer.label": "메시지",
-    "composer.attachments": "첨부 파일",
     "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
     "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
     "composer.busyInterrupt": "작업 중 · 보내면 작업을 멈추고 바로 보내요",

@@ -434,6 +434,43 @@ describe("long pastes", () => {
   });
 });
 
+describe("(Stage 12.4p, D639) attachment tokens in the text", () => {
+  test("new files' tokens go in at the caret (a space where words touch); deleting one's text takes its file off, an undo brings it back; a recall is no edit; Remove takes the text out; put renames; the send gives each file its token", async () => {
+    const A: { gone: string[][]; back: string[][]; list: any[]; put: any[] } = { gone: [], back: [], list: [{ key: 1, status: "done", name: "a-1.png", display: "a.png", token: "[Image#1]" }, { key: 2, status: "done", name: "n-1.md", display: "n.md" }], put: [] };
+    const p = page({ attachments: () => ({ list: () => A.list, sent: () => {}, add: () => {}, tokensGone: (_s, t) => { A.gone.push(t); }, tokensBack: (_s, t) => { A.back.push(t); },
+      put: (_s, atts) => { A.put.push(atts); return { renames: { "[Image#1]": "[Image#3]" }, added: ["[File#2]"] }; } }) });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    await p.type("see this");
+    p.text().setSelectionRange(3, 3);
+    await act(async () => { await p.c.insertTokens("s1", ["[Image#1]", "[File#1]"]); });
+    expect(p.text().value).toBe("see [Image#1] [File#1] this");
+    p.text().setSelectionRange(p.text().value.length, p.text().value.length);
+    await act(async () => { await p.c.insertTokens("s1", ["[File#2]"]); });
+    expect([p.text().value, stores().composer.getState().value, A.gone, A.back]).toEqual(["see [Image#1] [File#1] this [File#2] ", "see [Image#1] [File#1] this [File#2] ", [], [["[Image#1]", "[File#1]"], ["[File#2]"]]]); // (back: the draft's own, nothing to bring)
+    A.back.length = 0;
+    await p.type("see [File#1] this [File#2] ");
+    await p.type("see [Image#1] [File#1] this [File#2] ");
+    expect([A.gone, A.back]).toEqual([[["[Image#1]"]], [["[Image#1]"]]]);
+    // a recalled text (↑) replaces the words without an edit: nothing leaves
+    await p.type("");
+    expect(A.gone.at(-1)).toEqual(["[Image#1]", "[File#1]", "[File#2]"]);
+    await p.key({ key: "ArrowUp" });
+    expect([p.text().value, A.gone.length]).toEqual(["second sent", 2]);
+    await p.type("[Image#1] x [File#1] y");
+    await act(async () => { await p.c.removeToken("s1", "[File#1]"); });
+    expect([p.text().value, stores().composer.getState().value]).toEqual(["[Image#1] x y", "[Image#1] x y"]);
+    // another session: its parked words get them
+    await act(async () => { await p.c.insertTokens("s9", ["[File#1]"]); });
+    expect(p.c.texts.get("s9")).toBe("[File#1] ");
+    // put: the words follow the renames, a file without a token gets its own after them
+    await act(async () => { p.c.put("s1", { text: "look [Image#1]", attachments: [{ name: "q-1.png" }] }); });
+    expect([A.put.length, p.text().value.split("\n")[0]]).toEqual([1, "look [Image#3] [File#2]"]);
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect(sent()[0]![1].attachments).toEqual([{ name: "a-1.png", display: "a.png", token: "[Image#1]" }, { name: "n-1.md", display: "n.md" }]);
+  });
+});
+
 describe("(Stage 11.7f, D585) what ui-paste, ui-quote-reply and ui-commands read as source", () => {
   test("a no-session paste moves into the first session opened; a missing #id's go back to no session", async () => {
     const p = page();
