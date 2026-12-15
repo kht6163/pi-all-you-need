@@ -233,8 +233,17 @@ describe("the view", () => {
     await act(async () => { $("ch-revert").click(); });
     expect([page.confirm.length, page.confirm[0]!.title(), page.confirm[0]!.body(), W.calls.some((c) => c.includes("revert"))]).toEqual([1, tt("changes.revertTitle", { path: "notes.txt" }), [["", tt("changes.revertBodyNew")], ["cf-note", tt("changes.revertNote")]], false]);
     page.answer = true;
+    // (Stage 12.5e) the file's diff still under way: Revert waits for it (the button locked) and POSTs after it — else
+    // the revert lands first and the diff's GET is a 404 in the console (CI run 49472062610). Old code: POSTed at once
+    let diffDone!: (v: unknown) => void;
+    W.fakeApi({ [URL7]: LIST, [diffUrl("notes.txt")]: () => new Promise((r) => { diffDone = r; }) });
+    await act(async () => { await store.loadChanges(); });
+    await act(async () => { $("ch-back").click(); });
+    await act(async () => { row("notes.txt").click(); });
     W.fakeApi({ [URL7]: { ...LIST, files: LIST.files.slice(0, 1) }, "/api/sessions/7/changes/revert": () => ({ kind: "deleted" }) });
     await act(async () => { $("ch-revert").click(); });
+    expect([W.calls.includes("/api/sessions/7/changes/revert"), ($("ch-revert") as HTMLButtonElement).disabled]).toEqual([false, true]);
+    await act(async () => { diffDone(DIFF); });
     await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.revertedDeleted", { path: "notes.txt" })));
     expect([$("ch-meta").className, $("ch-back").hidden, W.calls.includes("/api/sessions/7/changes/revert"), document.activeElement?.id]).toEqual(["fv-meta ch-ok", true, true, "ch-body"]);
     W.fakeApi({ [URL7]: LIST, [diffUrl("src/a.ts")]: DIFF, "/api/sessions/7/changes/revert": Object.assign(new Error("busy"), { code: "session_busy" }) });

@@ -124,11 +124,32 @@ export default [
       // Backspace back to the list; b.txt reverted through #confirm (#cf-ok): the list keeps a.txt
       await page.key("Backspace", "Backspace", 8);
       await page.until(`document.getElementById("ch-back").hidden && document.querySelectorAll("#ch-body .ch-row").length === 2`, "back to the list");
-      await page.eval(`[...document.querySelectorAll("#ch-body .ch-row")].find((b) => b.textContent.includes("b.txt")).click()`);
-      await page.until(`!document.getElementById("ch-revert").hidden`, "b.txt's Revert");
-      await page.eval(`document.getElementById("ch-revert").click()`);
-      await page.until(`!document.getElementById("confirm").hidden && !!document.getElementById("cf-ok")`, "the confirmation");
-      await page.eval(`document.getElementById("cf-ok").click()`);
+      // (Stage 12.5e) Revert while b.txt's diff is still under way (held until the step lets it go): the revert waits for
+      // it. Old code: the revert POSTed at once, removed b.txt, and the diff's GET then found no change — a 404 in the
+      // console (CI run 49472062610, a slow runner)
+      await page.eval(`(() => { const f = window.fetch; window.__ctFetch = f; window.__ctRevert = undefined; window.__ctDiff = undefined;
+        let go; window.__ctGo = new Promise((r) => { go = r; }); window.__ctLet = go;
+        window.fetch = async (u, init) => {
+          const s = String(u);
+          if (s.includes("/changes/diff?path=b.txt")) { await window.__ctGo; const r = await f(u, init); window.__ctDiff = r.status; return r; }
+          if (s.includes("/changes/revert")) { window.__ctRevert = "sent"; const r = await f(u, init); window.__ctRevert = "done"; return r; }
+          return f(u, init);
+        };
+        return true; })()`);
+      try {
+        await page.eval(`[...document.querySelectorAll("#ch-body .ch-row")].find((b) => b.textContent.includes("b.txt")).click()`);
+        await page.until(`!document.getElementById("ch-revert").hidden`, "b.txt's Revert");
+        await page.eval(`document.getElementById("ch-revert").click()`);
+        await page.until(`!document.getElementById("confirm").hidden && !!document.getElementById("cf-ok")`, "the confirmation");
+        await page.eval(`document.getElementById("cf-ok").click()`);
+        // the revert waiting (its button locked, nothing POSTed) — or, old code, POSTed and done
+        await page.until(`window.__ctRevert === "done" || (document.getElementById("ch-revert").disabled && window.__ctRevert === undefined)`, "the revert waiting for the diff");
+        await page.eval(`(window.__ctLet(), true)`);
+        await page.until(`window.__ctRevert === "done" && window.__ctDiff !== undefined`, "the diff answered, the revert POSTed");
+        expect(await page.eval(`window.__ctDiff`)).toBe(200);
+      } finally {
+        await page.eval(`(window.__ctLet && window.__ctLet(), window.__ctFetch && (window.fetch = window.__ctFetch), true)`);
+      }
       await page.until(`document.getElementById("confirm").hidden && document.getElementById("ch-back").hidden && JSON.stringify(${ROWS}) === '["a.txt"]'`, "reverted: the list with a.txt");
       expect(await page.eval(`[document.getElementById("app").inert, !document.getElementById("aside").hidden]`)).toEqual([false, true]);
       // Esc closes the tab; the focus back on the button

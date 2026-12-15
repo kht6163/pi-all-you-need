@@ -14,6 +14,12 @@ const cur = () => page.currentSession() ?? "";
 const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: requestErrorText(e.code, e.message, e.params) }); };
 const focusNext = (to: Focus["to"]): Focus => ({ n: changes.getState().focus.n + 1, to });
 
+/**
+ * (Stage 12.5e) The diff request under way, by its row: Revert waits for it (settled either way) before it POSTs — else
+ * the revert may land first and the diff's GET finds no change (a 404 the browser logs in the console).
+ */
+let diffUnderWay: { row: ChangeRow; done: Promise<void> } | null = null;
+
 /** One file's diff: a row of the list (noChange rows open the file viewer instead). */
 export async function openChangeFile(row: ChangeRow): Promise<void> {
   const s = changes.getState();
@@ -22,15 +28,18 @@ export async function openChangeFile(row: ChangeRow): Promise<void> {
   const seq = s.seq;
   changes.setState({ file: row, diff: null, diffError: null, msg: null, focus: focusNext("body") });
   const live = () => { const x = changes.getState(); return x.open && x.seq === seq && x.file === row; };
+  const ask = api(changesUrl(s.sid, row.path)) as Promise<{ diff: string; truncated?: boolean }>;
+  const mine = { row, done: ask.then(() => {}, () => {}) };
+  diffUnderWay = mine;
   try {
-    const d = (await api(changesUrl(s.sid, row.path))) as { diff: string; truncated?: boolean };
+    const d = await ask;
     if (!live()) return;
     changes.setState({ diff: d });
   } catch (err) {
     if (!live()) return;
     if (loggedOut(err)) return;
     changes.setState({ diffError: errText("changes.diffFailed", err) });
-  }
+  } finally { if (diffUnderWay === mine) diffUnderWay = null; }
 }
 
 export async function revertChange(): Promise<void> {
@@ -47,6 +56,8 @@ export async function revertChange(): Promise<void> {
   if (!ok || !live() || changes.getState().file !== f) return;
   changes.setState({ reverting: true });
   try {
+    const under = diffUnderWay;
+    if (under?.row === f) { await under.done; if (!live() || changes.getState().file !== f) return; }
     const r = (await api(`/api/sessions/${encodeURIComponent(st.sid)}/changes/revert`, { method: "POST", body: JSON.stringify({ path: f.path }) })) as { kind?: string };
     if (!live()) return;
     changes.setState({ file: null, diff: null, diffError: null, reverting: false, msg: { text: () => t(r.kind === "deleted" ? "changes.revertedDeleted" : "changes.reverted", { path: f.path }), ok: true }, focus: focusNext("body") });
