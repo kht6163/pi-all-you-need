@@ -1,6 +1,7 @@
 // Settings > Projects > a project's Worktree group (Stage 10.3d, D484; design .wt/notes/10.3/design/01-choice-ui.md §4,
 // 02-settings-api.md §1): under the row, in the settings' row form (10.2b: a name and its hint at the left, the control
-// at the right, a hairline between): what a new session starts in (this folder / a new worktree / ask each time), a new
+// at the right, a hairline between): what a new session starts in (this folder / a new worktree / ask each time; its hint
+// says what ask does and the default, Stage 12.4s: D638), a new
 // worktree's base (the current HEAD, origin's default branch, a local or remote-tracking branch), a fetch first (from a
 // remote-tracking base only), the changes carried (from the HEAD only), ignored files copied (off by default — the
 // owner's answer 3 — auto, or the patterns written here), a setup command (run once in a new worktree by this
@@ -76,7 +77,7 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
     <div className="wts-group" role="group" aria-label={title}>
       <h4 className="wts-h">{title}</h4>
       {off ? <p className="wts-why">{requestErrorText("worktree_unavailable", "", { reason: look.support?.reason })}</p> : null}
-      <Row id={id("env")} name={tr("settings.projects.wt.env")}>
+      <Row id={id("env")} name={tr("settings.projects.wt.env")} hint={tr("settings.projects.wt.envHint")}>
         <PartSelect name={tr("settings.projects.wt.env")}>
           <select id={id("env")} className="input" data-wt="env" value={s.env} disabled={off} onChange={(e) => void save({ env: e.currentTarget.value })}>
             {(["here", "worktree", "ask"] as const).map((v) => <option key={v} value={v}>{tr(`settings.projects.wt.env${v[0]!.toUpperCase()}${v.slice(1)}`)}</option>)}

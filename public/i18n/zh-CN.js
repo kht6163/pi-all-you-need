@@ -3285,6 +3285,7 @@
     "settings.projects.wt.envHere": "此文件夹",
     "settings.projects.wt.envWorktree": "新工作树",
     "settings.projects.wt.envAsk": "每次询问",
+    "settings.projects.wt.envHint": "每次询问：按 + 时在小菜单中选择此文件夹或新工作树 — 从未选择时为默认值：可创建工作树的 git 项目每次询问，其他项目用此文件夹",
     "settings.projects.wt.base": "基准",
     "settings.projects.wt.baseHead": "当前 HEAD · {branch}",
     "settings.projects.wt.baseDefault": "默认分支 · {branch}",

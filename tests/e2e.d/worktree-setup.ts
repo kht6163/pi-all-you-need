@@ -178,6 +178,8 @@ export default [
       await page.eval(`(__piayn.homeEnv = null, true)`);
       // (Stage 12.4k) the same list in Settings > Projects > Worktree: whole too
       const sb = await settingsBase(page, pid);
+      // (Stage 12.4s) the New sessions row's hint: what ask does, the default
+      expect(await page.eval<string>(`document.querySelector('.sp-row[data-project="${pid}"] [data-wt="env"]').closest(".wts-row").querySelector(".field-hint").textContent`)).toBe(await tr(page, "settings.projects.wt.envHint"));
       await page.eval(`document.getElementById(${JSON.stringify(sb)}).click()`);
       await page.until(`!!document.getElementById(${JSON.stringify(sb + "-q")})`, "the settings' search box");
       expect(await page.eval<string>(whole(sb + "-q"))).toBe("");

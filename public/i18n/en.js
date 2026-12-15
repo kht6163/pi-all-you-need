@@ -3288,6 +3288,7 @@
     "settings.projects.wt.envHere": "This folder",
     "settings.projects.wt.envWorktree": "New worktree",
     "settings.projects.wt.envAsk": "Ask each time",
+    "settings.projects.wt.envHint": "Ask each time: + opens a small menu to pick this folder or a new worktree — never picked, the default: ask in a git project that can have a worktree, this folder elsewhere",
     "settings.projects.wt.base": "Base",
     "settings.projects.wt.baseHead": "Current HEAD · {branch}",
     "settings.projects.wt.baseDefault": "Default branch · {branch}",

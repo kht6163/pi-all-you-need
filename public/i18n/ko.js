@@ -3308,6 +3308,7 @@
     "settings.projects.wt.envHere": "이 폴더",
     "settings.projects.wt.envWorktree": "새 워크트리",
     "settings.projects.wt.envAsk": "매번 묻기",
+    "settings.projects.wt.envHint": "매번 묻기면 +를 누를 때 작은 메뉴에서 이 폴더·새 워크트리를 골라요 — 고른 적 없으면 기본값: 워크트리를 만들 수 있는 git 프로젝트는 매번 묻기, 그 밖은 이 폴더",
     "settings.projects.wt.base": "기준",
     "settings.projects.wt.baseHead": "현재 HEAD · {branch}",
     "settings.projects.wt.baseDefault": "기본 브랜치 · {branch}",

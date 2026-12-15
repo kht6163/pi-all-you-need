@@ -3284,6 +3284,7 @@
     "settings.projects.wt.envHere": "このフォルダ",
     "settings.projects.wt.envWorktree": "新しいワークツリー",
     "settings.projects.wt.envAsk": "毎回確認",
+    "settings.projects.wt.envHint": "毎回確認なら + を押すと小さなメニューでこのフォルダ・新しいワークツリーを選びます — 選んだことがなければ、ワークツリーを作れる git プロジェクトは毎回確認、それ以外はこのフォルダ",
     "settings.projects.wt.base": "基準",
     "settings.projects.wt.baseHead": "現在の HEAD · {branch}",
     "settings.projects.wt.baseDefault": "デフォルトブランチ · {branch}",
