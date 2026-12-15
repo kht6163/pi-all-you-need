@@ -177,17 +177,30 @@ export default [
         for (const k of ["size:tablet", "mode:comment", "size:phone", "mode:view"]) await page.eval(`document.querySelector('#design [data-ui-key="dsn-${k}"]').click()`);
         await page.until(`${width} === "390" && document.getElementById("design").dataset.bg === "dark" && document.getElementById("design").dataset.panel === "on" && document.querySelector('#design [data-ui-key="dsn-mode:view"]').getAttribute("aria-checked") === "true"`, "drawn again");
         // (the canvas drawn first: the frame's scale follows the board once the panel and the list are drawn; Stage 9.3m:
-        // the app says so, window.__piayn.dsn.drawn. Then, as before, its place the same 150 ms apart: the floor of what
-        // is left a guess, the browser hit-testing the out-of-process frame as now drawn — design-archify.ts settle)
+        // the app says so, window.__piayn.dsn.drawn. Then, as before, its place the same 150 ms apart: D420's check below
+        // waits at least that long; the click below goes to the frame's own target, Stage 12.4v)
         await page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
         for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
         // (D420's check; Stage 12.1b: after the waits above, at least 150 ms, instead of a 300 ms sleep of its own) no
         // reload came of the draws
         expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
+        // (Stage 12.4v) the click goes to the frame's own target (CDP, flatten) at its page's own (30, 30), not to the
+        // app's page at the frame's place: there the browser routes it by its hit-test of the out-of-process frame, which
+        // follows a resize or a move only when the compositor has the new frame - neither the app nor the page can see
+        // when (CI macos-b, load 38: the click after the waits above went to the <iframe> in the app, its focus there,
+        // the page got no event; forced here by a size changed just before the click: 6 of 10 runs, active IFRAME; to
+        // the frame's target 0 of 10). What the routing checked of the app stays checked: nothing of it covers the frame
+        // at that point (elementFromPoint).
         const clickH1 = async () => {
-          const r = await page.eval<{ x: number; y: number }>(`(() => { const f = ${frame}.getBoundingClientRect(), s = Number(${frame}.dataset.scale) / 100; return { x: f.left + 1 + 30 * s, y: f.top + 1 + 30 * s }; })()`);
-          for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });
+          const at = await page.eval<[boolean, string]>(`(() => { const f = ${frame}, r = f.getBoundingClientRect(), s = Number(f.dataset.scale) / 100; return [document.elementFromPoint(r.left + 1 + 30 * s, r.top + 1 + 30 * s) === f, new URL(f.src).pathname]; })()`);
+          expect(at).toEqual([true, expect.stringMatching(/\/h-pins\/v\/1\/page$/)]);
+          const t = ((await page.send("Target.getTargets")).targetInfos as any[]).find((x) => x.type === "iframe" && new URL(x.url).pathname === at[1]);
+          if (!t) throw new Error(`design: no out-of-process frame ${at[1]}`);
+          const { sessionId } = await page.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+          try {
+            for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 30, y: 30, button: "left", clickCount: 1 }, sessionId);
+          } finally { await page.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
         };
         // view mode: the page's own handler runs, nothing is picked
         await clickH1();
