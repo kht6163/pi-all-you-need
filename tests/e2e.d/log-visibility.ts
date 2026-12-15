@@ -56,10 +56,15 @@ const VIEW = `((l) => { const b = l.getBoundingClientRect(), s = getComputedStyl
 /**
  * The parts of the items in view, each against its item's box (with the item's size), as drawn now and with every item
  * drawn (#log.log-drawn: no containment), and the items' content-visibility in each case.
+ *   (Stage 12.4u) The same items both times, those in view as drawn now: drawing every item gives the items above their
+ * real heights (never drawn: 120 px each), and whether the log keeps its place for that (scroll anchoring, in this
+ * synchronous read) is the browser's — Chrome kept it with the log at its end, not with it 817 px above (the step's
+ * scroll to the end came before the items there were drawn taller; the growth is not followed within 500 ms of the
+ * step's wheel), and items further up were "in view" then (merge lane at load 9.6; 3 of 14 runs under taskset -c 0).
  */
 const PARTS = `(() => { const log = document.getElementById("log"), lr = ${VIEW.replace(/scrollPadding/g, "padding")};
-  const take = () => [...document.querySelectorAll("#col > [data-key]")].filter((n) => { const r = n.getBoundingClientRect(); return r.bottom > lr.top && r.top < lr.bottom; })
-    .map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.key, Math.round(r.width), Math.round(r.height), ...[...n.querySelectorAll("*")].map((c) => { const q = c.getBoundingClientRect(); return !q.width && !q.height ? "none" : [Math.round(q.left - r.left), Math.round(q.top - r.top), Math.round(q.width), Math.round(q.height)].join(","); })]; });
+  const seen = [...document.querySelectorAll("#col > [data-key]")].filter((n) => { const r = n.getBoundingClientRect(); return r.bottom > lr.top && r.top < lr.bottom; });
+  const take = () => seen.map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.key, Math.round(r.width), Math.round(r.height), ...[...n.querySelectorAll("*")].map((c) => { const q = c.getBoundingClientRect(); return !q.width && !q.height ? "none" : [Math.round(q.left - r.left), Math.round(q.top - r.top), Math.round(q.width), Math.round(q.height)].join(","); })]; });
   const cv = () => [...new Set([...document.querySelectorAll("#col > [data-key]")].map((n) => getComputedStyle(n).contentVisibility))];
   const plain = take(), plainCv = cv();
   log.classList.add("log-drawn");
@@ -261,7 +266,7 @@ export default [
       await page.eval(ONLY_MINE);
       await page.eval(MIXED);
       await page.until(`document.querySelectorAll("#col > .tool-group").length >= 5 && !!document.querySelector("#col > details.reasoning")`, "every kind of row");
-      // at the end, in the middle, at the top: in view, the same parts at the same places
+      // at the end, in the middle, at the top: the items in view, the same parts at the same places with every item drawn
       for (const at of ["end", "middle", "top"]) {
         await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = ${at === "end" ? "l.scrollHeight" : at === "top" ? "0" : "l.scrollHeight / 2"}; l.dispatchEvent(new Event("scroll")); })()`);
         await page.eval(FRAMES);
