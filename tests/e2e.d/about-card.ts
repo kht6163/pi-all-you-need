@@ -3,9 +3,9 @@
 // Settings > General's pane draws the about card in its #sg-about-card; it shows GET /api/version's rows there with the vanilla card's ids, classes and ARIA, and a language switch redraws it
 // through useT.
 import { expect } from "bun:test";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValueAt, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const CARD = `(() => {
   const s = document.getElementById("sg-about-card"), h = document.getElementById("sg-about-h"), m = document.getElementById("sg-about-msg");
@@ -49,7 +49,7 @@ export default [
   {
     // (Stage 11.1l; D564's files) Settings > General: the global SYSTEM.md / APPEND_SYSTEM.md; Settings > Projects: each
     // project's (its .piayn/ file winning), the path's copy button the size of the row's other icon buttons
-    name: "about card: the SYSTEM.md / APPEND_SYSTEM.md in use, global and per project, with Copy path (Stage 11.1l)",
+    name: "about card: the SYSTEM.md / APPEND_SYSTEM.md in use, global and per project, with Copy path (Stage 11.1l) and Edit (12.5h)",
     run: async (ctx) => {
       const { page } = ctx;
       const home = realpathSync(join(ctx.tmp, "frag-home")), proj = join(home, "workspace");
@@ -78,6 +78,17 @@ export default [
         try {
           await page.until(`window.__copied === ${JSON.stringify(app)} && !(${row}).querySelector(".sysf-msg").hidden`, "the path copied");
         } finally { await page.eval(`(() => { window.copyText = window.__realCopy; delete window.__copied; delete window.__realCopy; })()`); }
+        // (Stage 12.5h, D646) Edit: the editor opens below the lines with the file's text, focused, inside the row (no
+        // page overflow); Save writes the file and the status line says so
+        await page.eval(`(${row}).querySelector('[data-sysf-editbtn="append"]').click()`);
+        const area = `(${row}).querySelector("textarea.sysf-area")`;
+        await page.until(`${area}?.value === "project append words"`, "the editor with the file's text");
+        await page.until(`document.activeElement === ${area}`, "the editor focused");
+        expect(await page.eval(`(() => { const a = ${area}.getBoundingClientRect(), r = (${row}).getBoundingClientRect(); return [a.left >= r.left - 0.5, a.right <= r.right + 0.5, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; })()`)).toEqual([true, true, true]);
+        await page.eval(setValueAt(area, "edited in the browser"));
+        await page.eval(`(${row}).querySelector("button.sysf-save").click()`);
+        await page.until(`!(${row}).querySelector(".sysf-edit") && (${row}).querySelector(".sysf-msg").textContent !== ""`, "saved");
+        expect(readFileSync(app, "utf8")).toBe("edited in the browser");
         await page.eval(`document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
         expect(page.errors).toEqual([]);

@@ -8,3 +8,15 @@
 .sysf-path{ font-family:var(--font-mono); }
 .sysf-copy{ flex:none; }
 .sysf-msg{ font-size:12px; color:var(--fg-muted); }
+/* (Stage 12.5h, D646) the Edit button beside the copy one; the editor below the lines: a full-width mono textarea
+   (resizable up and down only), the hint and status lines, Save / Cancel on the right */
+.sysf-editbtn{ flex:none; }
+.sysf-remote{ font-style:italic; }
+.sysf-edit{ display:flex; flex-direction:column; gap:var(--s-1); margin-top:var(--s-1); min-width:0; }
+.sysf-edit-label{ font-family:var(--font-mono); color:var(--fg); overflow-wrap:anywhere; }
+.sysf-area{ width:100%; box-sizing:border-box; min-height:9em; resize:vertical; font-family:var(--font-mono); font-size:12.5px; line-height:1.45; }
+.sysf-edit-hint{ margin:0; }
+.sysf-edit-msg{ margin:0; font-size:12px; }
+.sysf-edit-msg.error{ color:var(--danger); }
+.sysf-edit-msg.warn{ color:var(--fg); }
+.sysf-edit-actions{ display:flex; justify-content:flex-end; gap:var(--s-1); }

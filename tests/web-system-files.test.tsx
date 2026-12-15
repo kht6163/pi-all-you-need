@@ -1,6 +1,9 @@
 // The SYSTEM.md / APPEND_SYSTEM.md lines (Stage 11.1l; web/features/system-files/Lines.tsx) in happy-dom with a fake
 // api and page copyText: each name's words (the project's file, the global one, none, cut, the switch off), the path,
 // its copy button (the page's copyText, the status line), the request per project. Chrome: tests/e2e.d/about-card.ts.
+// (Stage 12.5h, D646) the Edit button and ./Editor.tsx: open (the file's GET), type, Save (PUT {text, version}; the lines
+// asked again, "Saved"), a refused save's text kept with the error, a locked file read-only without Save, Escape, an SSH
+// project's row (no Edit, the reason), Edit also while the switch is off.
 // Run: bun run t tests/web-system-files.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
@@ -8,7 +11,7 @@ import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
-const { act, waitFor, render } = W;
+const { act, waitFor, render, fireEvent } = W;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const copied: string[] = [];
 let copyOk = true;
@@ -16,15 +19,24 @@ await standInPage({ copyText: async (s: string) => { copied.push(s); return copy
 afterAll(() => { setPage(null); });
 
 let answer: unknown = {};
+let fileAnswer: unknown = {};
+let putAnswer: unknown = {};
 const asked: string[] = [];
+const puts: { path: string; body: unknown }[] = [];
 const { setApi } = await import("../web/core/api.ts");
-const fakeApi = async (path: string) => { asked.push(path); if (answer instanceof Error) throw answer; return answer; };
+const fakeApi = async (path: string, init?: RequestInit) => {
+  if (init?.method === "PUT") { puts.push({ path, body: JSON.parse(String(init.body)) }); if (putAnswer instanceof Error) throw putAnswer; return putAnswer; }
+  asked.push(path);
+  const a = path.startsWith("/api/system-files/file") ? fileAnswer : answer;
+  if (a instanceof Error) throw a;
+  return a;
+};
 const { default: Lines } = await import("../web/features/system-files/Lines.tsx");
 
 const lineText = (box: Element) => [...box.querySelectorAll(".sysf-line")].map((l) => l.querySelector(".sysf-text")!.textContent);
 
 describe("the lines", () => {
-  beforeEach(() => { setApi(fakeApi); asked.length = 0; copied.length = 0; copyOk = true; });
+  beforeEach(() => { setApi(fakeApi); asked.length = 0; puts.length = 0; copied.length = 0; copyOk = true; });
 
   test("the project's file, none; the copy button copies the path and says so", async () => {
     answer = { enabled: true, project: "p1", system: { scope: "project", path: "/w/a/.piayn/SYSTEM.md", truncated: false }, append: null };
@@ -34,6 +46,8 @@ describe("the lines", () => {
     expect(lineText(r.container)).toEqual([`SYSTEM.md: ${tt("sysfiles.project")} · /w/a/.piayn/SYSTEM.md`, `APPEND_SYSTEM.md: ${tt("sysfiles.none")}`]);
     const btns = [...r.container.querySelectorAll<HTMLButtonElement>("button.sysf-copy")];
     expect(btns.map((b) => [b.className, b.getAttribute("aria-label")])).toEqual([["icon-btn sysf-copy", tt("sysfiles.copy", { name: "SYSTEM.md" })]]);
+    // (12.5h) a project's row: an Edit button per name, for the project's own file
+    expect([...r.container.querySelectorAll("button.sysf-editbtn")].map((b) => b.getAttribute("aria-label"))).toEqual([tt("sysfiles.editProject", { name: "SYSTEM.md" }), tt("sysfiles.editProject", { name: "APPEND_SYSTEM.md" })]);
     const msg = r.container.querySelector<HTMLElement>(".sysf-msg")!;
     expect([msg.getAttribute("role"), msg.hidden]).toEqual(["status", true]);
     await act(async () => { btns[0]!.click(); });
@@ -56,7 +70,7 @@ describe("the lines", () => {
     answer = { enabled: false, project: "p2", system: null, append: null };
     const off = render(<Lines tab="projects" project="p2" />);
     await waitFor(() => expect(lineText(off.container)).toEqual([`SYSTEM.md: ${tt("sysfiles.off")}`, `APPEND_SYSTEM.md: ${tt("sysfiles.off")}`]));
-    expect(off.container.querySelectorAll("button").length).toBe(0);
+    expect([...off.container.querySelectorAll("button")].map((b) => b.className)).toEqual(["icon-btn sysf-editbtn", "icon-btn sysf-editbtn"]); // (12.5h) Edit still, no copy
     off.unmount();
     answer = new Error("down");
     const bad = render(<Lines tab="projects" project="p3" />);
@@ -64,5 +78,67 @@ describe("the lines", () => {
     bad.unmount();
     // every key in the four dictionaries
     for (const k of ["title", "hint", "project", "global", "none", "off", "cut", "copy", "copied", "copyFailed", "error"]) expect(W.I18N.has(`sysfiles.${k}`)).toBe(true);
+  });
+
+  test("(12.5h) edit: open, type, Save (PUT, asked again, Saved); a refused save keeps the text; Escape closes", async () => {
+    answer = { enabled: true, editable: true, system: { scope: "global", path: "/h/SYSTEM.md", truncated: false }, append: null };
+    fileAnswer = { kind: "system", scope: "global", path: "/h/SYSTEM.md", exists: true, text: "Old words.", version: "v1" };
+    const r = render(<Lines tab="general" />);
+    await waitFor(() => expect(r.container.querySelectorAll("button.sysf-editbtn").length).toBe(2));
+    const edit = r.container.querySelector<HTMLButtonElement>('[data-sysf-editbtn="system"]')!;
+    expect(edit.getAttribute("aria-label")).toBe(tt("sysfiles.edit", { name: "SYSTEM.md" }));
+    await act(async () => { edit.click(); });
+    const area = await waitFor(() => r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!);
+    expect(asked).toEqual(["/api/system-files", "/api/system-files/file?kind=system"]);
+    expect([area.value, area.readOnly, edit.getAttribute("aria-expanded")]).toEqual(["Old words.", false, "true"]);
+    expect(r.container.querySelector(".sysf-edit-label")!.textContent).toBe(tt("sysfiles.editing", { path: "/h/SYSTEM.md" }));
+    expect(r.container.querySelector(".sysf-edit-hint")!.textContent).toBe(tt("sysfiles.emptyRemoves"));
+    act(() => { fireEvent.change(area, { target: { value: "New words." } }); });
+    // refused: the error, the text kept, still open
+    putAnswer = Object.assign(new Error("the file changed"), { code: "system_file_changed" });
+    await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-save")!.click(); });
+    await waitFor(() => expect(r.container.querySelector('.sysf-edit-msg[role="alert"]')?.textContent).toBe(tt("err.system_file_changed")));
+    expect([puts, r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!.value]).toEqual([[{ path: "/api/system-files/file?kind=system", body: { text: "New words.", version: "v1" } }], "New words."]);
+    // saved: closed, the lines asked again, "Saved" said
+    putAnswer = { ...(fileAnswer as object), text: "New words.", version: "v2" };
+    await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-save")!.click(); });
+    await waitFor(() => expect(r.container.querySelector(".sysf-edit")).toBeNull());
+    await waitFor(() => expect(asked.filter((p) => p === "/api/system-files").length).toBe(2));
+    const msg = r.container.querySelector<HTMLElement>(".sysf-msg")!;
+    expect([msg.hidden, msg.textContent]).toEqual([false, tt("sysfiles.saved", { name: "SYSTEM.md" })]);
+    // blank saved: "Removed"; Escape closes without a PUT
+    await act(async () => { edit.click(); });
+    const a2 = await waitFor(() => r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!);
+    act(() => { fireEvent.keyDown(a2, { key: "Escape" }); });
+    expect([r.container.querySelector(".sysf-edit"), puts.length]).toEqual([null, 2]);
+    await act(async () => { edit.click(); });
+    const a3 = await waitFor(() => r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!);
+    act(() => { fireEvent.change(a3, { target: { value: "  " } }); });
+    putAnswer = { kind: "system", scope: "global", path: "/h/SYSTEM.md", exists: false, text: "", version: "" };
+    await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-save")!.click(); });
+    await waitFor(() => expect(msg.textContent).toBe(tt("sysfiles.removed", { name: "SYSTEM.md" })));
+    r.unmount();
+  });
+
+  test("(12.5h) a locked file: read-only, its reason, no Save; an absent one: the new-file hint; an SSH project's row: no Edit, the reason", async () => {
+    answer = { enabled: true, project: "p1", editable: true, system: null, append: null };
+    fileAnswer = { kind: "append", scope: "project", path: "/w/a/.piayn/APPEND_SYSTEM.md", exists: true, text: "Key [REDACTED] here", version: "v1", locked: "secret" };
+    const r = render(<Lines tab="projects" project="p1" />);
+    await waitFor(() => expect(r.container.querySelectorAll("button.sysf-editbtn").length).toBe(2));
+    await act(async () => { r.container.querySelector<HTMLButtonElement>('[data-sysf-editbtn="append"]')!.click(); });
+    const area = await waitFor(() => r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!);
+    expect(asked.at(-1)).toBe("/api/system-files/file?kind=append&project=p1");
+    expect([area.readOnly, r.container.querySelector("button.sysf-save"), r.container.querySelector(".sysf-edit-msg.warn")!.textContent, r.container.querySelector("button.sysf-cancel")!.textContent])
+      .toEqual([true, null, tt("sysfiles.locked.secret"), tt("sysfiles.close")]);
+    await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-cancel")!.click(); });
+    fileAnswer = { kind: "system", scope: "project", path: "/w/a/.piayn/SYSTEM.md", exists: false, text: "", version: "" };
+    await act(async () => { r.container.querySelector<HTMLButtonElement>('[data-sysf-editbtn="system"]')!.click(); });
+    await waitFor(() => expect(r.container.querySelector(".sysf-edit-hint")?.textContent).toBe(tt("sysfiles.newFile")));
+    r.unmount();
+    answer = { enabled: true, project: "p9", editable: false, system: { scope: "global", path: "/h/SYSTEM.md", truncated: false }, append: null };
+    const remote = render(<Lines tab="projects" project="p9" />);
+    await waitFor(() => expect(remote.container.querySelector(".sysf-remote")?.textContent).toBe(tt("sysfiles.remote")));
+    expect(remote.container.querySelectorAll("button.sysf-editbtn").length).toBe(0);
+    remote.unmount();
   });
 });

@@ -1,18 +1,29 @@
 /**
  * Which SYSTEM.md and APPEND_SYSTEM.md are in use (Stage 11.1l; D564's files, src/system-files.ts). Settings > General
- * (the global ones) and Settings > Projects (each project's) show them read-only.
+ * (the global ones) and Settings > Projects (each project's) show them; (Stage 12.5h) and edit them.
  *
  * - GET /api/system-files[?project=<id>] -> 200 {enabled, project?, system: {scope, path, truncated} | null, append: …}
  *   (src/shared/system-files.ts): per name the project's <root>/.piayn/ file (an SSH project's: its host's, read by its
  *   helper as the prompt reads it) else $PIAYN_HOME's; without a project the global ones. Where and whether cut only,
  *   never the text. The switch off: enabled false, both null. Masked.
  * 404 no_such_project (also a value that is not a project id), 405 for other methods.
+ * (Stage 12.5h, D646) Edited from the web: the answer's `editable` (false: an SSH project's, edited on its host), and
+ * - GET /api/system-files/file?kind=system|append[&project=<id>] -> 200 EditableSystemFile (src/system-files.ts
+ *   readEditable): without a project $PIAYN_HOME's file, with one that project's own <root>/.piayn/ file (also while it
+ *   uses the global one); the masked text, its version, `locked` when it cannot be saved here (a secret in it, too large, not a regular
+ *   file). Whether the switch is on does not matter (an edit is kept for when it is on).
+ * - PUT the same, body {text, version} (at most 4 × SYSTEM_FILE_MAX + 4 KB) -> 200 the file as GET gives it afterwards;
+ *   blank text removes the file. 409 system_file_changed (the version is not the file's now), system_file_secret,
+ *   system_file_not_regular; 413 system_file_too_large; 400 system_file_secret_text, bad_system_file (a kind, text or
+ *   version that is not one), system_file_remote (an SSH project); 500 system_file_io. A PUT passes fetch()'s checks for
+ *   every write (Origin, JSON, size) as every other one.
  */
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project } from "../projects.ts";
-import { refuse, Refusal, refusalReply } from "../refusal.ts";
+import { isJsonObject, refuse, Refusal, refusalReply } from "../refusal.ts";
 import type { SystemFileRow, SystemFilesAnswer } from "../shared/system-files.ts";
-import { pickSystemFiles, SYSTEM_KINDS, type SystemFile, type SystemFiles, type SystemFilesSource } from "../system-files.ts";
+import { join } from "node:path";
+import { pickSystemFiles, PROJECT_SYSTEM_DIR, readEditable, SYSTEM_FILE_MAX, SYSTEM_FILE_NAMES, SYSTEM_KINDS, SystemFileRefused, writeEditable, type SystemFile, type SystemFiles, type SystemFilesSource, type SystemKind } from "../system-files.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
 export type SystemFileRouteDeps = {
@@ -30,7 +41,7 @@ const row = (f: SystemFile | undefined): SystemFileRow | null => (f ? { scope: f
 /** The answer for `p` (undefined: the global ones). */
 export async function systemFilesAnswer(p: Project | undefined, d: Pick<SystemFileRouteDeps, "files" | "enabled" | "remote" | "log">): Promise<SystemFilesAnswer> {
   const at = p ? { project: p.id } : {};
-  if (!d.enabled()) return { enabled: false, ...at, system: null, append: null };
+  if (!d.enabled()) return { enabled: false, ...at, editable: !p?.host, system: null, append: null };
   let use: SystemFiles;
   if (!p) use = d.files.forRoot(undefined);
   else if (p.host) {
@@ -38,7 +49,7 @@ export async function systemFilesAnswer(p: Project | undefined, d: Pick<SystemFi
     try { own = (await d.remote(p)) ?? {}; } catch (e: any) { d.log(`system files of ${p.id}: ${String(e?.message ?? e)}`); }
     use = pickSystemFiles(own, d.files.global());
   } else use = d.files.forRoot(p.path);
-  const out: SystemFilesAnswer = { enabled: true, ...at, system: null, append: null };
+  const out: SystemFilesAnswer = { enabled: true, ...at, editable: !p?.host, system: null, append: null };
   for (const k of SYSTEM_KINDS) out[k] = row(use[k]);
   return out;
 }
@@ -54,5 +65,36 @@ export function registerSystemFileRoutes(d: SystemFileRouteDeps): void {
       if (!p) return json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
     }
     return json(200, maskDeep(await systemFilesAnswer(p, d)));
+  });
+  // (Stage 12.5h, D646) one file's text to edit, and its save
+  route("/api/system-files/file", {}, async ({ req, url, smallJson }) => {
+    if (req.method !== "GET" && req.method !== "PUT") return json(405, { error: "method not allowed" });
+    try {
+      const kind = url.searchParams.get("kind");
+      if (kind !== "system" && kind !== "append") throw refuse(SystemFileRefused, "bad_system_file", "kind is system or append", { status: 400 });
+      const v = url.searchParams.get("project");
+      let where: { dir: string; root: string; scope: "project" | "global"; home: boolean; label: string };
+      if (v) {
+        const p = PROJECT_ID.test(v) ? projects.get(v) : undefined;
+        if (!p) throw refuse(Refusal, "no_such_project", "no such project", { status: 404 });
+        if (p.host) throw refuse(SystemFileRefused, "system_file_remote", "an SSH project's files are edited on its host", { status: 400 });
+        where = { dir: join(p.path, PROJECT_SYSTEM_DIR), root: p.path, scope: "project", home: false, label: `project ${p.id}` };
+      } else {
+        const h = d.files.home;
+        if (!h) throw refuse(SystemFileRefused, "system_file_not_regular", "no home folder", { status: 409 });
+        where = { dir: h, root: h, scope: "global", home: true, label: "global" };
+      }
+      const k: SystemKind = kind;
+      if (req.method === "GET") return json(200, maskDeep(readEditable(where.dir, where.root, k, where.scope, where.home)));
+      const { body, error } = await smallJson(SYSTEM_FILE_MAX * 4 + 4096);
+      if (error) return error;
+      if (!isJsonObject(body) || typeof body.text !== "string" || typeof body.version !== "string" || body.version.length > 64) throw refuse(SystemFileRefused, "bad_system_file", "text and version are strings", { status: 400 });
+      const out = writeEditable(where.dir, where.root, k, where.scope, where.home, body.text, body.version);
+      d.log(`${SYSTEM_FILE_NAMES[k]} ${out.exists ? "saved" : "removed"} (${where.label}) from the web`);
+      return json(200, maskDeep(out));
+    } catch (e) {
+      if (e instanceof Refusal) return json(...refusalReply(e, "none"));
+      throw e;
+    }
   });
 }

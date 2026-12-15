@@ -9,6 +9,19 @@ export type SystemFilesAnswer = {
   /** the switch "system-files" (Settings > Extensions); off: both null (piayn's own words) */
   enabled: boolean;
   project?: string;
+  /** (Stage 12.5h, D646) whether the files can be edited here: false for an SSH project's (edited on its host) */
+  editable: boolean;
   system: SystemFileRow | null;
   append: SystemFileRow | null;
+};
+
+/** (Stage 12.5h, D646) GET / PUT /api/system-files/file's answer: one file as the editor gets it (src/system-files.ts). */
+export type EditableSystemFile = {
+  kind: "system" | "append"; scope: "project" | "global"; path: string; exists: boolean;
+  /** the masked text */
+  text: string;
+  /** the raw bytes' hash ("" when there is no file), sent back with a save */
+  version: string;
+  /** why it cannot be saved here */
+  locked?: "secret" | "too_large" | "not_regular";
 };

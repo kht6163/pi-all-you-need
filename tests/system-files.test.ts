@@ -4,7 +4,8 @@
 // cwd, before the conversation's instructions), read as AGENTS.md is (cap with a note, links out refused, masked, the
 // same bytes between turns and one patch when a file changes), the switch, no file = the same prompt as without the
 // feature; an SSH remote project's own through the helper's existing calls (src/ssh/remote-fs.ts in-process); over HTTP a
-// worktree session (its project root's .piayn/) and the server account's ~/.pi/agent/SYSTEM.md not read. Run:
+// worktree session (its project root's .piayn/) and the server account's ~/.pi/agent/SYSTEM.md not read; (12.5h) a save from the
+// web reaches the next turn. Run:
 //   bun run t tests/system-files.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -205,5 +206,13 @@ describe("over HTTP", () => {
     const ws = await sizes(wid);
     expect([ws.preamble, ws.append_system]).toEqual(["Project system!".length, "Project append".length]);
     expect((await sizes(main)).preamble).toBe("Project system!".length);
+    // (Stage 12.5h, D646) saved from the web (PUT /api/system-files/file): the next turn uses it; removed: the global one
+    const F = `/api/system-files/file?kind=system&project=${pid}`;
+    const putF = (body: unknown) => c.call(F, { method: "PUT", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const saved = await putF({ text: "Saved from the web.", version: (await c.get(F)).j.version });
+    expect(saved.status).toBe(200);
+    expect((await sizes(main)).preamble).toBe("Saved from the web.".length);
+    expect((await putF({ text: "", version: saved.j.version })).j.exists).toBe(false);
+    expect((await sizes(main)).preamble).toBe("Home system.".length);
   }, 60000);
 });
