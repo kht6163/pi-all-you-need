@@ -5,6 +5,8 @@
 //   timeout or an error, plainTextOf (Bun's HTMLRewriter, no dependency) reads the page as text.
 // - pageStats / needsRender: "the body is empty" (§3.5, revision 1) — whether a page HTTP gave probably needs
 //   JavaScript, or is a bot check. The renderer (C) follows it; without one, web_fetch says so under the result.
+// - extractPdf (Stage 12.4j): a PDF's text through ./pdf.ts (unpdf) in the same worker pool, a "## Page n" heading per
+//   page; a broken, locked, slow or textless (scanned) PDF says which.
 // - cutPart: a part of a long Markdown for offset / limit, its end moved back to a paragraph's, a code block cut in two
 //   closed and opened again.
 import { Semaphore } from "../semaphore.ts";
@@ -160,23 +162,24 @@ function newSlot(): Slot {
 /** The workers alive now (tests). */
 export const extractWorkers = () => pool.length;
 
-/** htmlToMarkdown in a worker within `ms`; rejects on a timeout (the worker ended) or the worker's error. */
-async function inWorker(html: string, url: string, ms: number): Promise<ExtractedPage> {
+/** The worker's answer to `msg` (its field `key`) within `ms`; rejects on a timeout (the worker ended) or the worker's error. */
+async function inWorker<T>(msg: Record<string, unknown>, key: "page" | "pdf", ms: number): Promise<T> {
   await slots.take();
   const slot = pool.find((s) => !s.busy) ?? newSlot();
   slot.busy = true;
   clearTimeout(slot.idle);
   try {
-    return await new Promise<ExtractedPage>((resolve, reject) => {
+    return await new Promise<T>((resolve, reject) => {
       const id = ++seq;
       const timer = setTimeout(() => { endSlot(slot); reject(new Error("timeout")); }, ms);
       slot.w.onmessage = (ev: MessageEvent) => {
         if (ev.data?.id !== id) return;
         clearTimeout(timer);
-        if (ev.data.page) resolve(ev.data.page); else reject(new Error(String(ev.data.error ?? "failed")));
+        if (ev.data[key]) resolve(ev.data[key]);
+        else reject(Object.assign(new Error(String(ev.data.error ?? "failed")), ev.data.password ? { password: true } : {}));
       };
       slot.w.onerror = (e) => { clearTimeout(timer); endSlot(slot); reject(new Error(String((e as ErrorEvent)?.message ?? "worker error"))); };
-      slot.w.postMessage({ id, html, url });
+      slot.w.postMessage({ id, ...msg });
     });
   } finally {
     slot.busy = false;
@@ -204,8 +207,36 @@ export async function plainTextOf(html: string): Promise<string> {
 
 /** The page `html` (from `url`) as Markdown: in a worker, else (timeout, error) its plain text with `plain` set. */
 export async function extractHtml(html: string, url: string, ms: number = WEBTOOLS_LIMITS.extractMs): Promise<ExtractedPage & { plain?: true }> {
-  try { return await inWorker(html, url, ms); }
+  try { return await inWorker<ExtractedPage>({ html, url }, "page", ms); }
   catch { return { markdown: await plainTextOf(html), how: "fallback", plain: true }; }
+}
+
+// ---- PDF (Stage 12.4j; design §3.4, user decision Q3) -------------------------------------------------------------
+
+/** A PDF read: its Markdown (a "## Page n" heading per page, so a part ends at a page), or why it gave nothing. */
+export type PdfPage =
+  | { markdown: string; title?: string; pages: number; read: number; notes: string[] }
+  | { failed: "broken" | "password" | "timeout" | "no-text"; pages?: number; why?: string };
+
+/** The PDF `body` as Markdown, read in the extraction worker (./pdf.ts, unpdf) within `ms`; the bytes stay in memory. */
+export async function extractPdf(body: Uint8Array, ms: number = WEBTOOLS_LIMITS.pdfMs, maxPages: number = WEBTOOLS_LIMITS.pdfPages): Promise<PdfPage> {
+  let got: { pages: number; text: string[]; title?: string };
+  // (a copy: pdf.js takes the buffer it is given, and the caller's body may be a view of a larger one)
+  try { got = await inWorker({ pdf: body.slice(), maxPages }, "pdf", ms); }
+  catch (e) {
+    const why = String((e as Error)?.message ?? e);
+    return why === "timeout" ? { failed: "timeout" } : (e as { password?: true }).password ? { failed: "password" } : { failed: "broken", why };
+  }
+  const pages = got.text.map((t) => tidyMarkdown(String(t ?? "")));
+  if (!pages.some((t) => t.length)) return { failed: "no-text", pages: got.pages };
+  let markdown = pages.map((t, i) => `## Page ${i + 1}\n\n${t || "(no text on this page)"}`).join("\n\n");
+  const notes: string[] = [];
+  if (got.pages > pages.length) notes.push(`Read the first ${pages.length} of ${got.pages} pages.`);
+  if (markdown.length > WEBTOOLS_LIMITS.pdfChars) {
+    markdown = markdown.slice(0, WEBTOOLS_LIMITS.pdfChars);
+    notes.push(`Cut at ${WEBTOOLS_LIMITS.pdfChars} characters.`);
+  }
+  return { markdown, ...(got.title ? { title: got.title } : {}), pages: got.pages, read: pages.length, notes };
 }
 
 // ---- parts (design §5.3) ----------------------------------------------------------------------------------------

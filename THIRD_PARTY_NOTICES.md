@@ -109,3 +109,19 @@ http://www.apache.org/licenses/LICENSE-2.0. Unless required by applicable law or
 distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 either express or implied. Neither package ships a NOTICE file. Each package's own license file is in its folder
 under `node_modules`.
+
+### PDF text (`web_fetch`, Stage 12.4j)
+
+`web_fetch` reads a PDF's text (`src/webtools/pdf.ts`) with this npm package, installed with piayn and not modified.
+It has no dependencies of its own; it bundles Mozilla's PDF.js and its decoders:
+
+| Package / bundled part | Version | License |
+|---|---|---|
+| `unpdf` (Copyright (c) 2023-present Johann Schopplich) | 3.1.0 | MIT |
+| PDF.js (Mozilla Foundation), bundled in `unpdf` | 6.5.438 | Apache-2.0 |
+| PDF.js's JBIG2 decoder (PDFium Authors, Mozilla Foundation) | | BSD-3-Clause, Apache-2.0 |
+| PDF.js's OpenJPEG decoder (Université catholique de Louvain and others, Mozilla Foundation) | | BSD-2-Clause |
+| PDF.js's qcms (Mozilla Corporation, Marti Maria), Brotli (the Brotli Authors) | | MIT |
+
+PDF.js is licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0) and ships no
+NOTICE file. The license texts of every bundled part are in `node_modules/unpdf/dist/licenses/`.

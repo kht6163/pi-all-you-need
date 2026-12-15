@@ -32,6 +32,11 @@ export const WEBTOOLS_LIMITS = Object.freeze({
   waitMs: 30_000,
   /** One extraction in a worker; then the worker ends and the plain-text fallback reads the page. */
   extractMs: 10_000,
+  /** (Stage 12.4j) A PDF: the pages read (the first ones; the rest said), the time to read them in the worker (then the
+   * worker ends and the fetch fails), and the text's most characters (more is cut, said). */
+  pdfPages: 300,
+  pdfMs: 20_000,
+  pdfChars: 2 * MiB,
   /** Extraction workers at once; an idle one ends after this. */
   workers: 2,
   workerIdleMs: 5 * 60_000,

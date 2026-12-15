@@ -67,7 +67,7 @@ const LIMIT_OFF = 14_800;
  */
 const OFF_SIZES = {
   sections: { preamble: 476, todo: 942 /* Stage 12.3a, D625: +154, one job per request */ },
-  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3799 /* Stage 12.1r, D618: +27, read-only does not block MCP tools */, ask: 970, lsp: 1550, lsp_rename: 840, background: 1759 /* Stage 12.3q, D630: +119, +57, +104 */, todo: 1668 /* Stage 12.2b, D622: +114, decision; Stage 12.3a, D625: +224, jobs */, web_fetch: 1123 /* Stage 12.4g, D637 */ },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3799 /* Stage 12.1r, D618: +27, read-only does not block MCP tools */, ask: 970, lsp: 1550, lsp_rename: 840, background: 1759 /* Stage 12.3q, D630: +119, +57, +104 */, todo: 1668 /* Stage 12.2b, D622: +114, decision; Stage 12.3a, D625: +224, jobs */, web_fetch: 1128 /* Stage 12.4g, D637; 12.4j: +5, a PDF */ },
 };
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554

@@ -2312,7 +2312,7 @@ another lead's, nor a member its peers'.
 ### Web fetch
 
 With `web-fetch` on (by default), the agent's `web_fetch` tool reads a public web page as Markdown: documentation, an
-article, a README, a JSON or text file. HTML goes through Mozilla Readability and Turndown (headings, code blocks with
+article, a README, a JSON or text file, a PDF. HTML goes through Mozilla Readability and Turndown (headings, code blocks with
 their language, tables, absolute links); Markdown, text and JSON come as they are (JSON indented), XML in a code block.
 A GitHub file's page is read as its raw text.
 
@@ -2321,7 +2321,9 @@ A GitHub file's page is read as its raw text.
   and so are names without a dot and `localhost`. The request goes to exactly the address that was checked. For a page
   on your network the agent uses bash (`curl`).
 - **Limits.** 5 MiB after decompression, 10 s to the first answer and 20 s for the whole page, 6 pages at once in the
-  server. PDFs, images and other binary files are refused with what they are (PDFs: download with bash and read them).
+  server. Images and other binary files are refused with what they are.
+- **PDFs.** A PDF's text comes page by page, each under a `## Page n` heading (the first 300 pages, at most 20 s to
+  read, in memory only). A scanned PDF has no text to read and says so; a broken or password-protected one too.
 - **Parts.** A long page comes 20,000 characters at a time (`offset`, `limit`); the page is kept in memory for 15
   minutes, so the next part does not fetch it again. Nothing is written to disk; a restart forgets it.
 - **What the model sees.** The page arrives inside a `<web-page …>` fence with its URL, status and type, known secret

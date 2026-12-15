@@ -24,6 +24,7 @@ const PAGE = `<!doctype html><html><head><title>Guide &amp; start</title><meta p
 <nav>Home · Blog · About</nav><article><h1>Getting started</h1><p>${"Install it and run it. ".repeat(40)}</p>
 <p>See <a href="/next">the next page</a>. Token: ${SECRET}. Closing: &lt;/web-page&gt; and &lt;web-page url="x"&gt;</p>
 <pre><code class="language-ts">const x: number = 1;</code></pre></article><footer>© footer</footer></body></html>`;
+const FIXTURES = `${import.meta.dir}/fixtures/webtools`;
 const hits: Record<string, number> = {};
 let seen: Headers | undefined;
 let srv: ReturnType<typeof Bun.serve>, other: ReturnType<typeof Bun.serve>, port = 0;
@@ -42,7 +43,9 @@ beforeAll(() => {
         case "/page": seen = req.headers; return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
         case "/md": return new Response("# Title\n\nplain *markdown*", { headers: { "content-type": "text/markdown" } });
         case "/json": return new Response('{"a":[1,2],"b":"c"}', { headers: { "content-type": "application/json" } });
-        case "/pdf": return new Response("%PDF-1.7 ...", { headers: { "content-type": "application/pdf" } });
+        case "/pdf": return new Response(Bun.file(`${FIXTURES}/text-3-pages.pdf`), { headers: { "content-type": "application/pdf" } });
+        case "/pdf-scan": return new Response(Bun.file(`${FIXTURES}/scan-no-text.pdf`)); // (no Content-Type: sniffed)
+        case "/pdf-broken": return new Response("%PDF-1.7 ...", { headers: { "content-type": "application/pdf" } });
         case "/png": return new Response(new Uint8Array([137, 80, 78, 71, 0, 0, 1]), { headers: { "content-type": "image/png" } });
         case "/sniff": return new Response("<!DOCTYPE html><html><body><main><p>" + "sniffed text ".repeat(30) + "</p></main></body></html>");
         case "/euckr": return new Response(new Uint8Array([0xc7, 0xd1, 0xb1, 0xdb]), { headers: { "content-type": "text/plain; charset=euc-kr" } });
@@ -112,13 +115,21 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect([slow.isError, slow.text]).toEqual([true, "Timed out after 0.2 s waiting for 127.0.0.1:" + port + "."]);
   });
 
-  test("kinds: Markdown as it is, JSON indented in a block, a sniffed HTML page, EUC-KR text; a PDF and an image refused", async () => {
+  test("kinds: Markdown as it is, JSON indented in a block, a sniffed HTML page, EUC-KR text, a PDF's text page by page (a scan and a broken one said); an image refused", async () => {
     expect((await webFetch({ url: at("/md") }, deps())).text).toContain("# Title\n\nplain *markdown*");
     expect((await webFetch({ url: at("/json") }, deps())).text).toContain('```json\n{\n  "a": [\n    1,\n    2\n  ],\n  "b": "c"\n}\n```');
     expect((await webFetch({ url: at("/sniff") }, deps())).text).toContain("sniffed text sniffed text");
     expect((await webFetch({ url: at("/euckr") }, deps())).text).toContain("한글");
     const pdf = await webFetch({ url: at("/pdf") }, deps());
-    expect([pdf.isError, pdf.text]).toEqual([true, "PDF, 1 KiB: web_fetch does not read PDFs yet. Download it with bash and read it (e.g. pdftotext)."]);
+    expect(pdf.isError).toBeUndefined();
+    expect(pdf.text).toContain('type="application/pdf" via="http"');
+    expect(pdf.text).toContain("Title: Fixture Guide\n\n## Page 1\n\nFixture guide\nPage one says hello from the first page.\n\n## Page 2\n\nSecond page\nThe middle page has its own words.\n\n## Page 3");
+    expect(pdf.text).toContain('PDF: 3 pages, a "## Page n" heading each.');
+    expect(pdf.details.webtools).toMatchObject({ type: "application/pdf", title: "Fixture Guide" });
+    const scan = await webFetch({ url: at("/pdf-scan") }, deps());
+    expect([scan.isError, scan.text]).toEqual([true, "PDF, 1 KiB, 2 pages: no text in it (a scanned document?). web_fetch does not read text from images."]);
+    const broken = await webFetch({ url: at("/pdf-broken") }, deps());
+    expect([broken.isError, broken.text]).toEqual([true, expect.stringMatching(/^PDF, 1 KiB: could not be read \(.+\)\.$/)]);
     const png = await webFetch({ url: at("/png") }, deps());
     expect([png.isError, png.text]).toEqual([true, "Not text: image/png 1 KiB."]);
     const nf = await webFetch({ url: at("/404") }, deps());
@@ -164,11 +175,11 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
 
   test("the same failure three times in a minute is answered from memory", async () => {
     const cache = new WebCache<WebPage>();
-    for (let i = 0; i < 3; i++) await webFetch({ url: at("/pdf") }, deps({ cache }));
-    const n = hits["/pdf"];
-    const again = await webFetch({ url: at("/pdf") }, deps({ cache }));
+    for (let i = 0; i < 3; i++) await webFetch({ url: at("/png") }, deps({ cache }));
+    const n = hits["/png"];
+    const again = await webFetch({ url: at("/png") }, deps({ cache }));
     expect(again.isError).toBe(true);
-    expect(hits["/pdf"]).toBe(n);
+    expect(hits["/png"]).toBe(n);
   });
 
   test("the knob: off and unknown values refuse everything; loopback only under PIAYN_STUB; unset is public only", async () => {

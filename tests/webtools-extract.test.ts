@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { cleanEnv } from "./helpers/env.ts";
 import { htmlToMarkdown } from "../src/webtools/html.ts";
-import { contentKind, cutPart, decodeText, extractHtml, extractWorkers, needsRender, pageStats, plainTextOf } from "../src/webtools/extract.ts";
+import { contentKind, cutPart, decodeText, extractHtml, extractPdf, extractWorkers, needsRender, pageStats, plainTextOf } from "../src/webtools/extract.ts";
 import { WebCache } from "../src/webtools/cache.ts";
 
 cleanEnv();
@@ -49,6 +49,23 @@ describe("web_fetch extraction (Stage 12.4g, D637)", () => {
     expect(cut.plain).toBe(true);
     expect(cut.markdown).toStartWith("# T\nLorem ipsum");
     expect(extractWorkers()).toBe(0);
+  });
+
+  test("(12.4j) a PDF in the worker: a heading per page and a part ends at a page; the page cap; no text, broken, past its time", async () => {
+    const pdf = new Uint8Array(await Bun.file(`${import.meta.dir}/fixtures/webtools/text-3-pages.pdf`).arrayBuffer());
+    const r = await extractPdf(pdf);
+    if ("failed" in r) throw new Error(r.failed);
+    expect(r).toMatchObject({ title: "Fixture Guide", pages: 3, read: 3, notes: [] });
+    expect(r.markdown).toStartWith("## Page 1\n\nFixture guide\nPage one says hello from the first page.\n\n## Page 2\n\n");
+    expect(r.markdown).toEndWith("## Page 3\n\nThird page\nThe last page ends the fixture.");
+    expect(cutPart(r.markdown, 0, 100, 100).text).toEndWith("first page.");
+    expect(pdf[0]).toBe(0x25); // (the caller's bytes are not taken: a copy went to the worker)
+    const two = await extractPdf(pdf, undefined, 2);
+    expect(two).toMatchObject({ pages: 3, read: 2, notes: ["Read the first 2 of 3 pages."] });
+    const scan = new Uint8Array(await Bun.file(`${import.meta.dir}/fixtures/webtools/scan-no-text.pdf`).arrayBuffer());
+    expect(await extractPdf(scan)).toEqual({ failed: "no-text", pages: 2 });
+    expect(await extractPdf(new TextEncoder().encode("%PDF-1.7 not really"))).toEqual({ failed: "broken", why: expect.stringContaining("Invalid PDF") });
+    expect(await extractPdf(pdf, 0)).toEqual({ failed: "timeout" });
   });
 
   test("kinds and charsets: by Content-Type, else sniffed; the header's charset, then <meta charset>, then UTF-8", () => {
