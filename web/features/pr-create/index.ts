@@ -4,7 +4,7 @@
 // (or a folder ahead of its push) opens the push sheet first (web/features/push openPush(remote, {onPushed})), which
 // goes on to the PR sheet once pushed; the PR sheet (place "layers" 114) previews and creates exactly what it showed.
 // Its switch is on Settings > Extensions' GitHub card. All of it lazy (./parts.tsx with the tab, ./PrSheet.tsx on the
-// first press): the first chunk holds these lines only (the first screen's budget).
+// first press): the first chunk holds these lines only.
 import { createElement, lazy, useSyncExternalStore } from "react";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";

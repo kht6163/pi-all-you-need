@@ -199,7 +199,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       return chunk(import("./att-later.ts")).then((m) => m.restore(state, { env, sid, keptChecked, keptWaiting, listOf, nextKey: c.nextKey, tokenFor: c.tokenFor, touched: c.touched }));
     },
     /** Uploads `a` after the ones before it (one at a time per tab; PiP's images too: `after` follows its changes). */
-    // (Stage 12.4p) the upload's code is a lazy chunk (./att-later.ts), fetched with the first file: the first screen's budget
+    // (Stage 12.4p) the upload's code is a lazy chunk (./att-later.ts), fetched with the first file
     enqueue(id: string, a: Att, after: () => void = () => c.touched(id)) {
       chain = chain.then(() => chunk(import("./att-later.ts")).then((m) => m.upload(id, a, after, { env, show: () => { if (id === sid()) c.show(); } }))).catch(() => {});
     },

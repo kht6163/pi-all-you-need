@@ -50,7 +50,6 @@ const { setStores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 await import("../web/features/new-session/index.ts");
 const M = await import("../web/features/new-session/model.ts");
-const Late = await import("../web/features/new-session/late.ts"); // (Stage 12.4m: the env menu, the old option's drop)
 const { port } = await import("../web/core/ports.ts");
 const P = new Proxy({}, { get: (_t, n: string) => port(n) }) as Record<string, unknown>; // (Stage 8.9g: the page's ports)
 const picker: unknown[][] = [];
@@ -82,18 +81,18 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     expect(["ownWorktree" in pageStores().ui.getState(), "loadOwnWorktree" in M]).toEqual([false, false]);
   });
 
-  test("(Stage 10.3d, D484, the owner's answer 4) the old browser-wide option is dropped (at the first idle after boot since Stage 12.4m): its key goes; where it was on, one line once the projects are known says where the choice is now", () => {
+  test("(Stage 10.3d, D484, the owner's answer 4) the old browser-wide option is dropped: its key goes; where it was on, one line once the projects are known says where the choice is now", () => {
     L().setState({ projectsLoaded: false });
     localStorage.setItem("piayn.ownWorktree", "1");
-    Late.dropOldOption();
+    M.dropOldOption();
     expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
     L().setState({ projectsLoaded: true });
     L().setState({ rev: 1 });
     expect(page.log).toEqual([["notice", tt("worktree.moved"), "info"]]);
     page.log = [];
     localStorage.setItem("piayn.ownWorktree", "0");
-    Late.dropOldOption();
-    Late.dropOldOption();
+    M.dropOldOption();
+    M.dropOldOption();
     expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
   });
 

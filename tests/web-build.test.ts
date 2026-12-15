@@ -3,7 +3,8 @@
 // fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module (no lib IIFE since 8.8o),
 // the cache (reuse, one build under the lock, a stale lock, a failed build served by the last good one, pruning), the
 // page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
-// or style on the page) and the first screen's size budget.
+// or style on the page) and the first stylesheet's and dictionary part's size budget (no first-screen JS size limit
+// since Stage 12.4r, D640).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,53 +18,6 @@ import { callsIn } from "./helpers/fn-ast.ts";
 import { ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
-/**
- * The first screen's size budget, gzip (level 9) KB: every asset the page names (its scripts, stylesheet, the web
- * build's entry with its modulepreload chunks and, since Stage 8.8h, the icons' sprite it preloads) and the page itself (KB = 1024 bytes). Measured at Stage 8.1b: 507.4 KB
- * before the web build (app.js 241.5, lib.js 111.5, app.css 69.4, ko dictionary 64.7, page 17.3, i18n.js 2.6, theme.js
- * 0.3); the web build may add WEB_FIRST_KB (React with react-dom and zustand: 65.2 in this file's fixture). While the frontend moves to React the
- * total may not grow past this; the goal once it has moved (wave 8.8) is FIRST_SCREEN_GOAL_KB. Stage 8.3x (integrator):
- * after wave 8.2 the total was 534.9 KB and the web build's first JS 91.7 KB. The parts on the first screen (chips,
- * the sidebar, the transcript, the composer) move to React next, so the web build's first JS grows while app.js
- * shrinks by more: WEB_FIRST_KB is now the goal's JS (200), and FIRST_SCREEN_KB comes down to 560 so the total keeps
- * shrinking.
- *
- * 8.8 end, measured and the road left (Stage 8.8x, wave 8.8 Z9, on 8.8w3 f56b148, ko page): the first screen 334.2 KB
- * (8.7's end 474.6; +54.2 over the goal 280), the web build's first JS 264.5 KB (+64.5 over the goal 200), the first
- * stylesheet 34.0 (budget 40), the first dictionary part 30.6 (budget 40). Each budget is now ceil(measured) + 5: it may
- * not grow past where wave 8.8 left it. The road to the goals (Z1e's and Z1f's records): web/lib/core.ts (about 91 KB
- * raw in the main chunk: every feature's helpers; its pane-only helpers in core-*.ts as X-first.ts did for 17 modules: done in 8.9a),
- * react-dom (about 65 gzip, stays), the first screen's features (transcript about 24 raw, sidebar 19, composer 13,
- * model-chip 11, ctx 10, background 9), the eager stores of ssh, background and design (as 8.8w3 did MCP's and Running's).
- * Stage 8.9a (D437, wave 8.9 K9): core.ts by topic (names used together) into core-*.ts, what only panes use in
- * core-pane.ts / core-pane-providers.ts out of the first chunk: core's raw in the first JS 91.2 -> 83.8 KB (the first
- * screen uses most of it: the transcript's Markdown, highlighting and tool cards, the sidebar, the composer), the first
- * screen 334.2 -> 331.7,
- * the first JS 264.5 -> 262.2; both budgets ceil + 5 again. Stage 8.9i (D438, one React root; web/core/bridge.ts gone):
- * 331.4 (ceil + 5 = 337, the same).
- * Wave 9.1 (D442, design .wt/notes/design-9.1-size.md): what the first screen does not show is lazy, preloaded once
- * the first screen is drawn (9.1f: Settings > General, the session and project menus' bodies, the fork menu, the usage
- * sheet's requests), the conditional features' stores keep their state and load their requests later (9.1g: ssh,
- * background, design, session tags), the highlighting grammars come after the first draw (9.1h: plain text first,
- * painted in place). Measured on bf7de3a5: 318.0 (ceil + 5 = 323). The road left (the design's 3.2/3.3): file by file
- * about 300 / 235 at the end (peek, the sheets' frames); 280 needs a late stage for whole feature folders (D432 turned,
- * a D443 candidate), 200 needs another runtime than react-dom (64.7 KB of the first JS).
- */
-export const FIRST_SCREEN_KB = 319; // (Stage 12.1e, W9: 316.5 -> 311.8 measured, lowered by as much; Stage 9.9a, D464: 323 once the top chips went into the lazy overview; was 325 for a while, user 2026-12-06 Q11)
-/**
- * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
- * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
- * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
- * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 262.2, ceil + 5 again;
- * Stage 8.9i (D438): 261.9, ceil + 5 = 267; wave 9.1 (D442): 249.6, ceil + 5 = 255; Stage 12.1e (W9: the background,
- * teams, PiP, SSH and design parts not on the first screen lazy): 252.5 -> 248.8, lowered by as much (252); the goal 200
- * is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
- */
-export const WEB_FIRST_KB = 252;
-/** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
-export const FIRST_SCREEN_GOAL_KB = 280;
-/** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
-export const WEB_FIRST_GOAL_KB = 200;
 /**
  * (Stage 8.8x, wave-8.8 decisions 3 and 10) the first stylesheet the page links and the first dictionary part it
  * carries, each at most this, gzip KB (8.8 end: 34.0 and 32.6 in ko). The dictionary is 40, not 32: err.* is in its
@@ -519,26 +473,7 @@ describe("a server", () => {
   });
 });
 
-describe("the first screen's size budget (gzip)", () => {
-  const base = tmpHome("piayn-web-size-");
-  test(`the page and what it names: at most ${FIRST_SCREEN_KB} KB; the web build's own first JS at most ${WEB_FIRST_KB} KB, React's fixture too`, async () => {
-    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
-    expect(r.ok).toBe(true);
-    const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
-    const page = await serve(new Request("http://x/"), "/")!.text();
-    let total = gz(new TextEncoder().encode(page));
-    // (Stage 8.8h) each file once: the icons' sprite is named by its preload and by every <use href="…#i-x">
-    for (const url of new Set([...page.matchAll(/(?:src|href)="(\/assets\/[^"#]+)/g)].map((m) => m[1]!))) total += gz(new Uint8Array(await serve(new Request(`http://x${url}`), url!)!.arrayBuffer()));
-    const first = (b: WebBundle) => [b.main, ...b.preload].reduce((s, n) => s + gz(b.files.find((f) => f.name === n)!.body), 0);
-    const fx = await buildWeb(fixture(join(base, "fx")));
-    const kb = (n: number) => Math.round(n / 102.4) / 10;
-    const js = r.bundle ? first(r.bundle) : 0;
-    const off = (n: number, goal: number) => `${n > goal * 1024 ? "+" : ""}${kb(n - goal * 1024)} KB from the goal ${goal}`;
-    console.log(`first screen ${kb(total)} KB gzip (budget ${FIRST_SCREEN_KB}, ${off(total, FIRST_SCREEN_GOAL_KB)}); web first JS ${kb(js)} KB (budget ${WEB_FIRST_KB}, ${off(js, WEB_FIRST_GOAL_KB)}), React fixture ${kb(first(fx))} KB`);
-    expect(total).toBeLessThanOrEqual(FIRST_SCREEN_KB * 1024);
-    expect(r.bundle ? first(r.bundle) : 0).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
-    expect(first(fx)).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
-  });
+describe("the first stylesheet's and dictionary part's size budget (gzip)", () => {
   test(`(Stage 8.8x) the first stylesheet at most ${FIRST_CSS_KB} KB, the page's first dictionary part at most ${FIRST_DICT_KB} KB, in every language`, async () => {
     const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
     expect(r.ok).toBe(true);
