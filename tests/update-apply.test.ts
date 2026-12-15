@@ -211,8 +211,10 @@ describe.skipIf(!have)("apply", () => {
     expect(() => gitIn(dir, ["symbolic-ref", "-q", "HEAD"])).toThrow();
   });
 
-  test("refused before anything moves: another branch, changed files, a merge under way, a detached commit that is no release, not a checkout of its own; with what to run by hand", async () => {
-    const cases: Array<[string, (d: string) => string, string, Record<string, unknown>?]> = [
+  // (Stage 12.5f) one test() per case, here and below: a case is a checkout and an apply — about 16 processes from this
+  // file and the git server's (0.6–1 s on a loaded macOS runner). Nine or six of them in one test() reached the 5 s
+  // timeout there (CI run 49492630446), and the body went on after it against the git bun had killed.
+  const before: Array<[string, (d: string) => string, string, Record<string, unknown>?]> = [
       ["branch", (d) => { gitIn(d, ["switch", "-q", "-c", "feature"]); return d; }, "update_branch", { branch: "feature" }],
       ["dirty", (d) => { writeFileSync(join(d, "notes.txt"), "changed\n"); return d; }, "update_dirty", { count: 1, files: ["notes.txt"] }],
       ["merge", (d) => { writeFileSync(join(d, ".git", "MERGE_HEAD"), `${commitOf["2026.1.1"]}\n`); return d; }, "update_busy_repo"],
@@ -223,53 +225,74 @@ describe.skipIf(!have)("apply", () => {
       ["detached", (d) => { gitIn(d, ["commit", "-q", "--allow-empty", "-m", "mine"]); gitIn(d, ["checkout", "-q", "--detach"]); return d; }, "update_detached"],
       ["tarball", () => { const d = join(tmp, `tar-${++n}`); put(d, "package.json", "{}"); return d; }, "update_not_git"],
       ["tarball in a repository", () => { const outer = join(tmp, `outer-${++n}`); mkdirSync(outer); gitIn(outer, ["init", "-q"]); const d = join(outer, "piayn"); put(d, "package.json", "{}"); return d; }, "update_not_git"],
-    ];
-    for (const [name, make, code, params] of cases) {
-      const dir = make(checkout());
-      const before = existsSync(join(dir, ".git")) ? head(dir) : "";
-      const { apply, rec } = updater(dir);
-      const r: any = await refusal(apply("v2026.1.2"));
-      expect([name, r.code, r.status]).toEqual([name, code, 409]);
-      if (params) expect(r.params).toMatchObject(params);
-      if (code !== "update_not_git") expect(r.params.commands).toContain("git merge --ff-only v2026.1.2");
-      if (code === "update_branch") expect(r.params.commands[0]).toBe("git checkout main");
-      expect(rec.steps).toEqual([]);
-      if (before) expect(head(dir)).toBe(before);
-    }
+  ];
+  test.each(before)("refused before anything moves (%s): another branch, changed files, a merge under way, a detached commit that is no release, not a checkout of its own; with what to run by hand", async (...row) => {
+    const [name, make, code, params] = row; // (a 4th parameter of the callback is bun's done() for the 3-item rows)
+    const dir = make(checkout());
+    const was = existsSync(join(dir, ".git")) ? head(dir) : "";
+    const { apply, rec } = updater(dir);
+    const r: any = await refusal(apply("v2026.1.2"));
+    expect([name, r.code, r.status]).toEqual([name, code, 409]);
+    if (params) expect(r.params).toMatchObject(params);
+    if (code !== "update_not_git") expect(r.params.commands).toContain("git merge --ff-only v2026.1.2");
+    if (code === "update_branch") expect(r.params.commands[0]).toBe("git checkout main");
+    expect(rec.steps).toEqual([]);
+    if (was) expect(head(dir)).toBe(was);
   });
 
-  test("refused after the fetch: local commits (not a fast-forward), already there; GitHub's id differs; a local tag of that name; another version inside", async () => {
-    let dir = checkout();
+  test("refused after the fetch: local commits (not a fast-forward)", async () => {
+    const dir = checkout();
     gitIn(dir, ["commit", "-q", "--allow-empty", "-m", "mine"]);
-    let before = head(dir);
+    const was = head(dir);
     expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_not_ff", status: 409, params: { shallow: false } });
-    expect(head(dir)).toBe(before);
-    dir = checkout();
+    expect(head(dir)).toBe(was);
+  });
+
+  test("refused after the fetch: already there", async () => {
+    const dir = checkout();
     await updater(dir).apply("v2026.1.2");
     expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_none", status: 409 });
-    dir = checkout();
-    before = head(dir);
-    gh.tagRefs.set("v2026.1.2", { sha: "0".repeat(40), type: "tag" });
-    try {
-      const r: any = await refusal(updater(dir).apply("v2026.1.2"));
-      expect(r).toMatchObject({ code: "update_tag_mismatch", status: 502, params: { fetched: tagObj["2026.1.2"], listed: "0".repeat(40) } });
-      expect(head(dir)).toBe(before);
-    } finally { gh.tagRefs.set("v2026.1.2", { sha: tagObj["2026.1.2"]!, type: "tag" }); }
-    dir = checkout();
+  });
+
+  test("refused after the fetch: GitHub's id of the tag differs", async () => {
+    const dir = checkout();
+    const was = head(dir);
+    // GitHub's answer for this updater only (a shared gh.tagRefs changed here would be every test's while this one runs)
+    const getJson = (url: string) => (url.endsWith("/git/ref/tags/v2026.1.2") ? Promise.resolve({ ref: "refs/tags/v2026.1.2", object: { sha: "0".repeat(40), type: "tag" } }) : getGithubJson(url));
+    const r: any = await refusal(updater(dir, { getJson }).apply("v2026.1.2"));
+    expect(r).toMatchObject({ code: "update_tag_mismatch", status: 502, params: { fetched: tagObj["2026.1.2"], listed: "0".repeat(40) } });
+    expect(head(dir)).toBe(was);
+  });
+
+  test("refused after the fetch: a local tag of that name", async () => {
+    const dir = checkout();
     gitIn(dir, ["tag", "v2026.1.2"]); // a local tag of that name, on another object
     expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_tag_mismatch", status: 502, params: { local: true } });
     expect(gitIn(dir, ["rev-parse", "v2026.1.2"]).trim()).toBe(commitOf["2026.1.1"]); // not overwritten
-    dir = checkout();
+  });
+
+  test("refused after the fetch: another version inside", async () => {
+    const dir = checkout();
     expect(await refusal(updater(dir).apply("v2026.1.4"))).toMatchObject({ code: "update_tag_mismatch", params: { version: "2026.1.9" } });
     expect(head(dir)).toBe(commitOf["2026.1.1"]);
   });
 
-  test("a redirecting git server, or the checkout's url.insteadOf to elsewhere: update_fetch, nothing moved", async () => {
-    let dir = checkout();
-    gh.answer = (_req, url) => (url.pathname.startsWith("/git/") ? new Response(null, { status: 302, headers: { location: "http://127.0.0.1:1/x" } }) : undefined);
-    try { expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_fetch", status: 502 }); } finally { gh.answer = undefined; }
+  test("a redirecting git server: update_fetch, nothing moved", async () => {
+    const dir = checkout();
+    // a git server of this test's own (gh.answer would redirect every test's fetch while this one runs)
+    const asked: string[] = [];
+    const redirect = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => { asked.push(new URL(req.url).pathname); return new Response(null, { status: 302, headers: { location: "http://127.0.0.1:1/x" } }); } });
+    try {
+      const s = updateSource(`http://127.0.0.1:${redirect.port}/${REPO}`, true).source!;
+      expect(await refusal(updater(dir, { source: s }).apply("v2026.1.2"))).toMatchObject({ code: "update_fetch", status: 502 });
+    } finally { await redirect.stop(true); }
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((p) => p.startsWith(`/git/${REPO}.git/`))).toBe(true); // the fetch asked the git side, which redirected
     expect(head(dir)).toBe(commitOf["2026.1.1"]);
-    dir = checkout();
+  });
+
+  test("the checkout's url.insteadOf to elsewhere: update_fetch, nothing moved", async () => {
+    const dir = checkout();
     gitIn(dir, ["config", "url.http://127.0.0.1:1/.insteadOf", source().git]);
     const r: any = await refusal(updater(dir).apply("v2026.1.2"));
     expect(r).toMatchObject({ code: "update_fetch", status: 502 });
