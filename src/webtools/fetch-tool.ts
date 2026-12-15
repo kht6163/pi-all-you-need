@@ -8,7 +8,9 @@
 // `render` (design §3.5, revision 1): "never" gives what HTTP gave; "always" renders the page's JavaScript first; "auto"
 // (default) renders only a page needsRender judges empty (never a bot check: said under the text), keeping the HTTP
 // result when the rendered one is shorter. The renderer is one hook, WebFetchDeps.render (Obscura: C, Stage 12.4i);
-// without it "always" fails with NO_RENDERER and "auto" says under the text that the page may need JavaScript.
+// without it "always" fails with NO_RENDERER and "auto" says under the text that the page may need JavaScript. (Stage
+// 12.4i) The server's hook (src/webtools/renderer.ts renderPage) throws RenderUnavailable when it cannot render now (not
+// installed, its canary failed, busy): "always" fails with its sentence, "auto" keeps the HTTP result and says why.
 //
 // Offered while the switch "web-fetch" (order 55, on by default, D637 Q1) is on (src/agent.ts switched). A read: plan
 // mode and read-only sessions let it through (src/plan.ts registerReadOnlyCheck).
@@ -22,7 +24,7 @@ import { Semaphore } from "../semaphore.ts";
 import { pkgVersion } from "../version.ts";
 import type { LookupFn } from "../addresses.ts";
 import { WEBTOOLS_LIMITS, webNet, type WebNet } from "./limits.ts";
-import { checkWebUrl, plainTextUrl, sizeText, WebFailure, webGet, type WebGetOptions, type WebGot } from "./net.ts";
+import { checkWebUrl, plainTextUrl, RenderUnavailable, sizeText, WebFailure, webGet, type WebGetOptions, type WebGot } from "./net.ts";
 import { contentKind, cutPart, decodeText, extractHtml, extractPdf, mimeOf, needsRender, pageStats, type RenderNeed } from "./extract.ts";
 import { WebCache } from "./cache.ts";
 import type { WebFetchCall } from "./card.ts";
@@ -206,7 +208,8 @@ async function autoRender(page: WebPage, deps: WebFetchDeps, signal?: AbortSigna
     if (r.markdown.length > page.markdown.length) return { ...r, url: page.url, redirects: page.redirects.length ? page.redirects : r.redirects };
     return page;
   } catch (e) {
-    return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); rendering failed: ${errLine(e, 160)}`] };
+    if (e instanceof RenderUnavailable) return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); rendering is unavailable: ${e.why}.`] };
+    return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); rendering failed: ${e instanceof WebFailure ? e.message : errLine(e, 160)}`] };
   }
 }
 

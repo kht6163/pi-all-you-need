@@ -4,6 +4,8 @@
  * objects, which ran in a bwrap jail before), and with them every program the server starts for itself to check
  * something. One place, so the way leftovers are caught changes here alone (wave 6.4, D350: the server
  * becomes a systemd user service whose cgroup is the outer net; this stays its inner one).
+ * (Stage 12.4i, D637) The web renderer (Obscura, src/webtools/renderer.ts runObscura: one `obscura fetch` per page, its
+ * every connection through piayn's address-checking proxy) runs here too.
  *
  * A launch gets:
  *  - exactly the environment it is given (Bun.spawn's env is the whole environment: nothing of the server's);
@@ -39,7 +41,7 @@ export type HostLaunch = {
   cwd: string;
   /** data/run/pgids: where the group file goes. */
   pgids: string;
-  /** The group file's name: <tag>-<pid> (push, archify, antigravity). */
+  /** The group file's name: <tag>-<pid> (push, archify, antigravity, obscura). */
   tag: string;
   /** In front of the program (push: its limits). */
   prefix?: readonly string[];
@@ -93,9 +95,10 @@ export type HostRunResult = { code: number | null; stdout: string; stderr: strin
  * exits, what it left in its group is killed too and its pipes are read for at most PIPE_GRACE_MS more (still held then: truncated).
  * Rejects (nothing started) when the signal is already aborted or the program cannot start.
  */
-export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: number; signal?: AbortSignal }): Promise<HostRunResult> {
+export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: number; signal?: AbortSignal; onSpawn?: (pid: number) => void }): Promise<HostRunResult> {
   if (o.signal?.aborted) throw new Error("aborted");
   const h = hostSpawn(o);
+  o.onSpawn?.(h.proc.pid); // (the renderer: its group's memory watched)
   let timedOut = false, killed = false;
   const kill = () => { killed = true; h.kill(); };
   const timer = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);

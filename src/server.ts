@@ -72,6 +72,7 @@ import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Upl
 import { SSE_RETRY_MS, type Early } from "./early-listen.ts"; // the port, open since bin/piayn.ts took the lock (Stage 11.9l, D595)
 import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
+import { setRendererHome } from "./webtools/renderer.ts"; // web_fetch's renderer (Stage 12.4i, D637)
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
 import { skillJobRunning } from "./skills/job.ts";
 import { createSkillModes } from "./skills/modes.ts";
@@ -460,6 +461,7 @@ export async function serve(opts: ServeOptions) {
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
+  setRendererHome({ dir: join(paths.data, "webtools"), pgids: paths.pgids, log }); // web_fetch's renderer (Stage 12.4i, D637, src/webtools/renderer.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent, pgids: paths.pgids });

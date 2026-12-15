@@ -108,6 +108,17 @@ jobs:
           if [ -d "$dir" ]; then sudo mkdir -p /usr/local/share/fonts/piayn; sudo cp "$dir"/*.ttc /usr/local/share/fonts/piayn/; sudo fc-cache -f /usr/local/share/fonts/piayn; fi
           fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
+      # (Stage 12.4i, D637 Q10) The real renderer for tests/webtools-render.test.ts (the proxy's and the canary's proof with
+      # a control that shows the attack landing): Obscura's pinned release, checked against its pinned sha256
+      # (src/webtools/obscura-pin.ts) by scripts/fetch-obscura.ts, kept in the Actions cache by its version and hash. In every
+      # job (the file is in whichever shard bun gives it); PIAYN_TEST_RENDER_REQUIRED below makes a skip a failure.
+      - name: the renderer's cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/piayn-test
+          key: obscura-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/webtools/obscura-pin.ts') }}
+      - name: the renderer
+        run: bun scripts/fetch-obscura.ts
       # (Stage 10.6ay, W1) tests/web-types.test.ts runs tsc --incremental with its build info in node_modules/.cache/piayn-tsc
       # (Stage 11.8x: and tests/src-types.test.ts, src/ and bin/, its own src.tsbuildinfo there):
       # kept between runs (a warm one checks only what changed; tsc itself sees a changed file, so a stale cache hides
@@ -230,6 +241,7 @@ jobs:
           PIAYN_TEST_KEEP_GOING: "1"
           PIAYN_TEST_SETUP_LOG: "1"
           PIAYN_AST_CACHE: "1"
+          PIAYN_TEST_RENDER_REQUIRED: "1"
       # The smoke (in one job per system): 20 steps, each with a server of its own under the work folder; on Linux 18 ok
       # and 2 skip (7 and 19 are macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners
       # have one; without, it skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the

@@ -7,6 +7,7 @@ import { AGY_EXTENSION, AGY_GUIDE, AGY_TOOL, createAntigravityTool, type AgyTool
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, BACKGROUND_TOOL, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createWebFetchTool, WEB_FETCH_EXTENSION } from "./webtools/fetch-tool.ts"; // web_fetch (Stage 12.4g, D637)
+import { renderPage } from "./webtools/renderer.ts"; // its JavaScript renderer (Stage 12.4i, D637)
 import { createLspTools, LSP_EXTENSION, LSP_RENAME_TOOL, LSP_TOOL, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool, keepOutput } from "./bash-tool.ts";
 import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
@@ -1471,7 +1472,7 @@ export async function openAgent(opts: AgentOptions) {
   const todoExt = defineExtension({ name: "piayn-todo", tools: [createTodoTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
   switched(TODO_EXTENSION, todoExt);
   /** (Stage 12.4g, D637) web_fetch (src/webtools/fetch-tool.ts: public pages as Markdown) follows the web-fetch switch the same way (on by default). */
-  const webFetchExt = defineExtension({ name: "piayn-web-fetch", tools: [createWebFetchTool() as any] });
+  const webFetchExt = defineExtension({ name: "piayn-web-fetch", tools: [createWebFetchTool({ render: renderPage }) as any] }); // (12.4i: Obscura, src/webtools/renderer.ts)
   switched(WEB_FETCH_EXTENSION, webFetchExt);
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */

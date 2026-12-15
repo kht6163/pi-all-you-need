@@ -12,6 +12,10 @@ import { netAllows, WEBTOOLS_LIMITS, type WebNet } from "./limits.ts";
 
 /** A refused or failed request: one sentence for the model (a tool's error result, never a refusal code: design §6.2). */
 export class WebFailure extends Error {}
+/** (Stage 12.4i) Rendering is not available (no renderer, its canary failed, busy, web requests off): `why` said under the HTTP result. */
+export class RenderUnavailable extends WebFailure {
+  constructor(readonly why: string) { super(`Rendering is off: ${why}.`); }
+}
 const fail = (text: string): never => { throw new WebFailure(text); };
 
 /** `raw` as a URL web_fetch may ask for: http(s), no user info, at most urlMax characters; the fragment dropped. */

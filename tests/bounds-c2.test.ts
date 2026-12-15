@@ -70,6 +70,8 @@ describe("the listen registry (B9)", () => {
     "src/bind.ts": { n: 1, why: "listenError's probe after a failed Bun.serve (Stage 11.9n): binds and lets go at once, the port is never this process's", check: (t) => /Bun\.listen\(\{ hostname: host, port, socket: \{ data\(\) \{\} \} \}\)\.stop\(true\);/.test(t) },
     "src/stub-models.ts": { n: 1, why: "the stub sign-in's callback port", check: (t) => /Bun\.listen\([^\n]*\n\s*const forget = registerListen\(server\.port\)/.test(t) },
     "src/ssh/relay-client.ts": { n: 2, why: "a unix socket (createServer + listen(sock)), no TCP port", check: (t) => t.includes("server!.listen(sock,") },
+    "src/webtools/socks.ts": { n: 2, why: "the renderer's proxy, one per rendering on 127.0.0.1:0 (Stage 12.4i)", check: (t) => /server\.listen\(0, "127\.0\.0\.1"[^\n]*\n\s*const port = [^\n]*\n\s*const forget = registerListen\(port\)/.test(t) },
+    "src/webtools/canary.ts": { n: 2, why: "the renderer canary's victim and page, for one check (Stage 12.4i)", check: (t) => (t.match(/registerListen\((victim|pageSrv)\.port!\)/g) ?? []).length === 2 },
     "src/mcp/manager.ts": { n: 1, why: "an MCP client's subscription (client.listen), no socket", check: (t) => t.includes("(client as any).listen({ toolsListChanged: true }") },
   };
   test("every listen in src/ and bin/ is in the table and registers", () => {

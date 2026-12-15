@@ -295,7 +295,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const run = ci.jobs.suite.steps.find((s: any) => s.name === "bun run test");
     expect(run.env).toEqual({ PIAYN_TEST_JOBS: "3", PIAYN_TEST_PART: "${{ matrix.part }}", PIAYN_TEST_E2E_APART: "${{ matrix.apart }}", PIAYN_TEST_SHARD: "${{ matrix.shard }}", PIAYN_TEST_SERIAL: "${{ matrix.serial }}",
       PIAYN_TEST_TIMINGS: "tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json", PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_KEEP_GOING: "1", PIAYN_TEST_SETUP_LOG: "1",
-      PIAYN_AST_CACHE: "1" });
+      PIAYN_AST_CACHE: "1", PIAYN_TEST_RENDER_REQUIRED: "1" });
     // (Stage 10.9e) the AST lints' cache is kept between runs, before the tests, keyed by the lint code it holds results of
     const astCache = ci.jobs.suite.steps.find((s: any) => s.name === "the AST lints' cache");
     expect([astCache.with.path, ci.jobs.suite.steps.indexOf(astCache) < ci.jobs.suite.steps.indexOf(run),
