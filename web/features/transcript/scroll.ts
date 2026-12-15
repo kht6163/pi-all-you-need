@@ -4,7 +4,15 @@
 //   (Stage 5.7p, D303; review R8 P6) The end moves after the state's scroll when an item's height comes later: an item
 // off screen is laid out with an estimate until it is drawn (content-visibility, web/styles/shell.css), an image or a diagram grows
 // when it loads. While the log follows, a change of #col's or #hist's size puts it at its end again; not within 500 ms
-// of a person's hand in the log (a card opened at the end stays where it was opened; the next state follows, as before).
+// of a press in the log with the log where it was pressed (a card opened at the end stays where it was opened; the next
+// state follows, as before).
+//   (Stage 12.4y, D642) Only a press holds it: a pointer or a touch down in the log or a key in it (a card opens by a
+// click, Enter or Space), and only while the log is where the press found it. Before, any hand (a wheel, a touch's
+// move, a key, the scrollbar) held it for 500 ms, so a scroll to the end then the last item growing (an answer
+// streaming, a tool card) left the log off its end, following with Jump to latest hidden, until another change came
+// (817 px, 12.4u). A wheel holds nothing; a press then a scroll (a finger's swipe, the scrollbar's thumb) has moved the
+// log, which is no card opened. When a press holds and the log is off its end, Jump to latest shows (`behind`: the
+// log follows still — the next state takes it to the end — but nothing else may come); at its end again it hides.
 // Every scroll here runs in a layout-safe place: at the frame after a state's synchronous draw (the hub's state handler
 // 70; RV6 #4: one layout a frame, not one a state, and none before the later handlers' changes) or in a ResizeObserver
 // callback.
@@ -43,17 +51,28 @@ const setStick = (on: boolean) => { if (S().stick !== on) stores().session.setSt
 
 /**
  * When a person last touched the log (pointer, wheel, touch, key); the e2e reads and sets it (__piayn.logTouchedAt;
- * setting it sets `handAt` too: a person's last hand or key, as of then).
+ * setting it sets `handAt` too: a person's last hand or key, as of then; and, Stage 12.4y, a press at the log's place now).
  */
 let touchedAt = -Infinity, handAt = -Infinity;
+/**
+ * (Stage 12.4y) The last press in the log (pointer or touch down, a key in it) and the log's place then; `behind`: a
+ * press held the log off its end while following (Jump to latest shows).
+ */
+let pressAt = -Infinity, pressTop = 0, behind = false;
+const press = (): void => { pressAt = performance.now(); pressTop = $("log")?.scrollTop ?? 0; };
+/** A press within 500 ms with the log where it was pressed (a card opened there stays). */
+const held = (log: HTMLElement): boolean => performance.now() - pressAt < 500 && Math.abs(log.scrollTop - pressTop) < 1;
 /** (Stage 12.4f) The landing whose scroll still moves (its landSeq; 0: none), and the frames that say it rests. */
 let landing = 0;
 export const LAND_REST = 10;
-export const logTouched = { get: (): number => touchedAt, set: (v: number): void => { touchedAt = v; handAt = v; } };
+export const logTouched = { get: (): number => touchedAt, set: (v: number): void => { touchedAt = v; handAt = v; pressAt = v; pressTop = $("log")?.scrollTop ?? 0; } };
 
-/** The Jump to latest button shows while the log does not follow, in the chat view of an open session. */
+/**
+ * The Jump to latest button shows while the log does not follow (or a press holds it off its end, Stage 12.4y), in the
+ * chat view of an open session.
+ */
 export function syncJump(): void {
-  const show = !S().stick && document.documentElement.dataset.view === "chat" && !!S().sid;
+  const show = (!S().stick || behind) && document.documentElement.dataset.view === "chat" && !!S().sid;
   const b = $("jump-latest");
   if (b && b.hidden === show) b.hidden = !show;
 }
@@ -75,6 +94,7 @@ export function logToEnd(log: HTMLElement | null = $("log")): void {
   if (!log || landing) return;
   log.scrollTop = log.scrollHeight;
   if (S().stick) settled();
+  if (behind) { behind = false; syncJump(); }
 }
 
 let endFrame = 0;
@@ -116,6 +136,7 @@ function landed(log: HTMLElement, seq: number): void {
 export function landLog(scroll: (log: HTMLElement) => void, end = false): void {
   const log = $("log"), seq = ++landSeq;
   handed = true; // (its scroll is the reader's)
+  behind = false;
   landing = end ? 0 : seq; // (Jump to latest's: to the end, where any scroll of ours to it may take it)
   setStick(end);
   syncJump();
@@ -139,10 +160,12 @@ export function installScroll(): void {
     if (S().stick && !handed) { if (gap >= 1) logToEnd(log); }
     else setStick(atBottom(log.scrollHeight, log.scrollTop, log.clientHeight));
     if (S().stick && gap < 1) settled();
+    if (gap < 1) behind = false;
     syncJump();
   }, { passive: true });
   for (const ev of ["pointerdown", "wheel", "touchstart", "touchmove", "keydown"]) log.addEventListener(ev, hand, { passive: true });
-  for (const ev of ["pointerdown", "touchstart"]) log.addEventListener(ev, () => { down = true; }, { passive: true });
+  for (const ev of ["pointerdown", "touchstart"]) log.addEventListener(ev, () => { down = true; press(); }, { passive: true });
+  log.addEventListener("keydown", press, { passive: true });
   log.addEventListener("pointermove", (e) => { if (e.buttons) hand(); }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel"]) addEventListener(ev, () => { if (down) { down = false; handAt = performance.now(); } }, { passive: true, capture: true });
   // (a key scrolls the log with the focus outside it, after a click in it: the next scroll is the reader's; typing in a
@@ -150,12 +173,15 @@ export function installScroll(): void {
   document.addEventListener("keydown", (e) => { if (!(e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) key(); }, { passive: true, capture: true });
   const end = new ResizeObserver(() => {
     // (while a scroll lands every item is drawn: the sizes change for it, and the landing places the log, landLog)
-    if (!S().stick || landing || log.classList.contains("log-drawn") || performance.now() - touchedAt < 500) return;
-    if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) logToEnd(log); else settled();
+    if (!S().stick || landing || log.classList.contains("log-drawn")) return;
+    const off = log.scrollHeight - log.scrollTop - log.clientHeight > 0.5;
+    // (Stage 12.4y) a press holds it where it was pressed: Jump to latest shows while it is off its end
+    if (held(log)) { if (off !== behind) { behind = off; syncJump(); } return; }
+    if (off) logToEnd(log); else settled();
   });
   for (const id of ["col", "hist"]) { const n = $(id); if (n) end.observe(n); }
   // (Stage 12.4f) another session opened: a landing in the last one's log does not decide this one's following
-  stores().session.subscribe((s, p) => { if (s.sid !== p.sid) landing = 0; });
+  stores().session.subscribe((s, p) => { if (s.sid !== p.sid) { landing = 0; behind = false; } });
   const jump = $("jump-latest");
   if (jump) jump.onclick = () => {
     landLog((l) => l.scrollTo({ top: l.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), true);

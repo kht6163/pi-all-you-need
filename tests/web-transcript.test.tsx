@@ -356,6 +356,27 @@ describe("following the end (scroll.ts)", () => {
     scroll.logTouched.set(-Infinity);
     watch!();
     expect(b.log.scrollTop).toBe(2050);
+    // (Stage 12.4y, D642) a reader's wheel to the end, then the last item grows at once (an answer streaming): followed,
+    // at the end (before, any hand held it for 500 ms: off its end, following, no Jump to latest)
+    b.log.dispatchEvent(new Event("wheel")); b.log.scrollTop = 1500; b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([false, false, 1500]);
+    b.log.dispatchEvent(new Event("wheel")); b.log.scrollTop = 2050; b.log.dispatchEvent(new Event("scroll"));
+    b.grow(70); watch!();
+    expect(stickJump()).toEqual([true, true, 2120]);
+    // a press then a scroll (the scrollbar's thumb dragged to the end, a finger's swipe): the log moved, no card opened
+    b.log.dispatchEvent(new Event("wheel")); b.log.scrollTop = 1700; b.log.dispatchEvent(new Event("scroll"));
+    b.log.dispatchEvent(new Event("pointerdown")); b.log.scrollTop = 2120; b.log.dispatchEvent(new Event("scroll")); dispatchEvent(new Event("pointerup"));
+    b.grow(30); watch!();
+    expect(stickJump()).toEqual([true, true, 2150]);
+    // a click at the end (a card opened): it stays where it was opened, Jump to latest shown while the log is off its
+    // end; later (no press within 500 ms) a growth takes it to the end, Jump to latest hidden
+    b.log.dispatchEvent(new Event("pointerdown")); dispatchEvent(new Event("pointerup"));
+    b.grow(40); watch!();
+    expect(stickJump()).toEqual([true, false, 2150]);
+    scroll.logTouched.set(-Infinity);
+    watch!();
+    expect(stickJump()).toEqual([true, true, 2190]);
+    b.grow(-140); b.log.scrollTop = 2050;
     // (Stage 12.1u) a key typed in a box scrolls no log: the scroll event of ours stays ours; a key elsewhere (the log
     // scrolled by keys) and a landing (Find, the context panel) make the next scroll the reader's
     document.getElementById("text")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));

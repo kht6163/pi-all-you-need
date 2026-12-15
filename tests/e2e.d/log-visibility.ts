@@ -122,17 +122,33 @@ export default [
       await page.eval(FRAMES);
       try { await page.until(END, "the grown end followed", 2000); }
       catch (e) { throw new Error(`${(e as Error).message}: ${JSON.stringify(await page.eval(`({ scrolls: window.__e2eLVScrolls, touched: Math.round(performance.now() - __piayn.logTouchedAt), drawn: document.getElementById("log").classList.contains("log-drawn"), dropped: window.__e2eLVDropped || 0 })`))}`); }
-      // a hand in the log: its time is taken; within 500 ms of one, a growth is not followed; later it is again
+      // a press in the log (a card opened at the end by a click): its time is taken; within 500 ms of one, with the log
+      // where it was pressed, a growth is not followed (the card stays where it was opened) and Jump to latest shows
+      // (Stage 12.4y: following, but nothing may come to take it to the end); later it is followed again, the button hidden
+      const JUMP = `!document.getElementById("jump-latest").hidden`;
       await page.eval(`document.getElementById("log").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
       expect(await page.eval<number>(`performance.now() - __piayn.logTouchedAt`)).toBeLessThan(5000);
       await page.eval(`__piayn.logTouchedAt = performance.now() + 60000`); // (just touched, whatever the load: no clock in the check)
       await page.eval(GROW);
       await page.eval(FRAMES);
-      expect((await page.eval<any>(GAP)).gap).toBeGreaterThan(100);
+      expect([(await page.eval<any>(GAP)).gap > 100, await page.eval<boolean>(JUMP)]).toEqual([true, true]);
       await page.eval(`__piayn.logTouchedAt = -Infinity`);
       await page.eval(GROW);
       await page.eval(FRAMES);
-      expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
+      expect([await page.eval<any>(AT_END), await page.eval<boolean>(JUMP)]).toEqual([{ end: true, stick: true }, false]);
+      // (Stage 12.4y, D642) a person's wheel up, then down to the end (Chrome's own input), and the last item grows at
+      // once (an answer streaming; a wheel event just before it: within 500 ms of a hand, whatever the load): followed,
+      // at the end (before, it stayed off its end, following, with no Jump to latest — 817 px in 12.4u)
+      await wheelUp(page);
+      await page.until(`!__piayn.stick`, "the wheel up: not following", 3000);
+      const mid = await page.eval<number[]>(`(() => { const b = document.getElementById("log").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+      for (let i = 0; i < 4; i++) await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: mid[0], y: mid[1], deltaX: 0, deltaY: 4000 });
+      await page.until(END, "the wheel down: at the end, following", 3000);
+      await page.eval(`(() => { document.getElementById("log").dispatchEvent(new WheelEvent("wheel", { bubbles: true })); ${GROW}; })()`);
+      await page.eval(FRAMES);
+      try { await page.until(`${END} && !(${JUMP})`, "the end grown right after the wheel to it: followed", 2000); }
+      catch (e) { throw new Error(`${(e as Error).message}: ${JSON.stringify([await page.eval(GAP), await page.eval(JUMP)])}`); }
+      await page.eval(`__piayn.logTouchedAt = -Infinity`); // (the burst below: no hand before it, whatever the load)
       // (Stage 12.1u) at the end, many tool calls at once: followed all along (no frame or scroll event off, Jump to latest
       // never shown; before, the event of the log's scroll to its end, read after more calls came, stopped it), at the
       // end once the group folds
