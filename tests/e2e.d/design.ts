@@ -15,7 +15,7 @@
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, laterSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { clickInFrame, freshSession, laterSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 export const serverEnv = {};
 
@@ -185,22 +185,12 @@ export default [
         // (D420's check; Stage 12.1b: after the waits above, at least 150 ms, instead of a 300 ms sleep of its own) no
         // reload came of the draws
         expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
-        // (Stage 12.4v) the click goes to the frame's own target (CDP, flatten) at its page's own (30, 30), not to the
-        // app's page at the frame's place: there the browser routes it by its hit-test of the out-of-process frame, which
-        // follows a resize or a move only when the compositor has the new frame - neither the app nor the page can see
-        // when (CI macos-b, load 38: the click after the waits above went to the <iframe> in the app, its focus there,
-        // the page got no event; forced here by a size changed just before the click: 6 of 10 runs, active IFRAME; to
-        // the frame's target 0 of 10). What the routing checked of the app stays checked: nothing of it covers the frame
-        // at that point (elementFromPoint).
+        // (Stage 12.4v) the click goes to the frame's own target, not to the app's page at the frame's place (CI macos-b,
+        // load 38: it went to the <iframe> in the app; why: clickInFrame); still checked: nothing of the app covers the
+        // frame at that point
         const clickH1 = async () => {
-          const at = await page.eval<[boolean, string]>(`(() => { const f = ${frame}, r = f.getBoundingClientRect(), s = Number(f.dataset.scale) / 100; return [document.elementFromPoint(r.left + 1 + 30 * s, r.top + 1 + 30 * s) === f, new URL(f.src).pathname]; })()`);
-          expect(at).toEqual([true, expect.stringMatching(/\/h-pins\/v\/1\/page$/)]);
-          const t = ((await page.send("Target.getTargets")).targetInfos as any[]).find((x) => x.type === "iframe" && new URL(x.url).pathname === at[1]);
-          if (!t) throw new Error(`design: no out-of-process frame ${at[1]}`);
-          const { sessionId } = await page.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
-          try {
-            for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 30, y: 30, button: "left", clickCount: 1 }, sessionId);
-          } finally { await page.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
+          expect(await page.eval<string>(`new URL(${frame}.src).pathname`)).toMatch(/\/h-pins\/v\/1\/page$/);
+          await clickInFrame(page, frame, { x: 30, y: 30 });
         };
         // view mode: the page's own handler runs, nothing is picked
         await clickH1();

@@ -12,7 +12,7 @@ import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, laterSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { clickInFrame, freshSession, laterSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const EXAMPLE = join(import.meta.dir, "..", "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
 const frame = `document.querySelector("#design iframe.dsn-frame")`;
@@ -34,24 +34,17 @@ async function inFrame<T = any>(page: Page, path: string, expr: string): Promise
     return r.result.value as T;
   } finally { await page.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
 }
-/** A real click at (x, y) of the frame's page (its scale and place in the app). */
-async function clickIn(page: Page, at: { x: number; y: number }) {
-  const r = await page.eval<{ x: number; y: number }>(`(() => { const f = ${frame}.getBoundingClientRect(), s = Number(${frame}.dataset.scale) / 100; return { x: f.left + 1 + ${at.x} * s, y: f.top + 1 + ${at.y} * s }; })()`);
-  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });
-}
 /**
  * Waits until the canvas is drawn: the list and the comments answered, the frame fitted to the board as laid out now
  * and loaded (window.__piayn.dsn.drawn, Stage 9.3m; "the frame's place and size the same 150 ms apart" alone returned
- * while a resize's refit was still to come: forced, 3 of 3 at about 155 ms with the old scale). What is left a guess:
- * a click on an out-of-process frame reaches its page only once the browser hit-tests the frame as now drawn (a page
- * just loaded again, a frame resized), which neither the app nor the page can see; the click then lands on the
- * <iframe> in the app (it takes the focus, the page gets no event: with this wait alone, 3 of 6 runs lost the click
- * after Discard). The place-and-size loop after it is that guess's floor (at least 150 ms), as before.
+ * while a resize's refit was still to come: forced, 3 of 3 at about 155 ms with the old scale). The click after it goes
+ * to the frame's own target (clickInFrame, Stage 12.5a): when the browser hit-tests the frame as now drawn no longer
+ * matters, so the place-and-size loop that was that guess's floor (at least 150 ms) is gone.
  */
-async function settle(page: Page) {
-  await page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
-  const rectNow = `JSON.stringify(${frame}.getBoundingClientRect()) + ${frame}.dataset.scale`;
-  for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
+const settle = (page: Page) => page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
+/** Waits until `expr`, evaluated in the frame whose address ends with `path`, is true (a state, nothing sent again). */
+async function untilIn(page: Page, path: string, expr: string, ms = 5000): Promise<void> {
+  for (const end = Date.now() + ms; Date.now() < end && !(await inFrame<boolean>(page, path, expr)); ) await Bun.sleep(50);
 }
 const itemsOf = async (ctx: E2ECtx, sid: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/state`)).json()) as any).items ?? []).length;
 const versionsOf = async (ctx: E2ECtx, sid: string, did: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design`)).json()) as any).designs.find((d: any) => d.id === did)?.versions ?? []).map((v: any) => [v.n, v.origin, v.from ?? null]);
@@ -90,22 +83,15 @@ export default [
         const path = "/a-workflow-edit/v/1/page";
         const at = await inFrame<{ x: number; y: number; label: string }>(page, path, `(() => { const g = document.querySelector('[data-node-id="user"]'); g.scrollIntoView({ block: "center", inline: "center" }); const r = g.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: g.getAttribute("data-node-label") }; })()`);
         expect(at.label).toBe("User");
-        await Bun.sleep(100);
-        // a click on the node opens its label's input (the inspector's, focused, the label selected): type, Enter.
-        // (Stage 10.6al) Clicked again, up to 5 times, until the frame has the focus in that input: a click into the sandboxed
-        // frame out of process can miss its page (on macOS's runner under load it once did: no input, the words went nowhere
-        // and no edit came - as the HTML step's click did before 10.6n). The input lives in the inspector's closed shadow root:
-        // the frame's activeElement is then its layer (PIAYN-DESIGN-LAYER), which takes the focus from the input only.
-        let focus: [string | null, boolean] = [null, false];
-        for (let i = 0; i < 5 && focus[0] !== "PIAYN-DESIGN-LAYER"; i++) {
-          await clickIn(page, at);
-          for (let k = 0; k < 3; k++) {
-            focus = await inFrame(page, path, `[document.activeElement && document.activeElement.tagName, document.hasFocus()]`);
-            if (focus[0] === "PIAYN-DESIGN-LAYER") break;
-            await Bun.sleep(100);
-          }
-        }
-        expect(focus).toEqual(["PIAYN-DESIGN-LAYER", true]);
+        // a click on the node opens its label's input (the inspector's, focused, the label selected): type, Enter. The
+        // click goes to the frame's own target (Stage 12.5a; 10.6al clicked again up to 5 times: sent to the app's page
+        // it could miss the frame's page - why: clickInFrame). The input lives in the inspector's closed shadow root:
+        // the frame's activeElement is then its layer (PIAYN-DESIGN-LAYER), which takes the focus from the input only;
+        // the frame has the focus, so the words typed below reach it.
+        await clickInFrame(page, frame, at);
+        const focus = `[document.activeElement && document.activeElement.tagName, document.hasFocus()]`;
+        await untilIn(page, path, `${focus}.join() === "PIAYN-DESIGN-LAYER,true"`);
+        expect(await inFrame(page, path, focus)).toEqual(["PIAYN-DESIGN-LAYER", true]);
         await page.send("Input.insertText", { text: "Customer" });
         await page.key("Enter", "Enter", 13);
         await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "one waiting edit");
@@ -139,14 +125,11 @@ export default [
       const type = async (text: string) => {
         await settle(page);
         const at = await inFrame<{ x: number; y: number }>(page, path, `(() => { const r = document.querySelector("h1").getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; })()`);
-        // (Stage 10.6n) the click focuses the title (a sandboxed frame out of process: on macOS's runner under load a click
-        // sent right after the frame settled once left the focus outside, the words then went nowhere): clicked again,
-        // up to 5 times, until the title has the focus
-        for (let i = 0; i < 5; i++) {
-          await clickIn(page, at);
-          if (await inFrame<boolean>(page, path, `document.activeElement === document.querySelector("h1")`)) break;
-          await Bun.sleep(300);
-        }
+        // the click focuses the title: sent to the frame's own target (Stage 12.5a; 10.6n clicked again up to 5 times:
+        // sent to the app's page right after the frame settled or loaded again it could miss the frame's page and leave
+        // the focus outside - why: clickInFrame)
+        await clickInFrame(page, frame, at);
+        await untilIn(page, path, `document.hasFocus() && document.activeElement === document.querySelector("h1")`);
         await inFrame(page, path, `(() => { const h = document.querySelector("h1"); const s = getSelection(); s.selectAllChildren(h); return h.isContentEditable; })()`);
         await page.send("Input.insertText", { text });
         // (Stage 10.6n) typed into the title, its focus there, before Enter commits it (a failure says which went wrong)

@@ -203,6 +203,30 @@ const TWO_FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimat
 export const twoFrames = (page: Page): Promise<unknown> => page.eval(TWO_FRAMES);
 
 /**
+ * (Stage 12.4v, 12.5a) A real click (moved, pressed, released) at `at`, the point in the page's own CSS pixels, in the
+ * out-of-process frame that `frame` (an expression in the app's page) names: sent to the frame's own CDP target
+ * (flatten), not to the app's page at the frame's place. There the browser routes the click by its hit-test of the
+ * out-of-process frame, which follows a resize, a move or a load only once the compositor has the new frame - neither
+ * the app nor the page can see when: the click then went to the <iframe> in the app (its focus there, the page got no
+ * event; CI macos-b; forced by a size changed just before the click: 6 of 10 in design.ts, 5 of 9 in
+ * design-archify.ts; to the frame's target 0 of 22). The browser still gives the frame the focus (document.hasFocus()
+ * in it, the app's activeElement the <iframe>), as a click there would. What the routing checked of the app stays
+ * checked: nothing of the app covers the frame at that point (elementFromPoint at the frame's place, its scale in
+ * `data-scale`, percent, 100 when none, its 1 px border).
+ */
+export async function clickInFrame(page: Page, frame: string, at: { x: number; y: number }): Promise<void> {
+  const app = await page.eval<[boolean, string] | null>(`(() => { const f = ${frame}; if (!f) return null; const r = f.getBoundingClientRect(), s = Number(f.dataset.scale || 100) / 100; return [document.elementFromPoint(r.left + 1 + ${at.x} * s, r.top + 1 + ${at.y} * s) === f, new URL(f.src).pathname]; })()`);
+  if (!app) throw new Error(`clickInFrame: no frame ${frame}`);
+  if (!app[0]) throw new Error(`clickInFrame: the app covers the frame at (${at.x}, ${at.y})`);
+  const t = ((await page.send("Target.getTargets")).targetInfos as { type: string; url: string; targetId: string }[]).find((x) => x.type === "iframe" && new URL(x.url).pathname === app[1]);
+  if (!t) throw new Error(`clickInFrame: no out-of-process frame ${app[1]}`);
+  const { sessionId } = await page.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+  try {
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 }, sessionId);
+  } finally { await page.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
+}
+
+/**
  * (Stage 5.9a) The page's viewport set to `size` (Emulation.setDeviceMetricsOverride; null: the window's own again,
  * Emulation.clearDeviceMetricsOverride) and the change landed in the page. innerWidth and innerHeight read the new size
  * as soon as the command returns, but the resize event, the media query "change" listeners (app.js `mobile`: the drawer
