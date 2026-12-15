@@ -15,7 +15,10 @@ let version = 0;
 /** The registry's version (a tab added, opened, closed): useSyncExternalStore's snapshot. */
 export const asideVersion = (): number => version;
 const subs = new Set<() => void>();
-const changed = () => { version++; for (const f of subs) f(); };
+// (Stage 12.4n) and #app's data-aside-tab: the open tab's name ("" with none), set as it opens — a tab's own width is its
+// CSS's #app[data-aside-tab="<name>"]{ --panel-w: … } (web/features/changes/changes.css), not its body in the DOM (was
+// :root:has(#ch-panel)): React keeps the last tab's body until the next one's lazy body has come
+const changed = () => { version++; document.getElementById("app")?.setAttribute("data-aside-tab", open ?? ""); for (const f of subs) f(); };
 export const subscribeAside = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
 /**

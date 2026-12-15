@@ -85,6 +85,9 @@ describe("the Changes view (app.css; the view itself is React since Stage 8.3e: 
     expect([panel?.display, panel?.["flex-direction"], panel?.height]).toEqual(["flex", "column", "100%"]);
     for (const s of [".ch-row", ".ch-st.D", ".pf", ".changes-count"]) expect([s, hasRule(s)]).toEqual([s, true]);
     expect([decls(".changes-count[hidden]")?.display, decls("#changes")?.display]).toEqual(["none", "none"]);
-    expect(decls(":root:has(#ch-panel)")?.["--panel-w"]).toMatch(/^\d+px$/);
+    // (Stage 12.4n) wider by the open tab's name (#app[data-aside-tab], web/features/aside/aside.ts openAside), not by the
+    // Changes body in the DOM: React keeps that until the next tab's lazy body has come
+    expect(decls('#app[data-aside-tab="changes"]')?.["--panel-w"]).toMatch(/^\d+px$/);
+    expect(hasRule(":root:has(#ch-panel)")).toBe(false);
   });
 });

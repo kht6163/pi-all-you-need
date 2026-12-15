@@ -26,7 +26,7 @@ const STEP = 16;
 function room(): { max: number; aside: number } {
   const app = document.getElementById("app"), main = app?.querySelector<HTMLElement>(".main");
   if (!app || !main) return { max: Infinity, aside: 0 };
-  const panel = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-w")) || 320;
+  const panel = parseFloat(getComputedStyle(app).getPropertyValue("--panel-w")) || 320; // (Stage 12.4n: #app's — a tab's width, changes.css)
   const aside = asideOpen() !== null ? Math.min(panel, window.innerWidth - 16) + 16 : 0;
   const left = main.getBoundingClientRect().left - app.getBoundingClientRect().left;
   return { max: Math.floor(app.clientWidth - left - aside - 8 - MAIN_MIN), aside };

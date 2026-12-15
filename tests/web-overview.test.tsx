@@ -68,8 +68,10 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     await click($("meter"));
     await W.waitFor(() => expect($("aside").hidden).toBe(false));
     expect($("app").hasAttribute("data-aside")).toBe(true);
+    // (Stage 12.4n) the open tab's name on #app as it opens (its width: a tab's CSS reads it, changes.css)
+    expect($("app").getAttribute("data-aside-tab")).toBe("overview");
     await act(async () => { closeAside(); });
-    expect([$("aside").hidden, $("app").hasAttribute("data-aside")]).toEqual([true, false]);
+    expect([$("aside").hidden, $("app").hasAttribute("data-aside"), $("app").getAttribute("data-aside-tab")]).toEqual([true, false, ""]);
     const { decls, cssMentions } = await import("./helpers/sheet.ts");
     expect(decls("#app[data-aside] .main", { wrap: "@media (min-width: 900px)", file: "features/aside/aside.css" })).toEqual({ "margin-right": "calc(min(var(--panel-w), calc(100vw - 16px)) + 8px)" });
     expect(cssMentions(":has(#aside", "features/aside/aside.css")).toBe(false);

@@ -1,8 +1,9 @@
 /* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
 /* the Changes view (Stage 2.5a; #aside's tab "changes" since Stage 9.9b, D465): a file list or one file's diff, the band
-   (.pf) under them; #aside (opaque, a content layer) wider while it shows (--panel-w: #aside's width) */
+   (.pf) under them; #aside (opaque, a content layer) wider while it shows (--panel-w: #aside's width; Stage 12.4n: while
+   the tab is open — #app's data-aside-tab, web/features/aside/aside.ts — not while its body is in the DOM) */
 .ch-panel{ display:flex; flex-direction:column; height:100%; min-height:0; }
-:root:has(#ch-panel){ --panel-w:640px; }
+#app[data-aside-tab="changes"]{ --panel-w:640px; }
 #changes{ display:none; }
 .ch-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); min-height:var(--top-h); padding:var(--s-1) var(--s-2) var(--s-1) var(--s-3); border-bottom:1px solid var(--border); flex:none; }
 .ch-head > .fv-title{ flex:1; }

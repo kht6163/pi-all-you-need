@@ -72,6 +72,29 @@ export default [
       })()`);
       expect(look).toEqual({ inert: false, tab: "true", focusIn: true, right: true, beside: true, composer: true, modal: 0, wide: true });
       expect(await page.eval(ROWS)).toEqual(["a.txt", "b.txt"]);
+      // (Stage 12.4n) each tab its own width: the agents' and the overview's back at --panel-w's default, Changes wide
+      // again — measured when the tab row has drawn the new tab (a MutationObserver: before the tab's lazy body may have
+      // come) and once it has drawn its body. Old code: the panel kept Changes' 640 px while the Changes body stayed in
+      // the DOM (:root:has(#ch-panel)) — React keeps it until the next tab's body has come
+      const asideW = `Math.round(document.getElementById("aside").getBoundingClientRect().width)`;
+      const pick = (tab: string) => `new Promise((res) => { const b = document.getElementById("aside-tab-${tab}"); const mo = new MutationObserver(() => { if (b.getAttribute("aria-selected") === "true") { mo.disconnect(); res(${asideW}); } }); mo.observe(b, { attributes: true }); b.click(); })`;
+      const widths: Record<string, number> = { changes: await page.eval<number>(asideW) };
+      try {
+        await page.eval(`__piayn.saChildren = [{ name: "ct-agent", id: "990001", status: "working", asked: "a task" }]`);
+        for (const [tab, drawn] of [["agents", `#sa-tab`], ["overview", `#ov`]] as const) {
+          await page.until(`!!document.getElementById("aside-tab-${tab}")`, `the ${tab} tab in the row`);
+          widths[`${tab} picked`] = await page.eval<number>(pick(tab));
+          await page.until(`!!document.querySelector("#aside-body ${drawn}")`, `the ${tab} tab's body`);
+          await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+          widths[tab] = await page.eval<number>(asideW);
+          await page.eval(`document.getElementById("aside-tab-changes").click()`);
+          await page.until(`document.querySelectorAll("#aside #ch-body .ch-row").length === 2`, "Changes again");
+          widths[`changes after ${tab}`] = await page.eval<number>(asideW);
+        }
+      } finally {
+        await page.eval(`__piayn.saChildren = []`);
+      }
+      expect(widths).toEqual({ changes: 640, "agents picked": 320, agents: 320, "changes after agents": 640, "overview picked": 320, overview: 320, "changes after overview": 640 });
       // (R100 fix 1) the bar beside the open panel keeps ⋯, the status and Changes in it
       try {
         for (const [width, height] of [[1280, 800], [1440, 900]] as const) {
