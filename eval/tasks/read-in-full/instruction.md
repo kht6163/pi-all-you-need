@@ -1,0 +1,1 @@
+Read the whole file src/catalog.ts (all of it, not a search) and tell me three things: the name of the first constant it declares, the name of the constant declared right after `potehi76`, and the name of the last constant it declares.

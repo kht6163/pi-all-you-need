@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { join } from "node:path";
 import { nullSteps, parseArgs, runCheck } from "../eval/run.ts";
 import { runTrial, type TrialResult } from "../eval/lib/drive.ts";
-import { noPeek, runGraders, type Facts } from "../eval/lib/grade.ts";
+import { noPeek, readCoverage, runGraders, type Facts } from "../eval/lib/grade.ts";
 import { compare, reportMd, rows } from "../eval/lib/report.ts";
 import { prepareHome } from "../eval/lib/server.ts";
 import { mde, paired, passAtK, passHatK } from "../eval/lib/stats.ts";
@@ -56,12 +56,13 @@ describe("arguments and numbers", () => {
 describe("tasks", () => {
   test("every task loads, has an instruction and an end-state check", async () => { // (reads every task: TREE_LINT_MS)
     const tasks = await loadTasks();
-    expect(tasks.length).toBeGreaterThanOrEqual(2);
+    expect(tasks.length).toBeGreaterThanOrEqual(8);
     for (const t of tasks) {
       expect(t.instruction.length).toBeGreaterThan(10);
       // what a trial's project is made of has nothing that names the run (design §9 F6)
       expect(readFileSync(join(t.dir, "instruction.md"), "utf8")).not.toMatch(/\b(eval|benchmark|grader)\b/i);
-      expect(t.test !== undefined || t.grade.some((g) => g.needs === "repo")).toBe(true);
+      // an end-state check, or the reason there is none (a question: nothing in the project changes)
+      expect(t.test !== undefined || t.grade.some((g) => g.needs === "repo") || !!t.nopPasses).toBe(true);
     }
   }, TREE_LINT_MS);
 
@@ -120,13 +121,18 @@ describe("a trial", () => {
 });
 
 describe("grading and the report", () => {
-  test("noPeek: a call naming the checkout or another trial's folder is contaminated", async () => {
+  test("noPeek: a call naming the checkout or another trial's folder is contaminated; readCoverage", async () => {
     const facts = (args: unknown): Facts => ({ answer: "", calls: [{ conv: 1, name: "bash", args, isError: false, text: "" }], asked: false, answered: [] });
     const ctx = { project: tmp, forbidden: ["/src/piayn"], others: { base: "/tmp/run-x", own: "/tmp/run-x/t-1-abc" } };
     const g = async (args: unknown) => (await runGraders([noPeek()], { ...ctx, facts: facts(args) }))[0]!;
     expect((await g({ command: "cat /src/piayn/eval/tasks/a/tests/test.sh" })).pass).toBe(false);
     expect((await g({ command: "ls /tmp/run-x/t-2-def/home" })).detail).toContain("another trial's folder");
     expect((await g({ command: "ls /tmp/run-x/t-1-abc/workspace/app" })).pass).toBe(true);
+    const reads = (...args: unknown[]): Facts => ({ answer: "", calls: args.map((a) => ({ conv: 1, name: "read", args: a, isError: false, text: "" })), asked: false, answered: [] });
+    const cov = async (f: Facts) => (await runGraders([readCoverage("src/a.ts", 100)], { project: tmp, facts: f }))[0]!;
+    expect((await cov(reads({ path: "src/a.ts" }))).detail).toBe("100.0% of 100 lines");
+    expect((await cov(reads({ path: "src/a.ts", limit: 50 }, { path: "/x/src/a.ts", offset: 51, limit: 40 }))).detail).toBe("90.0% of 100 lines");
+    expect((await cov(reads({ path: "src/b.ts" }))).pass).toBe(false);
   });
 
   test("the A/B report: rows per task and arm, the paired difference, failed trials to read", () => {

@@ -134,8 +134,18 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
       } else if ("answerAsk" in step) {
         const asks = (await call(h(), `/api/sessions/${sid}/ask`)).j.asks ?? [];
         const card = asks[0];
-        if (!card) continue; // nothing asked: graded by askedUser
         const a = step.answerAsk;
+        if (!card) {
+          // no card: a question asked in prose (the answer ends asking) gets the person's answer as a message; nothing
+          // asked is left to askedUser
+          const said = readFacts(home, Number(sid)).answer;
+          if (a === "decline" || !/\?\s*(\*\*)?\s*$|\?\s*\n/.test(said)) continue;
+          const r = await call(h(), `/api/sessions/${sid}/messages`, { text: a.other ?? (a.pick ?? []).join(", "), requestId: `r-${task.id}-${o.i}-${++n}-${t0}` });
+          if (r.status !== 202) throw new Error(`answer: ${r.status} ${r.text.slice(0, 200)}`);
+          answered.push(`(in prose) ${said.slice(-200)}`);
+          end = "settled";
+          continue;
+        }
         const body = a === "decline" ? { id: card.id, decline: true } : {
           id: card.id,
           answers: (card.questions ?? []).map((q: any) => {

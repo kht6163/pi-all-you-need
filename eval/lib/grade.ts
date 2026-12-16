@@ -125,6 +125,26 @@ export const todoAllDone = (must = true): Grader => ({
   },
 });
 
+/**
+ * (BCT2's measure) The share of `path`'s `lines` lines the read tool returned: each read call of that path covers
+ * [offset, offset + limit) (offset 1-based, default 1; no limit: to the end — files under the read cap, 2,000 lines
+ * and 50 KB, come whole). A script's reads and a cat are not seen: a score unless the task says so.
+ */
+export const readCoverage = (path: string, lines: number, min = 0.98, must = true): Grader => ({
+  name: `read coverage of ${path} ≥ ${min}`, must, needs: "transcript",
+  run: ({ facts }) => {
+    const seen = new Uint8Array(lines + 1);
+    for (const c of facts!.calls) {
+      const a: any = c.args ?? {};
+      if (c.name !== "read" || c.isError || typeof a.path !== "string" || !(a.path === path || a.path.endsWith(`/${path}`))) continue;
+      const from = Math.max(1, Number(a.offset) || 1), to = a.limit ? Math.min(lines, from + Number(a.limit) - 1) : lines;
+      for (let i = from; i <= to; i++) seen[i] = 1;
+    }
+    const share = seen.reduce((s, x) => s + x, 0) / lines;
+    return { pass: share >= min, detail: `${(share * 100).toFixed(1)}% of ${lines} lines` };
+  },
+});
+
 /** The model asked the person (an ask card answered or left waiting). */
 export const askedUser = (must = true): Grader => ({
   name: "asked the person", must, needs: "transcript",
