@@ -21,6 +21,8 @@ const M = await import("../web/features/agent-defs/mentions.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const TW = await import("../web/core/test-window.ts");
+const { VERIFIER_DEF } = await import("../src/shared/verifier.ts");
+const { VERIFIER_TEMPLATE } = await import("../src/agent-defs.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -138,6 +140,22 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     expect(calls.find((c) => c[0] === "PUT")).toEqual(["PUT", "/api/agents?scope=global", { def: { name: "e2e", description: "an e2e reviewer", model: "x/think", thinking: "low", toolset: "read-only", use: ["subagent"], lock: [], instructions: "Review." } }]);
     await waitFor(() => expect(document.activeElement).toBe(key("ag-edit:e2e")));
     expect([h.log, M.agMentionsCached()]).toEqual([[], 0]); // (the composer's @ lists ask again)
+  });
+
+  test("Add verifier template (Stage 12.6e, D654): the editor on the template, read-only and locked so, its name free in the view; saved as any new one", async () => {
+    host();
+    const calls = fakeApi({ "/api/agents": (m: string) => (m === "PUT" ? { def: { name: "verifier-2" } } : ANSWER("global", { defs: [DEF("verifier")] })), "/api/settings/subagent-models": { subagentModels: [] } });
+    pane();
+    showTab();
+    await waitFor(() => expect(key("ag-add-verifier")).not.toBeNull());
+    expect(key("ag-add-verifier").textContent).toBe(tt("agents.addVerifier"));
+    act(() => { key("ag-add-verifier").click(); });
+    expect([key("ag-name").value, key("ag-delete"), key("ag-save").disabled]).toEqual(["verifier-2", null, false]);
+    const file = document.querySelector(".ag-file-text")!.textContent!;
+    expect(file).toStartWith(VERIFIER_TEMPLATE.replace("name: verifier\n", "name: verifier-2\n").split("\n---\n")[0]);
+    act(() => { key("ag-save").click(); });
+    await waitFor(() => expect(calls.some((c) => c[0] === "PUT")).toBe(true));
+    expect(calls.find((c) => c[0] === "PUT")).toEqual(["PUT", "/api/agents?scope=global", { def: { ...VERIFIER_DEF, name: "verifier-2", model: "", thinking: "" } }]);
   });
 
   test("editing one: its name kept as `was`; a refusal shows in the problem line; Cancel gives the focus back to its Edit; Delete asks, then DELETE", async () => {

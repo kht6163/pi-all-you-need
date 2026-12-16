@@ -14,6 +14,7 @@
     "agents.lede": "Subagents and team members defined ahead. A session's agent starts one by name, and may replace its model, thinking, tools and instructions when it does (except what the definition locks). Type @name at the start of a message to start one yourself.",
     "agents.view": "View",
     "agents.add": "New agent",
+    "agents.addVerifier": "Add verifier template",
     "agents.scope.global": "Global",
     "agents.scope.globalHint": "every project",
     "agents.scope.projects": "Projects",

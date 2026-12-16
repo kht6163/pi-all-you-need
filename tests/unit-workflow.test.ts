@@ -179,14 +179,16 @@ describe("Stage 5.2f workflow definitions", () => {
 
   test("(5.2j) the workflow guide: compact, the brief's five parts, the definition, the operations", () => {
     // (Stage 12.0e, D613: with the rules of writes, common, the scratch folder, check and patch: 2,851 -> 3,522;
-    // Stage 12.0g, D615: a node's own worktree, 3,817)
-    expect(WORKFLOW_GUIDE.length).toBeLessThan(3900);
+    // Stage 12.0g, D615: a node's own worktree, 3,817; Stage 12.6e, D653·D654: checks and the judging node, 4,164)
+    expect(WORKFLOW_GUIDE.length).toBeLessThan(4250);
     expect(WORKFLOW_GUIDE).toStartWith(`Workflow guide (version ${WORKFLOW_GUIDE_VERSION})`);
-    for (const s of ["TASK:", "DELIVERABLE:", "SCOPE:", "VERIFY:", "STOP WHEN:", "up to 32", "dependsOn", "writes", "toolset read-only", ".piayn/workflows/<run>/<node>.md", "do not poll", "In plan mode every node must be read-only", "Two or three parts with no order between them are not a workflow"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
+    for (const s of ["TASK:", "DELIVERABLE:", "SCOPE:", "VERIFY:", "STOP WHEN:", "up to 32", "dependsOn", "writes", "toolset read-only", ".piayn/workflows/<run>/<node>.md", "do not poll", "In plan mode every node must be read-only, without checks", "Two or three parts with no order between them are not a workflow"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
     for (const op of ["retry {nodeIds?}", "send {node, message}", "amend {nodes, name?}", "cancel {nodeIds?}", "op status"]) expect([op, WORKFLOW_GUIDE.includes(op)]).toEqual([op, true]);
     // (Stage 12.0e, D613) the rules a start refused for, told before: writes, common, the scratch folder, check, patch
-    expect(WORKFLOW_GUIDE_VERSION).toBe(3);
+    expect(WORKFLOW_GUIDE_VERSION).toBe(4);
     for (const s of ["common?", "never under .piayn/", "so it needs writes", "has no writes", ".piayn/workflows/<run>/<node>.scratch/", "op check", 'patch: [{id', "{id, remove: true}"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
+    // (Stage 12.6e, D653·D654, version 4) a read-only node's checks; a job with criteria ends with a node that judges them
+    for (const s of ["checks?", "checks: the exact commands such a node may still run, as written", "end it with a node of toolset read-only with checks (the commands it may run) that judges each criterion pass or fail and fixes nothing; otherwise do the final check yourself"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
     // (Stage 12.0g, D615) a node's own worktree: what it is for, where from, how its work comes back
     for (const s of ["worktree?", "worktree: true", "from your folder's HEAD", "writes overlap run at once", "names it in its answer", "nothing merges by itself"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
   });

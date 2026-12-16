@@ -15,6 +15,7 @@
     "agents.lede": "预先定义的子代理和团队成员。会话中的代理按名称启动它们,启动时可以覆盖模型、思考、工具和指令(定义锁定的项除外)。在消息开头写 @名称 即可亲自启动。",
     "agents.view": "视图",
     "agents.add": "新建代理",
+    "agents.addVerifier": "添加验证者模板",
     "agents.scope.global": "全局",
     "agents.scope.globalHint": "所有项目",
     "agents.scope.projects": "项目",

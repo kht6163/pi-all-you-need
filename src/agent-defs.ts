@@ -30,6 +30,7 @@ import { LINK_NAME } from "./links.ts";
 import { pathsOf } from "./path-flavor.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { errLine, maskClip } from "./mask.ts";
+import { VERIFIER_DEF } from "./shared/verifier.ts";
 
 export const DEF_USES = ["subagent", "team"] as const;
 export type DefUse = (typeof DEF_USES)[number];
@@ -135,6 +136,12 @@ export function formatDef(d: AgentDef): string {
   lines.push("---");
   return `${lines.join("\n")}\n${d.instructions ? `${d.instructions}\n` : ""}`;
 }
+
+/**
+ * (Stage 12.6e, D654) The verifier template's file text (src/shared/verifier.ts VERIFIER_DEF: Settings > Agent
+ * definitions' "Add the verifier template" opens the editor with it; saved, it is an ordinary definition).
+ */
+export const VERIFIER_TEMPLATE = formatDef(VERIFIER_DEF);
 
 /** One folder's definitions and the files that could not be read as one (shown in Settings, never used). */
 export type DefFolder = { defs: AgentDef[]; broken: { file: string; error: string }[]; truncated: boolean };

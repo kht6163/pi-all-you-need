@@ -266,9 +266,9 @@ describe("pip_relay: the section in a session PiP has sent a message", () => {
 // session the user talks to; the teams switch off (its default, as every agent above): no team_lead, the bytes stay.
 describe("team_lead: the lead's section (teams on)", () => {
   const LEAD = `<team_lead>\nYou lead: the user talks to you, and members do the long work.
-- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time.
-- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it.
-- Read each answer before you report. Trust the checks a member says it ran: do not run them again. Add no review, audit, or test run the user did not ask for; if one seems needed, say what it costs in time and ask first.\n</team_lead>`;
+- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time; for a UI or a feature, also the criteria that decide it is done.
+- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it. Parts that share no decisions (separate files, no common design choice) go to members side by side; a step the next one waits on that takes a few calls, do yourself. One deliverable per member: split a long job into members one after another.
+- Read each answer before you report. Do not run a member's checks again, and add no review, audit, or test run the user did not ask for. When you named criteria, a member's report is a claim: before you call the work done, have a read-only verifier subagent judge each criterion pass or fail with its check commands (checks); say what it costs.\n</team_lead>`;
   let teamsOn = true, lead: Opened, ws: string;
   beforeAll(async () => {
     ws = join(tmp, "lead");

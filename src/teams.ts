@@ -262,11 +262,16 @@ export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose
  * the model (pi-pocket 0.32 left it to the model, and its workers took the lead's part: 0.33 51eca0ee). (Stage 10.9h,
  * D543) The "Answer first" line as pi-pocket 0.33.1 says it (4d584ebd, 800ccd67: a lead answered and ended its turn
  * without handing the work off): delegate in the same turn; its watch_pr and worktree words are not piayn's.
+ * (Stage 12.6e, D654; D450 in part reversed) For a UI or a feature the first answer names the criteria that decide it is
+ * done (the user sees them: agreed before the work); a member's report on such work is a claim a read-only verifier
+ * subagent with checks (D653) judges, not the lead running the member's checks again. Parts that share no decisions go
+ * side by side, a short step the next one waits on the lead does, one deliverable per member (measured, wave 12.6
+ * design-lead §2.3: the long members were 34% of the children's cost; the lead's tool call 4-5 times a member's).
  */
 export const LEAD_TEXT = `You lead: the user talks to you, and members do the long work.
-- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time.
-- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it.
-- Read each answer before you report. Trust the checks a member says it ran: do not run them again. Add no review, audit, or test run the user did not ask for; if one seems needed, say what it costs in time and ask first.`;
+- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time; for a UI or a feature, also the criteria that decide it is done.
+- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it. Parts that share no decisions (separate files, no common design choice) go to members side by side; a step the next one waits on that takes a few calls, do yourself. One deliverable per member: split a long job into members one after another.
+- Read each answer before you report. Do not run a member's checks again, and add no review, audit, or test run the user did not ask for. When you named criteria, a member's report is a claim: before you call the work done, have a read-only verifier subagent judge each criterion pass or fail with its check commands (checks); say what it costs.`;
 /**
  * (Stage 9.5d, D450; pi-pocket 0.33 WORKER, c86c76fc) A member's lines, after its team section's sentence: the lead's
  * newest message wins, checks once (again only after a change), nothing it was not asked for. When to send is TEAM_BACK's

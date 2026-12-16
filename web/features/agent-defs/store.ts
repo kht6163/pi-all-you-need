@@ -8,7 +8,8 @@ import { stores } from "../../core/store.ts";
 import { agMentionsClear } from "./mentions.ts";
 import { agStore, agentsInitial, TAB, type AgentsState, type Draft } from "./state.ts";
 import { page } from "../../core/page-ref.ts";
-import { agentDefBody, agentDefsView, agentDraft, agentDraftProblem } from "../../lib/agent-defs.ts";
+import { agentDef, agentDefBody, agentDefsView, agentDraft, agentDraftProblem } from "../../lib/agent-defs.ts";
+import { VERIFIER_DEF } from "../../../src/shared/verifier.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { modelRefLabel } from "../../lib/core-models.ts";
 
@@ -76,6 +77,11 @@ export function agOpen(d: any, copy = false, fromGlobal = false): void {
   const draft = d ? (copy ? agentDraft(d, fromGlobal ? () => false : taken) : agentDraft(d)) : agentDraft(null);
   set({ edit: { was: d && !copy ? d.name : "", d: draft, msg: null, fresh: !d || copy, fileOpen: false }, msg: null, focus: "ag-name" });
 }
+/**
+ * (Stage 12.6e, D654) "Add the verifier template": the editor opens on a new definition from it (src/shared/verifier.ts),
+ * in the view shown; its name free there (verifier-2 when verifier is taken). Saved, it is an ordinary definition.
+ */
+export function agOpenVerifier(): void { agOpen(agentDef(VERIFIER_DEF), true); }
 export function agClose(): void {
   const was = get().edit?.was;
   set({ edit: null, focus: was ? `ag-edit:${was}` : "ag-add" });

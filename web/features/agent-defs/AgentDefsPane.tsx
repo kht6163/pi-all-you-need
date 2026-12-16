@@ -12,7 +12,7 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
-import { agClose, agDelete, agFileText, agFetch, agLevels, agModelLabel, agOpen, agSave, agStore, draft, pickScope, setFileOpen, setScope, TAB, type Draft } from "./store.ts";
+import { agClose, agDelete, agFileText, agFetch, agLevels, agModelLabel, agOpen, agOpenVerifier, agSave, agStore, draft, pickScope, setFileOpen, setScope, TAB, type Draft } from "./store.ts";
 import { agentChips, agentDraftProblem } from "../../lib/agent-defs.ts";
 import { thinkingLabel } from "../../lib/core-models.ts";
 import { displayPath } from "../../lib/core-pane.ts";
@@ -83,6 +83,8 @@ function List({ t }: { t: T }) {
       <div className="ag-head">
         <div className="ag-head-text"><h3 className="card-title">{t("agents.title")}</h3><p className="field-hint">{t("agents.lede")}</p></div>
         <VSelect uiKey="ag-scope" label={t("agents.view")} options={options} value={scope === "global" ? "" : scope} onPick={(v) => setScope(v || "global")} />
+        {/* (Stage 12.6e, D654) the verifier template: the editor on it, saved as any definition */}
+        <Btn cls="btn-outline" icon="shield-check" label={t("agents.addVerifier")} onClick={agOpenVerifier} uiKey="ag-add-verifier" busy={busy} />
         <Btn cls="btn-primary" icon="plus" label={t("agents.add")} onClick={() => agOpen(null)} uiKey="ag-add" busy={busy} />
       </div>
       {data ? <p className="ag-where"><Icon name="file" /><code>{data.where}</code><span>{t(scope === "global" ? "agents.whereGlobal" : "agents.whereProject", { count: data.defs.length })}</span></p> : null}

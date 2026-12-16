@@ -36,6 +36,7 @@
     "agents.lede": "미리 정해 둔 서브에이전트·팀원. 세션의 에이전트가 이름으로 부르고, 부를 때 모델·생각·도구·지시문을 덮어쓸 수 있어요(정의에서 고정한 항목은 빼고). 메시지 맨 앞에 @이름을 쓰면 직접 부를 수 있어요.",
     "agents.view": "보기",
     "agents.add": "새 에이전트",
+    "agents.addVerifier": "검증자 템플릿 추가",
     "agents.scope.global": "전역",
     "agents.scope.globalHint": "모든 프로젝트",
     "agents.scope.projects": "프로젝트",

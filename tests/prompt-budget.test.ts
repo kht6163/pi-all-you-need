@@ -198,9 +198,11 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * (D624, as on: +92): 15,876 measured; the limit raised with it. Stage 12.3q (D630, as on: +3,833): 19,709 measured;
  * the limit raised with it. Stage 12.4g (D637, as on: +1,123): 20,875 measured; the limit raised with it.
  * Stage 12.6d (D652, as on: +875): 21,850 measured; the limit raised with it.
- * Stage 12.6e (D653, as on: +178): 22,028 measured; the limit raised with it.
+ * Stage 12.6e (D653, as on: +178): 22,028 measured; the limit raised with it. Stage 12.6e (D654: LEAD_TEXT 688 -> 1,120,
+ * the criteria, side by side only what shares no decisions, one deliverable per member, a verifier; section team_lead
+ * 1,145): 22,460 measured; the limit raised with it.
  */
-const LIMIT_TEAMS = 22_090;
+const LIMIT_TEAMS = 22_520;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const on = await measure(S.on);

@@ -7,7 +7,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyDef, checkDef, defsSection, formatDef, parseDef, type FoundDef } from "../src/agent-defs.ts";
+import { applyDef, checkDef, defsSection, formatDef, parseDef, VERIFIER_TEMPLATE, type FoundDef } from "../src/agent-defs.ts";
+import { VERIFIER_DEF } from "../src/shared/verifier.ts";
 import { freeName } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, newSession, pollState, sseEvents, stateOf, tool, type Client } from "./helpers/http.ts";
@@ -43,6 +44,10 @@ describe("the pure parts", () => {
     const text = formatDef(d);
     expect(text).toBe('---\nname: reviewer\ndescription: "Reviews: diffs, \\"risks\\""\nmodel: anthropic/claude-x\nthinking: medium\ntoolset: read-only\nuse: [subagent, team]\nlock: [toolset]\n---\nLine one.\n\nLine two.\n');
     expect(parseDef(text, "reviewer")).toEqual(d);
+    // (Stage 12.6e, D654) the verifier template: a whole definition, read-only and locked so, as the web's draft holds it
+    expect(parseDef(VERIFIER_TEMPLATE, "verifier")).toEqual({ ...VERIFIER_DEF, use: ["subagent", "team"], lock: ["toolset"] });
+    expect(VERIFIER_TEMPLATE).toStartWith('---\nname: verifier\ndescription: "Checks finished work against criteria agreed before it started: pass or fail for each, fixes nothing."\ntoolset: read-only\nuse: [subagent, team]\nlock: [toolset]\n---\nYou check work someone else did.');
+    for (const s of ["do not talk yourself out of it", "nothing outside the task changed (git diff --stat)", "Change nothing and write no fix", 'Answer first: "PASS" or "FAIL n of m"']) expect([s, VERIFIER_TEMPLATE.includes(s)]).toEqual([s, true]);
     // bare values, CRLF, an unknown key, defaults (both uses, no lock, all tools)
     expect(parseDef("---\r\nname: x1\r\ndescription: plain words\r\ncolor: red\r\n---\r\nbody", "x1")).toEqual({ name: "x1", description: "plain words", use: ["subagent", "team"], lock: [], instructions: "body" });
     const field = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return `${e.code}:${e.params?.field}`; } };

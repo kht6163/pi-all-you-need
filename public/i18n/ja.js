@@ -14,6 +14,7 @@
     "agents.lede": "あらかじめ定義したサブエージェントとチームメンバー。セッションのエージェントが名前で呼び出し、呼ぶときにモデル・思考・ツール・指示を上書きできます(定義で固定した項目は除く)。メッセージの先頭に @名前 と書くと自分で呼び出せます。",
     "agents.view": "表示",
     "agents.add": "新しいエージェント",
+    "agents.addVerifier": "検証者テンプレートを追加",
     "agents.scope.global": "グローバル",
     "agents.scope.globalHint": "すべてのプロジェクト",
     "agents.scope.projects": "プロジェクト",
