@@ -133,6 +133,9 @@ function symbolLines(r: Resolved, result: any): string[] {
 }
 const diagLine = (r: Resolved, path: string, d: any) => `${shown(r.t, path)}:${Number(d?.range?.start?.line) + 1}:${Number(d?.range?.start?.character) + 1} ${SEVERITY[d?.severity ?? 1] ?? "error"}: ${maskClip(String(d?.message ?? ""), 400, { exec: true, tidy: (m) => m.replace(/\s+/g, " ") })}${d?.code !== undefined ? ` [${d?.source ? `${d.source} ` : ""}${d.code}]` : ""}`;
 
+/** (Stage 12.6k) A call after the use's first sync: its lockfiles looked at once a use (src/lsp/manager.ts readyFor). */
+const looked = { looked: true } as const;
+
 export function createLspTools(deps: LspToolDeps) {
   const lsp = defineTool({
     name: LSP_TOOL,
@@ -165,13 +168,13 @@ export function createLspTools(deps: LspToolDeps) {
           return ok([...sorted.slice(0, MAX_DIAGS).map((d) => diagLine(r, r.abs, d)), ...(diags.length > MAX_DIAGS ? [`… ${diags.length - MAX_DIAGS} more`] : [])].join("\n"));
         }
         if (action === "symbols") {
-          const res = await r.inst.request("textDocument/documentSymbol", { textDocument: td }, undefined, signal);
+          const res = await r.inst.request("textDocument/documentSymbol", { textDocument: td }, undefined, signal, looked);
           const lines = symbolLines(r, res);
           return ok(lines.length ? lines.join("\n") : `No symbols in ${shown(r.t, r.abs)}.`);
         }
         if (action === "workspace_symbols") {
           if (typeof args?.query !== "string" || !args.query.trim()) return fail("query is the name (or part of it) to look for.");
-          const res: any = await r.inst.request("workspace/symbol", { query: args.query.trim() }, undefined, signal);
+          const res: any = await r.inst.request("workspace/symbol", { query: args.query.trim() }, undefined, signal, looked);
           const list = Array.isArray(res) ? res : [];
           const lines = await locations(r, list.map((s: any) => s?.location).filter(Boolean), MAX_SYMBOLS);
           const named = list.slice(0, MAX_SYMBOLS).map((s: any, i: number) => `${SYMBOL_KINDS[s?.kind] ?? "symbol"} ${s?.name}${s?.containerName ? ` (in ${s.containerName})` : ""}  ${lines[i] ?? ""}`);
@@ -181,18 +184,18 @@ export function createLspTools(deps: LspToolDeps) {
         if (typeof pos === "string") return fail(pos);
         const tdp = { textDocument: td, position: pos };
         if (action === "hover") {
-          const h = await r.inst.request("textDocument/hover", tdp, undefined, signal);
+          const h = await r.inst.request("textDocument/hover", tdp, undefined, signal, looked);
           const s = hoverText(h);
           return ok(s || `Nothing known about ${String(args.symbol).trim()} there.`);
         }
         const method = action === "definition" ? "textDocument/definition" : action === "implementation" ? "textDocument/implementation" : "textDocument/references";
-        let res = await r.inst.request(method, action === "references" ? { ...tdp, context: { includeDeclaration: true } } : tdp, undefined, signal);
+        let res = await r.inst.request(method, action === "references" ? { ...tdp, context: { includeDeclaration: true } } : tdp, undefined, signal, looked);
         // TypeScript answers an imported name's definition with its import: ask for the source definition instead
         // (typescript-language-server's _typescript.goToSourceDefinition, TypeScript 4.7+); other servers follow imports
         if (action === "definition" && r.inst.def.id === "typescript") {
           const one = (Array.isArray(res) ? res : res ? [res] : []).map((x: any) => ({ uri: x?.uri ?? x?.targetUri, range: x?.targetSelectionRange ?? x?.range }));
           if (one.length === 1 && one[0]!.uri === doc.uri && one[0]!.range?.start && /^\s*(import|export)\b/.test(lineAt(doc.text, one[0]!.range.start.line))) {
-            const src = await r.inst.request("workspace/executeCommand", { command: "_typescript.goToSourceDefinition", arguments: [doc.uri, pos] }, undefined, signal).catch(() => undefined);
+            const src = await r.inst.request("workspace/executeCommand", { command: "_typescript.goToSourceDefinition", arguments: [doc.uri, pos] }, undefined, signal, looked).catch(() => undefined);
             if (Array.isArray(src) && src.length) res = src;
           }
         }
@@ -221,7 +224,7 @@ export function createLspTools(deps: LspToolDeps) {
         const doc = await r.inst.sync(r.abs, r.languageId);
         const pos = position(doc.text, args?.line, args?.symbol);
         if (typeof pos === "string") return fail(pos);
-        const edit: any = await r.inst.request("textDocument/rename", { textDocument: { uri: doc.uri }, position: pos, newName: args.newName.trim() }, undefined, context?.abortSignal);
+        const edit: any = await r.inst.request("textDocument/rename", { textDocument: { uri: doc.uri }, position: pos, newName: args.newName.trim() }, undefined, context?.abortSignal, looked);
         const byUri = new Map<string, any[]>();
         if (edit?.changes && typeof edit.changes === "object") for (const [u, es] of Object.entries(edit.changes)) byUri.set(u, [...(byUri.get(u) ?? []), ...(Array.isArray(es) ? es : [])]);
         for (const dc of Array.isArray(edit?.documentChanges) ? edit.documentChanges : []) {
@@ -248,7 +251,7 @@ export function createLspTools(deps: LspToolDeps) {
           const w: any = await r.t.backend.fs.call("writeFile", [x.path, x.text]);
           if (!w?.ok) return fail(`Renamed only partly: writing ${shown(r.t, x.path)} failed (${String(w?.error?.message ?? "error")}); the files before it in this list were changed: ${planned.slice(0, planned.indexOf(x)).map((y) => shown(r.t, y.path)).join(", ") || "none"}.`);
         }
-        for (const x of planned) await r.inst.sync(x.path, r.languageId).catch(() => undefined);
+        for (const x of planned) await r.inst.sync(x.path, r.languageId, looked).catch(() => undefined);
         const n = planned.reduce((a, x) => a + x.count, 0);
         return ok([`Renamed ${String(args.symbol).trim()} to ${args.newName.trim()}: ${n} change${n === 1 ? "" : "s"} in ${planned.length} file${planned.length === 1 ? "" : "s"}:`, ...planned.map((x) => `- ${shown(r.t, x.path)} (${x.count})`)].join("\n"));
       } catch (e) { return fail(`${r.inst.def.name}: ${errText(e)}`); }

@@ -301,6 +301,10 @@ describe("fs mode (§6.3, §6.4)", () => {
         expect(await fs.call("renameFile", ["sub/new.txt", "sub/moved.txt"])).toEqual({ ok: true });
         expect(await fs.call("createNewFile", ["sub/moved.txt", new Uint8Array([1])])).toMatchObject({ ok: false, error: { code: "already_exists" } });
         expect(await fs.call("canonicalPath", ["sub/../a.txt"])).toEqual({ ok: true, value: join(r, "a.txt") });
+        // (Stage 12.6k) fileInfos: each path confined as fileInfo's (one outside the root or not there: null), the strict check passes it
+        const infos = await fs.call("fileInfos", [["a.txt", join(r, "sub"), "missing", "link-out/secret.txt", "/etc/passwd"]]);
+        expect([infos.ok, infos.value.map((v: any) => v && [v.path, v.kind])]).toEqual([true, [[join(r, "a.txt"), "file"], [join(r, "sub"), "directory"], null, null, null]]);
+        expect((await fs.call("fileInfos", ["a.txt"])).error?.code).toBe("invalid");
         for (const p of ["../../outside/secret.txt", join(main.home, "outside", "secret.txt"), "link-out/secret.txt", "dangling", "~/x", "/etc/passwd"]) {
           const got = await fs.call("readTextFile", [p]);
           expect([p, got.ok, got.error?.code, String(got.error?.message).startsWith("path outside the project")]).toEqual([p, false, "permission_denied", true]);

@@ -17,7 +17,7 @@ import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { COPY_MAX_BYTES, COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
+import { COPY_MAX_BYTES, COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, fileInfosWith, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
 import type { KeyOs } from "../platform/path-key.ts";
 import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
 
@@ -90,6 +90,8 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
       if (m === "createNewFile" && flavor.name === "win32") { try { lstatSync(s); return fail("already_exists", `already exists: ${a[0]}`, s); } catch {} }
       return ops.call(m, [s, ...a.slice(1)]);
     }
+    // (Stage 12.6k) each path confined as fileInfo's is (one outside the root: null, as one not there)
+    if (m === "fileInfos") return fileInfosWith(a[0], async (p) => ops.call("fileInfo", [await confine(p, c)]));
     if (m === "renameFile") {
       let x: string, y: string;
       try { x = await confine(a[0], c); y = await confine(a[1], c); } catch (e) { return denied(`${a[0]} -> ${a[1]}`, e); }

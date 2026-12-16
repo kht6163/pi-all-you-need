@@ -262,10 +262,31 @@ export type FsOps = {
  * The operations over `env` (a pi-durable NodeExecutionEnv rooted at the project): the guarded content operations,
  * createNewFile, the binary readers by handle. Test builds (PIAYN_TEST_BUILD=true) add __sleep and __fds.
  */
+/**
+ * (Stage 12.6k) fileInfos' cap: paths in one call (a caller with more splits them). Its answer stays far below the SSH
+ * line cap (a fileInfo value is about 150 bytes).
+ */
+export const FILE_INFOS_MAX = 256;
+
+/**
+ * (Stage 12.6k) Several paths' fileInfo in one call (src/lsp/manager.ts: a language server's lockfiles at each use, one
+ * round trip on an SSH host instead of one per path): `paths` an array of at most FILE_INFOS_MAX strings; the answer
+ * each one's fileInfo value in order, null where fileInfo fails (none there, a path refused). `one`: a path's fileInfo
+ * answer (the remote helper's confines the path first).
+ */
+export async function fileInfosWith(paths: unknown, one: (p: string) => Promise<any>): Promise<unknown> {
+  if (!Array.isArray(paths) || paths.length > FILE_INFOS_MAX || !paths.every((p) => typeof p === "string")) {
+    return { ok: false, error: { code: "invalid", message: `fileInfos takes an array of at most ${FILE_INFOS_MAX} paths` } };
+  }
+  const got = await Promise.all(paths.map((p: string) => one(p).catch(() => undefined)));
+  return { ok: true, value: got.map((r: any) => (r?.ok ? r.value : null)) };
+}
+
 export function createFsOps(env: any): FsOps {
   const readers = new Map<number, any>();
   let nextReader = 1;
   async function call(m: string, a: any[]): Promise<unknown> {
+    if (m === "fileInfos") return fileInfosWith(a[0], async (p) => result(await env.fileInfo(p, ctx)));
     if (CONTENT_OPS.has(m) && typeof a[0] === "string") {
       const g = await guarded(m, a[0]);
       if (g !== undefined) return g;

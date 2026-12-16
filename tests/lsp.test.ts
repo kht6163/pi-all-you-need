@@ -408,3 +408,62 @@ describe("(Stage 6.6i) a write that meets a server's crash before its exit is se
     expect([st.lastError, st.error, kills(), performance.now() - at >= WRITE_GRACE_MS - 5]).toEqual(["protocol error: write failed: EPIPE: broken pipe, write", { code: "lsp_protocol", params: { detail: "write failed: EPIPE: broken pipe, write" } }, 1, true]);
   }, 10_000);
 });
+
+// Stage 12.6k (D655): a use (the lsp tool: a sync, then its requests) looked at its lockfiles twice, each one a fileInfo
+// a path, which an SSH host's helper (at most two, one kept idle) answered one at a time — hover 135–150 ms became
+// 415–530 ms there. Now one look a use, its paths in one fileInfos call (src/fs-ops.ts), a document's package folders in
+// the same call. In process: the local file helper's operations (createFsOps) counted, a fake server that answers.
+describe("(Stage 12.6k) a use's lockfile look: once, in one helper call", () => {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const def: any = { id: "fake", name: "fake-ls", exts: {}, bundled: false, restartOn: ["bun.lock", "package-lock.json", "node_modules"], start: () => ({ argv: ["fake-ls"], init: {} }) };
+  const proc = () => {
+    let exit!: (c: number | null) => void, out!: ReadableStreamDefaultController<Uint8Array>;
+    const exited = new Promise<number | null>((r) => { exit = r; });
+    return {
+      pid: 1, end() {}, kill() { exit(null); },
+      write(b: Uint8Array) { // every request answered (initialize with capabilities, the rest null)
+        const msg = JSON.parse(dec.decode(b).split("\r\n\r\n")[1]!);
+        if (msg.method === "exit") { exit(0); return; }
+        if (msg.id === undefined || !msg.method) return;
+        const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: msg.method === "initialize" ? { capabilities: {} } : null });
+        out.enqueue(enc.encode(`Content-Length: ${enc.encode(body).length}\r\n\r\n${body}`));
+      },
+      stdout: new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
+      stderr: new ReadableStream<Uint8Array>({ start(c) { c.close(); } }),
+      exited: exited.finally(() => { try { out.close(); } catch {} }),
+    };
+  };
+
+  test.each([["a helper with fileInfos", true], ["a helper without it (one fileInfo a path)", false]])("%s: a use's calls; a lockfile made below the folder restarts it at the next use", async (_, batch) => {
+    const { createFsOps } = await import("../src/fs-ops.ts");
+    const { NodeExecutionEnv } = await import("@earendil-works/pi-durable/env/node");
+    const dir = join(tmp, `look-${batch}`);
+    for (const f of ["web/package.json", "web/src/x.ts", "web/src/y.ts", "src/a.ts"]) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), "{}\n"); }
+    const ops = createFsOps(new NodeExecutionEnv({ cwd: dir }));
+    const calls: string[] = [];
+    const fs = { call: async (m: string, a: any[]) => { calls.push(m); return !batch && m === "fileInfos" ? { ok: false, error: { code: "not_supported", message: "unsupported" } } : ops.call(m, a); } };
+    const backend: any = { kind: "local", fs, spawn: async () => proc(), pathKind: async () => "missing" };
+    const i = new LspInstance("k", { id: "p1", path: dir }, backend, def, () => {});
+    const use = async (rel: string) => {
+      calls.length = 0;
+      const doc = await i.sync(join(dir, rel), "typescript");
+      await i.request("textDocument/hover", { textDocument: { uri: doc.uri }, position: { line: 0, character: 0 } }, undefined, undefined, { looked: true });
+      return [...calls];
+    };
+    await use("web/src/x.ts"); // (started; web/ found a package folder)
+    // one look (not the sync's and the request's), one call; without fileInfos: one fileInfo a path (the root's and web/'s quick stamps)
+    expect(await use("web/src/x.ts")).toEqual([...(batch ? ["fileInfos"] : ["fileInfos", "fileInfo", "fileInfo"]), "readTextFile"]);
+    // a document first opened: its folders above looked at in the same call (web/src, seen with this mtime: nothing more);
+    // a folder not seen yet (lib/): its names in a second call
+    if (batch) expect(await use("web/src/y.ts")).toEqual(["fileInfos", "readTextFile"]);
+    mkdirSync(join(dir, "web", "lib")); writeFileSync(join(dir, "web", "lib", "z.ts"), "{}\n");
+    if (batch) expect(await use("web/lib/z.ts")).toEqual(["fileInfos", "fileInfos", "readTextFile"]);
+    const r0 = i.restarts;
+    writeFileSync(join(dir, "web", "package-lock.json"), "{}\n");
+    await use("src/a.ts");
+    expect([i.restarts, i.state]).toEqual([r0 + 1, "running"]);
+    await use("src/a.ts");
+    expect(i.restarts).toBe(r0 + 1);
+    await i.stop();
+  });
+});

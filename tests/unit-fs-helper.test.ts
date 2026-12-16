@@ -55,6 +55,10 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     const outside = await env.flushDir(tmp, ctx); // a folder above the root (the env is confined here)
     expect(outside.ok ? "ok" : outside.error.code).toBe("permission_denied");
     expect((await fsPool.call("flushDir", [ws])).ok).toBe(true); // the helper itself allows it
+    // (Stage 12.6k) fileInfos: each path's fileInfo value in one call, null where there is none; more than its cap refused
+    const infos = await fsPool.call("fileInfos", [[join(ws, "flush-file.txt"), join(ws, "missing"), ws]]);
+    expect([infos.ok, infos.value.map((v: any) => v && [v.name, v.kind, v.size])]).toEqual([true, [["flush-file.txt", "file", 1], null, [ws.split("/").at(-1), "directory", expect.any(Number)]]]);
+    expect((await fsPool.call("fileInfos", [Array(257).fill(ws)])).error?.code).toBe("invalid");
     rmSync(join(ws, "flush-file.txt"), { force: true });
   });
   test("per-call timeout: only that call fails; a concurrent unrelated call succeeds; helper replaced", async () => {

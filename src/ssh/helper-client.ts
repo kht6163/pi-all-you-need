@@ -20,6 +20,7 @@ import { maskClip } from "../mask.ts";
 import { Refusal, refuse } from "../refusal.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-runner.ts";
 import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type PoolOptions } from "../fs-pool.ts";
+import { FILE_INFOS_MAX } from "../fs-ops.ts";
 import { POSIX, WIN32 } from "./confine.ts";
 import { encodeFrame, FrameDecoder, FrameError, frameJson, FROM_HELPER, jsonFrame, NONCE, SyncStripper, type Frame } from "./frames.ts";
 import {
@@ -678,6 +679,8 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     readTextLines: (v) => Array.isArray(v) && v.every(str),
     readBinaryFile: isB64, "r.read": isB64,
     fileInfo: info, "r.info": info,
+    // (Stage 12.6k) src/fs-ops.ts fileInfosWith: each path's fileInfo value or null
+    fileInfos: (v) => Array.isArray(v) && v.length <= FILE_INFOS_MAX && v.every((x) => x === null || info(x)),
     listDir: (v) => Array.isArray(v) && v.every(info),
     openBinaryReader: (v) => plainObj(v) && Number.isInteger(v.handle) && v.handle > 0 && Object.keys(v).length === 1,
     "r.scanLines": (v) => plainObj(v) && Object.values(v).every(num),
