@@ -10,7 +10,7 @@ import { Database } from "bun:sqlite";
 import { Type } from "../src/schema.ts";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, ONLY_HEAD, onlyOffered, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, ONLY_HEAD, onlyOffered, resolveCodeMode, SCRIPT_HINTS, toolLockCount } from "../src/codemode.ts";
 import { offeredAsWanted, offeredFilter } from "../src/agent.ts";
 import { ARCHIFY_TOOL } from "../src/archify-tool.ts";
 import { BACKGROUND_TOOL } from "../src/background.ts";
@@ -117,6 +117,7 @@ describe("code mode: setting and resolution", () => {
     const t = (name: string, extra: object = {}) => ({ name, description: `the ${name} tool`, parameters: Type.Object({ x: Type.String() }), ...extra });
     const [read, echo, add, search, find] = [t("read"), t("mcp__cm__echo"), t("mcp__cm__add"), t("mcp__docs__search"), t("mcp__lazy__find", { deferred: true })];
     const server = (n: string, tools: any[]) => ({ name: `piayn-mcp:p1:${n}`, namespace: { name: n, description: line(n) }, tools });
+    const example = (tool: string, ns: string) => `A namespace's tool is called by its whole name, e.g. \`await tools.${tool}({ x: "release notes" })\`, not \`tools.${ns}.…\`.`;
     const rt = createCodemodeRuntime({ maxWorkers: 1 });
     try {
       const section: any = rt.extension.sections!.find((s: any) => s.key === "codemode");
@@ -126,7 +127,8 @@ describe("code mode: setting and resolution", () => {
       // pi-durable 1.9.0, inlineBudget 0) a line `- <name>: <description>` each under pi-codemode's heading line, the
       // tools without a namespace by name, a namespace's tools not named (a script asks api("<namespace>"))
       const text: string = await section.render({ agent: { tools: [cm], callable: [read, echo, add, search, find], extensions } });
-      expect(text).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read\n${NAMESPACES_LINE}\n- cm: ${line("cm")}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}`);
+      // (Stage 12.6c, D651) then one line calling the first namespace's first tool by its whole name
+      expect(text).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read\n${NAMESPACES_LINE}\n- cm: ${line("cm")}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}\n${example("mcp__cm__echo", "cm")}`);
       // the project's extension alone (a session not selecting the servers' yet): the tools, no namespaces
       const alone: string = await section.render({ agent: { tools: [cm], callable: [read, echo, add, search, find], extensions: [extensions[0], extensions.at(-1)] } });
       expect(alone).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read, mcp__cm__echo, mcp__cm__add, mcp__docs__search`);
@@ -134,10 +136,14 @@ describe("code mode: setting and resolution", () => {
       // server keeps its header and line, under pi-durable's "Tools scripts can call" line
       const ON = codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add", "mcp__docs__search"]);
       const on: string = await section.render({ agent: { tools: [read, echo, add, search, cm], callable: [read, echo, add, search, find], extensions } });
-      expect(on).toBe(`${ON}\n\n${NAMESPACES_LINE}\n- lazy: ${line("lazy")}`);
+      expect(on).toBe(`${ON}\n\n${NAMESPACES_LINE}\n- lazy: ${line("lazy")}\n${example("mcp__lazy__find", "lazy")}`);
       // a tool of a server not offered directly (not deferred): its server's header with it, the others' none
       const on2: string = await section.render({ agent: { tools: [read, echo, add, cm], callable: [read, echo, add, search, find], extensions } });
-      expect(on2).toBe(`${codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add"])}\n\n${NAMESPACES_LINE}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}`);
+      expect(on2).toBe(`${codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add"])}\n\n${NAMESPACES_LINE}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}\n${example("mcp__docs__search", "docs")}`);
+      // a tool without a required string argument: `(args)`; its name as scripts call it
+      const getIt = t("mcp__a__get-it", { parameters: Type.Object({ n: Type.Number(), s: Type.Optional(Type.String()) }) });
+      const a: string = await section.render({ agent: { tools: [cm], callable: [read, getIt, echo], extensions: [server("cm", [echo]), server("a", [getIt])] } });
+      expect(a.split("\n").at(-1)).toBe("A namespace's tool is called by its whole name, e.g. `await tools.mcp__a__get_it(args)`, not `tools.a.…`.");
       // nothing deferred, everything offered: the one line, as before
       expect(await section.render({ agent: { tools: [read, echo, add, search, cm], callable: [read, echo, add, search], extensions } })).toBe(ON);
     } finally { rt.close(); }
@@ -402,6 +408,25 @@ text(r + "|" + b.output.trim() + "|" + b.exitCode);`);
       // api("<tool>") answers its whole documentation (1.8.0: `api` is not defined); tools.Bash is tools.bash
       const s = await run(o.agent, c, `STUB_CODE:const doc = await api("bash"); const b = await tools.Bash({command: "echo pi19"}); text(JSON.stringify([typeof doc, String(doc).includes("command"), b.output.trim(), b.exitCode]));`);
       expect([lastTool(s).status, lastTool(s).output]).toEqual(["done", expect.stringContaining(JSON.stringify(["string", true, "pi19", 0]))]);
+      expect(lastTool(s).output).not.toContain("Hint:");
+      // (Stage 12.6c, D651) a script that failed on one of three known shapes ends with one Hint line; another error none
+      const hinted: [string, string | undefined][] = [
+        ["setTimeout(() => {}, 10);", SCRIPT_HINTS[0]![1]],
+        ["setInterval(() => {}, 10);", SCRIPT_HINTS[0]![1]],
+        ["new TextEncoder().encode('x');", SCRIPT_HINTS[1]![1]],
+        ["Buffer.from('x');", SCRIPT_HINTS[1]![1]],
+        ["await fetch('http://x');", SCRIPT_HINTS[1]![1]],
+        ["const r = await tools.bash({ command: 'echo 1' }); return JSON.parse(r);", SCRIPT_HINTS[2]![1]],
+        ["JSON.parse('{');", SCRIPT_HINTS[2]![1]],
+        ["JSON.parse('');", SCRIPT_HINTS[2]![1]],
+        ["throw new Error('setTimeout is not defined');", undefined],
+        ["undefinedThing();", undefined],
+        ["const x = ;", undefined],
+      ];
+      for (const [code, hint] of hinted) {
+        const out: string = lastTool(await run(o.agent, c, `STUB_CODE:${code}`)).output;
+        expect([code, out.includes("Script failed"), hint === undefined ? !out.includes("Hint:") : out.trimEnd().endsWith(`\n${hint}`)]).toEqual([code, true, true]);
+      }
       // why a downgrade to 1.8.0 needs the backup (its documents know pi.live up to version 3: "has newer version 4")
       const db = new Database(join(o.dir, "a.sqlite"), { readonly: true });
       try {

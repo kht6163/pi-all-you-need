@@ -133,12 +133,34 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
         if ((await offered).has(name)) return;
         for (const img of found) if (images.length < MAX_NESTED_IMAGES) images.push(img);
       };
-      const result = await tool0.execute(args, guardedApi(api, refusedArgs, opts.log, onNested), context);
+      const result = withScriptHint(await tool0.execute(args, guardedApi(api, refusedArgs, opts.log, onNested), context));
       return images.length && result && Array.isArray(result.output) ? { ...result, output: [...result.output, ...images] } : result;
     },
   };
   const extension = { ...base, tools: [tool], sections: (base.sections ?? []).map((s: any) => (s?.key === "codemode" ? { ...s, render: (input: any) => codemodeSectionFor(s, input) } : s)) };
   return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
+}
+
+/**
+ * (Stage 12.6c, D651) The script errors models made most that a line can fix (a production snapshot of 2026-12-01–15:
+ * 9 missing timers / TextEncoder, 24 JSON.parse of a value or of loose text; all fixed on the next call, a call later
+ * than needed): `[the error with its stack, the hint]`, the first match only. In the failure's result, not the codemode
+ * tool's description, which every session with code mode pays for. Faults, not refusals: each names what to call instead.
+ */
+export const SCRIPT_HINTS: readonly (readonly [RegExp, string])[] = [
+  [/^ReferenceError: '?(setTimeout|setInterval)'? is not defined/, 'Hint: scripts have no timers; to wait, await tools.bash({ command: "sleep 5" }).'],
+  [/^ReferenceError: '?(TextEncoder|TextDecoder|Buffer|fetch)'? is not defined/, "Hint: scripts have plain JavaScript only (no TextEncoder, Buffer or fetch); count bytes with tools.bash, read a page with tools.web_fetch if it is offered."],
+  // JSON.parse's own (its stack's `parse (native)`), not a script's syntax error ("unexpected token in expression")
+  [/^SyntaxError: [^\n]*(?:\n[^\n]*)*?\n\s*at parse \(native\)/, "Hint: JSON.parse failed: a tool call resolves to a JSON value already (no JSON.parse), or to text that may not be strict JSON; return a slice of it first to see."],
+];
+/** A failed script's result with SCRIPT_HINTS' line at its end when its error matches one; unchanged otherwise. */
+export function withScriptHint(result: any) {
+  if (!result?.isError || !Array.isArray(result.output)) return result;
+  // pi-durable's `Script error:\n<error and stack>\n\n<calls>`, the last one (a script's own text could hold the words)
+  const texts = result.output.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text as string).join("");
+  const error = [...texts.matchAll(/(?:^|\n)Script error:\n([\s\S]*?)(?:\n\n|$)/g)].at(-1)?.[1];
+  const hint = error === undefined ? undefined : SCRIPT_HINTS.find(([re]) => re.test(error))?.[1];
+  return hint ? { ...result, output: [...result.output, { type: "text", text: `\n\n${hint}` }] } : result;
 }
 
 /**
@@ -183,7 +205,7 @@ export const ONLY_HEAD = "The tools scripts call are not offered to you directly
  * piayn's line "Also callable, not listed" naming the rest, which pi-durable 1.9.0's "Tools scripts can call:" now names.
  */
 async function onlySection(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
-  const listed = (await base.render(input)) as string | undefined;
+  const listed = withCallExample((await base.render(input)) as string | undefined, input?.agent);
   return listed ? `${ONLY_HEAD}\n\n${listed}` : undefined;
 }
 
@@ -207,8 +229,40 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
   const callableNames = new Set(callable.map((t: any) => String(t?.name)));
   const script = [...new Set([...names].filter((n) => n !== CODEMODE_TOOL_NAME && !n.startsWith(INTERNAL_PREFIX) && callableNames.has(n)).map(toCodemodeIdentifier))];
   const rest = callable.filter((t: any) => !names.has(String(t?.name)));
-  const more = rest.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: rest, extensions: listedExtensions(input.agent.extensions, rest) } })) as string | undefined) : undefined;
+  const restAgent = { ...input.agent, callable: rest, extensions: listedExtensions(input.agent.extensions, rest) };
+  const more = rest.length ? withCallExample((await base.render({ ...input, agent: restAgent })) as string | undefined, restAgent) : undefined;
   return more ? `${codemodeOnSection(script)}\n\n${more}` : codemodeOnSection(script);
+}
+
+/** pi-codemode's line before the namespaces it lists (its discovery.js; a pi-codemode that changes it drops the example line: tests/codemode.test.ts). */
+const NAMESPACES_HEADING = 'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:';
+/**
+ * (Stage 12.6c, D651) The section's last line when it lists a namespace: how a script calls one of its tools, with this
+ * session's real first one (the first namespace by name, as pi-codemode lists them; its first callable tool). Scripts
+ * wrote `tools.notion` / `tools.notion.search` (25 failures in a production snapshot of 2026-12-01–15, each a call
+ * spent). One line, in the section (not Anthropic's input_examples, which pi-ai drops and only one provider has): a
+ * session without MCP servers pays nothing. The arguments: the tool's first required string property with a short value,
+ * else `args`.
+ */
+function withCallExample(text: string | undefined, agent: any): string | undefined {
+  if (!text?.includes(NAMESPACES_HEADING)) return text;
+  const callable = new Map<string, any>((agent?.callable ?? []).map((t: any) => [String(t?.name), t]));
+  const owner = new Map<string, string>(); // a tool's namespace: the first extension bringing it (pi-durable's namespacesOf)
+  const seen = new Set<string>();
+  for (const e of agent?.extensions ?? [])
+    for (const t of e?.tools ?? []) {
+      const name = String(t?.name);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (e?.namespace?.name !== undefined && callable.has(name)) owner.set(name, String(e.namespace.name));
+    }
+  const first = [...new Set(owner.values())].sort((a, b) => a.localeCompare(b))[0];
+  const tool = first === undefined ? undefined : callable.get([...owner].find(([, ns]) => ns === first)![0]);
+  if (!tool) return text;
+  const p = tool.parameters;
+  const key = (Array.isArray(p?.required) ? p.required : []).find((k: unknown) => typeof k === "string" && p?.properties?.[k]?.type === "string");
+  const args = key === undefined ? "args" : `{ ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)}: "release notes" }`;
+  return `${text}\nA namespace's tool is called by its whole name, e.g. \`await tools.${toCodemodeIdentifier(String(tool.name))}(${args})\`, not \`tools.${first}.…\`.`;
 }
 
 /**
