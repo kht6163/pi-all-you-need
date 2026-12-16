@@ -2569,6 +2569,8 @@
     "mem.chipTitle": "{count, plural, one {# memory note waits} other {# memory notes wait}} for your approval. Click to review.",
     "ext.memory.title": "Memory (project notes)",
     "ext.memory.desc": "The agent can propose notes about the project; the ones you approve in Settings > Memory are added to the system prompt of the project's sessions.",
+    "ext.session-history.title": "History recall",
+    "ext.session-history.desc": "The agent can search, list and read this session's whole stored history, also what a summary replaced (its own session only; secrets masked). Adds about 900 characters to every session's prompt. Off: no tool.",
     "err.bad_memory": "Write the note's text.",
     "err.memory_too_long": "A note is {max} characters at most.",
     "err.no_such_memory": "That note no longer exists.",

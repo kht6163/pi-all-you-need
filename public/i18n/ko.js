@@ -2589,6 +2589,8 @@
     "mem.chipTitle": "메모리 메모 {count}개가 승인을 기다리고 있어요. 눌러서 확인하세요.",
     "ext.memory.title": "메모리 (프로젝트 메모)",
     "ext.memory.desc": "에이전트가 프로젝트 메모를 제안할 수 있어요. 설정 > 메모리에서 승인한 메모는 프로젝트 세션의 시스템 프롬프트에 들어가요.",
+    "ext.session-history.title": "기록 되찾기",
+    "ext.session-history.desc": "에이전트가 이 세션에 저장된 전체 기록을 찾고, 목록으로 보고, 읽을 수 있어요. 요약으로 바뀐 앞부분도요(자기 세션만, 비밀 값은 가려요). 모든 세션의 프롬프트가 약 900자 늘어나요. 끄면: 도구가 없어요.",
     "err.bad_memory": "메모 내용을 쓰세요.",
     "err.memory_too_long": "메모는 {max}자까지예요.",
     "err.no_such_memory": "그 메모는 이제 없어요.",

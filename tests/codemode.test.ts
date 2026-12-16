@@ -18,6 +18,7 @@ import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { registerSecret } from "../src/mask.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
+import { SESSION_HISTORY_EXTENSION } from "../src/recall.ts";
 import { TODO_EXTENSION } from "../src/todo.ts";
 import { WEB_FETCH_EXTENSION } from "../src/webtools/fetch-tool.ts";
 import { tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
@@ -33,8 +34,8 @@ const SECRET = "cm-known-secret-value-7f3a9c2e5b81d4";
 registerSecret(SECRET, "codemode test secret");
 
 type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-/** (Stage 11.9r) The switches at their defaults but todo (on by default since D598) and (Stage 12.4g, D637) web-fetch: the offered tools below as before them. */
-const noTodo = { isEnabled: (id: string, sid?: string) => id !== TODO_EXTENSION && id !== WEB_FETCH_EXTENSION && extensionDefaults.isEnabled(id, sid) };
+/** (Stage 11.9r) The switches at their defaults but todo (on by default since D598) (Stage 12.4g, D637) web-fetch and (Stage 12.6d, D652) session-history: the offered tools below as before them. */
+const noTodo = { isEnabled: (id: string, sid?: string) => id !== TODO_EXTENSION && id !== WEB_FETCH_EXTENSION && id !== SESSION_HISTORY_EXTENSION && extensionDefaults.isEnabled(id, sid) };
 async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[0]> = {}, logs: string[] = []): Promise<{ agent: Opened; dir: string; close: () => Promise<void> }> {
   const dir = join(tmp, name);
   mkdirSync(dir, { recursive: true });

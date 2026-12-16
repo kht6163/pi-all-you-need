@@ -43,6 +43,7 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerOpenTool } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
+import { createSessionHistoryTool, SESSION_HISTORY_EXTENSION } from "./recall.ts"; // the session_history tool (Stage 12.6d, D652)
 import { createTodoTool, reopenTodo, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
 import { todoOpen } from "./shared/todo.ts";
@@ -1514,6 +1515,14 @@ export async function openAgent(opts: AgentOptions) {
   /** (Stage 12.4h, D637) web_search (src/webtools/search-tool.ts: the owner's SearXNG) the same way (off by default). */
   const webSearchExt = defineExtension({ name: "piayn-web-search", tools: [createWebSearchTool(opts.webSearch) as any] });
   switched(WEB_SEARCH_EXTENSION, webSearchExt);
+  /** (Stage 12.6d, D652) session_history (src/recall.ts: the session's own stored history) the same way (on by default; never PiP's). */
+  const recallExt = defineExtension({ name: "piayn-session-history", tools: [lockedTool(createSessionHistoryTool({ search: searchWords, history: async (cid) => {
+    const meta: any = await harnessRef?.snapshot(SessionMeta, cid as any, context).catch(() => undefined);
+    if (meta?.pip || meta?.deletedAt) return undefined;
+    const conv = await harnessRef?.conversation(cid as any, context).catch(() => undefined);
+    return conv ? historyOfSession(conv) : undefined;
+  } }) as any, "shared")] });
+  switched(SESSION_HISTORY_EXTENSION, recallExt);
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
@@ -1540,6 +1549,7 @@ export async function openAgent(opts: AgentOptions) {
     todoExt,
     webFetchExt,
     webSearchExt,
+    recallExt,
     ...(opts.extraExtensions ?? []),
   ];
   // (Stage 5.4h, D284) sleeping tasks are woken by piayn's timer (src/durable-wake.ts): pi-durable's own could be
@@ -2155,6 +2165,50 @@ export function searchItems(items: any[], query: string, max = MAX_SEARCH_RESULT
     });
   }
   return { matches, total };
+}
+/**
+ * (Stage 12.6d, D652) The session_history tool's search (src/recall.ts): the items holding every word of `query`
+ * (split on white space, case-insensitive, in any order and place), newest first, at most `max`; the snippet is around
+ * the first word's first hit. The find above keeps its phrase match (the browser's).
+ */
+export function searchWords(items: any[], query: string, max = MAX_SEARCH_RESULTS): { matches: SearchMatch[]; total: number } {
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const matches: SearchMatch[] = [];
+  if (!words.length) return { matches, total: 0 };
+  const res = words.map((w) => new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
+  const n = new Map<number, number>(), place: number[] = [];
+  items.forEach((it, i) => { if (typeof it?.entryId === "number") { place[i] = n.get(it.entryId) ?? 0; n.set(it.entryId, place[i] + 1); } });
+  let total = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (typeof it?.entryId !== "number" || it.queued) continue;
+    const text = searchText(it).replace(/\s+/g, " ");
+    if (!res.every((re) => re.test(text))) continue;
+    total++;
+    if (matches.length >= max) continue;
+    const hit = res[0]!.exec(text)!;
+    const at = hit.index, len = hit[0].length;
+    const start = Math.max(0, at - SNIPPET_BEFORE), end = Math.min(text.length, at + len + SNIPPET_AFTER);
+    const lead = start > 0 ? "…" : "";
+    matches.push({
+      entryId: it.entryId, type: String(it.type), n: place[i], snippet: `${lead}${text.slice(start, end)}${end < text.length ? "…" : ""}`, from: at - start + lead.length, len,
+      ...(typeof it.at === "number" ? { at: it.at } : {}), ...(it.type === "tool" && typeof it.name === "string" ? { name: it.name } : {}),
+    });
+  }
+  return { matches, total };
+}
+/**
+ * (Stage 12.6d, D652) A session's whole stored history as the session_history tool reads it (src/recall.ts): as
+ * searchSession's (fork-aware, earlier history included, masked, not clipped; the same masking memo).
+ */
+export async function historyOfSession(conv: any): Promise<any[]> {
+  const view = await viewOnce(conv, context);
+  const entries = await allEntries(conv);
+  const maskMemo = (searchMemo ??= createMaskMemo());
+  clearTimeout(searchMemoTimer);
+  searchMemoTimer = setTimeout(() => { searchMemo = undefined; }, SEARCH_MEMO_MS);
+  searchMemoTimer.unref?.();
+  return summarize({ ...view, entries }, { full: true, maskMemo }).items;
 }
 /**
  * Find in the session (GET /api/sessions/:id/search?q=): its whole stored history (fork-aware, earlier history included;

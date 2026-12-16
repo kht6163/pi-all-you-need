@@ -2567,6 +2567,8 @@
     "mem.chipTitle": "有 {count} 条记忆笔记等待你的批准。点击查看。",
     "ext.memory.title": "记忆（项目笔记）",
     "ext.memory.desc": "代理可以提议项目笔记；你在 设置 > 记忆 中批准的笔记会加入该项目会话的系统提示。",
+    "ext.session-history.title": "历史回查",
+    "ext.session-history.desc": "代理可以搜索、列出和读取本会话保存的全部历史,包括已被摘要替换的部分(仅限本会话,机密值会被遮蔽)。每个会话的提示约增加 900 个字符。关闭:没有该工具。",
     "err.bad_memory": "请填写笔记内容。",
     "err.memory_too_long": "笔记最多 {max} 个字符。",
     "err.no_such_memory": "该笔记已不存在。",

@@ -2207,6 +2207,7 @@ with its own default and warning).
 | `context-files` | on | puts the project's `AGENTS.md` / `CLAUDE.md` into the system prompt |
 | `system-files` | on | your `SYSTEM.md` in place of piayn's own instructions and your `APPEND_SYSTEM.md` at the end of the system prompt (see [SYSTEM.md and APPEND_SYSTEM.md](#systemmd-and-append_systemmd)); nothing changes until such a file exists |
 | `memory` | on | project notes: the agent's `remember` tool only *proposes* a note; only notes you approve (under the call, or in settings > Memory) go into later sessions' prompts of that project |
+| `session-history` | on | the `session_history` tool: the agent searches (every word), lists and reads its own session's whole stored history, also what a summary replaced, masked like the find in a session (see [Find in session](#find-in-session)); about 900 more characters in every session's prompt |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
 | `pr-create` | off | a pull request from a branch piayn pushed into the repository's default branch (`/pr`): made with `gh` only after you confirm its title, description and branches; with `--auth off` anyone who can reach the server can create one under your GitHub account |
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |

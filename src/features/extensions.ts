@@ -16,6 +16,7 @@
  * a feature adds or edits its own line only, so two features never edit the same one:
  *   context-files 10 (src/context-files.ts, Stage 3.1a).
  *   memory 20 (src/memory.ts, Stage 3.1b).
+ *   session-history 22 (src/recall.ts, Stage 12.6d, D652; on by default).
  *   webhooks 30 (src/webhooks.ts, Stage 3.2g).
  *   pr-watch 36 (src/pr-watch.ts, Stage 3.3j; default off).
  *   push 37 (src/features/push.ts, Stage 3.5e; default off).

@@ -88,6 +88,20 @@ describe("searchItems", () => {
     expect(A.searchItems(items([{ id: 1, kind: "pi.reset", model: [] }]), "fresh context").total).toBe(0);
   });
 
+  test("(Stage 12.6d, D652) searchWords: every word in any order and place, newest first, masked items only; the find keeps its phrase", () => {
+    expect(A.searchWords(items(entries), "FINE parser").matches.map((m) => [m.entryId, m.type])).toEqual([[4, "assistant"]]);
+    expect(A.searchWords(items(entries), "src parser").matches.map((m) => [m.entryId, m.type, m.n])).toEqual([[2, "tool", 2], [2, "thinking", 0]]);
+    expect(A.searchItems(items(entries), "src parser").total).toBe(0); // (a phrase: the words in that order)
+    expect(A.searchWords(items(entries), "parser nowhere").total).toBe(0);
+    expect(A.searchWords(items(entries), "  ")).toEqual({ matches: [], total: 0 });
+    expect(A.searchWords(items(entries), `key ${SECRET.slice(0, 20)}`).total).toBe(0);
+    const [m] = A.searchWords(items([user(1, `${"x".repeat(200)} needle (y) ${"z".repeat(300)}`)]), "(Y) NEEDLE").matches;
+    expect(m.snippet.slice(m.from, m.from + m.len)).toBe("(y)"); // (the first word's hit; regex specials literal)
+    const many = Array.from({ length: 30 }, (_, i) => user(i + 1, `word ${i} and more`));
+    const r = A.searchWords(items(many), "more word", 10);
+    expect([r.matches.length, r.total, r.matches[0].entryId]).toEqual([10, 30, 30]);
+  });
+
   test("searchText: what each item says", () => {
     expect(A.searchText({ type: "user", text: "expanded", command: { typed: "/review x" } })).toBe("/review x\nexpanded");
     expect(A.searchText({ type: "tool", args: { path: "a.ts", oldText: "nope" }, output: "out" })).toBe("a.ts\nout");
