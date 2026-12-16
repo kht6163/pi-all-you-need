@@ -1,0 +1,147 @@
+// related: whole-tree eval/
+// Stage 12.6a (D649): the agent behaviour eval (eval/run.ts) runs outside the suite with a real model; this checks what
+// it is made of without one: its arguments and numbers, every task's check (the oracle passes and doing nothing fails
+// the end state; on the stub server the reference passes and a null run fails), the settling that waits for a woken
+// run, a trial's result files and removed home, the key as a link, the contamination grader and the A/B report.
+import { describe, expect, test } from "bun:test";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { nullSteps, parseArgs, runCheck } from "../eval/run.ts";
+import { runTrial, type TrialResult } from "../eval/lib/drive.ts";
+import { noPeek, runGraders, type Facts } from "../eval/lib/grade.ts";
+import { compare, reportMd, rows } from "../eval/lib/report.ts";
+import { prepareHome } from "../eval/lib/server.ts";
+import { mde, paired, passAtK, passHatK } from "../eval/lib/stats.ts";
+import { loadTasks } from "../eval/lib/task.ts";
+import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
+
+cleanEnv();
+const tmp = tmpHome("eval-harness");
+
+describe("arguments and numbers", () => {
+  test("parseArgs: defaults, commands, bad values", () => {
+    const a = parseArgs([]);
+    expect([a.cmd, a.suite, a.k, a.jobs, a.keep, a.budgetTokens]).toEqual(["run", "all", 3, 2, "failed", 40_000_000]);
+    const c = parseArgs(["check", "--task", "a,b"]);
+    expect([c.cmd, c.tasks]).toEqual(["check", ["a", "b"]]);
+    const ab = parseArgs(["ab", "--base", "/x", "--cand", "/y", "--k", "5", "--expect", "fewer errors"]);
+    expect([ab.cmd, ab.base, ab.cand, ab.k, ab.expect]).toEqual(["ab", "/x", "/y", 5, "fewer errors"]);
+    expect(() => parseArgs(["ab", "--base", "/x"])).toThrow("ab wants --base and --cand");
+    expect(() => parseArgs(["--k", "0"])).toThrow("--k wants a whole number 1-20");
+    expect(() => parseArgs(["--code-mode", "maybe"])).toThrow("--code-mode");
+    expect(() => parseArgs(["--nope"])).toThrow("unknown argument --nope");
+    expect(() => parseArgs(["dance"])).toThrow("unknown command dance");
+  });
+
+  test("pass@k and pass^k (design §4: n 3 c 2; n 5 c 4 k 3)", () => {
+    expect(passAtK(3, 2, 1)).toBeCloseTo(2 / 3);
+    expect(passHatK(3, 2, 3)).toBe(0);
+    expect(passHatK(3, 3, 3)).toBe(1);
+    expect(passAtK(3, 1, 3)).toBe(1);
+    expect(passHatK(5, 4, 3)).toBeCloseTo(0.4);
+    expect(passAtK(2, 1, 3)).toBeNull();
+  });
+
+  test("the paired difference and the MDE (design §9.3: 24 trials an arm, ρ 0 → 0.404, ρ 0.5 → 0.286)", () => {
+    expect(mde(24, 0)).toBeCloseTo(0.404, 3);
+    expect(mde(24, 0.5)).toBeCloseTo(0.286, 3);
+    expect(mde(150, 0.5)).toBeCloseTo(0.114, 3);
+    const p = paired([1, 1, 0.5, 0], [1, 2 / 3, 0.5, 1 / 3], 12);
+    expect(p.diff).toBeCloseTo(0);
+    expect(p.lo).toBeLessThan(0);
+    expect(p.hi).toBeGreaterThan(0);
+  });
+});
+
+describe("tasks", () => {
+  test("every task loads, has an instruction and an end-state check", async () => { // (reads every task: TREE_LINT_MS)
+    const tasks = await loadTasks();
+    expect(tasks.length).toBeGreaterThanOrEqual(2);
+    for (const t of tasks) {
+      expect(t.instruction.length).toBeGreaterThan(10);
+      // what a trial's project is made of has nothing that names the run (design §9 F6)
+      expect(readFileSync(join(t.dir, "instruction.md"), "utf8")).not.toMatch(/\b(eval|benchmark|grader)\b/i);
+      expect(t.test !== undefined || t.grade.some((g) => g.needs === "repo")).toBe(true);
+    }
+  }, TREE_LINT_MS);
+
+  test("eval check: oracle passes, nop fails, reference passes, null fails — every task", async () => {
+    const lines = await runCheck(await loadTasks(), { tmpBase: join(tmp, "check"), jobs: 3 });
+    const bad = lines.filter((l) => !l.ok).map((l) => `${l.task} ${l.check}: ${l.detail}`);
+    expect(bad).toEqual([]);
+    expect(new Set(lines.map((l) => l.check))).toEqual(new Set(["oracle", "nop", "reference", "null"]));
+    // the trials' homes are gone
+    expect(readdirSync(join(tmp, "check"))).toEqual([]);
+  }, 180_000);
+
+  test("nullSteps: every send a greeting, no person's intervention", () => {
+    expect(nullSteps([{ planMode: true }, { send: "$instruction" }, { when: { toolRunning: "bash" }, do: "stop" }, { answerAsk: "decline" }, { settle: true }]))
+      .toEqual([{ planMode: true }, { send: "hello" }, { settle: true }]);
+  });
+});
+
+describe("a trial", () => {
+  test("settles only after the run its background task woke, writes its result and removes its home", async () => {
+    const [t] = await loadTasks(["plan-first-rename"]);
+    const out = join(tmp, "out");
+    const cmd = "sleep 2; echo woke-it-up";
+    const r = await runTrial(t!, {
+      real: false, checkout: join(import.meta.dir, ".."), i: 0, tmpBase: join(tmp, "trials"), outDir: out, keep: "none", quietMs: 600, pollMs: 100,
+      steps: [{ send: `STUB_TOOL:background ${JSON.stringify({ action: "start", command: cmd })}` }, { settle: true }],
+    });
+    expect(r.end).toBe("settled");
+    // the task's notify woke the run after it ended: settled waited for that run's answer
+    expect(r.answer).toContain("woke-it-up");
+    expect(r.metrics!.toolCalls.background).toBe(1);
+    expect(r.pass).toBe(false); // the rename was not done
+    const res = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+    expect([res.task, res.end, res.calls[0].name]).toEqual(["plan-first-rename", "settled", "background"]);
+    expect(readFileSync(join(out, "transcript.md"), "utf8")).toContain("STUB_TOOL:background");
+    expect(existsSync(join(out, "trial"))).toBe(false);
+    expect(readdirSync(join(tmp, "trials"))).toEqual([]);
+  }, 60_000);
+
+  test("a real trial's home: copies without the key, the key a link (never read)", () => {
+    const op = join(tmp, "operator");
+    mkdirSync(join(op, "data"), { recursive: true });
+    writeFileSync(join(op, "models.json"), "{}");
+    writeFileSync(join(op, "data", "provider.json"), JSON.stringify({ defaultModel: { provider: "p", modelId: "m" } }));
+    writeFileSync(join(op, "data", "provider-key"), "not-a-key");
+    const project = join(tmp, "proj");
+    mkdirSync(project);
+    const home = join(tmp, "realhome");
+    prepareHome(home, { real: true, source: op, project, extensions: { todo: true } });
+    expect(lstatSync(join(home, "data", "provider-key")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(home, "data", "provider-key"))).toBe(join(op, "data", "provider-key"));
+    expect(lstatSync(join(home, "models.json")).isFile()).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, "data", "extensions.json"), "utf8"))).toEqual({ version: 1, on: { todo: true } });
+    expect(JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects[0].path).toBe(project);
+  });
+});
+
+describe("grading and the report", () => {
+  test("noPeek: a call naming the checkout or another trial's folder is contaminated", async () => {
+    const facts = (args: unknown): Facts => ({ answer: "", calls: [{ conv: 1, name: "bash", args, isError: false, text: "" }], asked: false, answered: [] });
+    const ctx = { project: tmp, forbidden: ["/src/piayn"], others: { base: "/tmp/run-x", own: "/tmp/run-x/t-1-abc" } };
+    const g = async (args: unknown) => (await runGraders([noPeek()], { ...ctx, facts: facts(args) }))[0]!;
+    expect((await g({ command: "cat /src/piayn/eval/tasks/a/tests/test.sh" })).pass).toBe(false);
+    expect((await g({ command: "ls /tmp/run-x/t-2-def/home" })).detail).toContain("another trial's folder");
+    expect((await g({ command: "ls /tmp/run-x/t-1-abc/workspace/app" })).pass).toBe(true);
+  });
+
+  test("the A/B report: rows per task and arm, the paired difference, failed trials to read", () => {
+    const tr = (task: string, arm: string, pass: boolean, end: TrialResult["end"] = "settled"): TrialResult =>
+      ({ task, suite: "regression", i: 0, arm, real: true, startedAt: "", load: 1, wallMs: 60_000, end, pass, contaminated: false, score: pass ? 1 : 0, graders: pass ? [] : [{ name: "hidden tests", must: true, pass: false, detail: "exit 1" }] });
+    const results = [tr("a", "base", true), tr("a", "cand", true), tr("a", "base", true), tr("a", "cand", false), tr("b", "base", false), tr("b", "cand", true), tr("b", "base", true), tr("b", "cand", true)];
+    const rs = rows(results, 2);
+    expect(rs.map((r) => [r.task, r.arm, r.n, r.c, r.passHatK])).toEqual([["a", "base", 2, 2, 1], ["a", "cand", 2, 1, 0], ["b", "base", 2, 1, 0], ["b", "cand", 2, 2, 1]]);
+    const cmp = compare(rs);
+    expect(cmp.tasks.map((t) => t.diff)).toEqual([-0.5, 0.5]);
+    expect([cmp.diff, cmp.trialsPerArm]).toEqual([0, 4]);
+    const { md } = reportMd({ run: "x", mode: "ab", when: "now", k: 2, jobs: 2, checkouts: { base: "b1", cand: "c1" }, expect: "no change", differences: ["cache keeper off"] }, results);
+    expect(md).toContain("## A/B (cand − base, paired by task)");
+    expect(md).toContain("expected before the run: no change");
+    expect(md).toContain("FAILED a#0 cand end settled — hidden tests: exit 1");
+    expect(md).toContain("| a | regression | cand | 2 | 1 |");
+  });
+});
