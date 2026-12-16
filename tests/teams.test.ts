@@ -27,7 +27,7 @@
 //   says a lead's live members and which work in its worktree (the delete's own test), a member's role, none.
 // Run: bun test tests/teams.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
@@ -49,7 +49,7 @@ const STUB_SECRET = "team-stub-secret-value-0123456789abcdef";
 // (Stage 5.4b) the stub's answers here echo long team texts (a lead's report holds up to 6,000 characters): at the
 // default 400 tokens a second each took a second or two, about half the file's time; no test here needs a paced answer
 // (what must stay at work waits for a gate or a command)
-const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000" };
+const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000", PIAYN_BG_GATHER_MS: "50" };
 const home = join(tmp, "home");
 /** The project's folder (TEST_PROJECT): the gates' flags go there (until Stage 6.4 the folder a member's sandbox saw). */
 const WS = join(home, "workspace");
@@ -129,6 +129,8 @@ describe("the pure parts", () => {
     // (Stage 6.1p, D343) a new reporter starts at "call" (it follows its message by notify); the phases a stored one may
     // be in stay, under the same name and version
     expect([d.name, d.version, d.initial()]).toEqual(["piayn.team-reporter", 1, { phase: "call" }]);
+    // (Stage 12.5k, D648) one that follows a relayed background task's message starts asleep on it, in an existing phase
+    expect(d.initial({ name: "m", memberId: "2", requestId: "background:bgx1", bg: true })).toEqual({ phase: "settle", key: "background:bgx1" });
     expect(Object.keys(d.phases)).toEqual(["call", "sent", "settle", "moved", "wait", "follow", "tell", "held", "send"]);
   });
 
@@ -237,7 +239,7 @@ describe("over HTTP (stub server)", () => {
     const card = ls.items.find((x: any) => x.type === "team-member");
     expect(card).toMatchObject({ type: "team-member", name: "reviewer", sessionId: member });
     const t = ls.items.find((x: any) => x.type === "tool" && x.name === "team");
-    expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question.`);
+    expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done. Send to it only for more work or a question.`);
     expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }], relay: { sent: 2, max: MAX_RELAYED, paused: false } });
     // GET /team (Stage 3.4w: the lead's delete confirmation): its live members, none in a worktree; a member's role
     expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, inWorktree: false }] });
@@ -267,7 +269,7 @@ describe("over HTTP (stub server)", () => {
     await until(b, (s) => !s.busy && teamMsgs(s).length === 1);
     // lead -> alpha (steer: at its next pause; an idle session takes it now)
     let t = await call(lead, { action: "send", to: "alpha", message: "please review", steer: true });
-    expect([t.output, failed(t)]).toEqual(["Sent to alpha (at its next pause). Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll.", false]);
+    expect([t.output, failed(t)]).toEqual(["Sent to alpha (at its next pause). Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll. If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done.", false]);
     await until(a, (s) => !s.busy && teamMsgs(s).length === 2 && teamMsgs(s)[1].text === "please review");
     await answered(lead, "alpha", 2);
     // alpha -> lead and alpha -> beta (a person typed the call in alpha's session)
@@ -460,7 +462,7 @@ describe("over HTTP (stub server)", () => {
     const a = await start(lead, "sec-a", "hi");
     const b = await start(lead, "sec-b", "hi");
     await until(b, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself): sec-a (session ${a}), sec-b (session ${b}). Their messages arrive as team messages.`);
+    expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself, again when its background task wakes it): sec-a (session ${a}), sec-b (session ${b}). Their messages arrive as team messages.`);
     // (Stage 9.5d, D450: the team-lead switch, on by default, adds the worker lines; tests/teams-lead.test.ts pins them)
     expect(await section(a, "team")).toBe(`You are "sec-a" in the agent team led by session ${lead} ("lead"). The other members: sec-b (session ${b}). Send with the team tool; their messages arrive as team messages.\n${WORKER_TEXT}`);
     expect(await section(await newSession(c), "team")).toBe("(none)");
@@ -851,6 +853,40 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     for (const id of [b, cc]) expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
   }, 60_000);
 
+  // (Stage 12.5k, D648) a member that ends its run to wait for its own background task (started on the lead's message,
+  // with notify): the run the task's end wakes answers the lead too (before: only the first answer came; the second was
+  // nobody's), down a chain (that run starts the next task); a task a person started there, or one without notify, tells
+  // the lead nothing. Each task waits for a gate, so every end wakes a run of its own.
+  test("(12.5k) a member's background task on the lead's message: the run its end wakes answers the lead too, down a chain; a person's task or one without notify does not", async () => {
+    const lead = await newSession(c);
+    const bg = (args: Record<string, unknown>) => `STUB_TOOL:background ${JSON.stringify({ action: "start", ...args })}`;
+    const [g1, g2] = [gate(WS, "chain-1"), gate(WS, "chain-2")];
+    // the first task prints the call that starts the second (src/stub-models.ts: a STUB_TOOL line in a [background] message)
+    const next = join(WS, ".gates", "chain-next.txt");
+    mkdirSync(join(WS, ".gates"), { recursive: true });
+    writeFileSync(next, `${bg({ command: `${g2.cmd}; echo second-done` })}\n`);
+    const m = await start(lead, "chainy", bg({ command: `${g1.cmd}; cat '${next}'` }));
+    const mine = () => state(lead).then((st) => teamMsgs(st).filter((x: any) => x.from === "chainy" && x.note));
+    expect((await mine()).map((x: any) => x.text)).toEqual([expect.stringContaining("Started bg")]);
+    g1.open();
+    await answered(lead, "chainy", 2);
+    expect((await mine()).at(-1)).toMatchObject({ note: "answer", text: expect.stringContaining("Started bg") });
+    g2.open();
+    await answered(lead, "chainy", 3);
+    expect((await mine()).at(-1)).toMatchObject({ note: "answer", text: expect.stringContaining("[background] Task bg") });
+    expect(notes(await quiet(lead)).filter(([f]: any) => f === "chainy").length).toBe(3);
+    // a person's task in the member (its run took no lead's message): its end wakes the member only
+    const ended = (n: number) => until(m, (st) => !st.busy && (st.items ?? []).filter((x: any) => x.type === "background").length === n && st);
+    await send(c, m, bg({ command: "echo by-a-person" }));
+    await ended(3);
+    // the lead's message, a task without notify: its run's answer only
+    expect(failed(await call(lead, { action: "send", to: "chainy", message: bg({ command: "echo unheard", notify: false }) }))).toBe(false);
+    await answered(lead, "chainy", 4);
+    await poll("the quiet task ended", async () => (await c.get(`/api/sessions/${m}/background`)).j.tasks as any[], { ok: (t) => t.some((x: any) => x.command === "echo unheard" && x.status === "exited") });
+    expect(notes(await quiet(lead)).filter(([f]: any) => f === "chainy").length).toBe(4);
+    expect((await state(m)).items.filter((x: any) => x.type === "background").length).toBe(3);
+  }, 60_000);
+
   // (Stage 5.2b, D273) a member at work is in its lead's linkedProgress, as a subagent is in its parent's
   test("(5.2b) a lead's state: its member at work's progress (turns, tools, since, now); none once it stops; none in the member's own", async () => {
     const lead = await newSession(c);
@@ -897,4 +933,45 @@ describe("(6.1p) the team reporter's wait", () => {
       await poll("the reporter ended", counts, { ok: (v) => !Object.keys(v.reporters).length });
     } finally { await s4.stop(); }
   }, 60_000);
+
+  // (Stage 12.5k, D648) a relayed background task's mark is in tasks.json: one a restart ended (lost) still wakes the
+  // member, whose answer the lead gets; a message whose send a crash left unmarked goes again under the same request id
+  // after the restart, and the reporter made for it is the one already there (none new, nothing told twice)
+  test("(12.5k) across a restart: a relayed task the restart ended still answers the lead; a message sent again makes no second reporter", async () => {
+    const h5 = join(tmp, "home-bg-restart");
+    let s5 = await startServer({ home: h5, seedProject: true, env: ENV });
+    try {
+      let c5 = client(s5.base);
+      expect((await c5.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+      const wait = (id: string, pick: (s: any) => any, ms = 20_000) => pollState(c5, id, pick, { ms });
+      const ws = join(h5, "workspace");
+      const [g1, g3] = [gate(ws, "restart-1"), gate(ws, "restart-3")];
+      const bg = (command: string) => `STUB_TOOL:background ${JSON.stringify({ action: "start", command })}`;
+      const lead = await newSession(c5);
+      const call5 = async (args: unknown) => { const n = (await stateOf(c5, lead)).items.length; await send(c5, lead, toolMsg(args)); return wait(lead, (s) => !s.busy && s.items.length > n && s); };
+      const mine = (s: any) => notes(s).filter(([f]: any) => f === "restarty").length;
+      const st = await call5({ action: "start", name: "restarty", message: bg(`${g1.cmd}; echo one`) });
+      const m = /\(session (\d+)\)/.exec(String(tools(st).at(-1)?.output))?.[1] ?? "";
+      await wait(lead, (s) => !s.busy && mine(s) === 1);
+      g1.open();
+      await wait(lead, (s) => !s.busy && mine(s) === 2);
+      await call5({ action: "send", to: "restarty", message: bg(`${g3.cmd}; echo three`) });
+      await wait(lead, (s) => !s.busy && mine(s) === 3);
+      await s5.stop();
+      // as a crash right after the first task's message went leaves it: not marked told, its request id stored
+      const file = join(h5, "data", "background", "tasks.json");
+      const recs = JSON.parse(readFileSync(file, "utf8")) as any[];
+      const [first, third] = [recs.find((r) => r.command.endsWith("echo one")), recs.find((r) => r.command.endsWith("echo three"))];
+      expect([first.relay, third.relay, third.status]).toEqual([{ kind: "team", to: lead, name: "restarty", at: expect.any(Number) }, expect.objectContaining({ kind: "team" }), "lost"]);
+      Object.assign(first, { told: false, tellId: `background:${first.id}` });
+      writeFileSync(file, JSON.stringify(recs));
+      s5 = await startServer({ home: h5, env: ENV });
+      c5 = client(s5.base);
+      const done = await wait(lead, (s) => !s.busy && mine(s) === 4 && s, 30_000);
+      expect(String(teamMsgs(done).filter((x: any) => x.note).at(-1).text)).toContain(`[background] Task ${third.id} ended when the piayn server`);
+      await poll("the reporters ended", async () => (await c5.get("/api/debug/tasks")).j.tasks["piayn.team-reporter"] ?? {}, { ok: (v) => !Object.keys(v).length });
+      expect(mine(await stateOf(c5, lead))).toBe(4);
+      expect((await stateOf(c5, m)).items.filter((x: any) => x.type === "background").map((x: any) => x.task)).toEqual([first.id, third.id]);
+    } finally { await s5.stop(); }
+  }, 90_000);
 });

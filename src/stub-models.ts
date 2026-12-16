@@ -154,7 +154,10 @@ function stubReply(context: any, options?: any) {
   // (Stage 5.2d) words and a call in one round: the first line names the call, the rest is the round's text
   const say = /^STUB_SAY_TOOL:(\w+) (\{[^\n]*\})\n([\s\S]+)$/.exec(input.trim());
   if (say) return fauxAssistantMessage([fauxText(say[3]!), fauxToolCall(say[1]!, JSON.parse(say[2]!))], { stopReason: "toolUse" });
-  const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
+  // (Stage 12.5k: also as a team message's text, and as a line a background task printed, in its "[background]" message:
+  // a member's run, or one its task woke, starts the next task)
+  const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim()) ?? (teamText !== undefined ? /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(teamText.trim()) : null)
+    ?? (input.startsWith("[background] ") ? /^STUB_TOOL:(\w+) (\{.*\})$/m.exec(input) : null);
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const fail = /^STUB_FAIL:([\s\S]+)$/.exec(input.trim());
   if (fail) return fauxAssistantMessage([], { stopReason: "error", errorMessage: fail[1] });

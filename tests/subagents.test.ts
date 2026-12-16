@@ -35,7 +35,7 @@ const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
 // (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
 // (Stage 7.9e) the stub answers at once (the tests' PIAYN_STUB_TPS 0); the restart's child is held by a gate (Stage 9.3e):
 // it must still be answering when the server stops
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200" };
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200", PIAYN_BG_GATHER_MS: "50" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -221,6 +221,21 @@ describe("over HTTP (stub server)", () => {
     expect(ids(await c.get("/api/sessions?archived=1&all=1"))).toContain(child);
     // the project's counts include it (a project delete deletes it too)
     expect((await c.get("/api/projects")).j.projects.find((p: any) => p.id === TEST_PROJECT)).toBeDefined();
+  }, 30_000);
+
+  // (Stage 12.5k, D648) a child that ends its run to wait for its own background task (started on the parent's message,
+  // with notify): the run the task's end wakes is reported to the parent too (before: only the first answer came)
+  test("(12.5k) a child's background task on the parent's message: the run its end wakes is reported too", async () => {
+    const parent = await newSession(c);
+    const g = gate(join(home, "workspace"), "child-bg");
+    await spawn(parent, "waiter", `STUB_TOOL:background ${JSON.stringify({ action: "start", command: `${g.cmd}; echo child-bg-done` })}`);
+    const texts = (st: any) => reports(st).map((r: any) => String(r.text));
+    expect(texts(await until(parent, (s) => !s.busy && reports(s).length === 1 && s))).toEqual([expect.stringContaining("Started bg")]);
+    g.open();
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 2 && s);
+    expect(texts(st)[1]).toContain("[background] Task bg");
+    await Bun.sleep(300);
+    expect(reports(await state(parent)).length).toBe(2);
   }, 30_000);
 
   test("children that answer together reach the parent as ONE message; list, message and stop actions", async () => {

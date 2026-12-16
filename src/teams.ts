@@ -103,6 +103,11 @@ export type TeamMember = {
    * tells no "stopped" for a message the lead sent before it (the stop's answer said what it did).
    */
   stop?: { at: number; reason?: string };
+  /**
+   * (Stage 12.5k, D648) The reporter of the last relayed background message (its request id "background:<ids>" and task):
+   * made again for the same id (a restart before the send was marked), it is this one.
+   */
+  bgReport?: { key: string; task: number };
 };
 /**
  * (Stage 9.5e, D450) A lead's stop, in the member's transcript: display-only (no model message), data {by: "lead",
@@ -241,7 +246,12 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 // switch off), TEAM_GUIDE_WITH_SUBAGENTS when the subagent tool is offered too, whose guide already says when to work
 // alone, what a brief holds, its language and the model rule: one sentence points there instead of saying them again
 const TEAM_HEAD = "Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer";
-const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
+/**
+ * (Stage 12.5k, D648) A member that ends its run to wait for its own background task: the run that task wakes answers
+ * the lead again (src/features/background.ts relay), so the first answer is not the end of the work.
+ */
+const BG_AGAIN = "If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done.";
+const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends, and again when its own background task wakes it: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
 const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
@@ -378,7 +388,9 @@ export function createTeams(deps: TeamDeps) {
   // MCP gate's "team" origin), so a restart never tells it twice.
   // (Stage 9.5e, D450) `at`: when the lead sent the message (none: a reporter made before 9.5e); a lead's stop after it
   // silences its "stopped"
-  type ReporterInput = { name: string; memberId: string; requestId: string; at?: number };
+  // (Stage 12.5k, D648) `bg`: it follows a relayed background task's message (src/features/background.ts tell; requestId
+  // "background:<ids>"), which the task's courier sends with its notify: it starts asleep on it ("settle")
+  type ReporterInput = { name: string; memberId: string; requestId: string; at?: number; bg?: true };
   // (RELAY_HELD is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
   // (Stage 6.1p, D343) A reporter made from 6.1p on starts at "call": a wait (no invocation) for the tool call that sends
   // the message, which carries this reporter's notify keyed by its request id; "sent": its submission, then a sleep on
@@ -456,7 +468,8 @@ export function createTeams(deps: TeamDeps) {
   const TeamReporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.team-reporter",
     version: 1,
-    initial: () => ({ phase: "call" }),
+    // (Stage 12.5k, D648: a relayed background message's starts at "settle", an existing phase; same name and version)
+    initial: (input?: ReporterInput): ReporterState => (input?.bg ? { phase: "settle", key: input.requestId } : { phase: "call" }),
     phases: {
       // (Stage 6.1p) until the call that sends the message ends (no invocation; made in that call's commit)
       call: async (task, runtime, context) => {
@@ -551,6 +564,29 @@ export function createTeams(deps: TeamDeps) {
   const follow = async (tx: any, leadConv: any, name: string, memberId: string, requestId: string): Promise<Notify | undefined> => {
     if (!deps.harness) return undefined;
     return { taskId: Number(await tx.createTask(TeamReporter, { name, memberId, requestId, at: Date.now() }, BACKGROUND(leadConv))), key: requestId };
+  };
+
+  /**
+   * (Stage 12.5k, D648) The reporter of member `memberId`'s relayed background message `requestId` (BgRelayer.open), made
+   * in the lead's conversation; its notify, or undefined: the lead is gone or put away, the member is not that session (any
+   * more), or the lead stopped it after the task started (`at`; Stage 9.5e: what it stopped is not reported). The same
+   * request id again (a restart before the courier marked it sent): the same reporter, so the lead is told once.
+   */
+  const bgReporter = async (leadId: string, name: string, memberId: string, requestId: string, at: number): Promise<Notify | undefined> => {
+    const conv: any = deps.harness ? await deps.harness()?.conversation(Number(leadId), BACKGROUND_CONTEXT).catch(() => undefined) : undefined;
+    if (!conv) return undefined;
+    const task: number | undefined = await conv.commit(async (tx: any) => {
+      const meta = await tx.doc(deps.meta, conv.id);
+      if (!meta?.createdAt || meta.deletedAt || meta.archivedAt) return undefined;
+      const state: TeamState = await tx.doc(TeamDoc, conv.id);
+      const rec = own(state.members, name) as TeamMember | undefined;
+      if (!rec || rec.deletedAt || rec.sessionId !== memberId || (rec.stop && rec.stop.at >= at)) return undefined;
+      if (rec.bgReport?.key === requestId) return rec.bgReport.task;
+      const id = Number(await tx.createTask(TeamReporter, { name, memberId, requestId, at: Date.now(), bg: true }, BACKGROUND(conv.id)));
+      rec.bgReport = { key: requestId, task: id };
+      return id;
+    }, BACKGROUND_CONTEXT);
+    return task === undefined ? undefined : { taskId: task, key: requestId };
   };
 
   /** Sends one team message; a refusal as the tool's error text (undefined: sent). `notify`: its reporter (Stage 6.1p). */
@@ -718,7 +754,7 @@ export function createTeams(deps: TeamDeps) {
         }, context);
         changed(leadId);
         if (why) return reply(why, true);
-        const back = fromLead && deps.harness ? "Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll." : "Nothing comes back by itself: it answers only if it sends you something; do not poll.";
+        const back = fromLead && deps.harness ? `Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll. ${BG_AGAIN}` : "Nothing comes back by itself: it answers only if it sends you something; do not poll.";
         return reply(`Sent to ${to}${args?.steer === true ? " (at its next pause)" : ""}. ${back}`, false, { action, to, sessionId: target });
       }
 
@@ -828,7 +864,7 @@ export function createTeams(deps: TeamDeps) {
       const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal, notify);
       changed(callerId);
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
-      return reply(`Started ${name} (session ${made.id})${placed} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${deps.harness ? "Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question." : "Nothing comes back by itself: ask it to send you what it finds."}${depsNote}`, false, { action, name, sessionId: made.id });
+      return reply(`Started ${name} (session ${made.id})${placed} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${deps.harness ? `Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. ${BG_AGAIN} Send to it only for more work or a question.` : "Nothing comes back by itself: ask it to send you what it finds."}${depsNote}`, false, { action, name, sessionId: made.id });
     },
   });
 
@@ -866,7 +902,7 @@ export function createTeams(deps: TeamDeps) {
       const m: any = await read.snapshot(deps.meta, Number(rec.sessionId), BACKGROUND_CONTEXT).catch(() => undefined);
       if (alive(m)) names.push(`${name} (session ${rec.sessionId})`);
     }
-    if (!link) return names.length ? `Your agent team (the team tool; you are "${LEAD}"; a member's final answer to your message comes back by itself): ${names.join(", ")}. Their messages arrive as team messages.` : undefined;
+    if (!link) return names.length ? `Your agent team (the team tool; you are "${LEAD}"; a member's final answer to your message comes back by itself, again when its background task wakes it): ${names.join(", ")}. Their messages arrive as team messages.` : undefined;
     const worker = deps.lead?.() ? `\n${WORKER_TEXT}` : ""; // (Stage 9.5d, D450)
     return `You are "${link.name}" in the agent team led by session ${leadId} ("${LEAD}"). The other members: ${names.length ? names.join(", ") : "none"}. Send with the team tool; their messages arrive as team messages.${worker}`;
   };
@@ -918,5 +954,5 @@ export function createTeams(deps: TeamDeps) {
   };
   /** (Stage 5.0h) The team reporter, in an extension of its own: always installed (not selected), so answers keep coming while the switch is off. */
   const taskExtension = defineExtension({ name: "piayn-team-tasks", tasks: [TeamReporter as any] });
-  return { tool, toolExtension, toolExtensionWithSubagents, taskExtension, section, leadSection, TeamReporter, tellStalled };
+  return { tool, toolExtension, toolExtensionWithSubagents, taskExtension, section, leadSection, TeamReporter, tellStalled, bgReporter };
 }

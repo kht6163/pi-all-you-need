@@ -121,6 +121,26 @@ export type BgRecord = {
    * kills it there). Absent on a local project's.
    */
   projectId?: string;
+  /**
+   * (Stage 12.5k, D648) Started in a run that took its lead's (its parent's) message, or one a relayed task's message
+   * woke, with notify: the run its message starts is reported to them as that message's was (BgRelay). Absent: a
+   * person's own work in the session (nobody else is told).
+   */
+  relay?: BgRelay;
+};
+/**
+ * (Stage 12.5k, D648) Who hears of the run a task's end message starts: the team's lead (`team`) or the subagent's parent
+ * (`subagent`), session `to`, which knows the session as `name`; `at`, when the task started (a lead's stop after it: no report).
+ */
+export type BgRelay = { kind: "team" | "subagent"; to: string; name: string; at: number };
+/**
+ * (Stage 12.5k, D648) Makes the reporter of the end message `requestId` of session `sid`'s relayed tasks, in the lead's
+ * (the parent's) conversation (the same one again for the same request id: a restart), and answers its notify (none: no
+ * report, the lead is gone, the member left, the lead stopped it since). `drop`: that message never went.
+ */
+export type BgRelayer = {
+  open(sid: string, relay: BgRelay, requestId: string): Promise<{ taskId: number; key: string } | undefined>;
+  drop(relay: BgRelay, notify: { taskId: number; key: string }): Promise<void>;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
 export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string; heavy?: true; waiting?: true; /** (Stage 12.4a, D631) the lists' only: bgPreview */ tail?: string[] };
@@ -621,7 +641,14 @@ export type BackgroundToolDeps = {
    * `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. `heavy` (Stage 10.9g, D542): it
    * waits for a heavy slot (the record answered `waiting`, its spawn later).
    */
-  start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean): Promise<BgRecord>;
+  start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean, relay?: BgRelay): Promise<BgRecord>;
+  /**
+   * (Stage 12.5k, D648) The relay of a start in the call's run (agent.ts: the run took its lead's or parent's message, or
+   * a relayed task's); undefined: none. Absent: no relay.
+   */
+  relayOf?(api: any, context: any): Promise<BgRelay | undefined>;
+  /** (Stage 12.5k, D648) Who makes the reporters of relayed tasks' messages (agent.ts: the team's and the subagents'). */
+  relayTo?(relayer: BgRelayer): void;
   /** What it printed since the agent last read (moves the cursor); undefined: no such task in the session. */
   read(conversationId: string, id: string): Promise<{ r: BgRecord; text: string; skipped: number } | undefined>;
   list(conversationId: string): Promise<BgRecord[]>;
@@ -664,7 +691,7 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
     }),
     // (a read is at most READ_CHARS / READ_LINES plus two lines: never cut by the harness)
     outputLimits: { maxBytes: 64 * 1024, maxLines: READ_LINES + 20, retain: "head" },
-    execute: async (args: any, api: any) => {
+    execute: async (args: any, api: any, context: any) => {
       const cid = String(api?.conversationId ?? "");
       const now = Date.now();
       try {
@@ -675,7 +702,10 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
         if (args?.action === "start") {
           const q = args?.quietMinutes;
           if (q !== undefined && !validQuietMinutes(q)) return fail(`quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}.`);
-          const r = await deps.start(cid, bgCommand(args?.command), args?.notify !== false, q, args?.heavy === true);
+          const command = bgCommand(args?.command), notify = args?.notify !== false;
+          // (Stage 12.5k, D648) a notify task of a run its lead's (parent's) message started: its message's run is theirs too
+          const relay = notify && deps.relayOf ? await deps.relayOf(api, context).catch(() => undefined) : undefined;
+          const r = await deps.start(cid, command, notify, q, args?.heavy === true, relay);
           if (r.status === "failed") return fail(`${r.id} ${bgOutcome(r)}.`);
           if (!bgLive(r.status)) return ok(`${r.id} started and has since ${bgOutcome(r)}. Read it with action output.`);
           // (the real value, the setting's or the start's)

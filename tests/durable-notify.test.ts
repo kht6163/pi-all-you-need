@@ -46,6 +46,8 @@ describe("the reporters' tasks", () => {
     const deps: any = { meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] };
     const r: any = (createSubagents(deps).Reporter as any).definition;
     expect([r.name, r.version, r.initial({}), Object.keys(r.phases)]).toEqual(["piayn.subagent-reporter", 1, { phase: "send" }, ["send", "settle", "moved", "deliver", "follow"]]);
+    // (Stage 12.5k, D648) one that follows a relayed background task's message starts asleep on it, in an existing phase
+    expect(r.initial({ name: "c", sessionId: "2", message: "", requestId: "background:bgx1", relay: true })).toEqual({ phase: "settle", key: "background:bgx1" });
     const n: any = (createWorkflows({ ...deps, subagentsDoc: {}, models: {}, messageKind: "k", childInstructions: () => "", onChange: () => {} }).NodeTask as any).definition;
     expect([n.name, n.version, n.initial({}), Object.keys(n.phases)]).toEqual(["piayn.workflow-node", 1, { phase: "send" }, ["send", "settle", "held", "moved", "deliver", "follow"]]);
   });

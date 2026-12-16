@@ -103,7 +103,7 @@ describe("team start {model}", () => {
     t = await call(c, lead, { action: "start", name: "remote", message: "hello there", model: KEY });
     expect(t.status).toBe("done");
     const remote = sidOf(t);
-    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question.`);
+    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done. Send to it only for more work or a question.`);
     // the member really runs on it: its own model (set), and the stub-key provider's answer to the first message
     const mm = (await c.get(`/api/sessions/${remote}/model`)).j;
     expect([mm.modelSet, mm.model]).toEqual([true, STUB_KEY_MODEL]);

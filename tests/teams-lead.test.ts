@@ -89,7 +89,7 @@ describe("the team_lead section and the worker lines (Stage 9.5d, D450)", () => 
     expect(await Promise.all([m, sa, ro, pip].map((id) => section(id, "team_lead")))).toEqual(["(none)", "(none)", "(none)", "(none)"]);
     // the member's team section: its sentence, then the worker lines; the lead's as before
     expect(await section(m, "team")).toBe(`You are "lead-w" in the agent team led by session ${lead} ("lead"). The other members: none. Send with the team tool; their messages arrive as team messages.\n${WORKER_BYTES}`);
-    expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself): lead-w (session ${m}). Their messages arrive as team messages.`);
+    expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself, again when its background task wakes it): lead-w (session ${m}). Their messages arrive as team messages.`);
     // plan mode (the team tool is blocked there): none; off again: back (a patch each way)
     expect((await c.post(`/api/sessions/${lead}/plan`, { on: true })).status).toBe(200);
     expect(await section(lead, "team_lead")).toBe("(none)");

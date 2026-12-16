@@ -5,7 +5,7 @@ import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { AGY_EXTENSION, AGY_GUIDE, AGY_TOOL, createAntigravityTool, type AgyToolDeps } from "./agy-tool.ts"; // the antigravity tool (Stage 9.5j, D451)
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
-import { BACKGROUND_EXTENSION, BACKGROUND_TOOL, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
+import { BACKGROUND_EXTENSION, BACKGROUND_TOOL, createBackgroundTool, type BackgroundToolDeps, type BgRelay } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createWebFetchTool, WEB_FETCH_EXTENSION } from "./webtools/fetch-tool.ts"; // web_fetch (Stage 12.4g, D637)
 import { renderPage } from "./webtools/renderer.ts"; // its JavaScript renderer (Stage 12.4i, D637)
 import { createWebSearchTool, WEB_SEARCH_EXTENSION, type WebSearchDeps } from "./webtools/search-tool.ts"; // web_search (Stage 12.4h, D637)
@@ -93,6 +93,8 @@ import { sessionTmpDir, tmpFits, tmpPromptLine, tmpWriteRefusal } from "./sessio
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
 export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, settleDeleted, submittedRequest } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
+import { MessageGone } from "./durable-wait.ts"; // a relayed background message that never went ends its reporter (Stage 12.5k, D648)
+import { linkKind, type SessionLink } from "./links.ts"; // a relayed background task's lead or parent (Stage 12.5k, D648)
 export { attachWorktree, clearWorktreeClaim, detachWorktree, noteBranch, noteRevert, noteSetupCut, noteShell, sessionEdits, sessionFolder, sessionWorktree, setSetupPending, setWorktreeBranch, shellEntryOutput, worktreeSharers } from "./session-folder.ts";
 
 /**
@@ -1276,6 +1278,35 @@ export async function openAgent(opts: AgentOptions) {
     stopBackground, // (the lead's stop stops a member's background tasks first: Stage 10.9g, D540)
     memberWorktree: opts.teamWorktree, // (a member's own worktree: Stage 11.9u, D603)
   });
+  /**
+   * (Stage 12.5k, D648) The relay of a background task the call starts (src/background.ts BgRelay): a team member's or a
+   * subagent's run that took a message its lead's (parent's) reporter follows — the lead's message, or a relayed task's
+   * message, so a chain of tasks goes on (pi-durable: an input's notify names the reporter task, in the lead's conversation).
+   * A person's message, a peer's, PiP's or a workflow's: none.
+   */
+  const bgRelayOf = async (api: any, ctx: any): Promise<BgRelay | undefined> => {
+    const cid = Number(api?.conversationId);
+    const link = ((await api.snapshot(SessionMeta, cid, ctx).catch(() => undefined)) as any)?.parent as SessionLink | undefined;
+    if (!link || link.ended) return undefined;
+    const kind = linkKind(link), to = String(Number(link.sessionId));
+    const reporter = ((kind === "team" ? teams.TeamReporter : subagents.Reporter) as any).definition.name;
+    const ours: boolean = await api.commit(async (tx: any) => {
+      for (const id of ((await tx.doc(LiveDoc, cid))?.run?.inputs ?? []) as any[]) {
+        const n = (await tx.submission(id))?.notify;
+        const t: any = n ? await tx.task(n.taskId) : undefined;
+        if (t && t.kind === reporter && String(Number(t.conversationId)) === to) return true;
+      }
+      return false;
+    }, ctx);
+    return ours ? { kind, to, name: String(link.name), at: Date.now() } : undefined;
+  };
+  opts.background?.relayTo?.({
+    open: (sid, relay, requestId) => relay.kind === "team" ? teams.bgReporter(relay.to, relay.name, sid, requestId, relay.at) : subagents.bgReporter(relay.to, relay.name, sid, requestId),
+    drop: async (relay, notify) => {
+      const c: any = await harnessRef?.conversation(Number(relay.to), context).catch(() => undefined);
+      if (c) await c.commit((tx: any) => tx.signal(notify.taskId, MessageGone, notify.key, { why: "gone" }), context);
+    },
+  });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   // (Stage 9.5d, D450) a session the user talks to leads: answer first, hand the long work to members, trust their checks
   prompt.register("team_lead", { order: 71, render: teams.leadSection });
@@ -1468,7 +1499,7 @@ export async function openAgent(opts: AgentOptions) {
   const lspExt = lspTools ? defineExtension({ name: "piayn-lsp", tools: [lockedTool(lspTools.lsp as any, "shared"), lockedTool(lspTools.rename as any, "exclusive")] }) : undefined;
   switched(LSP_EXTENSION, lspExt);
   /** The background tool (Stage 3.9v, src/background.ts) follows the background switch the same way (its tasks run on in the server). */
-  const backgroundExt = opts.background ? defineExtension({ name: "piayn-background", tools: [createBackgroundTool(opts.background) as any] }) : undefined;
+  const backgroundExt = opts.background ? defineExtension({ name: "piayn-background", tools: [createBackgroundTool({ ...opts.background, relayOf: bgRelayOf }) as any] }) : undefined;
   switched(BACKGROUND_EXTENSION, backgroundExt);
   /** (Stage 9.5j, D451) The antigravity tool while its switch and background's are on (off: the same name, no tool). */
   const agyExt = agyTool ? defineExtension({ name: "piayn-antigravity", tools: [agyTool as any] }) : undefined;

@@ -31,6 +31,10 @@
  * busy session takes it at its next pause instead of after the answer it is writing; an idle one waits BG_GATHER_MS for
  * the tasks that end a moment after (one courier per session, tellSoon). The agent's own stop sends nothing; a person's
  * stop of a notify task is told (Stage 4.9l, D256: the agent may be waiting for it; record `by: "person"`).
+ * Stage 12.5k (D648): a notify task a team member or a subagent started in a run that took its lead's (parent's) message,
+ * or a relayed task's message, is relayed (record `relay`, agent.ts bgRelayOf): its message goes with the notify of a
+ * reporter in the lead's (parent's) conversation (relayer, src/teams.ts and src/subagents.ts bgReporter), so the answer
+ * of the run it wakes reaches them as the first answer did, once; a task a person started there wakes the session only.
  *
  * A task's process group dies with the server (ProjectRunners.stop; the service's cgroup, D350): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
@@ -73,7 +77,7 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_PREVIEW_BYTES, bgPreview, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_PREVIEW_BYTES, bgPreview, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgRelay, type BgRelayer, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
@@ -175,6 +179,8 @@ export class BackgroundTasks {
   /** (Stage 12.5d, D645) The sessions waking now (waking), and who hears when one's turns (onWaking). */
   private wakingNow = new Set<string>();
   private wakingFns = new Set<(sid: string) => void>();
+  /** (Stage 12.5k, D648) Who makes the reporters of relayed tasks' messages (agent.ts, through the tool's relayTo). */
+  relayer?: BgRelayer;
   /** (Stage 10.9g, D541) The CPU looks of the tasks with a quiet limit (src/bg-cpu.ts). */
   readonly cpu: BgCpu;
 
@@ -297,9 +303,9 @@ export class BackgroundTasks {
    * Starts `command` in the session's folder (see the head comment); throws BgRefused when it cannot. `heavy` (Stage
    * 10.9g, D542): it takes a heavy slot, or answers at once with its record waiting for one.
    */
-  async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean): Promise<BgRecord> {
+  async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean, relay?: BgRelay): Promise<BgRecord> {
     const place = await this.place(conversationId);
-    return this.launch(place, { argv: shellArgv(place.backend, command), command, notify, quietMinutes, ...(heavy ? { heavy: true as const } : {}) });
+    return this.launch(place, { argv: shellArgv(place.backend, command), command, notify, quietMinutes, ...(heavy ? { heavy: true as const } : {}), ...(relay && notify ? { relay } : {}) });
   }
   /** (Stage 9.5i, D451) Starts a feature's argv in the session's folder (BgArgvStart); throws BgRefused when it cannot. */
   async startArgv(conversationId: string, o: BgArgvStart): Promise<BgRecord> {
@@ -368,7 +374,7 @@ export class BackgroundTasks {
     if (this.running(sid).length >= this.limit) throw refuse(BgRefused, "background_limit", `A session can run ${this.limit} background tasks at once. Stop one first.`, { status: 409, params: { limit: this.limit } });
     // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
     const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
-    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}), ...(place.remote ? { projectId: place.remote } : {}) };
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}), ...(place.remote ? { projectId: place.remote } : {}), ...(o.relay ? { relay: o.relay } : {}) };
     this.recs.push(rec);
     // (Stage 10.9g, D542) a heavy one takes a free slot, else waits for one (in the order started); the start answers now
     if (o.heavy && (this.queue.length || this.slots.size >= this.heavy)) {
@@ -558,13 +564,23 @@ export class BackgroundTasks {
     for (const r of batch) r.tellId = requestId;
     this.save(); // (before the send: a restart goes on with this batch under this id)
     const ids = batch.map((r) => r.id).join(", ");
+    // (Stage 12.5k, D648) a relayed task's message: the lead's (the parent's) reporter follows it, one for the batch (the
+    // same one again after a restart: the relayer keeps it by the request id), and tells them the answer of the run it starts
+    const relay = batch.find((r) => r.relay)?.relay;
+    let notify: { taskId: number; key: string } | undefined;
+    if (relay && this.relayer) {
+      try { notify = await this.relayer.open(sid, relay, requestId); }
+      catch (e: any) { this.deps.log(`session ${sid} background task(s) ${ids}: no report to session ${relay.to}: ${errLine(e)}`); }
+    }
+    let sent = false;
     // (Stage 11.6a, RV2 #5) until it goes, however long a full queue or a refusal lasts: told only once it went, the
     // session is gone, or the send failed otherwise (before: after 60 looks, ten minutes, told without a message)
     while (!this.closing) {
       const conv = await getSession(agent, sid).catch(() => undefined);
       if (!conv) break;
       try {
-        await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry });
+        await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry, ...(notify ? { notify } : {}) });
+        sent = true;
         break;
       } catch (e: any) {
         if (e instanceof SessionGone) break;
@@ -575,6 +591,7 @@ export class BackgroundTasks {
       }
     }
     if (this.closing) return; // (sent after the restart, under the same id)
+    if (notify && !sent) await this.relayer!.drop(relay!, notify).catch(() => {}); // (its reporter ends: nothing will settle)
     for (const r of batch) { r.told = true; delete r.tellId; }
     this.prune(sid);
     this.save();
@@ -719,20 +736,21 @@ export class BackgroundTasks {
   toolDeps(): BackgroundToolDeps {
     const sidOf = (cid: string) => String(Number(cid));
     return {
-      start: (cid, command, notify, quietMinutes, heavy) => this.start(cid, command, notify, quietMinutes, heavy),
+      start: (cid, command, notify, quietMinutes, heavy, relay) => this.start(cid, command, notify, quietMinutes, heavy, relay),
       read: async (cid, id) => this.read(sidOf(cid), id),
       list: async (cid) => this.of(sidOf(cid)),
       stop: (cid, id) => this.stop(sidOf(cid), id),
       stopSession: (id) => this.stopSession(sidOf(id)),
       waking: (id) => this.waking(sidOf(id)),
       onWaking: (fn) => this.onWaking(fn),
+      relayTo: (r) => { this.relayer = r; },
       // (Stage 6.0r, D338) a lead's list of a linked session's tasks: the end of each log, its read cursor left as it is
       supervise: async (cid, detail) => bgSupervision(this.of(sidOf(cid)), (r) => this.logOf(r.id).read(0, BG_SUPERVISE_CHARS * 4, true).text, Date.now(), detail),
     };
   }
 }
 /** What a start spawns and keeps (launch, spawnTask). */
-type Launch = { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string>; heavy?: true };
+type Launch = { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string>; heavy?: true; relay?: BgRelay };
 /** (Stage 9.5i) A kind's stop: SIGINT, then SIGKILL after its interruptMs; none: at once. */
 const interruptOf = (r: BgRecord): LongKill | undefined => { const ms = bgKindOf(r)?.interruptMs; return ms && ms > 0 ? { signal: "SIGINT", graceMs: ms } : undefined; };
 const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_LIMIT;
