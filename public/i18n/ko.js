@@ -1734,6 +1734,7 @@
     "sysfiles.locked.secret": "비밀 값이 든 파일이라 여기서 고칠 수 없어요(가려진 채로 저장되기 때문). 디스크에서 고쳐 주세요.",
     "sysfiles.locked.too_large": "64 KB가 넘는 파일이라 여기서 고칠 수 없어요. 디스크에서 고쳐 주세요.",
     "sysfiles.locked.not_regular": "일반 파일이 아니라(링크나 폴더) 여기서 고칠 수 없어요.",
+    "sysfiles.changedElsewhere": "연 뒤에 다른 곳에서 {name}이(가) 바뀌었어요. 저장하면 거절돼요 — 텍스트를 복사해 두고 다시 여세요.",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "이 넷은 이 컴퓨터에 로그인된 gh를 써요. 스위치는 따로따로이고, 모두 기본으로 꺼져 있어요.",

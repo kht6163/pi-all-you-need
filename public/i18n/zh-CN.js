@@ -1712,6 +1712,7 @@
     "sysfiles.locked.secret": "此文件含有秘密值,无法在此编辑(会以遮盖后的内容保存)。请在磁盘上编辑。",
     "sysfiles.locked.too_large": "此文件超过 64 KB,无法在此编辑。请在磁盘上编辑。",
     "sysfiles.locked.not_regular": "这不是普通文件(链接或文件夹),无法在此编辑。",
+    "sysfiles.changedElsewhere": "打开后 {name} 已在别处被修改。保存会被拒绝:请先复制你的文本,再重新打开。",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "这四项使用本机已登录的 gh。每项都是独立的开关，默认均为关闭。",

@@ -17,7 +17,8 @@
  *   system_file_not_regular; 413 system_file_too_large; 400 system_file_secret_text, bad_system_file (a kind, text or
  *   version that is not one); 500 system_file_io (also an SSH project's helper failing otherwise); an SSH project's host
  *   not reached: its ssh_* refusal (SshError). A PUT passes fetch()'s checks for every write (Origin, JSON, size) as
- *   every other one.
+ *   every other one. (Stage 12.5j) A save or removal sends `event: system-files` {project?, kind} on every stream
+ *   (no text, no path): every tab's lines of it ask again, an open editor of it reads it again or says it changed.
  */
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project } from "../projects.ts";
@@ -38,6 +39,8 @@ export type SystemFileRouteDeps = {
   remote: (p: Project) => Promise<SystemFiles> | undefined;
   /** (Stage 12.5i, D647) an SSH project's file to edit on its host (src/ssh/remote.ts systemFile), or undefined when there is no SSH side */
   remoteFile?: (p: Project, kind: SystemKind) => (SystemFileIo & { path: string }) | undefined;
+  /** (Stage 12.5j) an SSE event to every stream (server.ts streams' notify) */
+  notify?: (data: string, event: string) => void;
 };
 
 const row = (f: SystemFile | undefined): SystemFileRow | null => (f ? { scope: f.scope, path: f.path, truncated: f.truncated } : null);
@@ -87,7 +90,7 @@ export function registerSystemFileRoutes(d: SystemFileRouteDeps): void {
       if (kind !== "system" && kind !== "append") throw refuse(SystemFileRefused, "bad_system_file", "kind is system or append", { status: 400 });
       const v = url.searchParams.get("project");
       const k: SystemKind = kind;
-      let where: { io: SystemFileIo; base: { kind: SystemKind; scope: "project" | "global"; path: string }; label: string };
+      let where: { io: SystemFileIo; base: { kind: SystemKind; scope: "project" | "global"; path: string }; label: string; project?: string };
       if (v) {
         const p = PROJECT_ID.test(v) ? projects.get(v) : undefined;
         if (!p) throw refuse(Refusal, "no_such_project", "no such project", { status: 404 });
@@ -95,10 +98,10 @@ export function registerSystemFileRoutes(d: SystemFileRouteDeps): void {
           // (Stage 12.5i, D647) on its host: the checks and the write there (its helper's systemFile)
           const io = d.remoteFile?.(p, k);
           if (!io) throw refuse(SystemFileRefused, "system_file_io", "no SSH side", { status: 500 });
-          where = { io: remoteIo(io), base: { kind: k, scope: "project", path: io.path }, label: `project ${p.id}` };
+          where = { io: remoteIo(io), base: { kind: k, scope: "project", path: io.path }, label: `project ${p.id}`, project: p.id };
         } else {
           const dir = join(p.path, PROJECT_SYSTEM_DIR);
-          where = { io: localSystemFile(dir, p.path, k, false), base: { kind: k, scope: "project", path: join(dir, SYSTEM_FILE_NAMES[k]) }, label: `project ${p.id}` };
+          where = { io: localSystemFile(dir, p.path, k, false), base: { kind: k, scope: "project", path: join(dir, SYSTEM_FILE_NAMES[k]) }, label: `project ${p.id}`, project: p.id };
         }
       } else {
         const h = d.files.home;
@@ -111,6 +114,8 @@ export function registerSystemFileRoutes(d: SystemFileRouteDeps): void {
       if (!isJsonObject(body) || typeof body.text !== "string" || typeof body.version !== "string" || body.version.length > 64) throw refuse(SystemFileRefused, "bad_system_file", "text and version are strings", { status: 400 });
       const out = await writeEditable(where.base, where.io, body.text, body.version);
       d.log(`${SYSTEM_FILE_NAMES[k]} ${out.exists ? "saved" : "removed"} (${where.label}) from the web`);
+      // (Stage 12.5j) every tab's lines and open editor of it (web/features/system-files/state.ts)
+      d.notify?.(JSON.stringify({ ...(where.project ? { project: where.project } : {}), kind: k }), "system-files");
       return json(200, maskDeep(out));
     } catch (e) {
       if (e instanceof Refusal) return json(...refusalReply(e, "none"));

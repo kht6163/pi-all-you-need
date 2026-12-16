@@ -1714,6 +1714,7 @@
     "sysfiles.locked.secret": "This file holds a secret value, so it can't be edited here (it would be saved masked). Edit it on disk.",
     "sysfiles.locked.too_large": "This file is over 64 KB, so it can't be edited here. Edit it on disk.",
     "sysfiles.locked.not_regular": "This is not a regular file (a link or a folder), so it can't be edited here.",
+    "sysfiles.changedElsewhere": "{name} was changed elsewhere since you opened it. Saving will be refused: copy your text, then open it again.",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "These four use the gh signed in on this machine. Each is a switch of its own, and all start off.",

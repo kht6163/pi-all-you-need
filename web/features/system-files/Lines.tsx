@@ -9,13 +9,16 @@
 // (Stage 12.5h, D646) Each line has an Edit button (pencil, also while the switch is off): it opens ./Editor.tsx below
 // the lines for the file it edits — the global card $PIAYN_HOME's, a project's row that project's own .piayn/ file
 // (also while it uses the global one; Stage 12.5i, D647: an SSH project's on its host); a save asks the lines again and
-// says "Saved" / "Removed" in the status line.
+// says "Saved" / "Removed" in the status line. (Stage 12.5j) `event: system-files` (a save in any tab, ./state.ts): the
+// lines of its project — all of them for a global file, which a project's row may use — ask again at once.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
+import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { systemFilesEvents } from "./state.ts";
 import SystemFileEditor from "./Editor.tsx";
 import type { SystemFileRow, SystemFilesAnswer } from "../../../src/shared/system-files.ts";
 
@@ -36,6 +39,14 @@ export default function SystemFilesLines({ tab, project, cls, at }: { tab: strin
   const [saved, setSaved] = useState<{ name: string; removed: boolean } | null>(null);
   // a save: asked again (once per save, whatever the showing)
   const [rev, setRev] = useState(0);
+  // (Stage 12.5j) a save elsewhere of a file these lines show: asked again (as a save here)
+  const ev = useStore(systemFilesEvents, (s) => (s.project === "" || s.project === (project ?? "") ? s.n : -1));
+  const evSeen = useRef(ev);
+  useEffect(() => {
+    if (ev === -1 || ev === evSeen.current) return;
+    evSeen.current = ev;
+    setRev((n) => n + 1);
+  }, [ev]);
   useEffect(() => {
     const key = `${project ?? ""}#${rev}`, was = asked.current;
     if (was && was.key === key && (was.when === when || !when)) return;

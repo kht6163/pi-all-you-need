@@ -1711,6 +1711,7 @@
     "sysfiles.locked.secret": "秘密の値を含むファイルのため、ここでは編集できません(マスクされたまま保存されるため)。ディスク上で編集してください。",
     "sysfiles.locked.too_large": "64 KB を超えるファイルのため、ここでは編集できません。ディスク上で編集してください。",
     "sysfiles.locked.not_regular": "通常のファイルではない(リンクやフォルダ)ため、ここでは編集できません。",
+    "sysfiles.changedElsewhere": "開いた後に {name} が別の場所で変更されました。保存は拒否されます。テキストをコピーしてから開き直してください。",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "この 4 つはこのマシンでログイン済みの gh を使います。スイッチはそれぞれ別で、どれも初期設定はオフです。",

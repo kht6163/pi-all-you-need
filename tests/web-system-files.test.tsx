@@ -3,7 +3,9 @@
 // its copy button (the page's copyText, the status line), the request per project. Chrome: tests/e2e.d/about-card.ts.
 // (Stage 12.5h, D646) the Edit button and ./Editor.tsx: open (the file's GET), type, Save (PUT {text, version}; the lines
 // asked again, "Saved"), a refused save's text kept with the error, a locked file read-only without Save, Escape, Edit
-// also while the switch is off (Stage 12.5i, D647: an SSH project's row too — nothing tells it apart here).
+// also while the switch is off (Stage 12.5i, D647: an SSH project's row too — nothing tells it apart here). (12.5j)
+// `event: system-files` (another tab's save): the lines of its project (all for a global file) asked again, an open
+// editor not typed in reads the file again, one typed in keeps its text and says the file changed.
 // Run: bun run t tests/web-system-files.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
@@ -32,6 +34,7 @@ const fakeApi = async (path: string, init?: RequestInit) => {
   return a;
 };
 const { default: Lines } = await import("../web/features/system-files/Lines.tsx");
+const { systemFilesEvent } = await import("../web/features/system-files/state.ts");
 
 const lineText = (box: Element) => [...box.querySelectorAll(".sysf-line")].map((l) => l.querySelector(".sysf-text")!.textContent);
 
@@ -117,6 +120,38 @@ describe("the lines", () => {
     putAnswer = { kind: "system", scope: "global", path: "/h/SYSTEM.md", exists: false, text: "", version: "" };
     await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-save")!.click(); });
     await waitFor(() => expect(msg.textContent).toBe(tt("sysfiles.removed", { name: "SYSTEM.md" })));
+    r.unmount();
+  });
+
+  test("(12.5j) another tab's save: the lines of its project asked again; an untouched editor reads it again, an edited one keeps its text", async () => {
+    answer = { enabled: true, project: "p1", system: null, append: null };
+    fileAnswer = { kind: "system", scope: "project", path: "/w/a/.piayn/SYSTEM.md", exists: true, text: "One.", version: "v1" };
+    const r = render(<Lines tab="projects" project="p1" />);
+    await waitFor(() => expect(asked).toEqual(["/api/system-files?project=p1"]));
+    const ev = (d: object) => act(() => { systemFilesEvent({ data: JSON.stringify(d) }); });
+    ev({ project: "p2", kind: "system" }); // another project's
+    ev({ kind: "append" }); // a global file (this row may use it)
+    await waitFor(() => expect(asked).toEqual(["/api/system-files?project=p1", "/api/system-files?project=p1"]));
+    ev({ project: "p1", kind: "append" });
+    await waitFor(() => expect(asked.length).toBe(3));
+    await act(async () => { r.container.querySelector<HTMLButtonElement>('[data-sysf-editbtn="system"]')!.click(); });
+    const area = await waitFor(() => r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!);
+    await waitFor(() => expect(area.value).toBe("One."));
+    // untouched: the new text read
+    fileAnswer = { ...(fileAnswer as object), text: "Two.", version: "v2" };
+    ev({ project: "p1", kind: "append" }); // the other file: nothing for the editor
+    ev({ project: "p1", kind: "system" });
+    await waitFor(() => expect(r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!.value).toBe("Two."));
+    expect([asked.filter((p) => p.startsWith("/api/system-files/file")).length, r.container.querySelector(".sysf-changed")]).toEqual([2, null]);
+    // typed in: kept, the line says the file changed; a save sends the version it opened
+    act(() => { fireEvent.change(r.container.querySelector("textarea.sysf-area")!, { target: { value: "Mine." } }); });
+    fileAnswer = { ...(fileAnswer as object), text: "Three.", version: "v3" };
+    ev({ project: "p1", kind: "system" });
+    await waitFor(() => expect(r.container.querySelector(".sysf-changed")?.textContent).toBe(tt("sysfiles.changedElsewhere", { name: "SYSTEM.md" })));
+    expect([r.container.querySelector<HTMLTextAreaElement>("textarea.sysf-area")!.value, asked.filter((p) => p.startsWith("/api/system-files/file")).length]).toEqual(["Mine.", 2]);
+    putAnswer = Object.assign(new Error("the file changed"), { code: "system_file_changed" });
+    await act(async () => { r.container.querySelector<HTMLButtonElement>("button.sysf-save")!.click(); });
+    expect(puts.at(-1)!.body).toEqual({ text: "Mine.", version: "v2" });
     r.unmount();
   });
 

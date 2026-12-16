@@ -165,7 +165,8 @@ describe("an SSH project (a stand-in remote side)", () => {
       read: async () => { if (fail) throw fail; return now(); },
       save: async (text: string, version: string) => { if (fail) throw fail; if (version !== ver()) return { refused: "changed" as const }; saved.push([text, version]); raw = text.trim() ? Buffer.from(text) : undefined; return now(); },
     });
-    registerSystemFileRoutes({ route: (path: any, _o: any, h: any) => { routes.set(String(path), h); }, json, log: () => {}, projects: { get: (id: string) => (id === p.id ? p : undefined) }, files, enabled: () => true, remote: () => undefined, remoteFile: (_p: any, k: any) => io(k) });
+    const events: [string, string][] = [];
+    registerSystemFileRoutes({ route: (path: any, _o: any, h: any) => { routes.set(String(path), h); }, json, log: () => {}, projects: { get: (id: string) => (id === p.id ? p : undefined) }, files, enabled: () => true, remote: () => undefined, remoteFile: (_p: any, k: any) => io(k), notify: (d: string, e: string) => { events.push([d, e]); } });
     const h = routes.get("/api/system-files/file");
     const call = async (method: string, body?: unknown) => {
       const url = new URL(`http://x/api/system-files/file?kind=system&project=${p.id}`);
@@ -177,6 +178,8 @@ describe("an SSH project (a stand-in remote side)", () => {
     const s1 = await call("PUT", { text: "New host words.", version: g.j.version });
     expect([s1.status, s1.j.text, saved]).toEqual([200, "New host words.", [["New host words.", g.j.version]]]);
     expect((await call("PUT", { text: "x", version: g.j.version })).j.code).toBe("system_file_changed"); // stale (checked here first)
+    // (12.5j) the save told every stream (no text, no path); a refused one did not
+    expect(events).toEqual([[JSON.stringify({ project: p.id, kind: "system" }), "system-files"]]);
     raw = Buffer.from(`Use ${token}.`);
     const sec = await call("GET");
     expect([sec.j.locked, sec.j.text.includes(token)]).toEqual(["secret", false]);

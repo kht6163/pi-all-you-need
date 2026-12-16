@@ -49,7 +49,7 @@ export default [
   {
     // (Stage 11.1l; D564's files) Settings > General: the global SYSTEM.md / APPEND_SYSTEM.md; Settings > Projects: each
     // project's (its .piayn/ file winning), the path's copy button the size of the row's other icon buttons
-    name: "about card: the SYSTEM.md / APPEND_SYSTEM.md in use, global and per project, with Copy path (Stage 11.1l) and Edit (12.5h)",
+    name: "about card: the SYSTEM.md / APPEND_SYSTEM.md in use, global and per project, with Copy path (Stage 11.1l), Edit (12.5h) and another tab's save (12.5j)",
     run: async (ctx) => {
       const { page } = ctx;
       const home = realpathSync(join(ctx.tmp, "frag-home")), proj = join(home, "workspace");
@@ -89,6 +89,27 @@ export default [
         await page.eval(`(${row}).querySelector("button.sysf-save").click()`);
         await page.until(`!(${row}).querySelector(".sysf-edit") && (${row}).querySelector(".sysf-msg").textContent !== ""`, "saved");
         expect(readFileSync(app, "utf8")).toBe("edited in the browser");
+        // (Stage 12.5j) a save in another tab (another client's PUT here) reaches this one over its stream at once: an
+        // open editor not typed in shows the new text; one typed in keeps its text and says the file changed; the
+        // lines follow a removal without the pane shown again
+        const base = ctx.fragSrv.base;
+        const pid = String(((await (await fetch(`${base}/api/projects`)).json()) as any).projects.find((x: any) => x.path === proj)?.id);
+        const F = `${base}/api/system-files/file?kind=append&project=${pid}`;
+        const other = async (text: string) => {
+          const version = ((await (await fetch(F)).json()) as any).version;
+          expect((await fetch(F, { method: "PUT", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ text, version }) })).status).toBe(200);
+        };
+        await page.eval(`(${row}).querySelector('[data-sysf-editbtn="append"]').click()`);
+        await page.until(`${area}?.value === "edited in the browser"`, "the editor again");
+        await other("from another tab");
+        await page.until(`${area}?.value === "from another tab"`, "the untouched editor shows the other tab's text");
+        await page.eval(setValueAt(area, "typed here"));
+        await other("from another tab again");
+        await page.until(`(${row}).querySelector(".sysf-changed") !== null`, "the edited editor says the file changed");
+        expect(await page.eval(`${area}.value`)).toBe("typed here");
+        await page.eval(`(${row}).querySelector("button.sysf-cancel").click()`);
+        await other("");
+        await page.until(`(${row}).querySelector('[data-sysf-kind="append"] .sysf-text').textContent === ${JSON.stringify(`APPEND_SYSTEM.md: ${await tr(page, "sysfiles.none")}`)}`, "the lines follow the removal");
         await page.eval(`document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
         expect(page.errors).toEqual([]);
