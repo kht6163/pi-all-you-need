@@ -65,6 +65,8 @@ export const WRITE_GRACE_MS = 1000;
  * for idleness): they stayed open until then.
  */
 export const MAX_OPEN_DOCS = 200;
+/** How long a request sent once initialized (LspStart.after) may take. */
+const AFTER_TIMEOUT_MS = 30_000;
 
 export const fileUri = (p: string) => pathToFileURL(p).href;
 export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
@@ -103,6 +105,9 @@ export class LspInstance {
   private stopping = false;
   /** (Stage 11.4q, AU3 #3) one more on every stop: a start it met kills what it spawns after it */
   private gen = 0;
+  /** (Stage 12.6f, D655) folder -> its restartOn files as they were when the server started (or the folder joined it) */
+  private lockStamps = new Map<string, string>();
+  private lockLook: Promise<void> | undefined;
 
   constructor(readonly key: string, public project: LspProject, public backend: ProjectBackend, readonly def: LspServerDef, private log: (l: string) => void) {
     this.folders.set(project.path, new Set());
@@ -110,7 +115,11 @@ export class LspInstance {
 
   /** The server running (started, or started again after a stop or a crash); throws LspError when it cannot be. */
   async ready(): Promise<LspClient> {
-    if (this.state === "running" && this.client && !this.client.closed) return this.client;
+    if (this.state === "running" && this.client && !this.client.closed) {
+      if (!this.def.restartOn) return this.client;
+      await this.relock();
+      if (this.state === "running" && this.client && !this.client.closed) return this.client;
+    }
     if (this.starting) { await this.starting; return this.ready(); }
     const now = Date.now();
     if (this.state === "unavailable" && now - this.failedAt < UNAVAILABLE_RETRY_MS) throw refuse(LspError, "unavailable", this.lastError ?? `${this.def.name} is not available`);
@@ -154,7 +163,10 @@ export class LspInstance {
       projectTs = (await b.pathKind(`${lib}/tsserver.js`, { follow: true }).catch(() => "missing")) === "file" ? lib : undefined;
       this.typescript = projectTs ? "project" : "shipped";
     }
-    let { argv, init } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, ...(host.pkg ? { pkg: host.pkg } : {}), projectTs, binary });
+    let { argv, init, after } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, ...(host.pkg ? { pkg: host.pkg } : {}), projectTs, binary, root });
+    // (Stage 12.6f, D655: before the spawn, so a change while it starts restarts it at the next use)
+    this.lockStamps = new Map();
+    if (this.def.restartOn) for (const f of this.folders.keys()) this.lockStamps.set(f, await this.lockStamp(f));
     this.rustSettings = undefined;
     if (this.def.id === "rust" && !(await hasCargo(b))) {
       this.rustSettings = await this.rustConfig();
@@ -223,6 +235,10 @@ export class LspInstance {
         },
       }, INIT_TIMEOUT_MS);
       client.notify("initialized", {});
+      for (const r of after ?? []) {
+        try { await client.request(r.method, r.params, AFTER_TIMEOUT_MS); }
+        catch (e: any) { if (this.proc !== proc) return; this.log(`lsp: ${this.def.name} of project ${this.project.id}: ${r.method} failed: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+      }
       this.version = [res?.serverInfo?.name, res?.serverInfo?.version].filter(Boolean).join(" ") || undefined;
       if (this.proc !== proc) return; // (stopped meanwhile)
       this.state = "running";
@@ -289,6 +305,44 @@ export class LspInstance {
     await this.ready().catch(() => undefined);
   }
 
+  /**
+   * (Stage 12.6f, D655) A folder's restartOn files: each one's kind, and a file's size and mtime ("" when none is to be
+   * read). A directory's kind only: node_modules made or removed (a fresh install that leaves the lockfile as it was),
+   * not its mtime, which any tool's cache folder made in it would change.
+   */
+  private async lockStamp(folder: string): Promise<string> {
+    const names = this.def.restartOn ?? [];
+    const info = await Promise.all(names.map((n) => this.backend.fs.call("fileInfo", [`${folder}/${n}`]).catch(() => undefined) as Promise<any>));
+    return names.map((n, k) => {
+      const v = info[k]?.ok ? info[k].value : undefined;
+      return `${n}:${!v ? "-" : v.kind === "file" ? `${v.size}:${v.mtimeMs}` : v.kind}`;
+    }).join("|");
+  }
+  /**
+   * (Stage 12.6f, D655) A running server whose restartOn files changed in one of its folders since it started (a package
+   * installed, upgraded or removed: what it does not watch, servers.ts noNodeModulesWatch) is stopped, so that this use
+   * starts it again. A folder that joined since has its files noted then (the server read its packages when it joined).
+   * Every use looks (one fileInfo per name and folder, at once); uses meanwhile share the look under way.
+   */
+  private relock(): Promise<void> {
+    if (this.lockLook) return this.lockLook;
+    const gen = this.gen;
+    const p = (async () => {
+      let changed: string | undefined;
+      for (const f of [...this.folders.keys()]) {
+        const now = await this.lockStamp(f), was = this.lockStamps.get(f);
+        if (was === undefined) this.lockStamps.set(f, now);
+        else if (was !== now && changed === undefined) changed = f;
+      }
+      if (changed === undefined || gen !== this.gen || this.state !== "running") return;
+      this.log(`lsp: ${this.def.name} of project ${this.project.id}: the packages of ${changed} changed; starting it again`);
+      await this.stop();
+      this.restarts++;
+    })().catch(() => undefined).finally(() => { this.lockLook = undefined; });
+    this.lockLook = p;
+    return p;
+  }
+
   /** A folder of the project (the root or a worktree) the session works in; added to a running server at once. */
   addFolder(folder: string, session: string): void {
     const users = this.folders.get(folder);
@@ -301,7 +355,7 @@ export class LspInstance {
   dropSession(session: string): void {
     for (const [folder, users] of [...this.folders]) {
       if (folder === this.project.path || !users.delete(session) || users.size) continue;
-      this.folders.delete(folder);
+      this.folders.delete(folder); this.lockStamps.delete(folder);
       if (this.state !== "running") continue;
       for (const uri of [...this.docs.keys()]) {
         const p = uriPath(uri);

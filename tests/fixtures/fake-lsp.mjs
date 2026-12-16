@@ -8,8 +8,9 @@
 //    references: every whole-word occurrence in the open documents; hover: "fake hover: <word>";
 //    documentSymbol / workspace/symbol: the declarations; rename: every whole-word occurrence, in the open documents;
 //  - a document containing CRASH_NOW makes the server exit 3 when it is opened;
-//  - .fake-lsp-state.json in its working folder (the project root), rewritten after initialize, a folder change and an
-//    open: what the server saw (initialize's options and folders, its folders now, the open documents, its env, cwd, argv);
+//  - .fake-lsp-state.json in its working folder (the project root), rewritten after initialize, a folder change, an
+//    executeCommand and an open: what the server saw (initialize's options and folders, its folders now, the commands,
+//    the open documents, its env, cwd, argv, pid);
 //  - (Stage 7.2a, D381) with a .env in its folder: its PIAYN_PROBE* variables, its execArgv, and those of one child of
 //    its own runtime started there (process.execPath -e, as typescript-language-server starts tsserver: the child's
 //    own arguments, the folder and the environment passed on) — tests/lsp-env.test.ts;
@@ -73,7 +74,8 @@ const publish = (uri) => setTimeout(() => {
   });
   send({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics } });
 }, 20);
-const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1), ...probes, ...runtimeProbe }));
+const commands = [];
+const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, commands, pid: process.pid, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1), ...probes, ...runtimeProbe }));
 const handle = (m) => {
   const p = m.params;
   switch (m.method) {
@@ -85,6 +87,7 @@ const handle = (m) => {
     case "initialized": // (as rust-analyzer: its status, when the client asked for it)
       if (init?.status) send({ method: "experimental/serverStatus", params: { health: "ok", quiescent: true } });
       return;
+    case "workspace/executeCommand": commands.push(p); save(); return send({ id: m.id, result: null }); // (Stage 12.6f)
     case "shutdown": return send({ id: m.id, result: null });
     case "exit": return process.exit(0);
     case "workspace/didChangeWorkspaceFolders":

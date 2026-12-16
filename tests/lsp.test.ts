@@ -8,7 +8,8 @@
 //   bun test tests/lsp.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import ts from "typescript";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
@@ -18,6 +19,7 @@ import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PATH, type Srv } from "./helpers/server.ts";
 import { hidePaths, LspInstance } from "../src/lsp/manager.ts";
 import { lspPackagesDir } from "../src/lsp/bundle.ts";
+import { noNodeModulesWatch } from "../src/lsp/servers.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
@@ -87,6 +89,16 @@ describe("language servers", () => {
     const s = state();
     expect([s.argv[0], s.env.HOME, s.env.LANG, s.cwd, s.init.rootUri, s.init.options.tsserver.path, s.folders])
       .toEqual([join(packages, "typescript-language-server", "lib", "cli.mjs"), hostHomeOf(join(tmp, "home")), utf8Locale(), root, `file://${root}`, join(packages, "typescript", "lib"), [`file://${root}`]]);
+    // (Stage 12.6f, D655) no watch of a node_modules folder: tsserver's configure, once initialized, before any document
+    const up = (d: string): string[] => d === "/" ? [] : [`${dirname(d) === "/" ? "" : dirname(d)}/node_modules`, ...up(dirname(d))];
+    const dirs = [`${root}/**/node_modules`, ...up(root)];
+    expect(s.commands).toEqual([{ command: "typescript.tsserverRequest", arguments: ["configure", { watchOptions: { excludeDirectories: dirs, excludeFiles: dirs.map((d) => `${d}/**`) } }] }]);
+    expect(noNodeModulesWatch("/a/b")).toEqual({ excludeDirectories: ["/a/b/**/node_modules", "/a/node_modules", "/node_modules"], excludeFiles: ["/a/b/**/node_modules/**", "/a/node_modules/**", "/node_modules/**"] });
+    // as tsserver reads them (typescript's own matcher, as its watch factory does): node_modules in and above the project
+    // only, the project's other folders and a node_modules beside it watched
+    const w = noNodeModulesWatch("/a/b"), out = (p: string, files: boolean) => (ts as any).matchesExclude(p, files ? w.excludeFiles : w.excludeDirectories, true, "/a/b");
+    expect(["/a/b/node_modules", "/a/b/.x/y/node_modules", "/a/node_modules", "/node_modules", "/a/b/src", "/a/c/node_modules", "/a/b/node_modulesx"].map((p) => out(p, false))).toEqual([true, true, true, true, false, false, false]);
+    expect(["/a/b/node_modules/x/package.json", "/a/node_modules/@types/n/index.d.ts", "/a/b/src/a.ts", "/a/c/node_modules/x.d.ts"].map((p) => out(p, true))).toEqual([true, true, false, false]);
     const list = await servers();
     expect(list).toEqual([expect.objectContaining({ key: `${pid}:typescript`, projectId: pid, serverId: "typescript", server: "typescript-language-server", version: "fake-lsp 1.0", state: "running", folders: [root], openDocs: 2, typescript: "shipped", restarts: 0 })]);
     expect(list[0].memoryMB).toBeGreaterThan(0);
@@ -123,6 +135,24 @@ describe("language servers", () => {
     expect(readFileSync(join(root, "src", "b.ts"), "utf8")).toBe("import { bar } from \"./a\";\nconst y = bar(1);\nconsole.log(bar(y));\n");
     expect(readFileSync(join(root, "src", "a.ts"), "utf8")).toContain("export function bar(x: number)");
     expect((await tool(c, sid, "lsp_rename", { path: "src/b.ts", line: 2, symbol: "bar", newName: "" })).status).toBe("error");
+  }, 60_000);
+
+  test("(Stage 12.6f, D655) a lockfile changed or node_modules made since the server started: the next use starts it again; nothing changed: the same server", async () => {
+    const sym = () => tool(c, sid, "lsp", { action: "symbols", path: "src/a.ts" });
+    expect((await sym()).status).toBe("done");
+    const ts0 = async () => (await servers()).find((s) => s.serverId === "typescript");
+    const pid0 = state().pid, r0 = (await ts0()).restarts;
+    expect((await sym()).status).toBe("done");
+    expect([state().pid, (await ts0()).restarts]).toEqual([pid0, r0]);
+    writeFileSync(join(root, "bun.lock"), "{}\n");
+    expect((await sym()).output).toMatch(/^function (foo|bar)  \(line \d\)$/); // (renamed and edited above)
+    const pid1 = state().pid;
+    expect([pid1 !== pid0, (await ts0()).restarts, (await ts0()).state]).toEqual([true, r0 + 1, "running"]);
+    expect(state().commands).toHaveLength(1); // (configured again)
+    mkdirSync(join(root, "node_modules"));
+    expect((await sym()).status).toBe("done");
+    expect([state().pid !== pid1, (await ts0()).restarts]).toEqual([true, r0 + 2]);
+    rmSync(join(root, "node_modules"), { recursive: true }); rmSync(join(root, "bun.lock"));
   }, 60_000);
 
   test("a worktree session: its folder joins the same server and leaves it when the session is deleted", async () => {

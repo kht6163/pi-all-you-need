@@ -11,7 +11,8 @@ import { BUN_OPTIONS_MIN_BUN, bunAtLeast, NO_ENV_FILE, NO_ENV_FILE_MIN_BUN, noEn
 import type { LspPackage } from "./bundle.ts";
 
 export type LspServerId = "typescript" | "python" | "rust";
-export type LspStart = { argv: string[]; init?: unknown };
+/** after: requests sent once initialized, before any document (a failed one is logged, not fatal) */
+export type LspStart = { argv: string[]; init?: unknown; after?: { method: string; params: unknown }[] };
 export type LspServerDef = {
   id: LspServerId;
   /** shown in Settings > LSP */
@@ -22,6 +23,11 @@ export type LspServerDef = {
   bundled: boolean;
   /** a native binary piayn installs where the project is (Stage 3.9s, src/lsp/binaries.ts; lspBinary) */
   binary?: "rust-analyzer";
+  /**
+   * (Stage 12.6f, D655) names in each of its workspace folders whose change restarts it at its next use: a file's size or
+   * mtime, or whether it is there at all (src/lsp/manager.ts LspInstance.relock) — what it no longer watches itself
+   */
+  restartOn?: readonly string[];
   /** runtime: the runtime's argv (lspRuntime; empty for a native server) */
   start(o: LspStartOptions): LspStart;
 };
@@ -29,7 +35,7 @@ export type LspServerDef = {
  * `bundle`: the folder holding the shipped packages (an SSH host's upload); (Stage 10.9s, D550) `pkg`: each package's
  * own folder instead (a local backend: node's lookup finds them apart in a bun global install).
  */
-export type LspStartOptions = { runtime: readonly string[]; bundle: string; pkg?: Partial<Record<LspPackage, string>>; projectTs?: string; binary?: string };
+export type LspStartOptions = { runtime: readonly string[]; bundle: string; pkg?: Partial<Record<LspPackage, string>>; projectTs?: string; binary?: string; root?: string };
 /** A shipped package's folder for a start. */
 const pkgDir = (o: LspStartOptions, name: LspPackage) => o.pkg?.[name] ?? `${o.bundle}/${name}`;
 
@@ -65,13 +71,34 @@ export function checkLspRuntime(h: Pick<LspRuntimeHost, "kind" | "version">): vo
   if (h.kind === "bun" && !bunAtLeast(h.version, BUN_OPTIONS_MIN_BUN)) throw new Error(`the language servers need bun ${BUN_OPTIONS_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
 }
 
+/**
+ * (Stage 12.6f, D655) tsserver's watch options for a project at `root`: no watch of a node_modules folder or anything in
+ * it, in the project (its worktrees are inside it) or in a folder above it (module resolution looks up there too). An
+ * editor's tsserver watched 56,625 inotify watches of which 95% were under node_modules, and used up the system's limit;
+ * a package installed or upgraded is seen instead through the lockfiles (restartOn). Folders, not a name anywhere: a
+ * project that is itself inside a node_modules folder keeps the watches of its own files.
+ */
+export function noNodeModulesWatch(root: string): { excludeDirectories: string[]; excludeFiles: string[] } {
+  const dirs = [`${root}/**/node_modules`];
+  for (let d = root; d.lastIndexOf("/") >= 0 && d !== "/";) { d = d.slice(0, d.lastIndexOf("/")) || "/"; dirs.push(`${d === "/" ? "" : d}/node_modules`); }
+  return { excludeDirectories: dirs, excludeFiles: dirs.map((d) => `${d}/**`) };
+}
+
+/** (Stage 12.6f, D655) what a package installed or upgraded changes in a folder (one of LspServerDef.restartOn). */
+export const NODE_LOCKFILES = ["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "node_modules"] as const;
+
 export const LSP_SERVERS: readonly LspServerDef[] = [
   {
     id: "typescript", name: "typescript-language-server", bundled: true,
     exts: { ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescriptreact", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascriptreact" },
+    restartOn: NODE_LOCKFILES,
     start: (o) => ({
       argv: [...o.runtime, `${pkgDir(o, "typescript-language-server")}/lib/cli.mjs`, "--stdio"],
       init: { tsserver: { path: o.projectTs ?? `${pkgDir(o, "typescript")}/lib`, logVerbosity: "off" }, locale: "en", preferences: { includeCompletionsForModuleExports: false } },
+      // (Stage 12.6f, D655) typescript-language-server 4.4 passes no watch options of its own (its initializationOptions
+      // and settings have none): tsserver's configure (sent to both of its tsservers) through its tsserverRequest
+      // command, before any document, as tsserver takes them for the watches made after
+      ...(o.root ? { after: [{ method: "workspace/executeCommand", params: { command: "typescript.tsserverRequest", arguments: ["configure", { watchOptions: noNodeModulesWatch(o.root) }] } }] } : {}),
     }),
   },
   {
