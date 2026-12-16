@@ -20,7 +20,7 @@ import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/e
 import type { FsCalls } from "../backend.ts";
 import { maskClip } from "../mask.ts";
 import { ONE_LINE } from "../fence.ts";
-import { withBuiltinReads } from "../confined-env.ts";
+import { withBuiltinReads, withOutsideHint } from "../confined-env.ts";
 import { worktreeGoneText } from "../worktree-gone.ts";
 import { spillFolderFailure } from "../host-exec-env.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
@@ -86,7 +86,7 @@ const fileCode = (c: unknown): any => (typeof c === "string" && FILE_CODES.has(c
 const errText = (e: any) => {
   const code = typeof e?.code === "string" ? e.code : "unknown";
   const msg = String(e?.message ?? "remote file helper error");
-  return FILE_CODES.has(code) || msg.startsWith(code) ? msg : `${code}: ${msg}`;
+  return FILE_CODES.has(code) || msg.startsWith(code) ? withOutsideHint(msg) : `${code}: ${msg}`;
 };
 const aborted = (ctx: any) => (ctx?.abortSignal?.aborted ? err(new FileError("aborted", "aborted")) : undefined);
 

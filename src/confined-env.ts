@@ -20,6 +20,14 @@ import { worktreeGoneText, worktreeRootOf } from "./worktree-gone.ts";
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 /**
+ * (Stage 12.6b, D650) What a file tool's "path outside the project: …" adds for the model (this env's and an SSH
+ * project's, src/ssh/env.ts): the reach, and where a scratch file goes (the prompt's session_tmp line). The text of
+ * confinePath itself stays as it is (the upload routes and the remote helper share it).
+ */
+export const OUTSIDE_HINT = " — read, write and edit reach only files under the project; give a path inside it (a scratch file: the folder the session_tmp section names)";
+export const withOutsideHint = (message: string) => (message.startsWith("path outside the project:") && !message.endsWith(OUTSIDE_HINT) ? message + OUTSIDE_HINT : message);
+
+/**
  * realpath-based confinement: resolves p against cwd and fails unless it stays inside root (symlinks followed).
  * "~" / "~/x" mean `tilde` (a layout whose HOME is its root: tests only); with tilde null they are refused (the
  * server's own paths: a command's cwd, the file list, uploads; until Stage 6.4 every project's tools too, whose HOME
@@ -150,7 +158,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   // a real path under the root named under `root` (the same path unless the root's path has a symlink)
   const underRoot = mapInto(POSIX_PATHS, rootReal, root);
   const inner: any = new HostExecEnv(nodeOpts, opts.spillDir || undefined, opts.log);
-  const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
+  const denied = (path: string, e: any) => err(new FileError("permission_denied", withOutsideHint(String(e?.message ?? e)), path));
   const fs = opts.fs;
   return new Proxy(inner, {
     get(target, prop, receiver) {

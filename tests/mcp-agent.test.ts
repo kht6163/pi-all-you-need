@@ -27,7 +27,8 @@ import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import * as A from "../src/agent.ts";
 import { codemodeOnSection } from "../src/codemode.ts";
-import { effectiveServers } from "../src/mcp/config.ts";
+import { effectiveServers, McpRefused } from "../src/mcp/config.ts";
+import { refuse } from "../src/refusal.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
 import { personRequest, type McpToolSource } from "../src/mcp/tools.ts";
 import { MCP_LIMIT_DEFAULTS, type McpConfigStatus, type McpDoc, type McpInstanceView, type McpServer } from "../src/mcp/types.ts";
@@ -54,6 +55,8 @@ type Fake = {
   client?: Client; serverSide?: any; calls: any[]; messages: any[]; acquires: number; failAcquire?: string;
   /** tools/call answers this JSON-RPC error message. */
   rpcError?: string;
+  /** Sending tools/call throws this (a transport's refusal: src/mcp/fetch.ts mcp_busy). */
+  sendError?: Error;
 };
 let n = 0;
 const pid = () => `p${String(++n).padStart(4, "0")}${TAG.replace(/[^a-z0-9]/g, "").slice(0, 6).padEnd(6, "x")}`;
@@ -85,6 +88,8 @@ function fakeSource(root: string, logs: string[]) {
       void fake.handle(m).then((r) => r && st.send(r as any)).catch(() => {});
     };
     await st.start();
+    const send0 = ct.send.bind(ct);
+    ct.send = async (m: any, o?: any) => { if (m?.method === "tools/call" && f.sendError) throw f.sendError; return send0(m, o); };
     const client: Client = new Client({ name: "test", version: "1" }, { capabilities: {}, listChanged: { tools: { debounceMs: 0, onChanged: (err, tools) => { if (!err && tools) take(f, tools, client); } } } });
     await client.connect(ct);
     f.client = client;
@@ -458,6 +463,16 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     await call(c, "mcp__down__echo", { text: "x" });
     expect((await modelSaw(c)).includes(TOKEN)).toBe(false);
     f.rpcError = undefined;
+    // (Stage 12.6b, D650) piayn's own MCP limit: which one, and the call to make again by its name
+    for (const [busy, text] of [
+      [{ at: "once", limit: 8 }, "MCP call failed: too many requests to this MCP server at once (at most 8): call mcp__down__echo again, with at most 8 calls to this server running at a time (in a script: in batches, not one Promise.all over all of them)"],
+      [{ at: "minute", limit: 600 }, "MCP call failed: too many requests to this MCP server this minute (at most 600): call mcp__down__echo again after a minute (bash `sleep 60` waits)"],
+    ] as const) {
+      f.sendError = refuse(McpRefused, "mcp_busy", "m", { extra: { busy } });
+      const r = await call(c, "mcp__down__echo", { text: "x" });
+      expect([r.status, r.output]).toEqual(["error", text]);
+    }
+    f.sendError = undefined;
     // the connection drops while the call runs
     const before = f.calls.length;
     await A.sendMessage(c, `STUB_TOOL:mcp__down__sleep {"ms":60000}`, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext });

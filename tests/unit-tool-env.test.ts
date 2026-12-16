@@ -50,7 +50,8 @@ describe("read/write/edit confinement (ConfinedEnv, used by every file tool)", (
     expect(["permission_denied", "not_found"]).toContain(r.error.code);
   });
   test("write/append/rename/remove outside are denied; dangling symlink write denied; inside works", async () => {
-    expect((await env.writeFile("../evil.txt", "x", ctx)).ok).toBe(false);
+    // (Stage 12.6b, D650) the refusal says the reach and where a scratch file goes
+    expect((await env.writeFile("../evil.txt", "x", ctx)).error.message).toBe("path outside the project: ../evil.txt — read, write and edit reach only files under the project; give a path inside it (a scratch file: the folder the session_tmp section names)");
     expect((await env.writeFile("dangling", "x", ctx)).ok).toBe(false);
     expect((await env.appendFile(join(home, "models.json"), "x", ctx)).ok).toBe(false);
     expect((await env.renameFile("inside.txt", "../moved.txt", ctx)).ok).toBe(false);

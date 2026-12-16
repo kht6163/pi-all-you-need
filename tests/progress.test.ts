@@ -213,7 +213,7 @@ describe("the todo tool over HTTP (Stage 11.9r; the progress tool's, Stage 5.2e,
     expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3, now: "fix it" });
     // a refused call changes nothing
     const bad = await call(id, { done: ["nine"] });
-    expect([bad.status, String(bad.output)]).toEqual(["error", 'Plan not changed: done: "nine" is not a node of the plan.']);
+    expect([bad.status, String(bad.output)]).toEqual(["error", 'Plan not changed: done: "nine" is not a node of the plan (its nodes: read, fix, test; {} shows the plan).']);
     expect((await state(id)).progress).toMatchObject({ source: "todo", done: 1 });
     // mine done: the node now is the one handed off, with its owner's name (the list row's \"what it does\")
     expect(String((await call(id, { done: ["fix"] })).output)).toBe("Plan 2/3 (1 with others). None of yours is ready.");

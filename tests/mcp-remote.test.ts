@@ -482,6 +482,9 @@ describe("caps and deadlines", () => {
     const mf = mcpFetch({ origin: f.origin, net: "loopback" });
     const eight = Array.from({ length: 8 }, (_, i) => mf(f.url, post(ping(i))).then((r) => r.text()));
     expect(await code(mf(f.url, post(ping(9))))).toBe("mcp_busy");
+    // (Stage 12.6b, D650) which limit, with its number (src/mcp/tools.ts names the call to make again from `busy`)
+    const ninth = await mf(f.url, post(ping(10))).then(() => undefined, (e: any) => e);
+    expect([ninth?.message, ninth?.busy]).toEqual(["too many requests to this MCP server at once (at most 8)", { at: "once", limit: 8 }]);
     expect((await Promise.all(eight)).length).toBe(8);
     expect(mf.inFlight()).toBe(0);
     f.stop();
@@ -494,14 +497,19 @@ describe("caps and deadlines", () => {
     for (let i = 0; i < 4; i++) expect(await code(few(quick.url, post()))).toBe("mcp_self_target");
     blocked = false;
     for (let i = 0; i < 3; i++) await (await few(quick.url, post(ping(i)))).text();
-    expect(await code(few(quick.url, post(ping(4))))).toBe("mcp_busy");
+    const minute = await few(quick.url, post(ping(4))).then(() => undefined, (e: any) => e);
+    expect([minute?.code, minute?.message, minute?.busy]).toEqual(["mcp_busy", "too many requests to this MCP server this minute (at most 3)", { at: "minute", limit: 3 }]);
     quick.stop();
   });
 
   test("a tools/call longer than a moment is not cut; one the client gives up on (its timeout) ends its HTTP request", async () => {
     const f = fakeMcpHttp();
     const { c, t } = await connect(f.url, { limits: { concurrent: 1 } });
-    expect((await c.callTool({ name: "sleep", arguments: { ms: 150 } })).isError).toBeFalsy(); // only callMaxMin's backstop
+    const first = c.callTool({ name: "sleep", arguments: { ms: 150 } });
+    // (Stage 12.6b, D650) a call past the limit reaches the client as the refusal itself, `busy` and all (src/mcp/tools.ts reads it)
+    const second = await c.callTool({ name: "sleep", arguments: { ms: 1 } }).then(() => undefined, (e: any) => e);
+    expect([second?.code, second?.busy]).toEqual(["mcp_busy", { at: "once", limit: 1 }]);
+    expect((await first).isError).toBeFalsy(); // only callMaxMin's backstop
     expect(await code(c.callTool({ name: "sleep", arguments: { ms: 5000 } }, { timeout: 100 }))).toContain("Request timed out");
     await waitFor(() => f.requests.some((r) => r.rpc.includes("notifications/cancelled")), 2000, "the cancellation");
     // the one slot comes back as soon as the cancellation's own POST is done (without the abort: 5 s of mcp_busy)

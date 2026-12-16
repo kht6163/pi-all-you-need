@@ -265,14 +265,18 @@ export function applyTodoCall(was: readonly TodoNode[] | { nodes?: readonly Todo
     return j.id;
   };
   const touch = (n: TodoNode) => { if (n.job) touched.add(n.job); };
-  const marked = new Set<string>();
+  /** The nodes marked by this call, with the mark (for the refusal of a second one). */
+  const marked = new Map<string, string>();
   const warn: string[] = [];
   // (Stage 12.0f, D614) doing on a node handed to someone: its live state follows its owner, so it stays as it is
   const handed: string[] = [];
   const find = (id: unknown, what: string): TodoNode | { refuse: string } => {
     if (!nodes?.length) return { refuse: "there is no plan yet: call with set first" };
     const n = typeof id === "string" ? nodes.find((x) => x.id === id) : undefined;
-    return n ?? { refuse: `${what}: ${shown(id)} is not a node of the plan` };
+    // (Stage 12.6b, D650) a failure of the plan's state: the ids it has (at most 15), and how to see it all
+    const all = nodes ?? [];
+    const ids = all.slice(0, 15).map((x) => x.id).join(", ") + (all.length > 15 ? ", …" : "");
+    return n ?? { refuse: `${what}: ${shown(id)} is not a node of the plan (its nodes: ${ids}; {} shows the plan)` };
   };
   for (const key of Object.keys(a)) {
     const v = a[key];
@@ -306,8 +310,8 @@ export function applyTodoCall(was: readonly TodoNode[] | { nodes?: readonly Todo
       for (const id of v) {
         const n = find(id, key);
         if ("refuse" in n) return n;
-        if (marked.has(n.id)) return { refuse: `node ${n.id} is marked twice` };
-        marked.add(n.id);
+        if (marked.has(n.id)) return { refuse: `node ${n.id} is marked twice (${marked.get(n.id)} and ${key}): name it in one of them` };
+        marked.set(n.id, key);
         touch(n);
         const state = MARK_STATE[key as (typeof MARKS)[number]];
         if (state === "doing" && !todoMine(n)) { handed.push(n.id); continue; }
@@ -350,8 +354,11 @@ export function applyTodoCall(was: readonly TodoNode[] | { nodes?: readonly Todo
   for (const n of nodes) for (const d of n.after ?? []) {
     if (d === n.id) return { refuse: `node ${n.id} waits for itself` };
     const w = byId.get(d);
-    if (!w) return { refuse: `node ${n.id} waits for ${shown(d)}, which is not a node` };
-    if ((w.job ?? "") !== (n.job ?? "")) return { refuse: `node ${n.id} waits for ${d} of another job: after stays within a job` };
+    if (!w) return { refuse: `node ${n.id} waits for ${shown(d)}, which is not a node: add it in the same call, or take it out of after` };
+    if ((w.job ?? "") !== (n.job ?? "")) {
+      const name = jobs.find((j) => j.id === w.job)?.name;
+      return { refuse: `node ${n.id} waits for ${d} of another job: after stays within a job: give ${n.id} the job of ${d} (${name === undefined ? "none" : JSON.stringify(name)}), or take ${d} out of its after` };
+    }
   }
   const cycle = cycleOf(nodes);
   if (cycle) return { refuse: `the nodes wait for each other in a circle: ${cycle}` };
@@ -368,7 +375,7 @@ export function applyTodoCall(was: readonly TodoNode[] | { nodes?: readonly Todo
     nodes = nodes.filter((n) => n.job !== j.id);
     archived.add(j.id);
   }
-  if (nodes.length > TODO_NODES) return { refuse: `a plan holds at most ${TODO_NODES} nodes` };
+  if (nodes.length > TODO_NODES) return { refuse: `a plan holds at most ${TODO_NODES} nodes (no ended job is left to archive): mark finished nodes done or drop them — a job whose nodes all ended is archived and frees its nodes` };
   while (jobs.length > TODO_JOBS) {
     const e = ended(), j = e.find((x) => x.archived) ?? e[0];
     if (!j) return { refuse: `a plan holds at most ${TODO_JOBS} jobs: finish or drop the nodes of one` };

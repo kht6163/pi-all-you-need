@@ -88,6 +88,12 @@ describe("applyTodoCall", () => {
       [plan, { note: { a: 5 } }, /the note of a must be text/],
       [plan, { set: "a" }, /set must be a list/],
     ] as const) expect([JSON.stringify(args).slice(0, 60), refusal(apply(was as any, args))]).toEqual([JSON.stringify(args).slice(0, 60), expect.stringMatching(why)]);
+    // (Stage 12.6b, D650) a refusal of the plan's state says how to fix it: the ids there are, the mark given first
+    expect(refusal(apply(plan, { done: ["zz"] }))).toBe('done: "zz" is not a node of the plan (its nodes: a, b, c; {} shows the plan)');
+    const twenty = nodes(apply(undefined, { set: Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, title: "x" })) }));
+    expect(refusal(apply(twenty, { drop: ["zz"] }))).toBe('drop: "zz" is not a node of the plan (its nodes: n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, …; {} shows the plan)');
+    expect(refusal(apply(plan, { set: [{ id: "a", title: "x", after: ["ghost"] }] }))).toBe('node a waits for "ghost", which is not a node: add it in the same call, or take it out of after');
+    expect(refusal(apply(plan, { done: ["a"], blocked: ["a"] }))).toBe("node a is marked twice (done and blocked): name it in one of them");
   });
 
   test("the answers: short (numbers, my next one, with others), {} lists the plan in column order, the card's numbers", () => {
@@ -380,8 +386,8 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
   });
 
   test("after stays within a job: across jobs refused (set, add, a move); a node moved with what it waits for is fine", () => {
-    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "s2", title: "x", job: "Scroll follow", after: ["m1"] }] }, T1))).toBe("node s2 waits for m1 of another job: after stays within a job");
-    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "u", title: "x", after: ["s1"] }] }, T1))).toMatch(/node u waits for s1 of another job/);
+    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "s2", title: "x", job: "Scroll follow", after: ["m1"] }] }, T1))).toBe('node s2 waits for m1 of another job: after stays within a job: give s2 the job of m1 ("MCP blocked"), or take m1 out of its after');
+    expect(refusal(applyTodoCall(planOf(two), { add: [{ id: "u", title: "x", after: ["s1"] }] }, T1))).toMatch(/node u waits for s1 of another job: after stays within a job: give u the job of s1 \("Scroll follow"\), or/);
     expect(refusal(applyTodoCall(planOf(two), { job: { m1: "Scroll follow" } }, T1))).toMatch(/node m2 waits for m1 of another job/);
     const both = call(applyTodoCall(planOf(two), { job: { m1: "Scroll follow", m2: "Scroll follow" } }, T1));
     expect(ids(planOf(both))).toEqual(["m1:j2:open", "m2:j2:open", "s1:j2:open"]);
@@ -425,7 +431,7 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
     expect(back.jobs![0]).toEqual({ id: "j1", name: "Old", at: T0, ...(back.jobs![0]!.from ? { from: back.jobs![0]!.from } : {}) });
     // none ended: refused as before
     const open = planOf(call(applyTodoCall(undefined, { set: many("A", 40, "a", "open") }, T0)));
-    expect(refusal(applyTodoCall(open, { add: many("B", 11, "b", "open") }, T1))).toBe("a plan holds at most 50 nodes");
+    expect(refusal(applyTodoCall(open, { add: many("B", 11, "b", "open") }, T1))).toBe("a plan holds at most 50 nodes (no ended job is left to archive): mark finished nodes done or drop them — a job whose nodes all ended is archived and frees its nodes");
     // 12 jobs: the oldest archived goes first, then the oldest ended (with its nodes); 13 open ones refused
     let q = planOf(call(applyTodoCall(undefined, { set: [{ id: "x0", title: "x", job: "J0", state: "done" }] }, T0)));
     for (let i = 1; i < 12; i++) q = planOf(call(applyTodoCall(q, { add: [{ id: `x${i}`, title: "x", job: `J${i}` }] }, T0 + i)));

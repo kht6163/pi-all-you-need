@@ -641,6 +641,13 @@ export function createMcpTools(o: {
       if (code === "REQUEST_TIMEOUT") return fail(`MCP call timed out after ${s.limits.callSec}s; it may still have taken effect on the server`, base);
       if (code === "CONNECTION_CLOSED" || code === "NOT_CONNECTED" || code === "SEND_FAILED") return fail(`connection to MCP server ${s.name} was lost during the call; it may or may not have taken effect. Do not retry without checking`, base);
       if (code === "UNSUPPORTED_RESULT_TYPE" || code === "INPUT_REQUIRED_ROUNDS_EXCEEDED") return fail("the MCP server asked for input piayn does not provide", base);
+      // (Stage 12.6b, D650) piayn's own limit (src/mcp/fetch.ts): which one, and the call to make again (a failure, not a policy)
+      if (code === "mcp_busy" && (err.busy?.at === "once" || err.busy?.at === "minute")) {
+        const n = Number(err.busy.limit);
+        return fail(err.busy.at === "once"
+          ? `MCP call failed: too many requests to this MCP server at once (at most ${n}): call ${name} again, with at most ${n} calls to this server running at a time (in a script: in batches, not one Promise.all over all of them)`
+          : `MCP call failed: too many requests to this MCP server this minute (at most ${n}): call ${name} again after a minute (bash \`sleep 60\` waits)`, base);
+      }
       if (typeof code === "number") {
         void source.refreshTools?.(s.id).catch(() => {}); // a tool the server no longer has: its list again
         return fail(`MCP error ${code}:${data(msg)}`, base);

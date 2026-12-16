@@ -209,6 +209,13 @@ describe("Stage 12.0e (D613): common, the scratch folder, a patch", () => {
       expect([path, scratchWrite("write", { path }, meta)]).toEqual([path, false]);
       expect(blockedWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2:");
     }
+    // (Stage 12.6b, D650) a path outside its folder (a scratch file in /tmp): the refusal names its scratch folder; one
+    // inside the folder but not in its writes (maybe the work itself): only why, as before
+    const head = "This is node out of workflow wf2: it changes only its writes (notes/**), from its folder.";
+    expect(blockedWrite("write", { path: "/tmp/x.ts" }, meta)).toBe(`${head} /tmp/x.ts is not one of them. A scratch file (notes, a script) goes in its scratch folder .piayn/workflows/wf2/out.scratch/; anything else: leave it as it is and say in your answer what should change.`);
+    expect(blockedWrite("edit", { path: "../other/a.md" }, meta)).toContain("goes in its scratch folder .piayn/workflows/wf2/out.scratch/;");
+    expect(blockedWrite("write", { path: "/tmp/x.ts" }, { workflow: { ...meta.workflow, home: "/w/sess" } })).toContain("goes in its scratch folder /w/sess/.piayn/workflows/wf2/out.scratch/;");
+    expect(blockedWrite("write", { path: "src/other.ts" }, meta)).toBe(`${head} src/other.ts is not one of them; leave it as it is and say in your answer what else should change.`);
     // a read-only node (no writes) the same; bash, read, and a subagent that is no node: never
     const ro = { toolset: "read-only", workflow: { run: "wf1", node: "look", root: "/w/proj" } };
     expect(scratchWrite("write", { path: ".piayn/workflows/wf1/look.scratch/n.md" }, ro)).toBe(true);

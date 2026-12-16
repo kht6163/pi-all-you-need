@@ -311,6 +311,13 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       while (standaloneIds.size > CHAIN_MAX) standaloneIds.delete(standaloneIds.values().next().value!);
     }
   };
+  /**
+   * (Stage 12.6b, D650) mcp_busy, by which limit: at once (L.concurrent) or this minute (L.perMinute). `busy` (an
+   * extra field) lets src/mcp/tools.ts name the call to make again.
+   */
+  const busy = (atOnce: boolean) => atOnce
+    ? refuse(McpRefused, "mcp_busy", `too many requests to this MCP server at once (at most ${L.concurrent})`, { extra: { busy: { at: "once", limit: L.concurrent } } })
+    : refuse(McpRefused, "mcp_busy", `too many requests to this MCP server this minute (at most ${L.perMinute})`, { extra: { busy: { at: "minute", limit: L.perMinute } } });
   /** Masked and cut detail of a public server's text (§4.7); nothing for the others (no read channel, §4.2). */
   const detail = (text: string) => (pub && text ? `: ${maskClip(text, L.detailChars, { tidy: (t) => t.replace(/\s+/g, " ") })}` : "");
 
@@ -351,7 +358,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     const now = Date.now();
     const full = recent.full(now);
     const counted = !standalone && !isListen;
-    if ((counted && active >= L.concurrent) || full) throw refuse(McpRefused, "mcp_busy", "too many requests to this MCP server at once or this minute");
+    if ((counted && active >= L.concurrent) || full) throw busy(counted && active >= L.concurrent);
     // 4. the target: the test-only limit, the scheme, the address class of every resolved address, the refused targets
     //    (this box's own addresses, which are loopback, read again at most every 2 s: an interface that came up later)
     refreshOwn();
@@ -378,7 +385,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (o.via || !pub) {
       const got = self();
       refused = got instanceof Promise ? await got : got;
-      if (got instanceof Promise && ((counted && active >= L.concurrent) || recent.full(Date.now()))) throw refuse(McpRefused, "mcp_busy", "too many requests to this MCP server at once or this minute");
+      if (got instanceof Promise && ((counted && active >= L.concurrent) || recent.full(Date.now()))) throw busy(counted && active >= L.concurrent);
     }
     const selfVia = () => isSelfTargetVia(ip, port, refused!) || (!!o.via!.shared && isSelfTarget(ip, port, refused!));
     if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, refused!)) throw refuse(McpRefused, "mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");

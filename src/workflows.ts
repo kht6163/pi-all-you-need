@@ -1484,6 +1484,12 @@ export function blockedWrite(name: string, args: any, meta: any): string | undef
   const ok = (norm !== undefined && writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm))) || scratchWrite(name, args, meta);
   if (ok) return undefined;
   const what = `${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
+  // (Stage 12.6b, D650) a path outside its folder (a /tmp/… scratch file, as every one measured): where such a file goes;
+  // not for one inside (it may be the work itself: a policy refusal names no other way to it, design-tools.md §9 S13)
+  if (wf && norm === undefined && String(raw).trim() !== "" && typeof wf.run === "string" && typeof wf.node === "string") {
+    const scratch = `${typeof wf.home === "string" ? `${wf.home.replace(/\/+$/, "")}/` : ""}${scratchDir(wf.run, wf.node)}/`;
+    return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${writes.join(", ")}), from its folder. ${String(raw).slice(0, 200)} is not one of them. A scratch file (notes, a script) goes in its scratch folder ${scratch}; anything else: leave it as it is and say in your answer what should change.`;
+  }
   if (wf) return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${writes.join(", ")}), from its folder. ${what}`;
   const name0 = typeof meta?.parent?.name === "string" ? ` ${meta.parent.name}` : "";
   return `You are subagent${name0}: you change only your writes (${writes.join(", ")}), from your folder. ${what}`;

@@ -107,6 +107,8 @@ describe("beyond the suite", () => {
     expect(file.ok ? "ok" : file.error.code).toBe("not_directory");
     const outside = await env.flushDir(rhome, ctx);
     expect(outside.ok ? "ok" : outside.error.code).toBe("permission_denied");
+    // (Stage 12.6b, D650) as a local project's: the reach and where a scratch file goes
+    expect(outside.ok ? "ok" : outside.error.message).toEndWith(" — read, write and edit reach only files under the project; give a path inside it (a scratch file: the folder the session_tmp section names)");
   });
 
   test("the key installer (3.9c2's install-key): the public key into the host's authorized_keys, once", async () => {
