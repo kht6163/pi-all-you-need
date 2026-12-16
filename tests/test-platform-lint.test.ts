@@ -1,7 +1,9 @@
-// related: whole-tree tests/
+// related: whole-tree tests/ eval/
 // The tests run on macOS too (Stage 10.6o, design .wt/notes/10.6/design-mac-tests.md §4; user decision 2026-12-08: the
 // whole suite on macOS, a blocking CI job). tests/platform-lint.test.ts keeps Linux-only words out of the server; this
 // keeps them out of the tests, their helpers and fixtures and the test runner (scripts/test-run.ts, scripts/capped.ts),
+// and (Stage 12.6l) out of the agent eval (eval/: its code and each task's scripts and commands, which
+// tests/eval-harness.test.ts runs — a task's `sed -i` broke the macOS job, CI run 49737139548),
 // so that a test written on Linux does not first break on the macOS job:
 //   L1 the code (comments taken out: the TypeScript parser; a shell or perl fixture's `#` lines) names no Linux-only
 //      tool, option or path — but in the files listed in EXCEPTIONS, each with its kind and reason; an exception whose
@@ -27,10 +29,11 @@ import { ROOT } from "./helpers/env.ts";
 
 const SELF = "tests/test-platform-lint.test.ts";
 
-/** Is this file a script with no extension (a fixture: `#!` first)? Then it is read as one. */
-const isScript = (rel: string, text: string) => !/\.[A-Za-z0-9]+$/.test(rel) && text.startsWith("#!");
+/** Is this file a script (`#!` first) with no extension or a .sh (a fixture, an eval task's)? Then it is read as one. */
+const isScript = (rel: string, text: string) => (rel.endsWith(".sh") || !/\.[A-Za-z0-9]+$/.test(rel)) && text.startsWith("#!");
 
-/** The files the lint reads (relative to the root): tests/ (.ts, .tsx, .mjs; the fixtures' scripts too) and the runner. */
+/** The files the lint reads (relative to the root): tests/ (.ts, .tsx, .mjs; the fixtures' scripts too), the runner and
+ * eval/ (.ts and the tasks' .sh). */
 function targetFiles(): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -43,6 +46,14 @@ function targetFiles(): string[] {
     }
   };
   walk(join(ROOT, "tests"));
+  const walkEval = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walkEval(p);
+      else if (/\.(ts|tsx|mjs|sh)$/.test(e.name)) out.push(relative(ROOT, p));
+    }
+  };
+  walkEval(join(ROOT, "eval"));
   out.push("scripts/test-run.ts", "scripts/capped.ts");
   return out.filter((f) => f !== SELF).sort(); // (this file holds the words' own list)
 }
@@ -108,6 +119,7 @@ export const EXCEPTIONS: Record<string, { words: string[]; kind: Kind; why: stri
     why: "the fake systemd's start (setsid flock): only service.test.ts's systemd tests start a unit; service-ctl.test.ts reads its call log only" },
   // where-present
   "tests/helpers/server.ts": { words: ["setpriv"], kind: "where-present", why: "WITH_TEST: setpriv's parent-death signal in front of a test server where /usr/bin/setpriv is" },
+  "eval/lib/server.ts": { words: ["setpriv"], kind: "where-present", why: "WITH_PDEATH: setpriv's parent-death signal in front of a trial's server where /usr/bin/setpriv is" },
   "tests/helpers/sshd.ts": { words: ["/usr/lib/openssh"], kind: "where-present", why: "sftp-server: Debian's path or macOS' /usr/libexec, the first that exists" },
   "scripts/capped.ts": { words: ["systemd-run"], kind: "where-present", why: "the run's memory cap through systemd-run --user --scope where Bun.which finds it, else bun as it is" },
   "tests/dom-print.test.ts": { words: ["/proc"], kind: "where-present", why: "the child's RSS from /proc/<pid>/status in a try (elsewhere the output and time caps only)" },
@@ -190,6 +202,8 @@ describe("the tests assume no Linux (L1-L3)", () => {
     expect([/setsid|setpriv/.test(t), t.includes("\"/proc/1\""), t.includes("`${a}//x`"), t.includes("/\\/proc/")]).toEqual([false, true, true, true]);
     const sh = codeOfFile("tests/fixtures/fake-x", "#!/bin/bash\n# setsid flock\n  # /proc\nexec setsid \"$@\"\n");
     expect([wordsIn(sh), codeOfFile("tests/fixtures/fake-y", "#!/usr/local/bin/bun\n// setsid\nconst x = \"/proc\";\n").includes("setsid")]).toEqual([["setsid"], false]);
+    // (Stage 12.6l) an eval task's .sh is read as a script: its `#` lines go, its sed -i stays
+    expect(wordsIn(codeOfFile("eval/tasks/x/solution/solve.sh", "#!/usr/bin/env bash\n# timeout 5 x\nsed -i 's/a/b/g' src/*.ts\n"))).toEqual(["sed -i"]);
     const caught: Record<string, string> = {
       "/proc": "readFileSync(`/proc/${pid}/stat`)", "/sys": "\"/sys/fs/cgroup\"", setsid: "[\"setsid\", \"sh\"]", setpriv: "\"/usr/bin/setpriv\"",
       flock: "flock -n 9", prlimit: "prlimit --nofile=1", "libc.so": "dlopen(\"libc.so.6\")", "systemd-run": "systemd-run --user", bwrap: "[\"bwrap\"]",
