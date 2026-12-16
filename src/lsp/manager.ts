@@ -67,12 +67,32 @@ export const WRITE_GRACE_MS = 1000;
 export const MAX_OPEN_DOCS = 200;
 /** How long a request sent once initialized (LspStart.after) may take. */
 const AFTER_TIMEOUT_MS = 30_000;
+/** (Stage 12.6j) The package folders below the workspace folders a server keeps looking at (restartOn), at most. */
+export const MAX_PACKAGE_ROOTS = 32;
+/** (Stage 12.6j) How many folders above a document opened are looked at for its package, at most (the nearest). */
+const PACKAGE_DEPTH = 12;
+/** (Stage 12.6j) What marks a package folder besides the restartOn names: one not installed yet (its first install). */
+const PACKAGE_MARK = "package.json";
 
 export const fileUri = (p: string) => pathToFileURL(p).href;
 export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
 const sha = (s: string) => createHash("sha1").update(s).digest("hex");
 
 type Doc = { version: number; hash: string; text: string };
+/**
+ * (Stage 12.6j) A folder's restartOn files as last seen: `full`, every name's (lockStamp); `quick`, what a use looks at —
+ * the folder's own mtime and the files of `files` (the restartOn files that were there).
+ */
+type LockStamp = { full: string; quick: string; files: string[] };
+type Info = { kind: string; size: number; mtimeMs: number } | undefined;
+/** (Stage 12.6j) A quick stamp from the folder's fileInfo and its lockfiles' (LockStamp.quick). */
+const quickOf = (self: Info, files: Info[]) => [self, ...files].map((v) => (v ? `${v.kind}:${v.size}:${v.mtimeMs}` : "-")).join("|");
+/** (Stage 12.6j) A folder's LockStamp from its fileInfo and its restartOn names' (`info[k]`: names[k]'s). */
+function stampOf(names: readonly string[], self: Info, info: Info[]): LockStamp {
+  const files = names.filter((_, k) => info[k]?.kind === "file");
+  const full = names.map((n, k) => { const v = info[k]; return `${n}:${!v ? "-" : v.kind === "file" ? `${v.size}:${v.mtimeMs}` : v.kind}`; }).join("|");
+  return { full, files, quick: quickOf(self, files.map((n) => info[names.indexOf(n)])) };
+}
 type Diags = { seq: number; diags: any[] };
 
 export class LspInstance {
@@ -105,9 +125,16 @@ export class LspInstance {
   private stopping = false;
   /** (Stage 11.4q, AU3 #3) one more on every stop: a start it met kills what it spawns after it */
   private gen = 0;
-  /** (Stage 12.6f, D655) folder -> its restartOn files as they were when the server started (or the folder joined it) */
-  private lockStamps = new Map<string, string>();
+  /**
+   * (Stage 12.6f, D655) folder -> its restartOn files as they were when the server started (or the folder joined it, or
+   * was found a package folder, Stage 12.6j)
+   */
+  private lockStamps = new Map<string, LockStamp>();
   private lockLook: Promise<void> | undefined;
+  /** (Stage 12.6j) the package folders found below the workspace folders (packageRoots), kept across restarts */
+  private readonly packageRoots = new Set<string>();
+  /** (Stage 12.6j) a folder looked at for a package -> its mtime then (looked at again when it changed) */
+  private readonly packageSeen = new Map<string, number>();
 
   constructor(readonly key: string, public project: LspProject, public backend: ProjectBackend, readonly def: LspServerDef, private log: (l: string) => void) {
     this.folders.set(project.path, new Set());
@@ -166,7 +193,11 @@ export class LspInstance {
     let { argv, init, after } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, ...(host.pkg ? { pkg: host.pkg } : {}), projectTs, binary, root });
     // (Stage 12.6f, D655: before the spawn, so a change while it starts restarts it at the next use)
     this.lockStamps = new Map();
-    if (this.def.restartOn) for (const f of this.folders.keys()) this.lockStamps.set(f, await this.lockStamp(f));
+    if (this.def.restartOn) {
+      const dirs = [...this.folders.keys(), ...this.packageRoots];
+      const stamps = await Promise.all(dirs.map((d) => this.lockStamp(d)));
+      dirs.forEach((d, k) => this.lockStamps.set(d, stamps[k]!));
+    }
     this.rustSettings = undefined;
     if (this.def.id === "rust" && !(await hasCargo(b))) {
       this.rustSettings = await this.rustConfig();
@@ -305,35 +336,83 @@ export class LspInstance {
     await this.ready().catch(() => undefined);
   }
 
+  /** A path's fileInfo value (undefined: none to be read). */
+  private async info(path: string): Promise<Info> {
+    const r: any = await this.backend.fs.call("fileInfo", [path]).catch(() => undefined);
+    return r?.ok ? r.value : undefined;
+  }
   /**
-   * (Stage 12.6f, D655) A folder's restartOn files: each one's kind, and a file's size and mtime ("" when none is to be
+   * (Stage 12.6f, D655) A folder's restartOn files: each one's kind, and a file's size and mtime ("-" when none is to be
    * read). A directory's kind only: node_modules made or removed (a fresh install that leaves the lockfile as it was),
-   * not its mtime, which any tool's cache folder made in it would change.
+   * not its mtime, which any tool's cache folder made in it would change. (Stage 12.6j) With the folder's own mtime, the
+   * quick stamp a use compares (quickStamp).
    */
-  private async lockStamp(folder: string): Promise<string> {
+  private async lockStamp(folder: string): Promise<LockStamp> {
     const names = this.def.restartOn ?? [];
-    const info = await Promise.all(names.map((n) => this.backend.fs.call("fileInfo", [`${folder}/${n}`]).catch(() => undefined) as Promise<any>));
-    return names.map((n, k) => {
-      const v = info[k]?.ok ? info[k].value : undefined;
-      return `${n}:${!v ? "-" : v.kind === "file" ? `${v.size}:${v.mtimeMs}` : v.kind}`;
-    }).join("|");
+    const [self, ...info] = await Promise.all([folder, ...names.map((n) => `${folder}/${n}`)].map((p) => this.info(p)));
+    return stampOf(names, self, info);
+  }
+  /**
+   * (Stage 12.6j) What a use looks at (1 + the lockfiles there fileInfo calls, not one per restartOn name): the folder's
+   * mtime, which a name made, removed or renamed in it changes (node_modules made or removed, a new lockfile, a lockfile
+   * written by a rename), and the lockfiles that were there (one written in place changes only its own mtime).
+   */
+  private async quickStamp(folder: string, files: string[]): Promise<string> {
+    const [self, ...info] = await Promise.all([folder, ...files.map((n) => `${folder}/${n}`)].map((p) => this.info(p)));
+    return quickOf(self, info);
+  }
+  /**
+   * (Stage 12.6j) The package folders of a document opened (first opened, or opened again after it was closed): the
+   * folders above it up to the workspace folder holding it (not that one, a root itself; at most PACKAGE_DEPTH of them;
+   * none inside a node_modules folder) that hold a restartOn name or a package.json — a monorepo's or a project's
+   * subproject (frontend/package-lock.json) whose install the server would not see otherwise. One fileInfo per folder
+   * (its mtime); a folder's names are looked at only when it was not looked at with that mtime. A package folder found
+   * has its files noted now (the server reads its packages when it opens the document).
+   */
+  private async packageRootsOf(path: string): Promise<void> {
+    let folder: string | undefined;
+    for (const f of this.folders.keys()) if (path.startsWith(f + "/") && (!folder || f.length > folder.length)) folder = f;
+    if (!folder) return;
+    const parts = path.slice(folder.length + 1).split("/").slice(0, -1);
+    const cut = parts.indexOf("node_modules");
+    const dirs = (cut < 0 ? parts : parts.slice(0, cut)).map((_, k, a) => `${folder}/${a.slice(0, k + 1).join("/")}`).reverse().slice(0, PACKAGE_DEPTH)
+      .filter((d) => !this.packageRoots.has(d) && !this.folders.has(d));
+    const names = [...(this.def.restartOn ?? []), PACKAGE_MARK];
+    await Promise.all(dirs.map(async (d) => {
+      const self = await this.info(d);
+      if (!self || self.kind !== "directory" || this.packageSeen.get(d) === self.mtimeMs) return;
+      this.packageSeen.set(d, self.mtimeMs);
+      const marks = await Promise.all(names.map((n) => this.info(`${d}/${n}`)));
+      if (!marks.some(Boolean) || this.packageRoots.has(d) || this.packageRoots.size >= MAX_PACKAGE_ROOTS) return;
+      this.packageRoots.add(d);
+      this.lockStamps.set(d, stampOf(this.def.restartOn ?? [], self, marks)); // (the names just read)
+    }));
   }
   /**
    * (Stage 12.6f, D655) A running server whose restartOn files changed in one of its folders since it started (a package
    * installed, upgraded or removed: what it does not watch, servers.ts noNodeModulesWatch) is stopped, so that this use
    * starts it again. A folder that joined since has its files noted then (the server read its packages when it joined).
-   * Every use looks (one fileInfo per name and folder, at once); uses meanwhile share the look under way.
+   * Every use looks; uses meanwhile share the look under way. (Stage 12.6j) The package folders below the workspace
+   * folders too (packageRootsOf), all at once; a folder's quick stamp first, its every name only when that changed.
    */
   private relock(): Promise<void> {
     if (this.lockLook) return this.lockLook;
     const gen = this.gen;
     const p = (async () => {
       let changed: string | undefined;
-      for (const f of [...this.folders.keys()]) {
-        const now = await this.lockStamp(f), was = this.lockStamps.get(f);
-        if (was === undefined) this.lockStamps.set(f, now);
-        else if (was !== now && changed === undefined) changed = f;
-      }
+      const dirs = [...this.folders.keys(), ...this.packageRoots];
+      const now = await Promise.all(dirs.map(async (d): Promise<LockStamp | false> => {
+        const was = this.lockStamps.get(d);
+        if (!was) return this.lockStamp(d);
+        if ((await this.quickStamp(d, was.files)) === was.quick) return false;
+        return this.lockStamp(d);
+      }));
+      dirs.forEach((d, k) => {
+        const s = now[k], was = this.lockStamps.get(d);
+        if (!s) return;
+        if (!was || was.full === s.full) this.lockStamps.set(d, s);
+        else if (changed === undefined) changed = d;
+      });
       if (changed === undefined || gen !== this.gen || this.state !== "running") return;
       this.log(`lsp: ${this.def.name} of project ${this.project.id}: the packages of ${changed} changed; starting it again`);
       await this.stop();
@@ -356,6 +435,8 @@ export class LspInstance {
     for (const [folder, users] of [...this.folders]) {
       if (folder === this.project.path || !users.delete(session) || users.size) continue;
       this.folders.delete(folder); this.lockStamps.delete(folder);
+      for (const d of [...this.packageRoots]) if (d.startsWith(folder + "/")) { this.packageRoots.delete(d); this.lockStamps.delete(d); }
+      for (const d of [...this.packageSeen.keys()]) if (d.startsWith(folder + "/")) this.packageSeen.delete(d);
       if (this.state !== "running") continue;
       for (const uri of [...this.docs.keys()]) {
         const p = uriPath(uri);
@@ -384,7 +465,11 @@ export class LspInstance {
   sync(path: string, languageId: string): Promise<{ uri: string; text: string; seq: number; changed: boolean }> {
     const run = this.chain.then(async () => {
       const client = await this.ready();
-      const r: any = await this.backend.fs.call("readTextFile", [path]);
+      // (Stage 12.6j) a document opened: its package folders found meanwhile (the same round trip on an SSH host)
+      const [r] = await Promise.all([
+        this.backend.fs.call("readTextFile", [path]) as Promise<any>,
+        this.def.restartOn && !this.docs.has(fileUri(path)) ? this.packageRootsOf(path).catch(() => undefined) : undefined,
+      ]);
       if (!r?.ok) throw refuse(LspError, "read_failed", `cannot read ${path}: ${String(r?.error?.message ?? r?.error?.code ?? "error")}`);
       const text = String(r.value), hash = sha(text), uri = fileUri(path);
       const seq = this.publishSeq;

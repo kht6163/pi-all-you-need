@@ -153,6 +153,42 @@ describe("language servers", () => {
     expect((await sym()).status).toBe("done");
     expect([state().pid !== pid1, (await ts0()).restarts]).toEqual([true, r0 + 2]);
     rmSync(join(root, "node_modules"), { recursive: true }); rmSync(join(root, "bun.lock"));
+    expect((await sym()).status).toBe("done"); // (both gone: a restart too)
+    // (Stage 12.6j) a package below the folder (a monorepo's web/): found when a document of it is first opened, its
+    // lockfile and node_modules then seen at any use; a use with nothing changed keeps the server
+    const add = (rel: string, text: string) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
+    const symOf = async (rel: string) => (await tool(c, sid, "lsp", { action: "symbols", path: rel })).status;
+    add("web/package.json", "{}\n"); add("web/src/ui/w.ts", "export const w = 1;\n");
+    expect(await symOf("web/src/ui/w.ts")).toBe("done");
+    const pid2 = state().pid, r2 = (await ts0()).restarts;
+    expect([await symOf("web/src/ui/w.ts"), await symOf("src/a.ts"), state().pid, (await ts0()).restarts]).toEqual(["done", "done", pid2, r2]);
+    add("web/package-lock.json", "{}\n");
+    expect(await symOf("src/a.ts")).toBe("done"); // (another document's use sees it)
+    const pid3 = state().pid;
+    expect([pid3 !== pid2, (await ts0()).restarts]).toEqual([true, r2 + 1]);
+    mkdirSync(join(root, "web", "node_modules"));
+    expect(await symOf("src/a.ts")).toBe("done");
+    const pid4 = state().pid;
+    expect([pid4 !== pid3, (await ts0()).restarts]).toEqual([true, r2 + 2]);
+    writeFileSync(join(root, "web", "package-lock.json"), "{\"lockfileVersion\": 3}\n"); // (rewritten in place)
+    expect(await symOf("src/a.ts")).toBe("done");
+    expect([state().pid !== pid4, (await ts0()).restarts]).toEqual([true, r2 + 3]);
+    // a package made after a document of its folder was opened (a new subproject): the next document opened there finds it
+    add("api/src/d.ts", "export const d = 1;\n");
+    expect(await symOf("api/src/d.ts")).toBe("done");
+    add("api/package.json", "{}\n"); add("api/src/e.ts", "export const e = 1;\n");
+    expect(await symOf("api/src/e.ts")).toBe("done");
+    const pid5 = state().pid, r5 = (await ts0()).restarts;
+    mkdirSync(join(root, "api", "node_modules"));
+    expect(await symOf("src/a.ts")).toBe("done");
+    expect([state().pid !== pid5, (await ts0()).restarts]).toEqual([true, r5 + 1]);
+    // a package found inside node_modules is none of these (a document of a package installed there)
+    add("api/node_modules/dep/package.json", "{}\n"); add("api/node_modules/dep/index.d.ts", "export const z = 1;\n");
+    expect(await symOf("api/node_modules/dep/index.d.ts")).toBe("done");
+    const pid6 = state().pid;
+    writeFileSync(join(root, "api", "node_modules", "dep", "bun.lock"), "{}\n");
+    expect([await symOf("src/a.ts"), state().pid]).toEqual(["done", pid6]);
+    for (const d of ["web", "api"]) rmSync(join(root, d), { recursive: true });
   }, 60_000);
 
   test("a worktree session: its folder joins the same server and leaves it when the session is deleted", async () => {
