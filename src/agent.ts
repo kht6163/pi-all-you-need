@@ -43,7 +43,7 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerOpenTool } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
-import { createSessionHistoryTool, SESSION_HISTORY_EXTENSION } from "./recall.ts"; // the session_history tool (Stage 12.6d, D652)
+import { createSessionHistoryTool, recallRequest, SESSION_HISTORY_EXTENSION } from "./recall.ts"; // the session_history tool (Stage 12.6d, D652)
 import { createTodoTool, reopenTodo, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
 import { createWorkGate, gatedSession, TODO_ENTRY_KIND, todoDue, todoNudgeStep, todoNudgeText, todoWhoOf, type TodoEntryEvent } from "./work-gate.ts"; // plan first and the waking (Stage 11.9x, D606)
 import { todoOpen } from "./shared/todo.ts";
@@ -1454,6 +1454,12 @@ export async function openAgent(opts: AgentOptions) {
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return (await goalYield(answer, api, hookCtx)) ?? todoYield(api); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts
+    hook(GenerationTask, { beforeRequest: (async (request: any, api: any) => { // (Stage 12.6d, D652) the note after a summary: src/recall.ts
+      if (!ext.isEnabled(SESSION_HISTORY_EXTENSION)) return undefined;
+      const messages = recallRequest(request.messages);
+      if (!messages || (await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined))?.pip) return undefined;
+      return { messages };
+    }) as any }),
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
     // the system prompt's sections: the table above, in order (src/features/sections.ts)
     sections: prompt.sections(),

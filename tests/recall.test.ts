@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { searchWords } from "../src/agent.ts";
-import { HISTORY_MAX, historyList, historyRead, historySearch } from "../src/recall.ts";
+import { HISTORY_MAX, historyList, historyRead, historySearch, RECALL_NOTE, recallRequest } from "../src/recall.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -128,6 +128,18 @@ describe("session_history over a stub server", () => {
 });
 
 const r = (x: { error: boolean; text: string }) => [x.error, x.text];
+
+test("(design §3.2) the note after a compaction summary: that message only, string or text part, the same bytes each time; none without one", () => {
+  const wrap = (s: string) => `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${s}\n</summary>`;
+  const msgs = [{ role: "user", content: [{ type: "text", text: wrap("did x") }] }, { role: "user", content: wrap("quoted, not the summary") }];
+  const a = recallRequest(msgs)!, b = recallRequest(msgs)!;
+  expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+  expect(a[0].content).toEqual([{ type: "text", text: wrap("did x") + RECALL_NOTE }]);
+  expect(a[1]).toBe(msgs[1]);
+  expect(msgs[0]!.content[0]!.text).toBe(wrap("did x")); // (the input is left as it is)
+  expect(recallRequest([{ role: "user", content: wrap("s") }])![0].content).toBe(wrap("s") + RECALL_NOTE);
+  expect(recallRequest([{ role: "user", content: "hi" }, { role: "assistant", content: [{ type: "text", text: wrap("s") }] }])).toBeUndefined();
+});
 
 test("plan mode and read-only sessions allow it", () => {
   expect([blockedInPlanMode("session_history", { action: "read", id: 3 }), blockedReadOnly("session_history", { action: "list" })]).toEqual([undefined, undefined]);

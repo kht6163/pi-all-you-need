@@ -304,5 +304,21 @@ describe("over HTTP (stub model)", () => {
     s = await until((st) => !st.busy && st.items.filter((x: any) => x.type === "assistant").length >= 2 && st);
     expect(s.items.some((x: any) => x.type === "note" && x.code === "compaction")).toBe(true);
     await waitLog(srv, "compaction.keepRecentTokens \"bad\" is left out");
+    // (Stage 12.6d, D652) the requests after it: the summary ends with the session_history note, the same bytes in each
+    // (the prompt cache's prefix); the stored summary has no note. Compaction off from here (the file read again), so
+    // the three requests share the one summary.
+    const file = join(home, "data", COMPACTION_FILE);
+    writeFileSync(file, JSON.stringify({ modelOverrides: { "piayn-stub/stub": { enabled: false } } }));
+    utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+    const sent: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_SUMMARY" })).status).toBe(202);
+      s = await until((st) => !st.busy && st.items.filter((x: any) => x.type === "assistant" && String(x.text).startsWith("summary=")).length > i && st);
+      sent.push(s.items.filter((x: any) => x.type === "assistant" && String(x.text).startsWith("summary=")).at(-1).text);
+    }
+    expect(sent[0]).toMatch(/^summary=[0-9a-f]{16} end=The entries this summary replaced are still stored: session_history searches, lists and reads them\.$/);
+    expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+    expect(s.items.filter((x: any) => x.type === "note" && x.code === "compaction").length).toBe(1); // (no compaction between them)
+    expect(JSON.stringify(s.items.find((x: any) => x.code === "compaction"))).not.toContain("session_history");
   }, 60_000);
 });

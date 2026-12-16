@@ -45,6 +45,8 @@
 //                         PIP_CANARY in it>"; STUB_PIP_SUMMARY_FAIL in it -> an error response (stopReason "error")
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
 //   "STUB_SAY_TOOL:<name> <json>\n<text>" -> (Stage 5.2d) one round with <text> as its words and a call of <name> with <json>
+//   "STUB_SUMMARY"     -> (Stage 12.6d) "summary=<sha256 of the request's compaction summary message's content, 16 hex> end=<its
+//                         last line>", or "summary=(none)"
 //   "STUB_NOTES"       -> "notes=<the user messages of the context starting "[note] ", joined by " | ", or (none)>"
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   a title request (titles.ts TITLE_PROMPT, Stage 2.5r) -> `Title: "Stub <the message's first three words>".` (cleaned to
@@ -241,6 +243,11 @@ function stubReply(context: any, options?: any) {
   if (input.startsWith("STUB_BIG:")) return fauxAssistantMessage(`big ${input.length}`);
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());
   if (code) return fauxAssistantMessage(fauxToolCall("codemode", { code: code[1] }), { stopReason: "toolUse" });
+  if (input.trim() === "STUB_SUMMARY") { // (Stage 12.6d) the request's compaction summary message, as sent
+    const m = all.find((x: any) => x?.role === "user" && textOfMsg(x).startsWith("The conversation history before this point was compacted"));
+    const t = m ? textOfMsg(m) : "";
+    return fauxAssistantMessage(m ? `summary=${new Bun.CryptoHasher("sha256").update(JSON.stringify(m.content)).digest("hex").slice(0, 16)} end=${t.slice(t.lastIndexOf("\n") + 1)}` : "summary=(none)");
+  }
   if (input.trim() === "STUB_NOTES") { // notes the server added for the model (a revert from the Changes view)
     const found = all.filter((m: any) => m?.role === "user").map(textOfMsg).filter((t: string) => t.startsWith("[note] "));
     return fauxAssistantMessage(`notes=${found.length ? found.join(" | ") : "(none)"}`);

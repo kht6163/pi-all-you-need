@@ -14,7 +14,12 @@
  * says how big an entry or the history is (design §2.1 rule 1: no cost signals in the conversation), only where to go
  * on. The words that follow the fence (more / next / continues) are piayn's.
  *
- * The switch "session-history" (Settings > Extensions, order 22, on by default; off: no tool). Offered directly in
+ * (Stage 12.6d, design §3.2) A compaction summary's message ends, in each request only, with RECALL_NOTE (recallRequest,
+ * a GenerationTask beforeRequest hook in src/agent.ts): the model is told the earlier entries are there to read. The
+ * same bytes in every request (no entry id, no count), so the prompt cache holds; the stored summary, the screen's and
+ * what a later compaction summarizes (pi-durable's own context) stay as they were. Not in PiP's (no tool there).
+ *
+ * The switch "session-history" (Settings > Extensions, order 22, on by default; off: no tool, no note). Offered directly in
  * code mode off and on, a script's tool in only (D630, as every piayn tool). It changes nothing: plan mode and
  * read-only sessions allow it (registerReadOnlyCheck).
  */
@@ -152,6 +157,31 @@ export function historyRead(items: any[], id: number, offset = 0): { text: strin
   const part = e.body.slice(from, from + max);
   const end = from + part.length;
   return { text: fenced(`${e.head}\n${part}`, end < e.body.length ? `(continues: read e${id} offset ${end})` : "") };
+}
+
+/** How pi-durable wraps a compaction's summary (harness/compaction.js SUMMARY_PREFIX / SUFFIX; src/transcript.ts too). */
+const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+const SUMMARY_SUFFIX = "\n</summary>";
+/** The line after a summary, in requests only (design §3.2). */
+export const RECALL_NOTE = "\n\nThe entries this summary replaced are still stored: session_history searches, lists and reads them.";
+const isSummary = (m: any): boolean => {
+  if (m?.role !== "user") return false;
+  const c = m.content;
+  const text = typeof c === "string" ? c : Array.isArray(c) && c.length === 1 && c[0]?.type === "text" ? String(c[0].text) : undefined;
+  return text !== undefined && text.startsWith(SUMMARY_PREFIX) && text.endsWith(SUMMARY_SUFFIX);
+};
+/**
+ * A request's messages with RECALL_NOTE after the compaction summary's text (the first message that is one: pi-durable
+ * puts it first), or undefined when there is none. A pure function of the messages: the same in every request.
+ */
+export function recallRequest(messages: readonly any[]): any[] | undefined {
+  const i = messages.findIndex(isSummary);
+  if (i < 0) return undefined;
+  const m = messages[i];
+  const text = (typeof m.content === "string" ? m.content : String(m.content[0].text)) + RECALL_NOTE;
+  const out = [...messages];
+  out[i] = { ...m, content: typeof m.content === "string" ? text : [{ ...m.content[0], text }] };
+  return out;
 }
 
 export function createSessionHistoryTool(deps: SessionHistoryDeps) {
