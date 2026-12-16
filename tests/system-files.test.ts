@@ -5,10 +5,12 @@
 // same bytes between turns and one patch when a file changes), the switch, no file = the same prompt as without the
 // feature; an SSH remote project's own through the helper's existing calls (src/ssh/remote-fs.ts in-process); over HTTP a
 // worktree session (its project root's .piayn/) and the server account's ~/.pi/agent/SYSTEM.md not read; (12.5h) a save from the
-// web reaches the next turn. Run:
+// web reaches the next turn; (12.5i, D647) the helper's systemFile: the web editor's read and checked save on the host
+// (version, mode kept, a new one 644 with its .piayn folder, blank removes, links of the file and of .piayn refused and
+// not followed, a name not one of the two refused). Run:
 //   bun run t tests/system-files.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
@@ -163,6 +165,42 @@ describe("an SSH remote project's files (the helper's existing scanContext and r
     expect((await rf.system(root)).append).toEqual({ scope: "project", path: join(root, ".piayn", "APPEND_SYSTEM.md"), text: "host append", truncated: false });
     rmSync(join(root, ".piayn"), { recursive: true });
     expect(await rf.system(root)).toEqual({});
+  });
+  test("(12.5i) systemFile: read, the checked save on the host (version, mode, 644 new, blank removes), links refused, names", async () => {
+    const root = join(tmp, "remote-edit"), outside = join(tmp, "remote-edit-out");
+    mkdirSync(root, { recursive: true }); mkdirSync(outside, { recursive: true });
+    const rfs = createRemoteFs(root);
+    const sf = async (a: object): Promise<any> => rfs.call("systemFile", [a], undefined);
+    const pf = join(root, ".piayn", "SYSTEM.md");
+    expect(await sf({ op: "read", name: "SYSTEM.md" })).toEqual({ ok: true, value: { state: "none" } });
+    const s1 = (await sf({ op: "save", name: "SYSTEM.md", text: "Host words.", version: "" })).value;
+    expect([s1.state, Buffer.from(s1.bytes.__b64, "base64").toString(), s1.version]).toEqual(["file", "Host words.", expect.stringMatching(/^[0-9a-f]{16}$/)]);
+    expect([readFileSync(pf, "utf8"), statSync(pf).mode & 0o777 & ~0o022, lstatSync(join(root, ".piayn")).isDirectory()]).toEqual(["Host words.", 0o644, true]);
+    chmodSync(pf, 0o640);
+    const s2 = (await sf({ op: "save", name: "SYSTEM.md", text: "Again.", version: s1.version })).value;
+    expect([readFileSync(pf, "utf8"), statSync(pf).mode & 0o777]).toEqual(["Again.", 0o640]);
+    expect((await sf({ op: "save", name: "SYSTEM.md", text: "stale", version: s1.version })).value).toEqual({ refused: "changed" });
+    expect(readFileSync(pf, "utf8")).toBe("Again.");
+    expect((await sf({ op: "read", name: "SYSTEM.md" })).value.version).toBe(s2.version);
+    expect([(await sf({ op: "save", name: "SYSTEM.md", text: " \n", version: s2.version })).value, existsSync(pf)]).toEqual([{ state: "none" }, false]);
+    // a link at the file's name (to a file outside): not read, not written through
+    put(join(outside, "A.md"), "outside");
+    symlinkSync(join(outside, "A.md"), join(root, ".piayn", "APPEND_SYSTEM.md"));
+    expect((await sf({ op: "read", name: "APPEND_SYSTEM.md" })).value).toEqual({ state: "not_regular" });
+    expect((await sf({ op: "save", name: "APPEND_SYSTEM.md", text: "over", version: "" })).value).toEqual({ refused: "not_regular" });
+    expect(readFileSync(join(outside, "A.md"), "utf8")).toBe("outside");
+    // .piayn a link to a folder outside: nothing written there
+    const root2 = join(tmp, "remote-edit2");
+    mkdirSync(root2, { recursive: true });
+    symlinkSync(outside, join(root2, ".piayn"));
+    const rfs2 = createRemoteFs(root2);
+    expect((await rfs2.call("systemFile", [{ op: "save", name: "SYSTEM.md", text: "via the link", version: "" }], undefined) as any).value).toEqual({ refused: "not_regular" });
+    expect(existsSync(join(outside, "SYSTEM.md"))).toBe(false);
+    // only the two names; a text over the cap; an unknown op
+    for (const a of [{ op: "read", name: "../x" }, { op: "save", name: "AGENTS.md", text: "x", version: "" }, { op: "save", name: "SYSTEM.md", text: "y".repeat(SYSTEM_FILE_MAX + 1), version: "" }, { op: "other", name: "SYSTEM.md" }]) {
+      expect((await sf(a)).error?.code).toBe("invalid");
+    }
+    expect(existsSync(join(root, ".piayn", "AGENTS.md"))).toBe(false);
   });
 });
 

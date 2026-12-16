@@ -698,6 +698,11 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     copyInto: (v) => plainObj(v) && copiedFiles(v.copied) && typeof v.more === "boolean" && Object.keys(v).length === 3 && Array.isArray(v.skipped)
       && v.skipped.every((s: any) => plainObj(s) && str(s.path) && ["link", "exists", "size", "not_file", "outside", "failed"].includes(s.why) && Object.keys(s).length === 2),
     appendExclude: (v) => plainObj(v) && typeof v.changed === "boolean" && Object.keys(v).length === 1,
+    // (Stage 12.5i, D647) src/system-file-io.ts's RawFile or SaveRefused (remote-fs.ts systemFile): bytes only in a file's
+    systemFile: (v) => plainObj(v) && (
+      ((v.state === "none" || v.state === "not_regular") && Object.keys(v).length === 1)
+      || (v.state === "file" && isB64(v.bytes) && str(v.version) && /^[0-9a-f]{16}$/.test(v.version) && Object.keys(v).length === 3)
+      || (["not_regular", "changed", "io"].includes(v.refused) && (v.detail === undefined || said(v.detail)) && Object.keys(v).every((k) => ["refused", "detail"].includes(k)))),
     // (Stage 12.3g, D627) src/session-tmp.ts hostTmp: make {tmpdir?, why?, bases}, list {folders, more}, remove "done" |
     // {left}, prune (a count) — strings, numbers and plain objects of known keys only
     tmp: (v) => v === "done" || num(v)

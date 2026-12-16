@@ -41,6 +41,8 @@ import type { CommandSet } from "../prompts.ts";
 import type { SkillOverrides } from "../skills/modes.ts";
 import { reasonError, SshError } from "./errors.ts";
 import { refuse } from "../refusal.ts";
+import type { SystemFileIo } from "../system-files.ts";
+import { PROJECT_SYSTEM_DIR, SYSTEM_FILE_NAMES, type RawFile, type SaveRefused, type SystemKind } from "../system-file-io.ts";
 import { stubEnv } from "../stub-env.ts";
 import { worktreeGoneText, worktreeRootOf } from "../worktree-gone.ts";
 import {
@@ -182,6 +184,12 @@ export type SshRemote = RemoteBackends & {
    * project_context and skills sections and the slash commands, read on the host (src/ssh/remote-files.ts).
    */
   prompt(p: Project): RemotePromptSide;
+  /**
+   * (Stage 12.5i, D647) The project's <root>/.piayn/ SYSTEM.md or APPEND_SYSTEM.md on its host as the web editor reads
+   * and saves it (src/system-files.ts writeEditable): the helper's systemFile (checks and the write on the host). A host
+   * not reached: its SshError (ssh_*), as every other file call a person waits for.
+   */
+  systemFile(p: Project, kind: SystemKind): SystemFileIo & { path: string };
   /** (Stage 10.6r, D527) macOS hosts' login keychains: probed at the end of a darwin host's probe (src/ssh/keychain.ts). */
   readonly keychain: Keychain;
   stop(): void;
@@ -980,6 +988,22 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         commands: (cwd, root, top) => f.commands(cwd, root, top, p.id),
         system: (root) => f.system(root),
         tmp: () => tmpGuard(hostId), // (Stage 12.3g, D627) the session_tmp guard on this host
+      };
+    },
+    systemFile: (p, kind) => {
+      const name = SYSTEM_FILE_NAMES[kind];
+      const P = (o.hosts.get(p.host!)?.platform?.flavor ?? "posix") === "win32" ? win32 : posix;
+      // (the helper's answer: {state, bytes {__b64}, version} or {refused}; anything else: none there)
+      const raw = (v: any): RawFile | SaveRefused => {
+        if (v?.refused) return { refused: v.refused === "changed" || v.refused === "not_regular" ? v.refused : "io", ...(typeof v.detail === "string" ? { detail: v.detail.slice(0, 80) } : {}) };
+        if (v?.state === "file") return { state: "file", raw: Buffer.from(String(v.bytes?.__b64 ?? ""), "base64"), version: String(v.version ?? "") };
+        return v?.state === "not_regular" ? { state: "not_regular" } : { state: "none" };
+      };
+      const call = async (arg: object) => raw(await value(backend(p, true).fs, "systemFile", { ...arg, name }));
+      return {
+        path: P.join(p.path, PROJECT_SYSTEM_DIR, name),
+        read: async () => (await call({ op: "read" })) as RawFile,
+        save: (text, version) => call({ op: "save", text, version }),
       };
     },
     stop: () => { for (const w of bgHosts.values()) w.stop(); bgHosts.clear(); keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },

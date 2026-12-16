@@ -3,13 +3,18 @@
 // an SSH project (a stand-in remote side: its host's files, then the global ones; a failing host: the global ones), 404.
 // (Stage 12.5h, D646) GET / PUT /api/system-files/file: the global file and a project's own written, kept mode, removed
 // by blank text, a stale version 409, over 64 KB 413 / locked, a secret in the file (locked, 409) or the text (400), a
-// link (the file, the .piayn folder) refused and not followed, no Origin 403, an SSH project's refused (400, editable false).
+// link (the file, the .piayn folder) refused and not followed, no Origin 403. (Stage 12.5i, D647) an SSH project's file
+// through its stand-in host side (the helper's own checks: tests/system-files.test.ts, end to end tests/ssh-remote.test.ts):
+// the host's path, masked, saved there; the host not reached: its ssh_* refusal; the helper failing otherwise: 500.
 // Run: bun run t tests/system-files-api.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { registerSystemFileRoutes, systemFilesAnswer } from "../src/features/system-files.ts";
 import { createSystemFiles, SYSTEM_FILE_MAX } from "../src/system-files.ts";
+import { createHash } from "node:crypto";
+import { refuse } from "../src/refusal.ts";
+import { SshError } from "../src/ssh/errors.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -32,21 +37,21 @@ describe("over HTTP", () => {
   afterAll(async () => { await s?.stop(); }, 20000);
 
   test("none, the global ones alone, the project's winning per name, the cut one, the switch off, 404", async () => {
-    expect((await c.get("/api/system-files")).j).toEqual({ enabled: true, editable: true, system: null, append: null });
+    expect((await c.get("/api/system-files")).j).toEqual({ enabled: true, system: null, append: null });
     put(join(home, "SYSTEM.md"), "global system");
     put(join(home, "APPEND_SYSTEM.md"), "global append");
     const g = { system: { scope: "global", path: join(home, "SYSTEM.md"), truncated: false }, append: { scope: "global", path: join(home, "APPEND_SYSTEM.md"), truncated: false } };
     const all = await c.get("/api/system-files");
-    expect(all.j).toEqual({ enabled: true, editable: true, ...g });
+    expect(all.j).toEqual({ enabled: true, ...g });
     expect(JSON.stringify(all.j)).not.toContain("global system"); // the text is never sent
-    expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: true, project: pid, editable: true, ...g });
+    expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: true, project: pid, ...g });
     put(join(root, ".piayn", "SYSTEM.md"), "x".repeat(SYSTEM_FILE_MAX + 10));
-    expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: true, project: pid, editable: true, system: { scope: "project", path: join(root, ".piayn", "SYSTEM.md"), truncated: true }, append: g.append });
-    expect((await c.get("/api/system-files")).j).toEqual({ enabled: true, editable: true, ...g }); // the global view: not the project's
+    expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: true, project: pid, system: { scope: "project", path: join(root, ".piayn", "SYSTEM.md"), truncated: true }, append: g.append });
+    expect((await c.get("/api/system-files")).j).toEqual({ enabled: true, ...g }); // the global view: not the project's
     expect((await c.post("/api/extensions", { id: "system-files", on: false })).status).toBe(200);
     try {
-      expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: false, project: pid, editable: true, system: null, append: null });
-      expect((await c.get("/api/system-files")).j).toEqual({ enabled: false, editable: true, system: null, append: null });
+      expect((await c.get(`/api/system-files?project=${pid}`)).j).toEqual({ enabled: false, project: pid, system: null, append: null });
+      expect((await c.get("/api/system-files")).j).toEqual({ enabled: false, system: null, append: null });
     } finally { expect((await c.post("/api/extensions", { id: "system-files", on: null })).status).toBe(200); }
     for (const q of ["pzzzzzzzzzz", "../x"]) {
       const r = await c.get(`/api/system-files?project=${encodeURIComponent(q)}`);
@@ -140,22 +145,48 @@ describe("an SSH project (a stand-in remote side)", () => {
     put(join(home, "SYSTEM.md"), "g");
     put(join(home, "APPEND_SYSTEM.md"), "g");
     const host = async (q: { path: string }) => ({ system: { scope: "project" as const, path: `${q.path}/.piayn/SYSTEM.md`, text: "host", truncated: false } });
-    expect(await systemFilesAnswer(p, d(host))).toEqual({ enabled: true, project: p.id, editable: false, system: { scope: "project", path: "/srv/app/.piayn/SYSTEM.md", truncated: false }, append: { scope: "global", path: join(home, "APPEND_SYSTEM.md"), truncated: false } });
+    expect(await systemFilesAnswer(p, d(host))).toEqual({ enabled: true, project: p.id, system: { scope: "project", path: "/srv/app/.piayn/SYSTEM.md", truncated: false }, append: { scope: "global", path: join(home, "APPEND_SYSTEM.md"), truncated: false } });
     const down = async () => { throw new Error("host down"); };
-    expect(await systemFilesAnswer(p, d(down))).toEqual({ enabled: true, project: p.id, editable: false, system: { scope: "global", path: join(home, "SYSTEM.md"), truncated: false }, append: { scope: "global", path: join(home, "APPEND_SYSTEM.md"), truncated: false } });
+    expect(await systemFilesAnswer(p, d(down))).toEqual({ enabled: true, project: p.id, system: { scope: "global", path: join(home, "SYSTEM.md"), truncated: false }, append: { scope: "global", path: join(home, "APPEND_SYSTEM.md"), truncated: false } });
     expect(logs.join("\n")).toContain("host down");
     expect((await systemFilesAnswer(p, d(() => undefined))).system?.scope).toBe("global"); // no SSH side
-    expect((await systemFilesAnswer(p, d(host))).editable).toBe(false); // (12.5h) edited on its host
   });
-  test("(12.5h) its files are not edited here: GET and PUT /api/system-files/file refused (system_file_remote)", async () => {
+  test("(12.5i) its file edited on its host: the host's path and file, masked; the host not reached: ssh_*; the helper failing: 500", async () => {
     const routes = new Map<string, any>();
     const json = (status: number, body: unknown) => Response.json(body, { status });
-    registerSystemFileRoutes({ route: (path: any, _o: any, h: any) => { routes.set(String(path), h); }, json, log: () => {}, projects: { get: (id: string) => (id === p.id ? p : undefined) }, files, enabled: () => true, remote: () => undefined });
+    const token = ["gh", "p_", "Zx9".repeat(12)].join("");
+    let raw: Buffer | undefined = Buffer.from("Host words.");
+    let fail: unknown;
+    const saved: [string, string][] = [];
+    const ver = () => (raw ? createHash("sha256").update(raw).digest("hex").slice(0, 16) : "");
+    const now = () => (raw ? { state: "file" as const, raw, version: ver() } : { state: "none" as const });
+    const io = (kind: string) => ({
+      path: `/srv/app/.piayn/${kind === "system" ? "SYSTEM.md" : "APPEND_SYSTEM.md"}`,
+      read: async () => { if (fail) throw fail; return now(); },
+      save: async (text: string, version: string) => { if (fail) throw fail; if (version !== ver()) return { refused: "changed" as const }; saved.push([text, version]); raw = text.trim() ? Buffer.from(text) : undefined; return now(); },
+    });
+    registerSystemFileRoutes({ route: (path: any, _o: any, h: any) => { routes.set(String(path), h); }, json, log: () => {}, projects: { get: (id: string) => (id === p.id ? p : undefined) }, files, enabled: () => true, remote: () => undefined, remoteFile: (_p: any, k: any) => io(k) });
     const h = routes.get("/api/system-files/file");
-    for (const method of ["GET", "PUT"]) {
+    const call = async (method: string, body?: unknown) => {
       const url = new URL(`http://x/api/system-files/file?kind=system&project=${p.id}`);
-      const r: Response = await h({ req: new Request(url, { method }), url, smallJson: async () => ({ body: { text: "t", version: "" } }) });
-      expect([r.status, (await r.json()).code]).toEqual([400, "system_file_remote"]);
-    }
+      const r: Response = await h({ req: new Request(url, { method }), url, smallJson: async () => ({ body }) });
+      return { status: r.status, j: await r.json() };
+    };
+    const g = await call("GET");
+    expect(g).toEqual({ status: 200, j: { kind: "system", scope: "project", path: "/srv/app/.piayn/SYSTEM.md", exists: true, text: "Host words.", version: ver() } });
+    const s1 = await call("PUT", { text: "New host words.", version: g.j.version });
+    expect([s1.status, s1.j.text, saved]).toEqual([200, "New host words.", [["New host words.", g.j.version]]]);
+    expect((await call("PUT", { text: "x", version: g.j.version })).j.code).toBe("system_file_changed"); // stale (checked here first)
+    raw = Buffer.from(`Use ${token}.`);
+    const sec = await call("GET");
+    expect([sec.j.locked, sec.j.text.includes(token)]).toEqual(["secret", false]);
+    expect([(await call("PUT", { text: "over", version: sec.j.version })).j.code, saved.length]).toEqual(["system_file_secret", 1]);
+    fail = refuse(SshError, "ssh_unreachable", "the host cannot be reached");
+    const down = await call("GET");
+    expect([down.status, down.j.code]).toEqual([(fail as any).status, "ssh_unreachable"]);
+    expect(down.status).toBeGreaterThanOrEqual(400);
+    fail = Object.assign(new Error(`permission_denied: EACCES ${token}`), { code: "permission_denied" });
+    const io500 = await call("PUT", { text: "x", version: "" });
+    expect([io500.status, io500.j.code, JSON.stringify(io500.j).includes(token)]).toEqual([500, "system_file_io", false]);
   });
 });

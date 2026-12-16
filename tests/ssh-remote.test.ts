@@ -371,6 +371,16 @@ describe("a remote project", () => {
     expect((await c.get(`/api/projects/${pid}/commands`)).j.commands.map((x: any) => x.name)).toEqual(expect.arrayContaining(["greet", "skill:s1", "skill:archify"]));
     expect(await ask(a, "/skill:s1 go", "stub reply")).toContain(`body-${TAG}`);
     expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
+    // (Stage 12.5i, D647) its .piayn/SYSTEM.md edited from the web: the host's helper writes it (made 644 with its
+    // folder), the next turn's preamble is it; a stale version 409; blank removes it
+    const F = `/api/system-files/file?kind=system&project=${pid}`, pf = join(root, ".piayn", "SYSTEM.md");
+    const putF = (body: unknown) => c.call(F, { method: "PUT", headers: { origin: srv.base, "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await c.get(F)).j).toEqual({ kind: "system", scope: "project", path: pf, exists: false, text: "", version: "" });
+    const saved = await putF({ text: `Host system ${TAG}.`, version: "" });
+    expect([saved.status, saved.j.text, readFileSync(pf, "utf8"), statSync(pf).mode & 0o777 & ~0o022]).toEqual([200, `Host system ${TAG}.`, `Host system ${TAG}.`, 0o644]);
+    expect(await ask(a, "STUB_SECTION:preamble", "preamble=")).toBe(`preamble=Host system ${TAG}.`);
+    expect([(await putF({ text: "stale", version: "" })).j.code, readFileSync(pf, "utf8")]).toEqual(["system_file_changed", `Host system ${TAG}.`]);
+    expect([(await putF({ text: "", version: saved.j.version })).j.exists, existsSync(pf)]).toEqual([false, false]);
   }, 60_000);
 
   test("push answers remote_unsupported; Archify runs on this server: its package read here, the artifact in the session's folder there, nothing on the host", async () => {
@@ -462,6 +472,9 @@ describe("a remote project", () => {
     const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "a.txt" })}`, 30_000);
     expect([r.status, r.output]).toEqual(["error", expect.stringMatching(/ssh_unreachable/)]);
     expect(await row()).toMatchObject({ available: false, reason: "ssh_unreachable" });
+    // (Stage 12.5i, D647) its SYSTEM.md to edit: the host's code, nothing read here
+    const sysf = await c.get(`/api/system-files/file?kind=system&project=${pid}`);
+    expect([sysf.status >= 400, sysf.j.code]).toEqual([true, "ssh_unreachable"]);
     // (Stage 12.3g) the cleanup sheet: the host's projects a line each (not waited for); a delete for good: its folder
     // on the host waits
     const ct = await c.get("/api/cleanup/tmp");

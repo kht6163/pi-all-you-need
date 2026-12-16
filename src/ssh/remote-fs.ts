@@ -27,6 +27,7 @@ import { NONCE, syncLine } from "./frames.ts";
 import { LineSplitter } from "../line-split.ts";
 import { SSH_LIMITS } from "./types.ts";
 import { hostTmp } from "../session-tmp.ts";
+import { isSystemName, PROJECT_SYSTEM_DIR, readRaw, saveRaw, SYSTEM_FILE_MAX, type RawFile } from "../system-file-io.ts";
 import type { HelperErrorCode } from "./helper-codes.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
@@ -177,6 +178,23 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     appendExclude: async () => appendExclude(),
     /** (Stage 12.3g, D627) the sessions' temporary folders in this root (src/session-tmp.ts hostTmp: make, list, remove, prune). */
     tmp: async (o) => hostTmp(root, o ?? {}, appendExclude),
+    /**
+     * (Stage 12.5i, D647) The project's <root>/.piayn/SYSTEM.md or APPEND_SYSTEM.md as the web editor reads and saves it
+     * (src/system-file-io.ts, the server's own code for a local project): {op: "read", name} -> what is there (its raw
+     * bytes, at most SYSTEM_FILE_MAX + 1, and version); {op: "save", name, text, version} -> the checked save here on the
+     * host (the folder a real one inside the root, made 755 when missing; the file a regular one or none, never a link
+     * followed; written only when its version is still `version`; atomic; its mode kept, a new one 644) and what is
+     * there afterwards, or {refused}. Raw bytes: the server masks and refuses a file or text that holds a secret.
+     */
+    systemFile: async (o) => {
+      if (!isSystemName(o?.name)) throw Object.assign(new Error("not a system file name"), { code: "invalid" });
+      const at = { dir: P.join(root, PROJECT_SYSTEM_DIR), root, name: o.name, dirMode: 0o755, fileMode: 0o644 };
+      const wire = (f: RawFile | { refused: string; detail?: string }) => ("refused" in f ? f : f.state === "file" ? { state: "file", bytes: b64(f.raw), version: f.version } : f);
+      if (o?.op === "read") return wire(readRaw(flavor, at));
+      if (o?.op !== "save" || typeof o.text !== "string" || typeof o.version !== "string") throw Object.assign(new Error("bad systemFile call"), { code: "invalid" });
+      if (Buffer.byteLength(o.text) > SYSTEM_FILE_MAX) throw Object.assign(new Error("text too large"), { code: "invalid" });
+      return wire(saveRaw(flavor, at, o.text, o.version));
+    },
     /** changes.ts countNew: the lines of new files (all added), binary ones (a NUL in the first 8000 bytes) without counts. */
     countNew: async (o, c) => countNew(await folder(o, c), o?.paths),
   };

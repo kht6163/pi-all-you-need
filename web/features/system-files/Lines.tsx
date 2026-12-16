@@ -8,8 +8,8 @@
 // project's (a row of Settings > Projects). The texts are the dictionaries' (sysfiles.*).
 // (Stage 12.5h, D646) Each line has an Edit button (pencil, also while the switch is off): it opens ./Editor.tsx below
 // the lines for the file it edits — the global card $PIAYN_HOME's, a project's row that project's own .piayn/ file
-// (also while it uses the global one); a save asks the lines again and says "Saved" / "Removed" in the status line. An
-// SSH project's row (the answer's `editable` false) has no Edit button and says why in a line.
+// (also while it uses the global one; Stage 12.5i, D647: an SSH project's on its host); a save asks the lines again and
+// says "Saved" / "Removed" in the status line.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -55,7 +55,6 @@ export default function SystemFilesLines({ tab, project, cls, at }: { tab: strin
     setEditing(null);
     if (r) { setSaved(r); setCopied(null); setRev((n) => n + 1); }
   };
-  const editable = a.editable !== false;
   const state = (f: SystemFileRow | null) => {
     if (!a.enabled) return t("sysfiles.off");
     if (!f) return t("sysfiles.none");
@@ -72,13 +71,10 @@ export default function SystemFilesLines({ tab, project, cls, at }: { tab: strin
             {f ? (
               <button type="button" className="icon-btn sysf-copy" data-sysf-copy={k} title={t("sysfiles.copy", { name })} aria-label={t("sysfiles.copy", { name })} onClick={() => void copy(name, f.path)}><Icon name="copy" /></button>
             ) : null}
-            {editable ? (
-              <button type="button" className="icon-btn sysf-editbtn" data-sysf-editbtn={k} aria-expanded={editing === k} title={t(project ? "sysfiles.editProject" : "sysfiles.edit", { name })} aria-label={t(project ? "sysfiles.editProject" : "sysfiles.edit", { name })} onClick={() => { setEditing(editing === k ? null : k); setSaved(null); setCopied(null); }}><Icon name="pencil" /></button>
-            ) : null}
+            <button type="button" className="icon-btn sysf-editbtn" data-sysf-editbtn={k} aria-expanded={editing === k} title={t(project ? "sysfiles.editProject" : "sysfiles.edit", { name })} aria-label={t(project ? "sysfiles.editProject" : "sysfiles.edit", { name })} onClick={() => { setEditing(editing === k ? null : k); setSaved(null); setCopied(null); }}><Icon name="pencil" /></button>
           </div>
         );
       })}
-      {!editable ? <span className="sysf-line sysf-remote">{t("sysfiles.remote")}</span> : null}
       {editing ? <SystemFileEditor key={editing} kind={editing} name={NAMES.find(([k]) => k === editing)![1]} project={project} onDone={done} /> : null}
       <span className="sysf-msg" role="status" hidden={!copied && !saved}>{copied ? t(copied.ok ? "sysfiles.copied" : "sysfiles.copyFailed", { name: copied.name }) : saved ? t(saved.removed ? "sysfiles.removed" : "sysfiles.saved", { name: saved.name }) : ""}</span>
     </div>

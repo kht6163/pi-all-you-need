@@ -2,8 +2,8 @@
 // api and page copyText: each name's words (the project's file, the global one, none, cut, the switch off), the path,
 // its copy button (the page's copyText, the status line), the request per project. Chrome: tests/e2e.d/about-card.ts.
 // (Stage 12.5h, D646) the Edit button and ./Editor.tsx: open (the file's GET), type, Save (PUT {text, version}; the lines
-// asked again, "Saved"), a refused save's text kept with the error, a locked file read-only without Save, Escape, an SSH
-// project's row (no Edit, the reason), Edit also while the switch is off.
+// asked again, "Saved"), a refused save's text kept with the error, a locked file read-only without Save, Escape, Edit
+// also while the switch is off (Stage 12.5i, D647: an SSH project's row too — nothing tells it apart here).
 // Run: bun run t tests/web-system-files.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
@@ -81,7 +81,7 @@ describe("the lines", () => {
   });
 
   test("(12.5h) edit: open, type, Save (PUT, asked again, Saved); a refused save keeps the text; Escape closes", async () => {
-    answer = { enabled: true, editable: true, system: { scope: "global", path: "/h/SYSTEM.md", truncated: false }, append: null };
+    answer = { enabled: true, system: { scope: "global", path: "/h/SYSTEM.md", truncated: false }, append: null };
     fileAnswer = { kind: "system", scope: "global", path: "/h/SYSTEM.md", exists: true, text: "Old words.", version: "v1" };
     const r = render(<Lines tab="general" />);
     await waitFor(() => expect(r.container.querySelectorAll("button.sysf-editbtn").length).toBe(2));
@@ -120,8 +120,8 @@ describe("the lines", () => {
     r.unmount();
   });
 
-  test("(12.5h) a locked file: read-only, its reason, no Save; an absent one: the new-file hint; an SSH project's row: no Edit, the reason", async () => {
-    answer = { enabled: true, project: "p1", editable: true, system: null, append: null };
+  test("(12.5h) a locked file: read-only, its reason, no Save; an absent one: the new-file hint", async () => {
+    answer = { enabled: true, project: "p1", system: null, append: null };
     fileAnswer = { kind: "append", scope: "project", path: "/w/a/.piayn/APPEND_SYSTEM.md", exists: true, text: "Key [REDACTED] here", version: "v1", locked: "secret" };
     const r = render(<Lines tab="projects" project="p1" />);
     await waitFor(() => expect(r.container.querySelectorAll("button.sysf-editbtn").length).toBe(2));
@@ -135,10 +135,5 @@ describe("the lines", () => {
     await act(async () => { r.container.querySelector<HTMLButtonElement>('[data-sysf-editbtn="system"]')!.click(); });
     await waitFor(() => expect(r.container.querySelector(".sysf-edit-hint")?.textContent).toBe(tt("sysfiles.newFile")));
     r.unmount();
-    answer = { enabled: true, project: "p9", editable: false, system: { scope: "global", path: "/h/SYSTEM.md", truncated: false }, append: null };
-    const remote = render(<Lines tab="projects" project="p9" />);
-    await waitFor(() => expect(remote.container.querySelector(".sysf-remote")?.textContent).toBe(tt("sysfiles.remote")));
-    expect(remote.container.querySelectorAll("button.sysf-editbtn").length).toBe(0);
-    remote.unmount();
   });
 });

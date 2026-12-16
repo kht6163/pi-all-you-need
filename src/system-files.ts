@@ -13,14 +13,16 @@
 // SYSTEM_FILE_MAX bytes (the rest is cut with a note: the prompt keeps its size), secrets masked; cached on path, real
 // path, mtime, size and the known-secret count, so the text is the same between turns and a change reaches the next one.
 // A file whose text is empty (or only spaces) counts as absent. Its switch: "system-files" (Settings > Extensions, on).
-import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import { readCapped } from "./context-files.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { knownSecretCount, maskAll } from "./mask.ts";
 import { refuse, Refusal } from "./refusal.ts";
 import type { EditableSystemFile } from "./shared/system-files.ts";
+import { PROJECT_SYSTEM_DIR, readRaw, saveRaw, SYSTEM_FILE_MAX, SYSTEM_FILE_NAMES, type FilePlace, type RawFile, type SaveRefused, type SystemKind } from "./system-file-io.ts";
+
+export { PROJECT_SYSTEM_DIR, SYSTEM_FILE_MAX, SYSTEM_FILE_NAMES, type SystemKind };
 
 export type { EditableSystemFile };
 
@@ -28,13 +30,7 @@ export type { EditableSystemFile };
 export const SYSTEM_FILES_EXTENSION = "system-files";
 registerExtension(SYSTEM_FILES_EXTENSION, { order: 14, default: true });
 
-export const SYSTEM_FILE_NAMES = { system: "SYSTEM.md", append: "APPEND_SYSTEM.md" } as const;
-export type SystemKind = keyof typeof SYSTEM_FILE_NAMES;
 export const SYSTEM_KINDS: readonly SystemKind[] = ["system", "append"];
-/** Bytes kept of one file; the rest is cut with a note (as an AGENTS.md's per-file limit). */
-export const SYSTEM_FILE_MAX = 64 * 1024;
-/** The folder of a project's files, below its root (piayn's own folder there, as .piayn/worktrees). */
-export const PROJECT_SYSTEM_DIR = ".piayn";
 
 /** One file in use: where it is and its text (masked, cut at SYSTEM_FILE_MAX with a note when `truncated`). */
 export type SystemFile = { scope: "project" | "global"; path: string; text: string; truncated: boolean };
@@ -109,114 +105,66 @@ export function createSystemFiles(home: string | undefined) {
 export type SystemFilesSource = ReturnType<typeof createSystemFiles>;
 
 // ---- editing from the web (Stage 12.5h, D646; the owner's request of 2026-12-15) ---------------------------------
-// Settings > General edits $PIAYN_HOME's two files, a local project's row in Settings > Projects its own <root>/.piayn/
-// ones (an SSH project's: not here). The same bounds as reading, stricter where a write could land elsewhere: the root's
-// real path; <root>/.piayn a real folder (not a link; made when missing), its real path inside the root; the file a
-// regular one or none (a link, a folder, a fifo there: refused, never followed — rename replaces the name, not a link's
-// target). Written atomically (a new file beside it, O_EXCL | O_NOFOLLOW, then rename), the old file's mode kept, a new
-// one's given (600 in the home, as its other files; 644 in a project). Empty text (only spaces) removes the file: an
-// empty file is no file. The editor is sent the masked text and a version (the raw bytes' hash): a file the masking
+// Settings > General edits $PIAYN_HOME's two files, a project's row in Settings > Projects its own <root>/.piayn/ ones —
+// (Stage 12.5i, D647) an SSH project's on its host, through its helper (src/ssh/remote-fs.ts systemFile). The raw side
+// (where a file may be, its bytes and version, the checked atomic save: src/system-file-io.ts) runs on the machine of
+// the file; the masking here. The editor is sent the masked text and a version (the raw bytes' hash): a file the masking
 // changes (it holds a secret value) is not editable here — saving its masked text would write the masks over the real
-// values; a text that holds one is refused too (the prompt would mask it). A version other than the file's now: 409.
+// values; a text that holds one is refused too (the prompt would mask it). A version other than the file's now: 409 —
+// checked here and again where the file is, right before its write (so the file whose bytes were checked is the one
+// replaced).
 
 /** Why a save was refused (src/refusal.ts; codes system_file_*, texts err.system_file_* in public/i18n/). */
 export class SystemFileRefused extends Refusal { static override status = 409; }
 
+/** One file's raw side: this server's disk (localSystemFile) or an SSH host's helper (src/ssh/remote.ts systemFile). */
+export type SystemFileIo = { read(): Promise<RawFile>; save(text: string, version: string): Promise<RawFile | SaveRefused> };
+type Base = Pick<EditableSystemFile, "kind" | "scope" | "path">;
 
-const versionOf = (raw: Buffer) => createHash("sha256").update(raw).digest("hex").slice(0, 16);
-const notRegular = (what: string) => refuse(SystemFileRefused, "system_file_not_regular", `${what} is not a regular file or folder inside its root`);
-
-/**
- * The file `kind` of `dir` (a folder that is `rootDir` itself or one below it), its real folder checked: `create`
- * makes a missing folder. Returns the file's path (in the real folder) and its lstat (undefined: none).
- */
-function placeOf(dir: string, rootDir: string, kind: SystemKind, create: boolean, home: boolean): { path: string; st: ReturnType<typeof lstatSync> | undefined } | undefined {
-  let rootReal: string;
-  try { rootReal = realpathSync(rootDir); } catch { throw notRegular("the root"); }
-  if (dir !== rootDir) {
-    let dst: ReturnType<typeof lstatSync> | undefined;
-    try { dst = lstatSync(dir); } catch { dst = undefined; }
-    if (!dst) {
-      if (!create) return undefined;
-      try { mkdirSync(dir, { mode: home ? 0o700 : 0o755 }); } catch (e: any) { if (e?.code !== "EEXIST") throw refuse(SystemFileRefused, "system_file_io", "the folder could not be made", { status: 500 }); }
-      dst = lstatSync(dir);
-    }
-    if (!dst.isDirectory()) throw notRegular(dir);
-  }
-  let dirReal: string;
-  try { dirReal = realpathSync(dir); } catch { throw notRegular(dir); }
-  if (!inside(dirReal, rootReal)) throw notRegular(dir);
-  const path = join(dirReal, SYSTEM_FILE_NAMES[kind]);
-  let st: ReturnType<typeof lstatSync> | undefined;
-  try { st = lstatSync(path); } catch { st = undefined; }
-  return { path, st };
+const LOCAL_FLAVOR = { path: { join }, inside };
+/** The file `kind` of `dir` (the root itself or <root>/.piayn) on this server; `home`: $PIAYN_HOME's (600 / 700). */
+export function localSystemFile(dir: string, rootDir: string, kind: SystemKind, home: boolean): SystemFileIo {
+  const at: FilePlace = { dir, root: rootDir, name: SYSTEM_FILE_NAMES[kind], dirMode: home ? 0o700 : 0o755, fileMode: home ? 0o600 : 0o644 };
+  return { read: async () => readRaw(LOCAL_FLAVOR, at), save: async (text, version) => saveRaw(LOCAL_FLAVOR, at, text, version) };
 }
 
-/** A regular file's raw bytes (at most SYSTEM_FILE_MAX + 1 of them), opened without following a link. */
-function rawOf(path: string): Buffer {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    if (!fstatSync(fd).isFile()) throw notRegular(path);
-    const buf = Buffer.alloc(SYSTEM_FILE_MAX + 1);
-    let got = 0;
-    while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, got); if (n <= 0) break; got += n; }
-    return buf.subarray(0, got);
-  } finally { closeSync(fd); }
+const notRegular = (what: string) => refuse(SystemFileRefused, "system_file_not_regular", `${what} is not a regular file or folder inside its root`);
+
+/** What the editor gets of a raw file. */
+export function editableOf(base: Base, f: RawFile): EditableSystemFile {
+  if (f.state === "none") return { ...base, exists: false, text: "", version: "" };
+  if (f.state === "not_regular") return { ...base, exists: true, text: "", version: "", locked: "not_regular" };
+  if (f.raw.length > SYSTEM_FILE_MAX) return { ...base, exists: true, text: "", version: f.version, locked: "too_large" };
+  const text = f.raw.toString("utf8").replace(/^\uFEFF/, "");
+  const masked = maskAll(text);
+  return masked === text ? { ...base, exists: true, text, version: f.version } : { ...base, exists: true, text: masked, version: f.version, locked: "secret" };
 }
 
 /** One file as the editor gets it. */
-export function readEditable(dir: string, rootDir: string, kind: SystemKind, scope: SystemFile["scope"], home: boolean): EditableSystemFile {
-  const shown = join(dir, SYSTEM_FILE_NAMES[kind]);
-  const base = { kind, scope, path: shown };
-  let place: ReturnType<typeof placeOf>;
-  try { place = placeOf(dir, rootDir, kind, false, home); } catch { return { ...base, exists: false, text: "", version: "", locked: "not_regular" }; }
-  if (!place?.st) return { ...base, exists: false, text: "", version: "" };
-  if (!place.st.isFile()) return { ...base, exists: true, text: "", version: "", locked: "not_regular" };
-  let raw: Buffer;
-  try { raw = rawOf(place.path); } catch { return { ...base, exists: true, text: "", version: "", locked: "not_regular" }; }
-  const version = versionOf(raw);
-  if (raw.length > SYSTEM_FILE_MAX) return { ...base, exists: true, text: "", version, locked: "too_large" };
-  const text = raw.toString("utf8").replace(/^\uFEFF/, "");
-  const masked = maskAll(text);
-  return masked === text ? { ...base, exists: true, text, version } : { ...base, exists: true, text: masked, version, locked: "secret" };
-}
+export async function readEditable(base: Base, io: SystemFileIo): Promise<EditableSystemFile> { return editableOf(base, await io.read()); }
 
 /**
- * Saves `text` as the file `kind` of `dir` when its version is still `version` ("" = none there): empty text removes
- * it. Returns what the editor gets of it afterwards. Throws SystemFileRefused.
+ * Saves `text` as the file when its version is still `version` ("" = none there): blank text removes it. Returns what
+ * the editor gets of it afterwards. Throws SystemFileRefused.
  */
-export function writeEditable(dir: string, rootDir: string, kind: SystemKind, scope: SystemFile["scope"], home: boolean, text: string, version: string): EditableSystemFile {
+export async function writeEditable(base: Base, io: SystemFileIo, text: string, version: string): Promise<EditableSystemFile> {
+  const name = SYSTEM_FILE_NAMES[base.kind];
   const blank = !text.trim();
   if (Buffer.byteLength(text) > SYSTEM_FILE_MAX) throw refuse(SystemFileRefused, "system_file_too_large", `the text is over ${kb(SYSTEM_FILE_MAX)}`, { status: 413, params: { max: SYSTEM_FILE_MAX } });
   if (!blank && maskAll(text) !== text) throw refuse(SystemFileRefused, "system_file_secret_text", "the text holds a secret value", { status: 400 });
-  const place = placeOf(dir, rootDir, kind, !blank, home);
-  const st = place?.st;
-  if (st && !st.isFile()) throw notRegular(SYSTEM_FILE_NAMES[kind]);
-  let raw: Buffer | undefined;
-  if (st) { try { raw = rawOf(place!.path); } catch { throw notRegular(SYSTEM_FILE_NAMES[kind]); } }
-  if ((raw ? versionOf(raw) : "") !== version) throw refuse(SystemFileRefused, "system_file_changed", "the file changed since it was opened", { status: 409 });
-  if (raw && raw.length <= SYSTEM_FILE_MAX && maskAll(raw.toString("utf8")) !== raw.toString("utf8")) throw refuse(SystemFileRefused, "system_file_secret", "the file holds a secret value: edit it on disk", { status: 409 });
-  if (raw && raw.length > SYSTEM_FILE_MAX) throw refuse(SystemFileRefused, "system_file_too_large", `the file is over ${kb(SYSTEM_FILE_MAX)}`, { status: 413, params: { max: SYSTEM_FILE_MAX } });
-  if (blank) {
-    if (st) { try { unlinkSync(place!.path); } catch (e: any) { if (e?.code !== "ENOENT") throw refuse(SystemFileRefused, "system_file_io", "the file could not be removed", { status: 500 }); } }
-  } else {
-    const path = place!.path, tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-    const mode = st ? Number(st.mode) & 0o777 : home ? 0o600 : 0o644;
-    let fd: number | undefined;
-    try {
-      fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
-      if (st) fchmodSync(fd, mode); // the old file's mode exactly (umask left as it is: D571)
-      const buf = Buffer.from(text);
-      let off = 0;
-      while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
-      fsyncSync(fd);
-      closeSync(fd); fd = undefined;
-      renameSync(tmp, path);
-    } catch (e) {
-      if (fd !== undefined) try { closeSync(fd); } catch {}
-      try { unlinkSync(tmp); } catch {}
-      throw refuse(SystemFileRefused, "system_file_io", `the file could not be written: ${String((e as any)?.code ?? "failed")}`, { status: 500 });
-    }
+  const now = await io.read();
+  if (now.state === "not_regular") throw notRegular(name);
+  if ((now.state === "file" ? now.version : "") !== version) throw refuse(SystemFileRefused, "system_file_changed", "the file changed since it was opened", { status: 409 });
+  if (now.state === "file") {
+    const s = now.raw.toString("utf8");
+    if (now.raw.length <= SYSTEM_FILE_MAX && maskAll(s) !== s) throw refuse(SystemFileRefused, "system_file_secret", "the file holds a secret value: edit it on disk", { status: 409 });
+    if (now.raw.length > SYSTEM_FILE_MAX) throw refuse(SystemFileRefused, "system_file_too_large", `the file is over ${kb(SYSTEM_FILE_MAX)}`, { status: 413, params: { max: SYSTEM_FILE_MAX } });
   }
-  return readEditable(dir, rootDir, kind, scope, home);
+  const r = await io.save(text, version);
+  if ("refused" in r) {
+    if (r.refused === "changed") throw refuse(SystemFileRefused, "system_file_changed", "the file changed since it was opened", { status: 409 });
+    if (r.refused === "not_regular") throw notRegular(name);
+    throw refuse(SystemFileRefused, "system_file_io", `the file could not be ${blank ? "removed" : "written"}: ${r.detail ?? "failed"}`, { status: 500 });
+  }
+  return editableOf(base, r);
 }

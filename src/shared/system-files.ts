@@ -9,8 +9,6 @@ export type SystemFilesAnswer = {
   /** the switch "system-files" (Settings > Extensions); off: both null (piayn's own words) */
   enabled: boolean;
   project?: string;
-  /** (Stage 12.5h, D646) whether the files can be edited here: false for an SSH project's (edited on its host) */
-  editable: boolean;
   system: SystemFileRow | null;
   append: SystemFileRow | null;
 };
