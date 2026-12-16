@@ -272,9 +272,25 @@ export function blockedInPlanMode(tool: string, args: Record<string, unknown>, m
 
 /** The read_only prompt section of a read-only session (Stage 3.4v; agent.ts prompt.register("read_only", …), order 23). */
 export const READ_ONLY = "This session is read-only: it was started to look, not to change anything. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked, and stay blocked. MCP tools (mcp__...) are not blocked: a change made through one happens on its MCP server, so make one only when your task asks for it. If something should change, say what and where in your answer.";
+/**
+ * (Stage 12.6e, D653) A read-only session's checks (its meta's, the parent's spawn or a read-only workflow node's): the
+ * exact commands it may still run with bash. Matched as written, the ends trimmed: no parsing, so no other command
+ * (another flag, `&&` more) gets through; a wrapper (timeout, cd) is part of the text. Not plan mode's (PLANNING runs
+ * no command but read-only ones).
+ */
+export function checkCommand(args: Record<string, unknown>, meta?: unknown): boolean {
+  const checks = (meta as { checks?: unknown } | undefined)?.checks;
+  return typeof args?.command === "string" && Array.isArray(checks) && checks.includes(args.command.trim());
+}
+/** (Stage 12.6e, D653) The read_only section's line for a session with checks (after READ_ONLY), or undefined. */
+export function checksSection(checks: unknown): string | undefined {
+  const list = Array.isArray(checks) ? checks.filter((c): c is string => typeof c === "string" && !!c) : [];
+  return list.length ? `You may also run exactly these commands with bash, as they are written; any other command stays blocked:\n${list.map((c) => `- ${c}`).join("\n")}` : undefined;
+}
 /** Why a call may not run in a read-only session (Stage 3.4v; the tool error's text), or undefined when it may. */
 export function blockedReadOnly(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
   if (readOnlyCall(tool, args, meta) || openTool(tool, meta)) return undefined;
+  if (tool === "bash" && checkCommand(args, meta)) return undefined;
   return `This session is read-only: ${blockedWhat(tool, args)} Read and use read-only commands, and say in your answer what should change.`;
 }
 

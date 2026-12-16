@@ -6,6 +6,7 @@
   "bad_before": "a request the page never builds (its body or query is the page's own)",
   "bad_check": "a design check's claim / result: web/features/design/check-run.ts says nothing (another tab took it)",
   "bad_check_token": "a design check's claim / result: web/features/design/check-run.ts says nothing (another tab took it)",
+  "bad_checks": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)",
   "bad_cleanup": "a request the page never builds (its body or query is the page's own)",
   "bad_commit": "text: commit.err.bad_commit (web/lib/commit.ts commitErrorText)",
   "bad_cwd": "an SSH host's command run: the bash tool's result, for the model",

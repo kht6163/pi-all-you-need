@@ -45,7 +45,7 @@ import { answerText, BACKGROUND, notifyFor, parkUntilEnded, settledOnce, signalO
 import { heldCount } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { createWorkflows, WORKFLOW_CHILD_NAME, type NodeWorktreeDeps } from "./workflows.ts";
-import { MAX_NODE_WRITES, normalizeGlob } from "./workflow-graph.ts";
+import { MAX_CHECKS, MAX_NODE_WRITES, normalizeChecks, normalizeGlob } from "./workflow-graph.ts";
 import { stubEnv } from "./stub-env.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
@@ -114,6 +114,8 @@ export type ChildRecord = {
   workflow?: { run: string; node: string; attempt: number };
   /** (Stage 5.6j, D293) the writes its spawn named (its meta's writes guard; this is for the list action). */
   writes?: string[];
+  /** (Stage 12.6e, D653) how many checks its spawn gave it (its meta's checks; this is for the list action). */
+  checks?: number;
   /**
    * (Stage 12.5k, D648) The reporter of the last relayed background message (its request id "background:<ids>" and task):
    * made again for the same id (a restart before the send was marked), it is this one.
@@ -330,7 +332,7 @@ export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live
  * (`todo`, its meta.progress): "its plan 2/4 done" (whatever its status; the parent decides when its part is done).
  */
 export function childLine(c: ChildView, o: { parentId: string; at: number }): string {
-  const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""}${c.rec.workflow ? `, workflow ${c.rec.workflow.run}, node ${c.rec.workflow.node}` : ""}${c.rec.writes?.length ? `, writes ${c.rec.writes.join(", ")}` : ""})`;
+  const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""}${c.rec.workflow ? `, workflow ${c.rec.workflow.run}, node ${c.rec.workflow.node}` : ""}${c.rec.writes?.length ? `, writes ${c.rec.writes.join(", ")}` : ""}${c.rec.checks ? `, checks ${c.rec.checks}` : ""})`;
   const busy = !c.deleted && c.live?.run !== undefined;
   const st = childStatus(c.rec, { deleted: c.deleted, busy });
   // (Stage 5.0d) what a person's Stop holds there: it goes only when the person sends it
@@ -641,6 +643,17 @@ export function createSubagents(deps: SubagentDeps) {
     }
     const dropped = !!writes && planning;
     if (dropped) writes = undefined;
+    // (Stage 12.6e, D653) checks: the exact commands a read-only child may still run with bash, as written (its meta's
+    // checks, src/plan.ts blockedReadOnly); the parent picks them, the child cannot make another. Not in plan mode,
+    // which runs no command but read-only ones (PLANNING has no checks)
+    let checks: string[] | undefined;
+    if (args?.checks !== undefined) {
+      if (planning) return { refuse: "In plan mode a subagent runs no commands but read-only ones; give checks after the plan is approved." };
+      if (askedToolset !== "read-only") return { refuse: "checks go with toolset read-only: the exact commands a read-only subagent may still run." };
+      const c = normalizeChecks(args.checks);
+      if (typeof c === "string") return { refuse: `${c}.` };
+      checks = c;
+    }
     const parent: any = await io.agent();
     const model = parent?.model;
     if (!model) return { refuse: "This session has no model yet: a subagent could not run." };
@@ -668,17 +681,18 @@ export function createSubagents(deps: SubagentDeps) {
         instructions: withDefInstructions(childInstructions(name), applied?.instructions ?? ""), removeTools: [tool, ...(deps.removeTools?.() ?? [])], toolset,
         // (Stage 5.6j) its writes and the folder they are from, in its meta (the guard reads them; a restart keeps them)
         ...(writes ? { extraMeta: { writes: { globs: [...writes], ...(typeof parent?.cwd === "string" ? { root: parent.cwd } : {}) } } } : {}),
+        ...(checks ? { extraMeta: { checks: [...checks] } } : {}),
       });
-      state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}), ...(writes ? { writes: [...writes] } : {}) };
+      state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}), ...(writes ? { writes: [...writes] } : {}), ...(checks ? { checks: checks.length } : {}) };
       // its card in the parent's transcript (display-only: the tool's result tells the model; a person's call: what they wrote)
       await tx.appendEntry(io.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}), ...(by ? { text: maskClip(by.text, MAX_CALL_TEXT, { exec: true }) } : {}) } });
       await tx.createTask(Reporter, { name, sessionId: cid, message, requestId, ...(by ? {} : { fromAgent: true as const }) }, BACKGROUND(io.conversationId));
       return cid;
     });
     if (!sessionId) return { refuse: `${name} exists already: list them.` };
-    deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${run.provider}/${run.modelId}${pick.other ? ", not the parent's" : ""}, thinking ${thinking}${toolset ? `, read-only${forced ? " (plan mode)" : ""}` : ""}${writes ? `, ${writes.length} write pattern(s)` : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""}${by ? ", by a person's @" : ""})`);
+    deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${run.provider}/${run.modelId}${pick.other ? ", not the parent's" : ""}, thinking ${thinking}${toolset ? `, read-only${forced ? " (plan mode)" : ""}` : ""}${writes ? `, ${writes.length} write pattern(s)` : ""}${checks ? `, ${checks.length} check(s)` : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""}${by ? ", by a person's @" : ""})`);
     changed(parentId);
-    return { name, sessionId, text: `Started ${name} (session ${sessionId}) on ${run.provider}/${run.modelId}${pick.note}${toolset ? `, read-only${forced ? ` (plan mode is on${dropped ? "; its writes dropped" : ""})` : ""}` : ""}${writes ? `, writes ${writes.join(", ")} (its write and edit elsewhere are refused; bash is not checked)` : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${SPAWNED}` };
+    return { name, sessionId, text: `Started ${name} (session ${sessionId}) on ${run.provider}/${run.modelId}${pick.note}${toolset ? `, read-only${forced ? ` (plan mode is on${dropped ? "; its writes dropped" : ""})` : ""}` : ""}${checks ? `, checks ${checks.length}` : ""}${writes ? `, writes ${writes.join(", ")} (its write and edit elsewhere are refused; bash is not checked)` : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${SPAWNED}` };
   };
   /**
    * A person's "@<agent> <work>" (Stage 3.9l, D174; src/server.ts, the messages route): the definition's subagent of
@@ -712,6 +726,8 @@ export function createSubagents(deps: SubagentDeps) {
       toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "spawn only: read-only: it reads and runs read-only commands (ls, grep, git log, ...) only; MCP tools are not blocked. Default all." })),
       // (Stage 5.6j, D293: a workflow node's soft guard for one subagent; the refusals and the guard's own words tell the rest)
       writes: Type.Optional(Type.Array(Type.String(), { description: "spawn only: files it may write or edit (globs from your folder)." })),
+      // (Stage 12.6e, D653: a verifier's commands; the refusals tell the rest)
+      checks: Type.Optional(Type.Array(Type.String(), { description: `spawn with toolset read-only only: the exact commands it may still run (a test file, an e2e module), up to ${MAX_CHECKS}.` })),
       followUp: Type.Optional(Type.Boolean({ description: "message only: deliver after its current work instead of at its next pause." })),
       // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions; Stage 5.3i, D281: how a call's
       // values go with it is the agent_defs section's, which only a session with definitions gets)

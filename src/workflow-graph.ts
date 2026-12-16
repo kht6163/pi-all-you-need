@@ -26,6 +26,26 @@ export const MAX_WORKFLOW_BRIEFS = 200_000;
 /** Most write patterns of one node, and the longest pattern. */
 export const MAX_NODE_WRITES = 16;
 export const MAX_GLOB = 200;
+/**
+ * (Stage 12.6e, D653) Checks: the exact commands a read-only child (a subagent's spawn, a read-only node) may still run
+ * with bash, as written (src/plan.ts blockedReadOnly). At most MAX_CHECKS, each up to MAX_CHECK (a goal's
+ * MAX_GOAL_COMMAND, src/goals.ts).
+ */
+export const MAX_CHECKS = 8;
+export const MAX_CHECK = 2000;
+/** Checks trimmed, the same one once; a string: what is wrong with them (the caller's refusal says it). */
+export function normalizeChecks(list: unknown): string[] | string {
+  if (!Array.isArray(list) || !list.length) return "checks is a list of the exact commands it may run";
+  if (list.length > MAX_CHECKS) return `checks names ${list.length} commands; at most ${MAX_CHECKS}`;
+  const out: string[] = [];
+  for (const c of list) {
+    const t = typeof c === "string" ? c.trim() : "";
+    if (!t) return "a check is a command, not empty";
+    if (t.length > MAX_CHECK) return `a check is ${t.length} characters; at most ${MAX_CHECK}`;
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
 /** (Stage 12.0e, D613) Longest common text (characters): put before every node's brief, written once. */
 export const MAX_WORKFLOW_COMMON = 8000;
 /** Longest run name (longer ones are cut). */
@@ -44,6 +64,8 @@ export type WorkflowNodeInput = {
   thinking?: string;
   /** (Stage 12.0g, D615) It works in a git worktree of its own, made from the session folder's HEAD (src/workflows.ts). */
   worktree?: true;
+  /** (Stage 12.6e, D653) A read-only node's checks (normalizeChecks): its session's meta.checks. */
+  checks?: string[];
 };
 /** common (Stage 12.0e, D613): the text every node's brief starts with (the rules they share, written once). */
 export type WorkflowDef = { name?: string; common?: string; nodes: WorkflowNodeInput[] };
@@ -54,6 +76,7 @@ export const GRAPH_ERRORS = {
   bad_workflow: {}, empty_workflow: {}, too_many_nodes: {}, bad_node_id: {}, duplicate_node: {}, unknown_dependency: {},
   self_dependency: {}, cycle: {}, brief_too_long: {}, definition_too_long: {}, writes_required: {}, writes_on_read_only: {},
   bad_glob: {}, bad_toolset: {}, bad_model: {}, bad_thinking: {}, common_too_long: {}, bad_worktree: {},
+  bad_checks: {},
 } as const;
 export type GraphErrorCode = keyof typeof GRAPH_ERRORS;
 export type GraphError = { code: GraphErrorCode; node?: string; message: string };
@@ -208,7 +231,7 @@ export function nodeFingerprint(n: WorkflowNodeInput, common?: string): string {
     dependsOn: [...new Set(n.dependsOn ?? [])].sort(),
     writes: [...new Set(n.writes ?? [])].sort(),
     toolset: n.toolset ?? "all", model: n.model ?? null, thinking: n.thinking ?? null,
-    ...(common ? { common } : {}), ...(n.worktree ? { worktree: true } : {}),
+    ...(common ? { common } : {}), ...(n.worktree ? { worktree: true } : {}), ...(n.checks?.length ? { checks: n.checks } : {}),
   };
   return createHash("sha256").update(JSON.stringify(canon)).digest("hex");
 }
@@ -343,7 +366,15 @@ export function compileWorkflow(input: unknown, opts: CompileOptions): { ok: tru
       else if (toolset === "read-only") err("bad_worktree", `node ${who} is read-only: a worktree is for a node that changes files (a read-only node reads your folder)`, id || undefined);
       else worktree = true;
     }
-    nodes.push({ id, brief, ...(dependsOn.length ? { dependsOn } : {}), ...(writes.length && toolset === "all" ? { writes } : {}), ...(toolset !== "all" ? { toolset } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(worktree ? { worktree: true as const } : {}) });
+    // (Stage 12.6e, D653) checks: a read-only node's only
+    let checks: string[] | undefined;
+    if (n.checks !== undefined) {
+      const c = normalizeChecks(n.checks);
+      if (typeof c === "string") err("bad_checks", `node ${who}: ${c}`, id || undefined);
+      else if (toolset !== "read-only") err("bad_checks", `node ${who} has checks: they go with toolset read-only, the exact commands a read-only node may still run`, id || undefined);
+      else checks = c;
+    }
+    nodes.push({ id, brief, ...(dependsOn.length ? { dependsOn } : {}), ...(writes.length && toolset === "all" ? { writes } : {}), ...(toolset !== "all" ? { toolset } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(worktree ? { worktree: true as const } : {}), ...(checks ? { checks } : {}) });
   });
   briefs += common?.length ?? 0;
   if (briefs > MAX_WORKFLOW_BRIEFS) err("definition_too_long", `the briefs are ${briefs} characters together; at most ${MAX_WORKFLOW_BRIEFS}`);

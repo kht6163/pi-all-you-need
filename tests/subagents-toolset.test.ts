@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { blockedInPlanMode, blockedReadOnly, READ_ONLY, readOnlyCall } from "../src/plan.ts";
+import { blockedInPlanMode, blockedReadOnly, READ_ONLY, readOnlyCall, checksSection } from "../src/plan.ts";
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -72,6 +72,12 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
     expect(blockedReadOnly("write", {})).toBe("This session is read-only: The write tool can change things, so it is blocked. Read and use read-only commands, and say in your answer what should change.");
     expect(blockedReadOnly("bash", { command: "rm x" })).toBe("This session is read-only: This command is not a simple read-only one: it has the command `rm`, which is not one of the read-only commands (cat, head, tail, grep, rg, find, ls, git status/log/diff/show, …). Read and use read-only commands, and say in your answer what should change.");
     expect(READ_ONLY).toStartWith("This session is read-only: ");
+    // (Stage 12.6e, D653) the meta's checks: exactly those commands (trimmed) pass bash, nothing else; plan mode takes none
+    const meta = { toolset: "read-only", checks: ["echo ok > a.txt", "bun run t tests/a.test.ts"] };
+    const passes = (command: string) => blockedReadOnly("bash", { command }, meta) === undefined;
+    expect(["echo ok > a.txt", "  bun run t tests/a.test.ts\n", "echo ok > b.txt", "echo ok > a.txt && rm x", "echo ok > a.txt;", "bun run t tests/a.test.ts -t x", "ls"].map(passes)).toEqual([true, true, false, false, false, false, true]);
+    expect([blockedInPlanMode("bash", { command: "echo ok > a.txt" }, meta) !== undefined, readOnlyCall("bash", { command: "echo ok > a.txt" }, meta), blockedReadOnly("write", { path: "a.txt" }, meta) !== undefined]).toEqual([true, false, true]);
+    expect(checksSection(meta.checks)).toBe("You may also run exactly these commands with bash, as they are written; any other command stays blocked:\n- echo ok > a.txt\n- bun run t tests/a.test.ts");
     // (Stage 3.9x) the subagent tool: through the plan guard (src/subagents.ts holds it to the plan), never a read-only session's
     for (const action of ["spawn", "message", "stop", "list"]) {
       expect([action, readOnlyCall("subagent", { action }), blockedInPlanMode("subagent", { action }), blockedReadOnly("subagent", { action }) !== undefined]).toEqual([action, false, undefined, true]);
@@ -87,6 +93,7 @@ describe("the tool's schema and text", () => {
     expect(p.properties.toolset.anyOf.map((x: any) => x.const)).toEqual(["all", "read-only"]);
     expect(p.properties.toolset.description).toBe("spawn only: read-only: it reads and runs read-only commands (ls, grep, git log, ...) only; MCP tools are not blocked. Default all."); // (Stage 5.6j: shorter, -39)
     expect([p.properties.followUp.type, p.properties.followUp.description]).toEqual(["boolean", "message only: deliver after its current work instead of at its next pause."]);
+    expect(p.properties.checks.description).toBe("spawn with toolset read-only only: the exact commands it may still run (a test file, an e2e module), up to 8."); // (Stage 12.6e, D653)
     expect(p.required ?? []).not.toContain("toolset");
     expect(p.required ?? []).not.toContain("followUp");
     expect(SUBAGENT_GUIDE).toContain("spawn (name, message; the rest optional)"); // (Stage 5.6j: the schema says which are optional)
@@ -166,6 +173,24 @@ describe("a read-only subagent", () => {
     expect(existsSync(join(ws, `fork-${TAG}.txt`))).toBe(true);
     // the child itself stays read-only
     blocked(await runTool(ro, `STUB_TOOL:write ${JSON.stringify(w)}`), "write", w);
+
+    // (Stage 12.6e, D653) checks: read-only only, up to 8; the child runs exactly those, as written
+    const check = `echo checked > check-${TAG}.txt`;
+    t = await call(parent, { action: "spawn", name: "bad-checks", message: "x", checks: [check] });
+    expect([t.status, t.output]).toEqual(["error", "checks go with toolset read-only: the exact commands a read-only subagent may still run."]);
+    t = await call(parent, { action: "spawn", name: "bad-checks", message: "x", toolset: "read-only", checks: Array.from({ length: 9 }, (_, i) => `echo ${i}`) });
+    expect([t.status, t.output]).toEqual(["error", "checks names 9 commands; at most 8."]);
+    t = await call(parent, { action: "spawn", name: "checker", message: "hello", toolset: "read-only", checks: [` ${check} `, check] });
+    const ck = spawned(t);
+    expect(t.output).toStartWith(`Started checker (session ${ck}) on piayn-stub/stub, read-only, checks 1. `);
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.reports.some((x: any) => x.name === "checker")));
+    expect((await call(parent, { action: "list", name: "checker" })).output).toStartWith(`checker (session ${ck}, read-only, checks 1)`);
+    expect(await section(ck)).toBe(`read_only=${READ_ONLY}\n\n${checksSection([check])}`);
+    const other = `echo checked > other-${TAG}.txt`;
+    blocked(await runTool(ck, `STUB_BASH:${other}`), "bash", { command: other });
+    blocked(await runTool(ck, `STUB_BASH:${check} && rm notes.txt`), "bash", { command: `${check} && rm notes.txt` });
+    expect((await runTool(ck, `STUB_BASH:${check}`)).status).toBe("done");
+    expect([readFileSync(join(ws, `check-${TAG}.txt`), "utf8"), existsSync(join(ws, `other-${TAG}.txt`)), readFileSync(join(ws, "notes.txt"), "utf8")]).toEqual(["checked\n", false, "keep me\n"]);
   }, 90_000);
 });
 
@@ -177,6 +202,8 @@ describe("plan mode (Stage 3.9x, D182)", () => {
     expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
     let t = await call(parent, { action: "spawn", name: "scout", message: "look around", toolset: "all", thinking: "high" });
     expect([t.status, t.output]).toEqual(["done", expect.stringContaining(", read-only (plan mode is on). ")]);
+    // (Stage 12.6e, D653) plan mode runs no command but read-only ones: a spawn with checks is refused
+    expect(await call(parent, { action: "spawn", name: "checker", message: "x", toolset: "read-only", checks: ["bun run t x"] })).toMatchObject({ status: "error", output: "In plan mode a subagent runs no commands but read-only ones; give checks after the plan is approved." });
     const scout = spawned(t);
     const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 2 && reports(s).length >= 2 && s);
     expect(st.subagents.map((s: any) => [s.name, s.toolset])).toEqual([["doer", undefined], ["scout", "read-only"]]);

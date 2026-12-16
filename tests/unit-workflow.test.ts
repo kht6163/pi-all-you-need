@@ -36,12 +36,20 @@ describe("Stage 5.2f workflow definitions", () => {
         { id: "f", brief: "x", toolset: "everything" },
         { id: "g", brief: "x", toolset: "read-only", model: "no-slash" },
         { id: "h", brief: "x", toolset: "read-only", thinking: "ultra" },
+        // (Stage 12.6e, D653) checks: a read-only node's only, a list of up to 8 commands
+        { id: "i", brief: "x", writes: ["a.txt"], checks: ["bun run t tests/a.test.ts"] },
+        { id: "j", brief: "x", toolset: "read-only", checks: Array.from({ length: 9 }, (_, k) => `echo ${k}`) },
+        { id: "k", brief: "x", toolset: "read-only", checks: ["  "] },
       ],
     }, { levels });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     const got = new Set(r.errors.map((e) => e.code));
-    for (const c of ["bad_node_id", "duplicate_node", "self_dependency", "unknown_dependency", "brief_too_long", "writes_required", "writes_on_read_only", "bad_glob", "bad_toolset", "bad_model", "bad_thinking"]) expect(got.has(c as any)).toBe(true);
+    for (const c of ["bad_node_id", "duplicate_node", "self_dependency", "unknown_dependency", "brief_too_long", "writes_required", "writes_on_read_only", "bad_glob", "bad_toolset", "bad_model", "bad_thinking", "bad_checks"]) expect(got.has(c as any)).toBe(true);
+    expect(r.errors.filter((e) => e.code === "bad_checks").map((e) => e.message)).toEqual([
+      "node i has checks: they go with toolset read-only, the exact commands a read-only node may still run",
+      "node j: checks names 9 commands; at most 8", "node k: a check is a command, not empty",
+    ]);
     // four bad writes of e, each its own line; the good one passes
     expect(r.errors.filter((e) => e.code === "bad_glob" && e.node === "e").length).toBe(4);
     expect(graphErrorsText(r.errors)).toContain("- duplicate_node: node id a twice");
@@ -89,6 +97,8 @@ describe("Stage 5.2f workflow definitions", () => {
     expect(nodeFingerprint(a)).toBe(nodeFingerprint(b));
     expect(nodeFingerprint({ ...a, brief: "c" })).not.toBe(nodeFingerprint(a));
     expect(nodeFingerprint({ ...a, model: "p/m" })).not.toBe(nodeFingerprint(a));
+    expect(nodeFingerprint({ ...a, checks: ["x"] })).not.toBe(nodeFingerprint({ ...a, checks: ["y"] })); // (Stage 12.6e)
+    expect(ok({ nodes: [{ ...ro("v"), checks: [" bun run t x ", "bun run t x"] }] }).nodes[0]!.checks).toEqual(["bun run t x"]);
     const before = ok({ nodes: [ro("a"), ro("b", ["a"]), ro("c"), ro("d", ["c"])] });
     const after = ok({ nodes: [ro("a"), ro("b", ["a"]), { ...ro("c"), brief: "do c better" }, ro("d", ["c"]), ro("e", ["a"])] });
     expect(diffFingerprints(before.fp, after.fp)).toEqual({ unchanged: ["a", "b", "d"], changed: ["c"], added: ["e"], removed: [] });

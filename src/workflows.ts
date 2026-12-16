@@ -177,7 +177,7 @@ const unset = <O extends object>(o: O, k: keyof O) => { if (Object.hasOwn(o, k))
 /**
  * One scheduling pass over a parent's runs (pure over the documents' values; the scheduler's commit, tests). Pending and
  * queued nodes whose dependencies all completed start in order (runs in start order, nodes as defined; no slots since
- * Stage 10.9t), unless plan mode holds a writing node, a node at work writes overlapping files, or the run paused for a
+ * Stage 10.9t), unless plan mode holds a writing node (or one with checks), a node at work writes overlapping files, or the run paused for a
  * model failure; each started one becomes "running" here (the caller makes its child). A run with nothing at work and nothing
  * started skips the nodes behind a dead one (the cascade), then its status follows its nodes. Returns the started nodes.
  */
@@ -215,7 +215,8 @@ export function scheduleRuns(
         if (withId) set(n, "scopeWith", withId); else unset(n, "scopeWith");
       };
       if (run.pauseWhy === "model") { wait("model"); continue; }
-      if (o.planOn && nd.writes?.length) { wait("plan"); continue; }
+      // (Stage 12.6e, D653) a read-only node with checks runs commands: it waits for the plan too
+      if (o.planOn && (nd.writes?.length || nd.checks?.length)) { wait("plan"); continue; }
       const clash = nd.writes?.length && !nd.worktree ? atWork.find((w) => o.overlap(w.writes, nd.writes)) : undefined;
       if (clash) { wait("scope", clash.run === rid ? clash.id : `${clash.run}/${clash.id}`); continue; }
       startedHere++;
@@ -407,7 +408,7 @@ export function nodeLine(id: string, n: WorkflowNode, nd: WorkflowNodeInput | un
   if (n.state === "queued") {
     // (Stage 11.0b) no reason: an old document's slot wait, until the scheduler's next pass
     const w = waitOf(n);
-    return `- ${id}: queued${ago(n.queuedAt)}${w ? `: ${w === "scope" ? `after ${n.scopeWith} (same files)` : w === "plan" ? "plan mode: writes wait for the plan's approval" : "the run paused for a model failure"}` : ""}`;
+    return `- ${id}: queued${ago(n.queuedAt)}${w ? `: ${w === "scope" ? `after ${n.scopeWith} (same files)` : w === "plan" ? "plan mode: writes and checks wait for the plan's approval" : "the run paused for a model failure"}` : ""}`;
   }
   if (n.state === "pending") return `- ${id}: pending: needs ${(nd?.dependsOn ?? []).join(", ")}`;
   if (n.state === "skipped") return `- ${id}: skipped (needs ${n.skippedFor ?? "?"})`;
@@ -926,7 +927,8 @@ export function createWorkflows(deps: WorkflowDeps) {
               meta: deps.meta, parent: { sessionId: String(parentId), kind: "subagent", name }, projectId: pid, now,
               ...(model ? { model } : {}), cwd: cwd || undefined, instructions: deps.childInstructions(name), removeTools: deps.removeTools(),
               ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
-              extraMeta: { workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) } },
+              // (Stage 12.6e, D653) a read-only node's checks: the commands its read_only guard lets through
+              extraMeta: { workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) }, ...(nd.toolset === "read-only" && nd.checks?.length ? { checks: [...nd.checks] } : {}) },
             });
             if (n.sessionId) {
               // (Stage 11.4y, D577) the earliest beyond the 5 kept named in defs.pruned, for the parent's delete
@@ -1021,8 +1023,9 @@ export function createWorkflows(deps: WorkflowDeps) {
   const OPS_LINE = "Operations: send, retry, cancel, amend (op guide has their form).";
   const FIX = "Fix them all and send the whole definition again (op guide's Definition paragraph tells the form).";
   /** Plan mode (D182): a workflow explores only until the plan is approved (src/plan.ts; the scheduler holds writing nodes too). */
-  const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only");
-  const PLAN_MODE = "plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.";
+  // (Stage 12.6e, D653) a read-only node with checks runs commands: not in plan mode either
+  const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only" || n.checks?.length);
+  const PLAN_MODE = "plan_mode: plan mode is on: every node must be toolset read-only, without checks, until the user approves the plan.";
   /** (Stage 12.0g, D615) Why the worktree nodes of `nodes` cannot have worktrees in the session's project (a line), or "". */
   const worktreesRefused = async (meta: any, nodes: readonly WorkflowNodeInput[]): Promise<string> => {
     const ids = nodes.filter((n) => n.worktree).map((n) => n.id);

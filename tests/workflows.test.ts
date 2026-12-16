@@ -85,6 +85,11 @@ describe("the pure parts", () => {
     runs = fresh();
     expect(scheduleRuns(runs, defs, { planOn: true, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "d" }]);
     expect(runs.wf1!.nodes.a).toMatchObject({ state: "queued", waitsFor: "plan" });
+    // (Stage 12.6e, D653) a read-only node with checks runs commands: it waits too
+    const chk: any = { wf3: { def: { nodes: [{ id: "v", brief: "x", toolset: "read-only", checks: ["bun run t x"] }] } } };
+    const one: Record<string, WorkflowRun> = { wf3: { gen: 1, round: 1, status: "running", createdAt: 3, waves: 1, nodes: { v: { state: "pending", wave: 1, attempt: 1 } } } };
+    expect(scheduleRuns(one, chk, { planOn: true, now: 5, overlap: writesOverlap })).toEqual([]);
+    expect(one.wf3!.nodes.v).toMatchObject({ state: "queued", waitsFor: "plan" });
     // a fails while d still runs: b is not skipped yet (quiet only); once d ended, b is skipped and the run failed
     runs = fresh();
     runs.wf1!.nodes.a!.state = "failed"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "running";
@@ -143,7 +148,7 @@ describe("the pure parts", () => {
     ];
     expect(lines).toEqual([
       "- a: queued 5 s: after b (same files)",
-      "- a: queued 5 s: plan mode: writes wait for the plan's approval",
+      "- a: queued 5 s: plan mode: writes and checks wait for the plan's approval",
       "- a: queued 5 s: the run paused for a model failure",
       "- a: completed (session 7, attempt 2) -> .piayn/workflows/wf1/a.md",
       "- a: running (session 7), 10 s",
@@ -453,7 +458,9 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     const parent = await newSession(c);
     expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
     let t = await call(parent, wf("start", { nodes: [{ id: "w", brief: "x", writes: ["a.txt"] }] }));
-    expect(t.output).toBe("plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.");
+    expect(t.output).toBe("plan_mode: plan mode is on: every node must be toolset read-only, without checks, until the user approves the plan.");
+    t = await call(parent, wf("start", { nodes: [{ id: "v", brief: "x", toolset: "read-only", checks: ["bun run t x"] }] })); // (Stage 12.6e, D653)
+    expect(t.output).toStartWith("plan_mode: ");
     t = await call(parent, wf("start", { nodes: [{ id: "look", brief: "just look", toolset: "read-only" }] }));
     expect(t.output).toStartWith("Started workflow wf1");
     await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
@@ -471,9 +478,14 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
 
   test("message and stop refuse a node (the workflow action is its way); list names its run; the section leaves nodes out", async () => {
     const parent = await newSession(c);
-    await call(parent, wf("start", { nodes: [{ id: "x", brief: "hello", toolset: "read-only" }] }));
+    const check = `echo node > node-check-${TAG}.txt`;
+    await call(parent, wf("start", { nodes: [{ id: "x", brief: "hello", toolset: "read-only", checks: [check] }] }));
     const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     const x = kid(st, "wf1-x").id;
+    // (Stage 12.6e, D653) its checks: the exact command passes its read_only guard (a redirect: else blocked)
+    await send(c, x, `STUB_BASH:${check}`);
+    await poll("the node's check ran", async () => existsSync(join(folder(), `node-check-${TAG}.txt`)), { ms: 15_000, every: 50 });
+    await until(x, (s) => !s.busy);
     expect((await call(parent, { action: "message", name: "wf1-x", message: "more" })).output).toBe("wf1-x is node x of workflow wf1: use the workflow action (op send to give it more, op cancel to stop it).");
     expect((await call(parent, { action: "stop", name: "wf1-x" })).output).toStartWith("wf1-x is node x of workflow wf1");
     expect((await call(parent, { action: "list", name: "all" })).output).toBe(`wf1-x (session ${x}, read-only, workflow wf1, node x): idle`);

@@ -41,7 +41,7 @@ import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitl
 import { SessionActivity } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
-import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, registerOpenTool } from "./plan.ts";
+import { blockedInPlanMode, blockedReadOnly, PLANNING, PLANNING_TODO, READ_ONLY, checksSection, registerOpenTool } from "./plan.ts";
 import { allDone, messageText, parseChecklist, ProgressDoc, progressRow, shownList, todoAllDone, type ProgressLists, type ProgressRow } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
 import { createSessionHistoryTool, recallRequest, SESSION_HISTORY_EXTENSION } from "./recall.ts"; // the session_history tool (Stage 12.6d, D652)
 import { createTodoTool, reopenTodo, TODO_EXTENSION, todoSection } from "./todo.ts"; // the todo tool and its prompt section (Stage 11.9r, D598, D599; replaced the progress tool, D275)
@@ -598,7 +598,8 @@ export async function openAgent(opts: AgentOptions) {
   toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // A read-only session (Stage 3.4v, D112: a subagent spawned with toolset read-only, meta.toolset): plan mode's policy
   // in its own words (plan.ts: the section text and the block text), always on: no approval lifts it, a fork drops it
-  prompt.register("read_only", { order: 23, render: async (input: any) => (await sectionMeta(input))?.toolset === "read-only" ? READ_ONLY : undefined });
+  // (Stage 12.6e, D653) with its checks' line when it has some
+  prompt.register("read_only", { order: 23, render: async (input: any) => { const m = await sectionMeta(input); if (m?.toolset !== "read-only") return undefined; const c = checksSection(m.checks); return c ? `${READ_ONLY}\n\n${c}` : READ_ONLY; } });
   toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? (scratchWrite(String(call?.name), call?.arguments ?? {}, meta) ? undefined : blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta)) : undefined }); // (Stage 12.0e, D613: a node's scratch folder is its own)
   // A workflow node (Stage 5.2i, D276, src/workflows.ts): its write and edit calls stay inside its writes (a bash command is not checked)
   // (Stage 5.6j, D293: a workflow node's writes and, since, a subagent's its spawn named: one guard)
