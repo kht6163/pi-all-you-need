@@ -2435,9 +2435,8 @@ rules once by pointing at the `subagent` tool's (a shorter prompt); with `subage
 sessions, so the sidebar shows them nested under their lead's row (one level; a lead's row can be folded). When a
 member's run that took the lead's message (its start or a send) ends, its final answer (at most 6,000 characters), why
 it failed, or that it was stopped comes back to the lead by itself as a team message marked so; a member's run that a
-person or another member started tells the lead nothing, and these answers count toward the team's 20 messages without
-you (over it they wait until you write or press Continue); the notice that your Stop held the lead's message (see Busy
-input) does not. Which models
+person or another member started tells the lead nothing. A team has no cap on how many messages it sends without you:
+watch it in the list, and stop it (Stop in a session, or turn the team off) when it goes in circles. Which models
 subagents and members may use is a list you keep in settings > Models. A subagent or member thinks at its session's
 level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
 else its lowest. A spawn may name `writes` (paths or globs from its folder, up to 16): the subagent's write and edit
@@ -2472,8 +2471,7 @@ as a sheet from the bottom); the background and agents cells show only while the
 folded to its rail, under the right panel or the Work map); a cell with nothing goes, and with none there is no line. Under the agents its **명령**
 (Commands) group lists the agent's running background tasks (a row opens its output) and a running `!cmd` (a row
 goes to Stop on the bar above the composer), each with how long it has run. It lists each one
-with its state and model, groups a workflow's nodes under its run and the team under its relay count (with Continue
-when paused), and gives a working one the line "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each
+with its state and model, groups a workflow's nodes under its run and the team under its own head, and gives a working one the line "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each
 second), a failed one its error, the others what they were asked; a row's link previews that session, its ⋯ opens its
 session menu, and the session menu's, the project menu's and the launcher's Subagents open the right panel's
 **에이전트** (Agents) tab (a phone: the sheet).
@@ -2515,7 +2513,7 @@ output; a wait for a provider's limit or for your answer does not count, nor tim
 marked stalled (the board, the tool's `list`, Running now and the Priority view all show that one mark) and reported to its parent
 once, as a "stalled" report that wakes an idle parent; nothing is stopped, and it is told again only after it made
 progress and stalled once more. A team member at work (whoever started its run) is watched the same way: its lead gets
-one team message from it, marked "no progress", which does not count toward the team's 20 messages. While one is
+one team message from it, marked "no progress". While one is
 stalled, Running now shows a "No progress" pill (its own row for a team member, its parent's row for a subagent), and
 the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working,
 and the mark goes by the watch's next look (within a minute) once it makes progress. The watch looks once as the server

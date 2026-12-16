@@ -8,7 +8,7 @@
 // the hooks as before (state 189, sessionOpen 189, sessionClose 159, deleteConfirm 22, launcher 69, sessionMenu 69,
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
-// name) from the state. app.d/teams.js draws the team's own parts (message cards, the relay bar).
+// name) from the state. app.d/teams.js draws the team's own parts (message rows).
 // (Stage 8.9h, D438) The parent line (place log.afterForked) and the sheet (layers) are parts of the app's one root.
 import { hook } from "../../core/hub.ts";
 import { overlay } from "../../core/layers.ts";

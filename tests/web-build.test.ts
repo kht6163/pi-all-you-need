@@ -581,7 +581,7 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     for (const f of ["web/features/find/logic.ts", "web/features/ctx/dialog.ts", "web/features/ctx/flows.ts", "web/features/ctx/panel.ts", "web/features/cleanup/lines.ts", "web/features/cleanup/plan.ts", "web/lib/pip-rows.ts", "web/lib/peek.ts"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
     for (const f of ["web/features/find/late.ts", "web/features/ctx/late.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, true]);
     // (Stage 12.1e, W9) the parts of the conditional features (their index.ts registers them as lazy parts): background's
-    // panel frame, log row and row mark; a team message's row, the paused card and Continue; PiP's button, panel place and
+    // panel frame, log row and row mark; a team message's row; PiP's button, panel place and
     // quotes' buttons; SSH's picker group and projects line; the design pill
     for (const f of ["web/features/background/BgParts.tsx", "web/features/teams/Team.tsx", "web/features/pip/Host.tsx", "web/features/pip/QuoteParts.tsx", "web/features/ssh/Outside.tsx", "web/features/design/Pill.tsx"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
     // (Stage 11.4i) the e2e's window.__piayn (its getters, window.PiaynLib) is its own chunk, put on by boot once it is

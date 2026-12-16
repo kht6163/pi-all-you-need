@@ -95,7 +95,7 @@ describe("team start {model}", () => {
     // Stage 7.1e: both back before the section below: under load a member's run and its reporter end after the lead's,
     // so call() returned with an answer on its way, which landed after the section's message and was the lead's last)
     st = await until(c, lead, (s) => !s.busy && backs(s) === 2 && s);
-    expect([members(st), st.team.relay.sent >= 1, cards(st)]).toEqual([[["local", undefined], ["same", undefined]], true, 2]);
+    expect([members(st), cards(st)]).toEqual([[["local", undefined], ["same", undefined]], 2]);
 
     // the owner allows one: the section names team members too (both switches on), a start may name it
     expect(await setList(c, KEY, true)).toEqual([KEY]);
@@ -124,7 +124,7 @@ describe("team start {model}", () => {
     t = await call(c, lead, { action: "start", name: "texty", message: "x", model: ` ${OAUTH} ` });
     expect([t.status, t.output]).toEqual(["error", `${OAUTH} cannot be used now: its provider is not set up. Stop and tell the user; do not use another model instead.`]);
     st = await state(c, lead);
-    expect([members(st).map((m: any) => m[0]), st.team.relay.sent, cards(st)]).toEqual([["local", "same", "remote"], 0, 3]);
+    expect([members(st).map((m: any) => m[0]), cards(st)]).toEqual([["local", "same", "remote"], 3]);
     // the refused name is free: a start without a model takes it
     t = await call(c, lead, { action: "start", name: "texty", message: "hi" });
     expect(t.status).toBe("done");

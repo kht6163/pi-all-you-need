@@ -37,7 +37,7 @@ describe("ui-commands", () => {
 
 describe("ui-teams", () => {
   test("the team message card, its bar, the relay count, the peers, the sidebar's marks have their rules", () => {
-    expect(noRule(["div.tm-msg", "div.tm-msg > .tm-head", ".tm-bar", ".tm-bar[hidden]", ".sa-rows .sa-group", ".sa-rows .tm-group .tm-relay-count[data-paused=true]", ".tm-peer[data-status=working]", ".s-team", ".s-team.lead"])).toEqual([]);
+    expect(noRule(["div.tm-msg", "div.tm-msg > .tm-head", ".sa-rows .sa-group", ".tm-peer[data-status=working]", ".s-team", ".s-team.lead"])).toEqual([]);
   });
 });
 

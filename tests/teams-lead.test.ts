@@ -138,7 +138,6 @@ describe("team stop (Stage 9.5e, D450)", () => {
       // the member: idle, nothing queued, the note; the lead: nothing counted, its list says it
       const ms = await pollState(c, m, (x) => !x.busy && !(x.items ?? []).some((i: any) => i.queued) && (x.items ?? []).some((i: any) => i.type === "note" && i.code === "team_stopped_why") && x, { ms: 10_000 });
       expect(ms.items.filter((i: any) => i.type === "note" && i.code?.startsWith("team_stopped")).map((i: any) => [i.params, i.text])).toEqual([[{ why: "the plan changed" }, "The team's lead stopped this session's work: the plan changed"]]);
-      expect((await stateOf(c, lead)).team.relay.sent).toBe(0); // (the person's message that asked for it reset the count; the stop counted nothing)
       const l = await team(lead, { action: "list" });
       expect(String(l.output)).toMatch(new RegExp(`^stop-w \\(session ${m}\\): idle, stopped by you at \\d\\d:\\d\\d UTC \\(the plan changed\\)$`, "m"));
       // no report for the stopped run nor the withdrawn message (a report goes out within 50 ms here: half a second of none)

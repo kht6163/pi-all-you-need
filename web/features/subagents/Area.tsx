@@ -1,7 +1,7 @@
 // The open session's subagents, team members and workflow nodes (Stage 5.8v, D321: the area; Stage 10.0d, D471, F26:
 // the overview's "Agents" group — was a third column #lp and a phone's line #lp-line). The overview's tab (web/features/
 // overview, its slot "overview") drew OvGroup (Stage 12.3d: the Agents tab AgentsTab, below): the counts, the rows (#sa-rows: one group per kind — a workflow's nodes
-// under its run; the team's with its relay count n/m and, paused, Continue), each with its state and, working, its
+// under its run; the team's), each with its state and, working, its
 // progress line (5.2c: turn, what it does, its time ticking), the model and read-only chips; a row's link previews its
 // session, its ⋯ is its session menu; the board's link at its end. A phone's sheet (#lp-sheet, LpSheet.tsx) draws the
 // same body (Subagents in the menus). A session with none: no group. ↑ ↓ move between the rows' links.
@@ -22,7 +22,6 @@ import { bg, openBg, pillCount } from "../background/store.ts";
 import { clockNow, every, useNow } from "../../core/tick.ts";
 import { fmtElapsed } from "../../lib/core-tools.ts";
 import { page } from "../../core/page-ref.ts";
-import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, UiSeg } from "../../ui/controls.tsx";
@@ -115,7 +114,6 @@ export function Body({ list, flat, counts: withCounts = true, empty, after }: { 
   const progress = useStore(saStore, (s) => s.progress);
   const sstate = useStore(stores().session, (s) => s.state);
   const results = useMemo(() => saResultsOf(sstate), [sstate]); // (the open session's state: its reports)
-  const relay = useStore(saStore, (s) => s.relay);
   useStore(wf, (s) => s.runs);
   const children = list ?? all;
   const wfg = wfListGroups(all, t); // (Stage 5.2l: a workflow's nodes, grouped by run)
@@ -123,7 +121,6 @@ export function Body({ list, flat, counts: withCounts = true, empty, after }: { 
   const shown = new Set(children);
   const subs = flat ? children : children.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = flat ? [] : children.filter(saTeam);
   const runs = flat ? [] : wfg.map((g) => ({ head: g.head, rows: all.filter((s) => g.ids.includes(s.id) && shown.has(s)) })).filter((g) => g.rows.length);
-  const teamHead = !flat && !!relay?.paused && all.some(saTeam); // (a paused team's head: its Continue)
   const key = saTitleKey(all);
   const counts = withCounts ? subagentGroupText(subagentGroupCounts(children)) : "";
   const row = (s: Child) => <Row s={s} inRun={inRun.has(s.id)} progress={progress[s.id]} result={results[s.id]} key={`${s.kind || "sub"}:${s.id}`} />;
@@ -141,17 +138,10 @@ export function Body({ list, flat, counts: withCounts = true, empty, after }: { 
       {withCounts ? <p className="sa-counts" id="sa-counts" hidden={!counts}>{counts}</p> : null}
       <ul className="ln-list sa-rows" id="sa-rows" aria-label={t(key === "sa.list" ? "sa.listLabel" : "team.listLabel")}>
         {/* one group per kind when both are there (Stage 3.3g); a workflow's nodes under its run (Stage 5.2l) */}
-        {subs.length && (team.length || runs.length || teamHead) ? <li className="sa-group">{t("sa.group")}</li> : null}
+        {subs.length && (team.length || runs.length) ? <li className="sa-group">{t("sa.group")}</li> : null}
         {subs.map(row)}
         {runs.flatMap((g) => [<li className="sa-group wf-group" key={`wf:${g.head}`}>{g.head}</li>, ...g.rows.map(row)])}
-        {/* (Stage 12.3d) a paused team's head (its Continue) also with none of its members at work */}
-        {team.length || teamHead ? (
-          <li className="sa-group tm-group">
-            <span>{t("team.group")}</span>
-            {relay ? <span className="tm-relay-count" data-paused={relay.paused ? "true" : undefined}>{t("team.relay", { sent: relay.sent, max: relay.max })}</span> : null}
-            {relay && relay.paused ? <button className="btn btn-outline btn-sm tm-resume tm-resume-list" type="button" title={t("team.resumeTitle")} onClick={(e) => void teamResume(e.currentTarget)}>{t("team.resume")}</button> : null}
-          </li>
-        ) : null}
+        {team.length ? <li className="sa-group tm-group"><span>{t("team.group")}</span></li> : null}
         {team.map(row)}
         {children.length ? null : <li className="ln-empty">{empty ?? t("sa.none")}</li>}
       </ul>

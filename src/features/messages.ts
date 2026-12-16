@@ -87,7 +87,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
         try {
           const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
           if (g.refuse) return g.refuse;
-          await notePersonMessage(String(conv.id)); // a person writes (Agent Teams' relay count, as a message)
+          await notePersonMessage(String(conv.id)); // a person writes (as a message)
           const r = await agent.callAgent(conv, def.name, work, body.text, mark);
           if ("refuse" in r) return json(...refusalReply(refuse(Refusal, "agent_call_refused", r.refuse, { status: 409, params: { name: def.name } }), "none"));
           return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
@@ -117,7 +117,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
-      await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
+      await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage)
       // (Stage 6.0t, D337) the time-gap note may follow it (not an Interrupt's; sendMessage decides: placed at once only)
       const timeGap = interrupt ? undefined : agent.timeGap(String(conv.id));
       const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about, ...(timeGap ? { timeGap } : {}) });

@@ -93,7 +93,6 @@ export type Ports = {
   syncTab(): void;
   tagsFromExtList(body: unknown): void;
   targetReady(): Promise<unknown> | null;
-  teamResume(b?: unknown): Promise<void>;
   tookSession(r: unknown, pid: string): boolean;
   transcriptDraw(take: () => unknown): boolean;
   userFold(key: string, text: string | null): void;

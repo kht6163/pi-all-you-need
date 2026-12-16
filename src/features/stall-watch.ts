@@ -11,7 +11,7 @@
  * through the parent's courier, which wakes an idle parent; one batch for one look). A wait for a person (Ask) or for a
  * provider's limit is no stall and no quiet time (a member that waits stays watched). A message to it starts its wait
  * over (ChildRecord.askedAt, TeamMember.askedAt). A team member's news goes to its lead (agent.tellTeamStalled -> teams.ts
- * tellStalled: the mark, then a team message from it, note "stalled", not counted toward the relay count).
+ * tellStalled: the mark, then a team message from it, note "stalled").
  *
  * Each look also gives agent.activity the sessions stalled now (Stage 5.0j: the rows' and Running now's marks, the
  * Priority view's Needs you; Stage 5.6a, D291: the subagents board's and the subagent tool's list's too, which no

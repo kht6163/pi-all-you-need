@@ -14,7 +14,7 @@ import { asideOpen, asideRefresh, openAside } from "../aside/aside.ts";
 import { bg, pillCount } from "../background/store.ts";
 import { liveShown } from "../transcript/shown.ts";
 import { linkedProgressOf, subagentCounts, subagentGroupCounts, subagentGroupText, subagentList, subagentParent, subagentRunFold } from "../../lib/subagents.ts";
-import { teamMembers, teamOf, teamParent } from "../../lib/teams.ts";
+import { teamMembers, teamParent } from "../../lib/teams.ts";
 
 
 /** A linked session of the open one (lib subagentList / teamMembers). */
@@ -25,8 +25,6 @@ export type SaState = {
   progress: Record<string, any>;
   /** The open child's parent line (lib subagentParent / teamParent), null when it is none. */
   parent: any;
-  /** The open lead's relay count ({sent, max, paused}), or null. */
-  relay: { sent: number; max: number; paused?: boolean } | null;
   /** (Stage 10.4m) The open session's running "!cmd" (state.shell.running), or null. */
   shell: { command: string; at?: number; id?: string; context?: boolean } | null;
   /** Counts the fold's changes (the fold itself is read from the storage and the screen's width). */
@@ -34,7 +32,7 @@ export type SaState = {
   /** The chat's cards' groups by their row's key (saSyncCards: a new object, so every card draws again; a state's: only when they changed, Stage 12.1l). */
   runs: Record<string, { run: SaRun | null; fold: boolean }>;
 };
-export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, shell: null, fold: 0, runs: {} }));
+export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, shell: null, fold: 0, runs: {} }));
 const get = () => saStore.getState();
 /** A phone's sheet of the area. */
 export const sheetStore = createStore<SheetState>(() => sheetClosed());
@@ -122,7 +120,7 @@ export function saSheetClose(refocus = false): void {
  * (Stage 12.1l) The store takes `patch` (drawn before it returns) unless it changes nothing: its JSON is that of the last
  * patch of this `part` and the store still holds those values (the JSON of what it has now — nothing set or changed them
  * meanwhile: saClear, setSaChildren, a step's child changed in place). JSON, not references: the patch's values are
- * new objects on each state, and the state's own (shell, relay) may be changed in place. A state that changed nothing
+ * new objects on each state, and the state's own (shell) may be changed in place. A state that changed nothing
  * here (most of a stream's) draws nothing and tells no subscriber.
  */
 const lastSet = new Map<string, string>();
@@ -144,10 +142,9 @@ export function syncSubagents(state: unknown): void {
   const ended = new Map<string, number>(raw.filter((s) => s && Number.isSafeInteger(s.answeredAt) && s.answeredAt > 0).map((s) => [String(s.id), s.answeredAt]));
   const children: Child[] = on ? [...subagentList(state).map((c: Child) => (ended.has(c.id) ? { ...c, endedAt: ended.get(c.id) } : c)), ...teamMembers(state)] : [];
   const progress = on ? linkedProgressOf(state) : {};
-  const tm = on && state ? teamOf(state) : null;
   const run = on && state ? (state as { shell?: { running?: SaState["shell"] } }).shell?.running : null;
   const shell = run && typeof run.command === "string" ? run : null;
-  setChanged("linked", { children, progress, shell, relay: tm && tm.role === "lead" ? tm.relay : null });
+  setChanged("linked", { children, progress, shell });
   syncCards(on ? state : null, false);
   saSyncArea();
   saSyncParent(state);
@@ -156,7 +153,7 @@ export function syncSubagents(state: unknown): void {
 /** A session opened or closed: none yet. */
 export function saClear(): void {
   shownState = null;
-  flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, shell: null, runs: {} }));
+  flushSync(() => saStore.setState({ children: [], progress: {}, shell: null, runs: {} }));
   saSyncArea();
   saSyncParent(null);
   syncAgentsTab(false);

@@ -1,10 +1,10 @@
 // related: whole-tree web/features/teams/ web/features/subagents/
 // Agent Teams in the UI (Stage 3.3g, D97): lib.d/teams.js (the state's team read safely: a lead's members as linked
-// sessions of kind "team", a member's line, the paused relay), the team.* / ext.teams.* texts in every language,
-// web/features/teams (Stage 8.6j; was app.d/teams.js: the team message card, the paused bar with Continue, the row
+// sessions of kind "team", a member's line), the team.* / ext.teams.* texts in every language,
+// web/features/teams (Stage 8.6j; was app.d/teams.js: the team message card, the row
 // marks and a lead's delete lines — on the components: tests/web-teams.test.tsx; here their texts, CSS, numbers) and what
 // app.d/subagents.js does for a team (the start card "team-member" through the same card, the pill and the list counting
-// both kinds, a group per kind with the relay count and Continue, a member's line with its lead and the others), on a
+// both kinds, a group per kind, a member's line with its lead and the others), on a
 // fake DOM and in the source; CSS and CSP. Stage 3.4w (D113): the users icon (in index.html's sprite once; the kind's icon
 // everywhere), the sidebar's marks (hook sessionRow 12: a member's row by its link, a lead's by its listed members), a
 // lead's delete confirmation lines (hook deleteConfirm 12: GET /team) and the open session's subagents' line (22).
@@ -30,24 +30,20 @@ const LEAD_STATE = { team: { role: "lead", members: [{ name: "rev", id: "5", sta
 const MEMBER_STATE = { team: { role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false }, members: [{ name: "b", id: "7", status: "idle" }, { name: "c", id: "8", status: "deleted" }], relay: { sent: 3, max: 20, paused: false } } };
 
 describe("lib.d/teams.js", () => {
-  test("teamOf: only a well-formed team, members checked, unknown statuses idle, the relay clamped", () => {
-    expect(UI.teamOf(LEAD_STATE)).toEqual({ role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "odd", id: "6", status: "idle" }], relay: { sent: 20, max: 20, paused: true } });
+  test("teamOf: only a well-formed team, members checked, unknown statuses idle, an old server's relay count dropped (Stage 12.6g)", () => {
+    expect(UI.teamOf(LEAD_STATE)).toEqual({ role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "odd", id: "6", status: "idle" }] });
     expect(UI.teamOf(MEMBER_STATE)).toMatchObject({ role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false } });
-    expect(UI.teamOf({ team: { role: "lead", members: [], relay: { sent: 99, max: 20 } } }).relay).toEqual({ sent: 20, max: 20, paused: false });
     expect([UI.teamOf(null), UI.teamOf({}), UI.teamOf({ team: { role: "x" } }), UI.teamOf({ team: { role: "member", lead: { id: "../1" } } })]).toEqual([null, null, null, null]);
   });
-  test("teamMembers (a lead's, kind team, with what each was asked), teamParent (a member's: its lead, the others not deleted), teamPaused, keys", () => {
+  test("teamMembers (a lead's, kind team, with what each was asked), teamParent (a member's: its lead, the others not deleted), keys", () => {
     expect(UI.teamMembers(LEAD_STATE)).toEqual([{ kind: "team", name: "rev", id: "5", status: "working", asked: "look" }, { kind: "team", name: "odd", id: "6", status: "idle" }]);
     expect([UI.teamMembers(MEMBER_STATE), UI.teamMembers({}), UI.teamMembers(null)]).toEqual([[], [], []]);
     // a member on another model (Stage 3.4t): {provider, modelId} passed when both are non-empty strings, else dropped
-    const withModels = (models: unknown[]) => UI.teamMembers({ team: { role: "lead", members: models.map((model, i) => ({ name: `m${i}`, id: String(i + 1), status: "idle", model })), relay: { sent: 0, max: 20 } } }).map((m: any) => m.model);
+    const withModels = (models: unknown[]) => UI.teamMembers({ team: { role: "lead", members: models.map((model, i) => ({ name: `m${i}`, id: String(i + 1), status: "idle", model })) } }).map((m: any) => m.model);
     expect(withModels([{ provider: "stub-key", modelId: "stub-key-model", extra: 1 }, { provider: "", modelId: "x" }, { provider: "p" }, "p/x", null])).toEqual([{ provider: "stub-key", modelId: "stub-key-model" }, undefined, undefined, undefined, undefined]);
     expect(UI.teamParent(MEMBER_STATE)).toEqual({ kind: "team", sessionId: "4", name: "rev", title: "Lead", gone: false, peers: [{ name: "b", id: "7", status: "idle" }] });
     expect(UI.teamParent({ team: { ...MEMBER_STATE.team, lead: { id: "4", gone: true } } })).toMatchObject({ gone: true, peers: [] });
     expect([UI.teamParent(LEAD_STATE), UI.teamParent(null)]).toEqual([null, null]);
-    expect([UI.teamPaused(LEAD_STATE), UI.teamPaused(MEMBER_STATE), UI.teamPaused(null)]).toEqual([{ sent: 20, max: 20 }, null, null]);
-    // a member whose lead is gone: the team is over, no Continue
-    expect(UI.teamPaused({ team: { ...MEMBER_STATE.team, lead: { id: "4", gone: true }, relay: { sent: 20, max: 20, paused: true } } })).toBeNull();
     expect([UI.teamStatusKey("working"), UI.teamStatusKey("deleted"), UI.teamStatusKey("x")]).toEqual(["team.status.working", "team.status.deleted", "team.status.idle"]);
   });
 });
@@ -69,7 +65,7 @@ describe("the page", () => {
     const gone = { en: "Nothing comes back by itself", ko: "아무것도 저절로 돌아오지 않고", ja: "自動では何も戻らず", "zh-CN": "不会自动返回任何内容" } as Record<string, string>;
     for (const l of Object.keys(said)) {
       const d = dicts[l]!["ext.teams.desc"]!;
-      expect([l, d.includes(said[l]!), d.includes(gone[l]!), d.includes("20")]).toEqual([l, true, false, true]);
+      expect([l, d.includes(said[l]!), d.includes(gone[l]!), d.includes("20")]).toEqual([l, true, false, false]); // (Stage 12.6g, D656: no pause at 20)
     }
   });
 

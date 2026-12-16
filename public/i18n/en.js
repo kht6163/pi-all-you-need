@@ -4781,7 +4781,6 @@
     "team.listLinked": "Linked sessions",
     "team.listLabel": "This session's linked sessions",
     "team.group": "Team",
-    "team.relay": "{sent} of {max} messages without you",
     "team.parent": "Team member “{name}” of {title}",
     "team.parentGone": "Team member “{name}”; the team's lead was deleted",
     "team.peers": "The other members",
@@ -4795,18 +4794,11 @@
     "team.noteTitle": "Sent by itself: the end of the member's run that took the lead's message, or that it made no progress for a while",
     "team.lead": "the lead",
     "team.cut": "Only the start is shown; Export has the whole message",
-    "team.paused": "The team sent {max} messages without you and is paused. Write in any of its sessions, or continue.",
-    "team.resume": "Continue",
-    "team.resumeTitle": "Let the team send messages again",
-    "team.resumed": "The team can send messages again",
-    "team.resumeFailed": "Could not resume the team",
     "team.verb": "Member", // SHORT
     "team.sent": "Sent", // SHORT
     "team.got": "Got", // SHORT
-    "team.stuck": "The team paused", // SHORT
-    "team.write": "Write to the team",
     "ext.teams.title": "Agent teams",
-    "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. When a member's run that took the lead's message ends, its answer comes back to the lead by itself; 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
+    "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. When a member's run that took the lead's message ends, its answer comes back to the lead by itself. Off: the tool is taken away (the team's sessions stay).",
     "ext.team-lead.title": "Team lead",
     "ext.team-lead.desc": "Works while Agent teams is on. A session you talk to leads: it answers you first, hands long work to team members (you can follow and steer them in their sessions), and reads their answers without running their checks again or adding reviews you did not ask for. Members follow the lead's newest message. Off: a session works as before, and members get no worker lines.",
     "note.team_stopped": "The team's lead stopped this session's work.",

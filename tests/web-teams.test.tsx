@@ -3,8 +3,7 @@
 // fake vanilla helpers (api, notice, knownSessions, refreshSessions; the Markdown is web/features/rich). Moved here from
 // tests/ui-teams.test.ts's fake-DOM runs of app.d/teams.js: the team message card (from a link to the sender / the
 // lead, to, the note badge, the time, Original pressed: the whole text as the model got it, the Markdown in this
-// session, the cut note), Continue (POST the resume, the notice; its button off meanwhile) and the paused bar above the
-// notice, the open session's unlisted members bringing the list again once, the sidebar's marks (a member's row with
+// session, the cut note), no paused bar over the notice (Stage 12.6g), the open session's unlisted members bringing the list again once, the sidebar's marks (a member's row with
 // its lead's title or #id, a lead's with its listed members, counted again only when a list is replaced, the row
 // link's tooltip) and a lead's delete lines (GET /team: who goes, who stays; the open session's state decides for it).
 // Chrome: tests/e2e.d/teams.ts.
@@ -42,17 +41,13 @@ const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView } = await import("../web/features/transcript/views.ts");
 const { list: slotParts } = await import("../web/core/slots.ts");
 const M = await import("../web/features/teams/marks.tsx");
-const { port } = await import("../web/core/ports.ts");
-const provided = { teamResume: port("teamResume") } as Record<string, (...a: any[]) => any>;
-// (Stage 8.9f, D438) #notice-host's parts: the bar (order 10) and, as the composer's notice line, a stand-in #notice (20)
+// (Stage 8.9f, D438) #notice-host's parts: as the composer's notice line, a stand-in #notice (20)
 const { part } = await import("../web/core/places.tsx");
 part("notice-host", () => <p id="notice" className="notice" hidden />, { order: 20 });
-let bar: HTMLElement;
 const LEAD_STATE = (paused: boolean) => ({ items: [], team: { role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "new", id: "9", status: "idle" }, { name: "gone", id: "10", status: "deleted" }], relay: { sent: 20, max: 20, paused } } });
 
 beforeEach(async () => {
   await W.partsIn("notice-host", document.getElementById("notice-host")!); // (rtl cleans up after each)
-  bar = document.getElementById("tm-bar")!;
   page.log = []; page.posts = []; page.answers = {}; page.rows = [];
   M.resetMarks();
   await act(() => { pageStores().session.setState({ sid: "4", state: null }); pageStores().list.setState({ sessions: [], archived: [], projLists: {} }); });
@@ -101,43 +96,13 @@ describe("the team message", () => {
   });
 });
 
-describe("the paused bar, Continue, the members listed", () => {
-  // (Stage 10.0d, D471; sheet s6 Team) no bar: a question card — the head's icon the question's colour, its words, the
-  // band with "Write to the team" (a text button: the focus to the composer) and Continue, the one main button
-  test("a stuck team is a question card", async () => {
-    const text = document.createElement("textarea");
-    text.id = "text";
-    document.body.append(text);
-    try {
-      await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
-      await W.waitFor(() => expect(bar.querySelector(".tm-card-h")).not.toBeNull()); // (Stage 12.1e: the bar's inside is the lazy Team.tsx's)
-      const head = bar.querySelector(".tm-card-h")!, band = bar.querySelector(".card-f")!;
-      expect([bar.hidden, bar.classList.contains("tm-card"), head.querySelector("h3")!.textContent, bar.querySelector("p.tm-bar-text")!.textContent, [...band.querySelectorAll("button")].map((b) => [b.className, b.textContent]), bar.querySelectorAll(".btn-primary").length])
-        .toEqual([false, true, tt("team.stuck"), tt("team.paused", { max: 20 }), [["btn btn-sm tm-write", tt("team.write")], ["btn btn-primary btn-sm tm-resume tm-resume-bar", tt("team.resume")]], 1]);
-      fireEvent.click(band.querySelector(".tm-write")!);
-      expect(document.activeElement === text).toBe(true);
-      const css = require("node:fs").readFileSync(`${import.meta.dir}/../web/features/teams/teams.css`, "utf8") as string;
-      expect([/\.tm-card-h\.tm-asking > \.i\{[^}]*color:var\(--attn\)/.test(css), /\.tm-bar\{[^}]*border:1px solid var\(--border-strong\)/.test(css)]).toEqual([true, false]);
-    } finally { text.remove(); }
-  });
-
-  test("#tm-bar before #notice while the open session's team is paused: its text and Continue, which posts the resume", async () => {
-    expect([bar.nextElementSibling!.id, bar.className, bar.getAttribute("role"), bar.hidden]).toEqual(["notice", "tm-bar tm-card", "status", true]);
+describe("no paused bar, the members listed", () => {
+  // (Stage 12.6g, D656) the relay count and its paused card (#tm-bar, Continue) are gone: an old server's paused count in
+  // the state draws nothing over the composer
+  test("#notice-host holds only the notice line, a paused relay in the state or not", async () => {
     await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
-    await W.waitFor(() => expect(bar.querySelector(".tm-bar-text")).not.toBeNull()); // (the lazy Team.tsx drew it)
-    expect([bar.hidden, bar.querySelector(".tm-bar-text")!.textContent, bar.querySelector("svg use")!.getAttribute("href")]).toEqual([false, tt("team.paused", { max: 20 }), "#i-users"]);
-    const b = bar.querySelector<HTMLButtonElement>("button.btn.btn-primary.btn-sm.tm-resume.tm-resume-bar")!;
-    expect([b.textContent, b.title]).toEqual([tt("team.resume"), tt("team.resumeTitle")]);
-    page.answers["/api/sessions/4/team"] = {};
-    await act(async () => { fireEvent.click(b); await new Promise((r) => setTimeout(r, 0)); });
-    expect([page.posts, page.log, b.disabled]).toEqual([['/api/sessions/4/team {"action":"resume"}'], [`notice info ${tt("team.resumed")}`], false]);
-    // a failure: its line; another session: no bar
-    page.answers["/api/sessions/4/team"] = Object.assign(new Error("x"), { code: "boom" });
-    page.log = [];
-    await act(async () => { await provided.teamResume!(null); });
-    expect(page.log[0]!.startsWith("notice error ")).toBe(true);
-    await act(() => { pageStores().session.setState({ sid: "8", state: null }); });
-    expect(bar.hidden).toBe(true);
+    const host = document.getElementById("notice-host")!;
+    expect([[...host.children].map((c) => c.id), document.getElementById("tm-bar")]).toEqual([["notice"], null]);
   });
 
   test("state 192: members of the open session's team that no list holds bring the list again, once per id", () => {

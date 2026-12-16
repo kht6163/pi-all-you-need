@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { defsSection } from "../src/agent-defs.ts";
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
-import { createTeams, MAX_RELAYED, TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, teamMessageText } from "../src/teams.ts";
+import { createTeams, TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, teamMessageText } from "../src/teams.ts";
 import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
 import { summaryPrompt } from "../src/pip-compact.ts";
 
@@ -116,13 +116,13 @@ describe("agent guides (D148)", () => {
       "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends, and again when its own background task wakes it: end your turn and wait. Nothing else comes back by itself",
       "A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.",
       "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member))",
-      `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       // (Stage 3.8f, D149: a member may start in another folder of the lead's checkout)
       "A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript",
     ]) expect(TEAM_GUIDE).toContain(s);
     expect(TEAM_GUIDE).not.toContain("same project and folder as the lead's");
-    // (Stage 3.8g, D150: no cap on members; the relay count stays)
+    // (Stage 3.8g, D150: no cap on members; Stage 12.6g, D656: nor on messages without the user)
+    expect(TEAM_GUIDE).not.toContain("messages without the user writing");
     expect(TEAM_GUIDE).not.toContain("At most");
     expect(TEAM_GUIDE).not.toContain("first listed");
     expect(createTeams(base).tool.description).toBe(TEAM_GUIDE);
@@ -138,7 +138,6 @@ describe("agent guides (D148)", () => {
       "do not poll and do not acknowledge",
       "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends, and again when its own background task wakes it: end your turn and wait. Nothing else comes back by itself",
       "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member))",
-      `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       "A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript",
     ]) expect([s, g.includes(s)]).toEqual([s, true]);

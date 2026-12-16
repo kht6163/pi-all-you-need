@@ -1,8 +1,8 @@
 // Stage 3.3g (D97, Agent Teams): the lead's agent starts a team member (the stub calls the team tool): its start card
 // (the link icon, Open, its status), the pill and the list (the team's group); the member is listed in the sidebar like
 // any session, its line under the header names the lead and leads back; a message the member sends to the lead is a
-// card in the lead (from the member: a link to its session); 20 messages without a person pause the team: the bar above
-// the composer and the list's team group offer Continue, which resumes it (both buttons clicked).
+// card in the lead (from the member: a link to its session). (Stage 12.6g, D656: no relay count, so no paused bar or
+// Continue to click: tests/teams.test.ts sends 21 without a person.)
 // Stage 3.4w (D113): the team's icon is users (the card, the pill); the sidebar marks the member's row and the lead's;
 // the open lead's delete confirmation (its row's ⋯ -> Delete) adds who stays (its member) and what goes with it (its
 // subagent); Esc cancels it, the lead stays. (Stage 11.2c, D567) The member outside its worktree is a choice, on by
@@ -27,8 +27,6 @@ export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-
 
 const toolCall = (args: unknown) => `STUB_TOOL:team ${JSON.stringify(args)}`;
 const post = (sid: string, text: string) => `fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text }))} }).then((r) => r.status)`;
-/** 21 sends to `to` in one answer: the 21st meets the paused team. */
-const flood = (to: string) => `STUB_CALLS:${JSON.stringify(Array.from({ length: 21 }, (_, i) => ["team", { action: "send", to, message: `n${i}` }]))}`;
 
 export default [
   {
@@ -41,10 +39,10 @@ export default [
       await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') `, "the start card");
       const member = await page.eval(`document.querySelector('#col .sa-card[data-kind="team"]').dataset.sid`) as string;
       expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > .verb').textContent]`)).toEqual(["e2e-mate", await page.eval(`PiaynI18n.t("team.verb")`)]);
-      // the area (Stage 5.8v; the list before; Stage 10.0d: the overview's Agents group): the team's group head with its
-      // relay count, the member's row; its link previews the member, Go to session opens it
+      // the area (Stage 5.8v; the list before; Stage 10.0d: the overview's Agents group): the team's group head, the
+      // member's row; its link previews the member, Go to session opens it
       await page.eval(`__piayn.openSubagents()`);
-      await page.until(`document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");
+      await page.until(`document.querySelector("#sa-rows .tm-group") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");
       expect(await page.eval(`document.getElementById("aside-tab-agents").getAttribute("aria-selected") === "true" && document.getElementById("aside-tab-agents").textContent`)).toBe(await page.eval(`PiaynI18n.t("sa.ovGroup")`)); // (Stage 12.3d: the Agents tab)
       await page.eval(`document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link').click()`);
       await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the member's preview");
@@ -67,31 +65,6 @@ export default [
       // (Stage 5.0h, D266) its first run's final answer came back by itself: a card with the note
       await page.until(`document.querySelector('#col .tm-msg .tm-note[data-note="answer"]')`, "the member's answer in the lead");
       expect(await page.eval(`[document.querySelector('#col .tm-msg:has(.tm-note) .tm-from').getAttribute("href"), document.querySelector('#col .tm-msg .tm-note').textContent]`)).toEqual([`#${member}`, await page.eval(`PiaynI18n.t("team.note.answer")`)]);
-    },
-  },
-  {
-    name: "teams (Stage 3.3g): a paused team (20 messages without a person): the bar's Continue and the list's Continue resume it",
-    timeout: 60_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const lead = await laterSession(ctx);
-      expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
-      expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-pause", message: "hi" })))).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') `, "the member started");
-      // the bar
-      expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
-      await page.until(`document.getElementById("tm-bar") && !document.getElementById("tm-bar").hidden`, "the paused bar", 40_000);
-      expect(await page.eval(`document.querySelector("#tm-bar .tm-bar-text").textContent`)).toBe(await page.eval(`PiaynI18n.t("team.paused", { max: 20 })`));
-      await page.eval(`document.querySelector("#tm-bar .tm-resume-bar").click()`);
-      await page.until(`document.getElementById("tm-bar").hidden && !document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("team.resumed")`, "resumed from the bar");
-      // the area's Continue (Stage 5.8v; the list before)
-      expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
-      await page.until(`!document.getElementById("tm-bar").hidden`, "paused again", 40_000);
-      await page.eval(`__piayn.openSubagents()`); // (Stage 10.0d: the overview's team row)
-      await page.until(`document.querySelector("#sa-rows .tm-resume-list") && document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]')`, "the area's Continue");
-      await page.eval(`document.querySelector("#sa-rows .tm-resume-list").click()`);
-      await page.until(`!document.querySelector("#sa-rows .tm-resume-list") && !document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]') && document.getElementById("tm-bar").hidden`, "resumed from the area");
-      await page.eval(`document.querySelector("#aside .ph-close") && document.querySelector("#aside .ph-close").click()`);
     },
   },
   {

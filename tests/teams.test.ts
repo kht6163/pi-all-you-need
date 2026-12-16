@@ -5,9 +5,9 @@
 //   message (a team message: its own entry kind, fenced, followUp) sent from the lead's tool call itself.
 // - send: lead -> member, member -> lead, member -> member; steer; nothing comes back by itself; one message per call.
 // - refusals: a member's start, a subagent's call, names (lead, taken, bad), to itself, unknown members.
-// - relay: 20 messages without a person pause the team (one STUB_CALLS answer of 21 sends); a person's message to any team
-//   session and POST /team {action: "resume"} set it back; a webhook's post into a team session (a server-made message,
-//   as a scheduled one) does not; nor does a message PiP sends into a team session (D102: PiP is an agent, not the person).
+// - no relay count (Stage 12.6g, D656; D97 paused a team after 20 messages without a person): 21 sends in one STUB_CALLS
+//   answer all go, the state has no `relay` and /team takes no POST; PiP's message into a team session is still not a
+//   person's (D102).
 // - PiP (Stage 3.3l): its agent has no team tool; the tool refuses PiP's conversation as a caller and as a target (a
 //   direct call: nothing sent, nothing counted).
 // - tools: a member has team but no subagent; a subagent has neither team nor (as before) subagent.
@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFi
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
-import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, RELAY_HELD, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText, WORKER_TEXT } from "../src/teams.ts";
+import { createTeams, LEAD, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, RELAY_HELD, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText, WORKER_TEXT } from "../src/teams.ts";
 import { MODEL_FAILED } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -122,8 +122,9 @@ async function section(id: string, key: string): Promise<string> {
 
 describe("the pure parts", () => {
   // (Stage 5.6g, D263 supplement) the reporter's relay-count wait is RELAY_HELD in the code; its durable name stays
-  // "held" (a reporter stored in that phase goes on from it after a restart): its name, version and phases are pinned
-  test("the team reporter keeps its task's name, version, first checkpoint and phases (RELAY_HELD is \"held\")", () => {
+  // "held" (a reporter stored in that phase goes on from it after a restart): its name, version and phases are pinned.
+  // (Stage 12.6g, D656) the count is gone: a reporter stored in "held" goes on to "tell" at once, its report as it was
+  test("the team reporter keeps its task's name, version, first checkpoint and phases (RELAY_HELD is \"held\", which tells at once)", async () => {
     expect(RELAY_HELD).toBe("held");
     const d: any = (createTeams({ meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] } as any).TeamReporter as any).definition;
     // (Stage 6.1p, D343) a new reporter starts at "call" (it follows its message by notify); the phases a stored one may
@@ -132,6 +133,11 @@ describe("the pure parts", () => {
     // (Stage 12.5k, D648) one that follows a relayed background task's message starts asleep on it, in an existing phase
     expect(d.initial({ name: "m", memberId: "2", requestId: "background:bgx1", bg: true })).toEqual({ phase: "settle", key: "background:bgx1" });
     expect(Object.keys(d.phases)).toEqual(["call", "sent", "settle", "moved", "wait", "follow", "tell", "held", "send"]);
+    const report = { note: "answer", key: "a7", text: "done" };
+    const committed: unknown[] = [];
+    const runtime = { conversationId: 3, commit: async (fn: () => unknown) => { committed.push(await fn()); } };
+    await d.phases.held({ input: { name: "m", memberId: "2", requestId: "team:1" }, state: { checkpoint: { phase: "held", report } } }, runtime, {});
+    expect(committed).toEqual([{ status: "running", checkpoint: { phase: "tell", report } }]);
   });
 
   test("statuses, the message text and its fence, the member's instructions, the tool's own checks", async () => {
@@ -164,7 +170,6 @@ describe("the pure parts", () => {
     // (Stage 5.3d) a person's Stop held the message: it waits there (not "send it again"), or the person withdrew it
     expect(teamAnswerText({ name: "rev", sessionId: "7", note: "stopped", held: "waits" })).toBe(`Team member "rev" (session 7) was stopped by the user; your message waits there, held, until the user sends or withdraws it. Its answer then comes back by itself: do not send the work again.`);
     expect(teamAnswerText({ name: "rev", sessionId: "7", note: "stopped", held: "withdrawn" })).toBe(`Team member "rev" (session 7) was stopped by the user, who withdrew your message. Do not send it again unless the user asks.`);
-    expect(MAX_RELAYED).toBe(20);
     // the tool's own checks before anything is read or sent (a direct call with a fake api): the message cap, a subagent
     const tool = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async () => { throw new Error("not sent"); }, enabled: () => true }).tool;
     const api = (meta: any) => ({ conversationId: 3, taskId: 1, snapshot: async (doc: unknown) => (doc === "META" ? meta : undefined) });
@@ -176,7 +181,7 @@ describe("the pure parts", () => {
     // one call is one request id: the same call run again (the same task id) sends under the same id, which sendMessage
     // takes once (submittedRequest); another call gets its own
     const sent: string[] = [];
-    const team = { members: { mate: { sessionId: "9", startedAt: 1 } }, relay: { sent: 0 } };
+    const team = { members: { mate: { sessionId: "9", startedAt: 1 } } };
     const live = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async (_id, _t, rid) => { sent.push(rid); return "sub"; }, enabled: () => true }).tool;
     const lapi = (taskId: number) => ({
       conversationId: 3, taskId,
@@ -186,9 +191,9 @@ describe("the pure parts", () => {
     const sendTo = async (taskId: number) => (await live.execute({ action: "send", to: "mate", message: "m" }, lapi(taskId), {})).output[0].text;
     for (const id of [41, 41, 42]) expect(await sendTo(id)).toStartWith("Sent to mate.");
     expect(sent).toEqual(["team:41", "team:41", "team:42"]);
-    // PiP (Stage 3.3l): its conversation neither calls the tool nor is sent to; a refused send counts nothing
+    // PiP (Stage 3.3l): its conversation neither calls the tool nor is sent to
     expect(await out({ action: "list" }, { createdAt: 1, pip: true })).toEqual(["PiP does not lead or join an agent team.", true]);
-    const pteam = { members: { mate: { sessionId: "9", startedAt: 1 } }, relay: { sent: 0 } };
+    const pteam = { members: { mate: { sessionId: "9", startedAt: 1 } } };
     const papi = (caller: number, metas: Record<number, any>) => ({
       conversationId: caller, taskId: 50,
       snapshot: async (doc: unknown, id: number) => (doc === "META" ? metas[id] : doc === TeamDoc && id === 3 ? pteam : undefined),
@@ -198,7 +203,7 @@ describe("the pure parts", () => {
     const refusedTo = async (caller: number, to: string, metas: Record<number, any>) => { const r = await live.execute({ action: "send", to, message: "m" }, papi(caller, metas), {}); return [r.output[0].text, r.isError === true]; };
     expect(await refusedTo(3, "mate", { 3: { createdAt: 1 }, 9: { ...member, pip: true } })).toEqual(["mate is PiP's conversation: the team sends nothing there. Do not work around it: tell the user.", true]);
     expect(await refusedTo(9, LEAD, { 3: { createdAt: 1, pip: true }, 9: member })).toEqual(["lead is PiP's conversation: the team sends nothing there. Do not work around it: tell the user.", true]);
-    expect([sent.length, pteam.relay.sent]).toEqual([3, 0]);
+    expect(sent.length).toBe(3);
     // a long team message keeps its start in the state (clipItems); search reads its text
     const items = clipItems([{ type: "team-message", text: "y".repeat(MAX_TOOL_OUTPUT + 3) }, { type: "team-message", text: "short" }]);
     expect([items[0].text.length, items[0].clipped, items[1].clipped]).toEqual([MAX_TOOL_OUTPUT + 1, true, undefined]);
@@ -229,8 +234,8 @@ describe("over HTTP (stub server)", () => {
     const rows = (await c.get("/api/sessions")).j.sessions as any[];
     expect(rows.find((x) => x.id === member).link).toEqual({ kind: "team", sessionId: lead, name: "reviewer" });
     expect(rows.find((x) => x.id === lead).link).toBeUndefined();
-    // (Stage 5.0h: the start, and its answer told to the lead, counted)
-    expect((await state(member)).team).toEqual({ role: "member", name: "reviewer", lead: { id: lead, title: expect.any(String), gone: false }, members: [], relay: { sent: 2, max: MAX_RELAYED, paused: false } });
+    // (Stage 12.6g, D656: no relay count in the state)
+    expect((await state(member)).team).toEqual({ role: "member", name: "reviewer", lead: { id: lead, title: expect.any(String), gone: false }, members: [] });
     expect(ms.subagentOf).toBeUndefined();
     expect(ms.projectId).toBe(TEST_PROJECT);
     expect(ms.worktree ?? null).toBeNull();
@@ -240,7 +245,7 @@ describe("over HTTP (stub server)", () => {
     expect(card).toMatchObject({ type: "team-member", name: "reviewer", sessionId: member });
     const t = ls.items.find((x: any) => x.type === "tool" && x.name === "team");
     expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done. Send to it only for more work or a question.`);
-    expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }], relay: { sent: 2, max: MAX_RELAYED, paused: false } });
+    expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }] });
     // GET /team (Stage 3.4w: the lead's delete confirmation): its live members, none in a worktree; a member's role
     expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, inWorktree: false }] });
     expect((await c.get(`/api/sessions/${member}/team`)).j).toEqual({ role: "member" });
@@ -286,11 +291,11 @@ describe("over HTTP (stub server)", () => {
     // messages come back by themselves, Stage 5.0h: three answers, to the two starts and to "please review")
     await Bun.sleep(150);
     expect([plainMsgs(await state(lead)).length, notes(await state(lead))]).toEqual([1, [["alpha", "answer"], ["beta", "answer"], ["alpha", "answer"]]]);
-    // list: from a member, the lead first and itself marked; from the lead, its members and the count
+    // list: from a member, the lead first and itself marked; from the lead, its members (Stage 12.6g: no count line)
     t = await call(a, { action: "list" });
-    expect(t.output).toMatch(new RegExp(`^lead \\(session ${lead}\\): (working|idle)\nalpha \\(session ${a}\\): (working|idle) \\(you\\)\nbeta \\(session ${b}\\): (working|idle)\nMessages without the user: \\d+ of 20\\.$`));
+    expect(t.output).toMatch(new RegExp(`^lead \\(session ${lead}\\): (working|idle)\nalpha \\(session ${a}\\): (working|idle) \\(you\\)\nbeta \\(session ${b}\\): (working|idle)$`));
     t = await call(lead, { action: "list" });
-    expect(t.output).toMatch(new RegExp(`^alpha \\(session ${a}\\): (working|idle)\nbeta \\(session ${b}\\): (working|idle)\nMessages without the user: \\d+ of 20\\.$`));
+    expect(t.output).toMatch(new RegExp(`^alpha \\(session ${a}\\): (working|idle)\nbeta \\(session ${b}\\): (working|idle)$`));
     // the states: the lead's members with what they were asked last; a member's peers
     const st = await until(lead, (s) => s.team?.members?.every((m: any) => m.status === "idle") && s);
     expect(st.team.members.map((m: any) => [m.name, m.id, m.asked])).toEqual([["alpha", a, "please review"], ["beta", b, "hi beta"]]);
@@ -308,65 +313,32 @@ describe("over HTTP (stub server)", () => {
     // (the message cap: "the pure parts", a direct call; a 20,001-character message through the stub model takes seconds)
   }, 60_000);
 
-  test("the relay count: 20 messages without a person pause the team; a person's message in any team session, or Continue, resumes it", async () => {
+  test("no relay count (Stage 12.6g, D656): 21 sends without a person all go; no relay in the state; /team takes no POST", async () => {
     const lead = await newSession(c);
     const m1 = await start(lead, "relay-one", "hi");
-    const m2 = await start(lead, "relay-two", "hi");
-    // one person's message (the count back to 0 first), then 21 sends: the sends and (Stage 5.0h) the answers they get
-    // back by themselves count, so the 21st send at the latest is refused, and every one after the first refusal
-    const PAUSED = "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.";
+    await start(lead, "relay-two", "hi");
+    // 21 sends in one answer (before 12.6g the sends and the answers they got back counted, and the 21st at the latest
+    // was refused: "The team sent 20 messages without the user writing, so it is paused …")
     const sends = Array.from({ length: 21 }, (_, i) => ["team", { action: "send", to: i % 2 ? "relay-two" : "relay-one", message: `n${i}` }]);
     const before = tools(await state(lead)).length;
     await send(c, lead, `STUB_CALLS:${JSON.stringify(sends)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 21 && t.every(done) && t; }, 30_000);
-    const ok = all.findIndex((x: any) => failed(x));
-    expect([ok > 0, all.slice(0, ok).every((x: any) => !failed(x)), all.slice(ok).every((x: any) => x.output === PAUSED)]).toEqual([true, true, true]);
-    expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
-    expect((await state(m2)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
-    // a message the server makes (a webhook's post, sent as a scheduled one is: agent.ts sendMessage, not POST /messages)
-    // reaches the team session and answers there, but no person wrote: the team stays paused
-    expect((await c.post("/api/extensions", { id: "webhooks", on: true })).status).toBe(200);
-    try {
-      const h = await c.post("/api/webhooks", { name: "relay hook", session: m2, kind: "generic" });
-      expect(h.status).toBe(201);
-      const replies = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant").length;
-      const had = replies(await until(m2, (s) => !s.busy && s));
-      const post = await fetch(`${srv.base}${h.j.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ n: "relay-hook" }) });
-      expect(post.status).toBe(202);
-      await until(m2, (s) => !s.busy && replies(s) > had);
-      expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
-    } finally {
-      expect((await c.post("/api/extensions", { id: "webhooks", on: false })).status).toBe(200);
-    }
-    // (Stage 5.0h) answers over the count wait (the test below); a person's word in a member's session sets it back to
-    // 0 and they come (each counted)
-    await send(c, m1, "a person writes");
-    await quiet(lead);
-    // a member's own call (a person typed it: the count goes back to 0 first) counts one, and gets no answer back
-    const r = await call(m1, { action: "send", to: "lead", message: "x" });
-    expect(failed(r)).toBe(false);
-    await until(lead, (s) => !s.busy && plainMsgs(s).length === 1);
-    expect((await state(lead)).team.relay.sent).toBe(1);
-    // Continue (POST /team {action: "resume"}) from a member's id; a bad action is 400; a session in no team: nothing
-    expect((await c.post(`/api/sessions/${m2}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: true });
-    expect((await state(lead)).team.relay).toEqual({ sent: 0, max: 20, paused: false });
-    expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
-    const bad = await c.post(`/api/sessions/${lead}/team`, { action: "nope" });
-    expect([bad.status, bad.j.code]).toEqual([400, "bad_team_action"]);
+    expect(all.map((x: any) => [String(x.output).startsWith(`Sent to relay-`), failed(x)])).toEqual(Array(21).fill([true, false]));
+    const ls = await state(lead), ms = await state(m1);
+    expect(["relay" in ls.team, "relay" in ms.team]).toEqual([false, false]);
+    // POST /team (Continue before 12.6g) is gone: 405 as any other method; GET: a session in no team (Stage 3.4w)
+    expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).status).toBe(405);
     const other = await newSession(c);
-    expect((await c.post(`/api/sessions/${other}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
-    // GET: a session in no team (Stage 3.4w); other methods 405
     expect((await c.get(`/api/sessions/${other}/team`)).j).toEqual({ role: null });
     expect((await c.call(`/api/sessions/${lead}/team`, { method: "PUT", headers: { origin: srv.base, "content-type": "application/json" }, body: "{}" })).status).toBe(405);
   }, 60_000);
 
-  test("PiP: no team tool; a message it sends into a team session leaves the relay count (D102); a person's resets it", async () => {
+  test("PiP: no team tool; a message it sends into a team session is not the lead's: no answer back (D102)", async () => {
     const pip = String((await c.post("/api/pip/open", {})).j.id);
     expect((await askTools(pip)).includes("team")).toBe(false);
     const lead = await newSession(c);
     const m = await start(lead, "via-pip", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    expect((await state(lead)).team.relay.sent).toBe(2); // (the start and its answer, Stage 5.0h)
     /** One PiP tool call (STUB_TOOL in PiP's conversation), its card once done. */
     const pipCall = async (name: string, args: unknown) => {
       const before = tools(await state(pip)).length;
@@ -375,19 +347,15 @@ describe("over HTTP (stub server)", () => {
     };
     expect((await pipCall("session_read", { session: m })).status).toBe("done");
     expect((await pipCall("session_send", { session: m, message: "check the team" })).status).toBe("done");
-    // the member took it (marked via PiP) and answered; PiP is an agent, not the person: the count stays
+    // the member took it (marked via PiP) and answered; the lead hears only of its own message's run
     await until(m, (s) => !s.busy && s.items.findLast((x: any) => x.type === "user")?.via === "pip" && s.items.at(-1)?.type === "assistant");
     await Bun.sleep(150);
-    expect([(await state(lead)).team.relay.sent, notes(await state(lead)).length]).toEqual([2, 1]); // (PiP's message gets no answer back)
-    expect((await state(m)).team.relay.sent).toBe(2);
-    // a person's message in the same session does reset it
-    await send(c, m, "a person writes");
-    expect((await state(lead)).team.relay.sent).toBe(0);
+    expect(notes(await state(lead)).length).toBe(1); // (PiP's message gets no answer back)
   }, 60_000);
 
-  test("no cap on members (Stage 3.8g, D150): 12 in one answer; the list counts the deleted; a name is used again; the relay count still bounds starts", async () => {
+  test("no cap on members (Stage 3.8g, D150): 12 in one answer, all their answers come; the list counts the deleted; a name is used again; 20 sends and a start in one answer all go (Stage 12.6g)", async () => {
     const lead = await newSession(c);
-    // (each works until the twelve starts are done: their answers, which count too since Stage 5.0h, come after them)
+    // (each works until the twelve starts are done: their answers come after them)
     const work = gate(WS, "many");
     const starts = Array.from({ length: 12 }, (_, i) => ["team", { action: "start", name: `many-${i}`, message: `STUB_BASH:${work.cmd}` }]);
     // (Stage 11.9x, D606: twelve starts in one turn without a plan meet plan first; this is about the cap, so it is off here)
@@ -397,39 +365,28 @@ describe("over HTTP (stub server)", () => {
     await send(c, lead, `STUB_CALLS:${JSON.stringify(starts)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 12 && t.every(done) && t; }, 30_000);
     expect(all.map((x: any) => [String(x.output).startsWith("Started many-"), failed(x)])).toEqual(Array(12).fill([true, false]));
-    // (Stage 6.2w) the twelve are at work on the gate before the count is read: the stub runs a team message's STUB_BASH
-    // (it answered the whole message at once before, so a member's answer, counted by its reporter, could come before
-    // this look: 13 under load)
+    // (Stage 6.2w) the twelve are at work on the gate: the stub runs a team message's STUB_BASH
     const ids: string[] = (await until(lead, (s) => s.team?.members?.length === 12 && s)).team.members.map((m: any) => m.id);
     const answers = (s: any) => (s.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").trim()).length;
     const atWork = await Promise.all(ids.map((id) => until(id, (s) => (s.busy && tools(s).at(-1)?.status === "running") || answers(s) ? s : undefined)));
     expect(atWork.map((s: any) => [s.busy, tools(s).at(-1)?.status, answers(s)])).toEqual(Array(12).fill([true, "running", 0]));
-    expect((await state(lead)).team.relay.sent).toBe(12);
     work.open();
-    // their answers: 8 more count (the team pauses at 20), the other 4 wait (Stage 5.0h): once the twelve are idle and the
-    // team is paused, no answer can be counted any more (only a person's word or Continue sets the count back)
-    await until(lead, (s) => !s.busy && s.team?.relay?.paused && s.team.members.every((m: any) => m.status === "idle") && notes(s).length >= 8, 30_000);
-    await Bun.sleep(150); // (and none comes a while later)
-    const q = await state(lead);
-    expect([q.team.relay, notes(q).length]).toEqual([{ sent: 20, max: 20, paused: true }, 8]);
+    // all twelve answers come (before Stage 12.6g, D656: 8, the team paused at 20 with the 12 starts, the other 4 waited)
+    await until(lead, (s) => !s.busy && s.team.members.every((m: any) => m.status === "idle") && notes(s).length === 12, 30_000);
     const first = sidOf(all[0]);
     expect((await c.post(`/api/sessions/${first}/delete`, {})).status).toBe(200);
     await until(lead, (s) => s.team?.members?.find((m: any) => m.name === "many-0")?.status === "deleted");
-    // the list: the live members one line each, the deleted one only counted (a person's message: the count is 0)
+    // the list: the live members one line each, the deleted one only counted
     const l = String((await call(lead, { action: "list" })).output).split("\n");
-    expect([l.length, l.filter((x) => x.startsWith("many-")).length, l.some((x) => x.startsWith("many-0 ")), l.at(-2), /^Messages without the user: \d+ of 20\.$/.test(l.at(-1)!)]).toEqual([13, 11, false, "Deleted members: 1 (their names can be used again).", true]);
-    // (the person's message let the waiting answers come: all but a deleted one's)
-    await until(lead, (s) => !s.busy && notes(s).length >= 11);
-    // its name again; then, in one answer (the count back to 0 first), 20 sends spread over the members and a start: the
-    // start is paused
+    expect([l.length, l.filter((x) => x.startsWith("many-")).length, l.some((x) => x.startsWith("many-0 ")), l.at(-1)]).toEqual([12, 11, false, "Deleted members: 1 (their names can be used again)."]);
+    // its name again; then, in one answer, 20 sends spread over the members and a start: all go
     await start(lead, "many-0", "again");
     const more = [...Array.from({ length: 20 }, (_, i) => ["team", { action: "send", to: `many-${1 + (i % 11)}`, message: `m${i}` }]), ["team", { action: "start", name: "many-x", message: "hi" }]];
     const at = tools(await state(lead)).length;
     await send(c, lead, `STUB_CALLS:${JSON.stringify(more)}`);
     const t = await until(lead, (s) => { const x = tools(s).slice(at); return !s.busy && x.length === 21 && x.every(done) && x; }, 30_000);
-    // (the sends and their answers count: the start, after 20 sends, is paused whichever of them went)
-    expect([t.slice(0, 20).filter((x: any) => !failed(x)).length > 0, t[20].output, failed(t[20])]).toEqual([true, "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.", true]);
-    expect((await state(lead)).team.members.filter((m: any) => m.status !== "deleted").length).toBe(12);
+    expect([t.slice(0, 20).every((x: any) => !failed(x)), String(t[20].output).startsWith("Started many-x"), failed(t[20])]).toEqual([true, true, false]);
+    expect((await state(lead)).team.members.filter((m: any) => m.status !== "deleted").length).toBe(13);
     } finally { await c.post("/api/extensions", { id: "todo", on: null }); }
   }, 60_000);
 
@@ -527,28 +484,23 @@ describe("over HTTP (stub server)", () => {
     expect([r.output, failed(r)]).toEqual(["No team yet: start a member.", false]);
     const t = await call(lfid, { action: "send", to: "forky", message: "x" });
     expect([String(t.output).startsWith("No member named forky"), failed(t)]).toEqual([true, true]);
-    expect((await state(lead)).team.relay.sent).toBe(2); // (the original lead's count is not the fork's: its start and its answer)
   }, 60_000);
 
   test("a \"!\" command in the target: the send waits for it at most the gate time, then fails; one that ends sooner lets it through", async () => {
     const lead = await newSession(c);
     const m = await start(lead, "gated", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    const relay = async () => (await state(lead)).team.relay.sent;
-    // a long command (it ends once the test opens its gate): refused after the wait, nothing delivered, nothing counted,
+    // a long command (it ends once the test opens its gate): refused after the wait, nothing delivered,
     // the member's last ask as it was (AU1 #2)
     const long = gate(WS, "gated");
     let sh = await c.post(`/api/sessions/${m}/shell`, { command: long.cmd });
     expect(sh.status).toBe(202);
     await until(m, (s) => s.shell?.running);
-    const sent = await relay();
     const t0 = Date.now();
     let t = await call(lead, { action: "send", to: "gated", message: "while it runs" });
     expect([t.output, failed(t)]).toEqual(["A command runs in gated's session; send again once it is done.", true]);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
     expect(teamMsgs(await state(m)).length).toBe(1);
-    expect(await relay()).toBe(0); // (a person's message started the call: 0, and the refused attempt gave its count back)
-    expect(sent).toBeGreaterThanOrEqual(1);
     expect((await state(lead)).team.members.find((x: any) => x.name === "gated").asked).toBe("hi");
     long.open();
     await until(m, (s) => !s.shell?.running, 15_000);
@@ -748,7 +700,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
 
   // (Stage 5.3d) the lead's message waits in the member's queue behind a person's command; a person's Stop holds it
   // (5.0d): the reporter follows it as the subagents' does (src/durable-wait.ts), so the lead is not told to send it again
-  test("(5.3d) a person's Stop holds the lead's message: the lead hears it waits (not counted), then the answer once sent, or that it was withdrawn", async () => {
+  test("(5.3d) a person's Stop holds the lead's message: the lead hears it waits, then the answer once sent, or that it was withdrawn", async () => {
     const lead = await newSession(c);
     const m = await start(lead, "holdy", "hi");
     const lastOf = async () => teamMsgs(await state(lead)).filter((x: any) => x.from === "holdy").at(-1);
@@ -756,11 +708,9 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
       await busyWith(m, `sleep 30.${TAG}`);
       expect(failed(await call(lead, { action: "send", to: "holdy", message: text, steer: true }))).toBe(false);
       await until(m, (st) => (st.items ?? []).some((x: any) => x.queued));
-      const sent = (await state(lead)).team.relay.sent;
       expect((await c.post(`/api/sessions/${m}/abort`, {})).j.held).toBe(1);
       await answered(lead, "holdy", n);
       expect(await lastOf()).toMatchObject({ note: "stopped", text: `Team member "holdy" (session ${m}) was stopped by the user; your message waits there, held, until the user sends or withdraws it. Its answer then comes back by itself: do not send the work again.` });
-      expect((await state(lead)).team.relay.sent).toBe(sent);
       await until(m, (st) => !st.busy);
     };
     // held, then sent by the person: its answer comes back by itself
@@ -814,43 +764,6 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect(st.items.filter((x: any) => x.queued).length).toBe(10);
     expect(srv.log()).not.toContain("piayn.team-reporter phase send returned without durable progress");
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
-  }, 60_000);
-
-  test("over the relay count the answers wait until Continue, then come, each counted", async () => {
-    const lead = await newSession(c);
-    const m = await start(lead, "slowpoke", "hi");
-    const b = await start(lead, "busy-b", "hi");
-    const cc = await start(lead, "busy-c", "hi");
-    // two members busy for good, one until the 20 sends are done
-    const work = gate(WS, "slowpoke");
-    await busyWith(b, `sleep 30.${TAG}`);
-    await busyWith(cc, `sleep 30.${TAG}`);
-    await busyWith(m, work.cmd);
-    // 20 messages (a person's message first: the count from 0): two to slowpoke, nine each to the others
-    const sends = [
-      ...[1, 2].map((i) => ["team", { action: "send", to: "slowpoke", message: `for slowpoke ${i}`, steer: true }]),
-      ...Array.from({ length: 18 }, (_, i) => ["team", { action: "send", to: i % 2 ? "busy-b" : "busy-c", message: `wait ${i}`, steer: true }]),
-    ];
-    const before = tools(await state(lead)).length;
-    await send(c, lead, `STUB_CALLS:${JSON.stringify(sends)}`);
-    const all = await until(lead, (st) => { const t = tools(st).slice(before); return !st.busy && t.length === 20 && t.every(done) && t; }, 30_000);
-    expect(all.every((x: any) => !failed(x))).toBe(true);
-    expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
-    work.open();
-    // slowpoke's command ends; its run takes the two messages (one at a pause each) and answers them: the answers wait
-    await until(m, (st) => !st.busy && plainMsgs(st).filter((x: any) => String(x.text).startsWith("for slowpoke")).length === 2, 30_000);
-    await Bun.sleep(300);
-    expect(notes(await state(lead)).filter(([f]: any) => f === "slowpoke").length).toBe(1); // (its start's only)
-    // Continue: they come, each counted
-    expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: true });
-    const q = await answered(lead, "slowpoke", 2);
-    const after = await quiet(lead);
-    const told = notes(after).filter(([f]: any) => f === "slowpoke").length - 1;
-    expect([told >= 1, after.team.relay.sent]).toEqual([true, told]);
-    expect(q.items.filter((x: any) => x.type === "team-message" && x.from === "slowpoke").at(-1).note).toBe("answer");
-    // (the others stopped; the lead goes, so nothing more is told)
-    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
-    for (const id of [b, cc]) expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
   }, 60_000);
 
   // (Stage 12.5k, D648) a member that ends its run to wait for its own background task (started on the lead's message,

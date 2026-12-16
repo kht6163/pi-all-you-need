@@ -118,7 +118,6 @@ describe("a team member's own worktree (Stage 11.9u, D603)", () => {
     expect(String(t.output)).toMatch(/^w-fail was not started: its worktree could not be made \(.+\)\. Do not work around it: tell the user\.$/);
     expect((await listedIds()).filter((x) => !before.includes(x))).toEqual([]);
     const st = await until(lead, (s) => s.team?.members?.length && s);
-    expect(st.team.relay.sent).toBe(0);
     expect(st.team.members.map((x: any) => [x.name, x.status])).toEqual([["w-fail", "deleted"]]);
     const m = String(st.team.members[0].id);
     expect((await c.post(`/api/trash/${m}/restore`, {})).status).not.toBe(200); // (finished at once: never in the trash)

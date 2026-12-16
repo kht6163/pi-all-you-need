@@ -12,7 +12,7 @@ import { cssRules, decls } from "./helpers/sheet.ts";
 import { readDict } from "../src/web-build.ts";
 import { ROOT } from "./helpers/env.ts";
 import { setPage } from "../web/core/page-ref.ts";
-import { pageStores, stores } from "../web/core/store.ts";
+import { stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -164,7 +164,7 @@ describe("registrations (index.ts)", () => {
     };
     entries();
     expect([acts, items.map((o) => o.hidden)]).toEqual([[], [true, true]]);
-    await sync({ subagents: [kid("11", "idle"), kid("12", "deleted"), kid("13", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 1, max: 20 } } });
+    await sync({ subagents: [kid("11", "idle"), kid("12", "deleted"), kid("13", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }] } });
     items.length = 0;
     entries();
     expect([acts, items.map((o) => [o.act, o.text, o.icon, o.hidden])]).toEqual([[T("team.listLinked")], [["subagents", T("team.listLinked"), "users", false], ["subagents", T("team.listLinked"), "users", true]]]);
@@ -255,7 +255,7 @@ describe("the chat's cards", () => {
 
   test("a team member's card (Stage 3.3g, 3.4w): users, its own words, its status; kinds do not mix; the agent definition's lines (3.9l)", async () => {
     await fresh();
-    await sync({ subagents: [kid("17", "idle")], team: { role: "lead", members: [{ name: "rev", id: "16", status: "working" }], relay: { sent: 0, max: 20 } } });
+    await sync({ subagents: [kid("17", "idle")], team: { role: "lead", members: [{ name: "rev", id: "16", status: "working" }] } });
     const n = card("16", "rev", "team-member");
     expect([n.dataset.kind, n.dataset.status, n.querySelector(".sa-head .verb")!.textContent, n.querySelector(".sa-label")!.textContent, (n.querySelector(".sa-open") as HTMLElement).dataset.peekKind]).toEqual(["team", "working", T("team.verb"), "rev", "team"]);
     expect(card("17", "rev", "team-member").dataset.status).toBeUndefined(); // (a subagent with that id is not a member)
@@ -359,7 +359,7 @@ describe("the chat's cards", () => {
 
 describe("the overview's Agents row and the right panel's Agents tab (Stage 12.3d, D626; the group of Stage 10.0d, D471, F26; the area of Stage 5.8v, D321)", () => {
 
-  test("the overview has one row (none without live linked sessions): how many at work and done, the working ones' names, Open (the Agents tab); the tab is in the panel's row only with them; its segment At work | Done (At work first), the rows at work (groups, a working one's progress line, a failure's error, the paused team's relay n/m and Continue, its waiting member), the board's link; Subagents opens the tab on its first row", async () => {
+  test("the overview has one row (none without live linked sessions): how many at work and done, the working ones' names, Open (the Agents tab); the tab is in the panel's row only with them; its segment At work | Done (At work first), the rows at work (groups, a working one's progress line, a failure's error, the team's head, its waiting member), the board's link; Subagents opens the tab on its first row", async () => {
     await fresh();
     const v = await overview(), tab = await agentsTab();
     const shownTabs = () => Aside.asideTabsShown().map((x) => x.name);
@@ -367,7 +367,7 @@ describe("the overview's Agents row and the right panel's Agents tab (Stage 12.3
       expect([v.box.querySelector("#ov-agents"), shownTabs().includes("agents")]).toEqual([null, false]);
       await sync({
         subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted"), kid("15", "working"), kid("16", "working"), kid("17", "queued", { asked: "wait" })],
-        team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }], relay: { sent: 20, max: 20, paused: true } },
+        team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }] },
         linkedProgress: { 11: { turns: 3, tools: 5, since: Date.now() - 65_000, now: { tool: "bash", arg: "ls" } } },
       });
       for (let i = 0; i < 200 && !v.box.querySelector("#ov-agents"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
@@ -390,12 +390,8 @@ describe("the overview's Agents row and the right panel's Agents tab (Stage 12.3
       const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;
       expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
       expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[5]!.querySelector(".ln-detail")!.textContent]).toEqual(["model said no", "wait"]);
-      expect([rows[6]!.querySelector(".tm-relay-count")!.textContent, (rows[6]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[7]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
-      // (Stage 8.8r) Continue is web/features/teams teamResume: it posts for the page's open session
-      pageStores().session.setState({ sid: "9" });
-      W.fakeApi({ "/api/sessions/9/team": {} });
-      await act(async () => { (rows[6]!.querySelector(".tm-resume") as HTMLElement).click(); });
-      expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
+      // (Stage 12.6g, D656) the team's head is its name only: no relay count, no Continue
+      expect([rows[6]!.textContent, !!rows[6]!.querySelector(".tm-relay-count, .tm-resume"), (rows[7]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.group"), false, "team"]);
       // Subagents (an entry): the tab, its first row focused; ↓ ↑ move between the rows' links
       await act(async () => { Aside.openAside("overview"); });
       await act(async () => { S.openSubagents(); });
@@ -499,7 +495,7 @@ describe("the child's parent line (#sa-parent)", () => {
     try { fireEvent.click(link); } finally { (location as any).replace = real; }
     expect(replaced).toEqual(["#4"]);
     // a member: its lead, the users icon, the other members (3 at most, then +N)
-    await sync({ team: { role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false }, members: [{ name: "a", id: "7", status: "idle" }, { name: "b", id: "8", status: "working" }, { name: "c", id: "10", status: "idle" }, { name: "d", id: "15", status: "idle" }], relay: { sent: 0, max: 20 } } });
+    await sync({ team: { role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false }, members: [{ name: "a", id: "7", status: "idle" }, { name: "b", id: "8", status: "working" }, { name: "c", id: "10", status: "idle" }, { name: "d", id: "15", status: "idle" }] } });
     expect([box.querySelector(".sa-parent-line")!.getAttribute("data-kind"), box.querySelector(".sa-parent-line use")!.getAttribute("href"), [...box.querySelectorAll(".tm-peer")].map((a) => a.textContent), box.querySelector(".tm-peer-more")!.textContent]).toEqual(["team", "#i-users", ["a", "b", "c"], T("team.more", { count: 1 })]);
     await sync({ subagents: [kid("11", "idle")] });
     expect([box.hidden, box.children.length]).toEqual([true, 0]);
@@ -517,7 +513,7 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
     await fresh();
     await tasks([]);
     expect([$("lp").hidden, $("agents-line"), app.dataset.lp]).toEqual([true, null, undefined]);
-    await sync({ subagents: [kid("11", "working"), kid("12", "idle")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 1, max: 20 } } });
+    await sync({ subagents: [kid("11", "working"), kid("12", "idle")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }] } });
     await drawn(() => !!document.querySelector("#lp #sa-rows"));
     // (Stage 12.4a, D631 ②-a) the line's agents cell only while the column does not list them (here: folded to its rail)
     expect([$("lp").hidden, !!$("agents-line"), app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent, document.querySelectorAll("#lp #sa-rows .sa-row-link").length]).toEqual([false, S.saFolded(), S.saFolded() ? "closed" : "open", T("lp.title"), T("lp.title"), 3]);
@@ -611,7 +607,7 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
     const mm = g.matchMedia;
     try {
       await tasks([]);
-      await sync({ subagents: [kid("11", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 0, max: 20 } }, shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
+      await sync({ subagents: [kid("11", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }] }, shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
       await drawn(() => !!document.querySelector("#lp #lp-cmds"));
       g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
       await act(async () => { S.saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (Stage 12.4a: a phone, no column — the line's agents cell)

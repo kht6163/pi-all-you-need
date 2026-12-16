@@ -1,23 +1,20 @@
 /**
- * Agent Teams in the server (Stage 3.3g, D97, src/teams.ts): the session state's field, live status, the relay count's
- * resets, and the deletes. Registered by registerTeamRoutes with src/server.ts sessionRoute / registerState / refreshState.
+ * Agent Teams in the server (Stage 3.3g, D97, src/teams.ts): the session state's field, live status and the deletes. Registered by registerTeamRoutes with src/server.ts sessionRoute / registerState / refreshState.
  *
  * State (/state and the SSE state, order 82, hub):
- * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?, model?}], relay: {sent, max, paused}}}
+ * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?, model?}]}}
  *   (status working | idle | deleted; asked: the last message it was sent, display-masked, at most 300 characters; model
  *   (Stage 3.4t): {provider, modelId} of a live member whose own model is not the lead's current one, none under a
  *   --model pin; Stage 12.5d, D645, waking: true on an idle member one of its own background tasks will wake, pushed
  *   again when that turns), in start order; absent for a session that never started one.
  * - a member: {team: {role: "member", name, lead: {id, title, gone}, members: [{name, id, status}] (the others, not
- *   deleted), relay}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
- * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), the relay
- * count is reset, a member is deleted, a person changes a team session's model (src/agent.ts onModelChanged, Stage
+ *   deleted)}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
+ * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), a member is deleted, a person changes a team session's model (src/agent.ts onModelChanged, Stage
  * 3.5u), and when one of them starts or stops working (agent.activity: only for sessions a load has seen, so other
  * sessions' activity costs nothing).
  *
- * The relay count (MAX_RELAYED messages without a person) goes back to 0 when a person writes in any session of the team
- * (src/agent.ts onPersonMessage: POST /messages) and on POST /api/sessions/:id/team {action: "resume"} (the lead's or a
- * member's id; 200 {ok, changed}).
+ * (Stage 12.6g, D656) No relay count any more (D97's MAX_RELAYED messages without a person paused a team; a person's
+ * message or POST /team {action: "resume"} set it back): no `relay` in the state, no POST on /team.
  * Deleting a member marks it deleted in its lead's record (its name can be used again). Deleting the lead deletes the
  * members that work in its worktree (onSessionDeleted `after`, as a subagent's parent does: a worktree goes with its
  * owner, so none is left shared with nobody owning it; their open streams end with `event: gone`); the others stay, as
@@ -31,12 +28,11 @@
  * carries its link (src/agent.ts linkField).
  */
 import { DeletedDoc } from "../deleted-doc.ts";
-import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted, onSessionRestored, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, onModelChanged, onSessionDeleted, onSessionRestored, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { within } from "../projects.ts";
-import { refuse, Refusal, refusalReply } from "../refusal.ts";
-import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
+import { memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -58,7 +54,6 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
   const teamOf = (id: unknown): Promise<TeamState | undefined> => agent.harness.snapshot(TeamDoc, Number(id) as any, context).catch(() => undefined) as any;
   const alive = (m: any) => !!m?.createdAt && !m.deletedAt;
-  const relayOf = (doc: TeamState | undefined) => { const sent = Math.min(Number(doc?.relay?.sent) || 0, MAX_RELAYED); return { sent, max: MAX_RELAYED, paused: sent >= MAX_RELAYED }; };
   const records = (doc: TeamState | undefined) => Object.entries((doc?.members ?? {}) as Record<string, TeamMember>).sort((a, b) => (a[1].startedAt ?? 0) - (b[1].startedAt ?? 0));
 
   /** Pushes the state of every session of `leadId`'s team (the lead, its live members). */
@@ -88,20 +83,6 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     const cwd = (await member.agent(context).catch(() => undefined))?.cwd;
     return typeof cwd === "string" && within(cwd, wt);
   };
-  /** Sets the relay count back to 0 (a person is in the loop again); true when it changed. */
-  const resume = async (leadId: string, why: string): Promise<boolean> => {
-    if (!((await teamOf(leadId))?.relay?.sent) || !alive(await metaOf(leadId))) return false; // (a team whose lead is gone: over)
-    const conv = await agent.harness.conversation(Number(leadId) as any, context).catch(() => undefined);
-    const done: boolean = conv ? await conv.commit(async (tx: any) => {
-      const doc: TeamState = await tx.doc(TeamDoc, conv.id);
-      if (!doc.relay?.sent) return false;
-      doc.relay = { sent: 0 };
-      return true;
-    }, context).catch(() => false) : false;
-    if (done) { log(`session ${leadId}: its team's relay count reset (${why})`); changed(leadId); }
-    return done;
-  };
-
   registerState("team", {
     order: 82, hub: true,
     load: async (conv) => {
@@ -136,8 +117,8 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
           ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
         });
       }
-      if (!link) return { team: { role: "lead", members, relay: relayOf(doc) } };
-      return { team: { role: "member", name: String(link.name ?? ""), lead: { id: leadId, title: gone ? "" : maskAll(String(lm.title ?? "")), gone }, members, relay: relayOf(doc) } };
+      if (!link) return { team: { role: "lead", members, } };
+      return { team: { role: "member", name: String(link.name ?? ""), lead: { id: leadId, title: gone ? "" : maskAll(String(lm.title ?? "")), gone }, members } };
     },
   });
 
@@ -149,12 +130,6 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
   agent.bgWaking.on((id) => {
     const lead = seen.get(String(Number(id)));
     if (lead && lead !== String(Number(id))) changed(lead);
-  });
-
-  // a person wrote in a session of a team (POST /messages): its relay count starts again
-  onPersonMessage(async (cid) => {
-    const lead = await leadOf(String(Number(cid)));
-    if (lead) await resume(lead, `a person wrote in session ${Number(cid)}`);
   });
 
   // a person changed a team session's model (Stage 3.5u, D123): the lead's chips compare its members with its model now,
@@ -257,11 +232,11 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     }
   }, { after: true });
 
-  // Continue: the relay count back to 0 without a message (the lead's id or a member's). GET (Stage 3.4w, D113: what a
+  // GET (Stage 3.4w, D113: what a
   // lead's delete confirmation says): a lead's live members in start order, each with whether it works in the lead's
   // worktree (deleted with it) -> {role: "lead", members: [{name, id, inWorktree}]}; a member -> {role: "member"}; a
   // session in no team -> {role: null}.
-  sessionRoute("team", {}, async ({ req, smallJson, conv, id }) => {
+  sessionRoute("team", {}, async ({ req, id }) => {
     if (req.method === "GET") {
       const meta = await metaOf(id);
       if (meta?.parent) return json(200, { role: linkKind(meta.parent) === "team" ? "member" : null });
@@ -276,13 +251,6 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
       }
       return json(200, maskDeep(recs.length ? { role: "lead", members } : { role: null }));
     }
-    if (req.method !== "POST") return;
-    const { body, error } = await smallJson(4096);
-    if (error) return error;
-    if (body?.action !== "resume") return json(...refusalReply(refuse(Refusal, "bad_team_action", 'action must be "resume"', { status: 400 }), "none"));
-    const lead = await leadOf(String(Number(conv.id)));
-    if (!lead) return json(200, { ok: true, changed: false });
-    return json(200, { ok: true, changed: await resume(lead, `Continue in session ${id}`) });
   });
 
   return { changed };

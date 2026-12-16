@@ -229,18 +229,15 @@ describe("over HTTP (stub server)", () => {
     const lead = String(r.j.id);
     expect((await c.post(`/api/sessions/${lead}/messages`, { text: `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "mate", message: "hi" })}` })).status).toBe(202);
     const mate = await until(lead, (s) => !s.busy && (s.items ?? []).some((x: any) => x.type === "team-message" && x.note === "answer") && s.team?.members?.[0]?.id);
-    // a person's command in the member (whoever starts its run, it is watched): no output, no progress; (a person
-    // wrote: the relay count is 0, and the stall's message leaves it so)
+    // a person's command in the member (whoever starts its run, it is watched): no output, no progress
     expect((await c.post(`/api/sessions/${mate}/messages`, { text: bash(`sleep 30.${TAG}`) })).status).toBe(202);
-    const relay = (await state(lead)).team.relay.sent;
-    expect(relay).toBe(0);
     const stalls = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "stalled");
     const st = await until(lead, (s) => !s.busy && stalls(s).length === 1 && s, 30_000);
     expect(stalls(st)[0]).toMatchObject({ from: "mate", fromId: mate, to: "lead" });
     expect(stalls(st)[0].text).toMatch(new RegExp(`^Team member "mate" \\(session ${mate}\\) stalled: no progress for \\d+ s, waiting on its bash call since \\d\\d:\\d\\d UTC\\. Nothing was stopped: wait, send to it, or tell the user\\.$`));
     await Bun.sleep(QUIET);
     const after = await state(lead);
-    expect([stalls(after).length, after.team.relay.sent]).toEqual([1, relay]);
+    expect(stalls(after).length).toBe(1);
     await waitLog(srv, `session ${lead}: team member mate stalled (no progress), its lead told`);
     // (Stage 5.0j) the member's own row says since when; its lead's row names nobody (one place, not counted twice)
     const rows = (await c.get("/api/sessions")).j.sessions;

@@ -118,8 +118,7 @@ export async function sessionOccupied(conv: any): Promise<boolean> {
  * Person-message hooks (Stage 3.3g): run when a person sends a typed message (POST /api/sessions/:id/messages awaits
  * notePersonMessage once the message passed its checks, right before sendMessage, so what a hook changes is in place
  * before the run it starts), not for messages the server sends on its own (scheduled, webhook, a plan's approval,
- * subagents' reports, team messages) nor a resend. Agent Teams sets its relay count back to 0 (a person is in the loop
- * again); MCP's unattended gate notes the session (Stage 3.7g: sendMessage opens the gate once the message is admitted).
+ * subagents' reports, team messages) nor a resend. MCP's unattended gate notes the session (Stage 3.7g: sendMessage opens the gate once the message is admitted).
  * A hook's failure is ignored. Returns the unregister function.
  */
 const personHooks = new Set<(conversationId: string) => Promise<void> | void>();

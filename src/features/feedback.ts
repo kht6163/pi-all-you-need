@@ -221,7 +221,7 @@ export function feedbackPoster({ json, log, agent }: { json: Json; log: Log; age
         if (to === undefined) return gone();
         reopened = to === "doing" || to === "open"; // (one reopened meanwhile, not_ended: sent as it is)
       }
-      // a person writes there, as the peek's composer does (the relay count, Ask cards, the MCP gate's mark: src/session-send.ts
+      // a person writes there, as the peek's composer does (Ask cards, the MCP gate's mark: src/session-send.ts
       // onPersonMessage); not for an opinion on this session's own ended step: its plan, all done, would be cleared
       if (!("me" in target) || reopened || !ended) await notePersonMessage("sessionId" in target ? target.sessionId : String(conv.id));
       const r = await agent.feedback.start(conv, {

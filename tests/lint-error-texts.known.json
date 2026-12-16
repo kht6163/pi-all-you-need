@@ -29,7 +29,6 @@
   "bad_shape": "text: pv.err.bad_shape (providerErrorText; the price list's: spend.priceErr.bad_shape, web/lib/spend.ts priceErrorText)",
   "bad_source": "PIAYN_UPDATE_SOURCE refused at the server's start: logged, never sent (src/update.ts updateSource)",
   "bad_speed": "a request the page never builds (its body or query is the page's own)",
-  "bad_team_action": "a request the page never builds (its body or query is the page's own)",
   "bad_toolset": "a workflow definition's problem: the workflow tool's text for the model (src/workflow-graph.ts graphErrorsText)",
   "bad_url": "text: spend.priceErr.bad_url (the price list's lastError, a refused PIAYN_PRICES_URL; web/lib/spend.ts priceErrorText)",
   "bad_work_since": "a request the page never builds (its body or query is the page's own)",

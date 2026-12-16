@@ -18,12 +18,11 @@
  * (their tool filter removes the subagent tool, which refuses linked sessions anyway), subagents never get this tool
  * (their filter removes it, and it refuses them). PiP's conversation (meta.pip) is never a caller nor a target (Stage
  * 3.3l: its agent has no such tool, and the tool refuses it both ways); a message PiP sends into a team session (its
- * session_send) is no person's: it leaves the relay count alone (D102).
+ * session_send) is no person's (D102).
  *
- * The team's record lives in the lead's conversation (TeamDoc: the members by name, the relay count); a member keeps only
- * its meta link. The relay count stops a team that talks to itself: MAX_RELAYED messages (starts, and since Stage 5.0h the answers that come back by themselves) without a person
- * writing in any of the team's sessions pause it (a person's message, src/agent.ts onPersonMessage, or Continue, POST
- * /api/sessions/:id/team {action: "resume"}, sets it back to 0: src/features/teams.ts).
+ * The team's record lives in the lead's conversation (TeamDoc: the members by name); a member keeps only its meta link.
+ * (Stage 12.6g, D656: the relay count is gone — D97's MAX_RELAYED messages without a person no longer pause a team; the
+ * stall watch (D265) and a person's Stop (D263) stay. A record's old `relay` field is read and ignored.)
  *
  * Nothing here imports src/agent.ts (it imports this): what the tool needs from it comes in TeamDeps.
  */
@@ -33,7 +32,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, type JsonObject, type NextTaskState } from "@earendil-works/pi-durable";
 import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
-import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
@@ -63,12 +61,6 @@ registerExtension(TEAM_LEAD_EXTENSION, { order: 41, default: true });
 
 /** The tool's name. */
 export const TEAM_TOOL = "team";
-/**
- * Messages (and starts) a team sends without a person writing in one of its sessions, before it is paused. There is no
- * cap on members (Stage 3.8g, D150, after pi-pocket f36d9af): this count is what bounds a team that runs on its own (at
- * most this many starts, and messages, between two words of the user).
- */
-export const MAX_RELAYED = 20;
 /** Longest team message (characters). */
 export const MAX_TEAM_MESSAGE = 20_000;
 /** Longest `cwd` a start takes (as the file viewer's path, src/view.ts VIEW_PATH_MAX). */
@@ -116,8 +108,8 @@ export type TeamMember = {
 export const STOP_ENTRY_KIND = "piayn.team-stop";
 /** The note's English text (src/transcript.ts; the browser's `note.team_stopped*`). */
 export const teamStopText = (why?: string) => `The team's lead stopped this session's work${why ? `: ${why}` : "."}`;
-/** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
-export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
+/** The lead's team: its members by name. (A record stored before Stage 12.6g, D656 may hold `relay`, the old count: ignored.) */
+export type TeamState = { members: Record<string, TeamMember> };
 export const TeamDoc = defineDoc<TeamState>({
   kind: "piayn.team",
   version: 1,
@@ -125,7 +117,7 @@ export const TeamDoc = defineDoc<TeamState>({
   history: "latest",
   checkpointWhen: () => false,
   fork: "initial", // a fork of the lead has no team
-  initial: () => ({ members: {}, relay: { sent: 0 } }),
+  initial: () => ({ members: {} }),
 });
 
 /** A member's own instructions (the start of its `instructions`; its lead's own instructions follow, after a blank line). */
@@ -252,7 +244,7 @@ const TEAM_HEAD = "Work with an agent team. A member is a separate session (same
  */
 const BG_AGAIN = "If it ends its run to wait for its own background task, it answers again by itself when that task wakes it: until then its work is not done.";
 const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends, and again when its own background task wakes it: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
-const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one); worktree optional: true for a member that edits files beside others (its own branch; never run git worktree add for a member)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
 /**
@@ -353,21 +345,18 @@ export type MemberWorktreePlan = {
 /** A member's worktree as made: its branch and path, whether `sub` is its folder, the setup command's end (none: the project has none). */
 export type MemberWorktreeMade = { branch: string; path: string; inSub: boolean; setup?: { status: string; code: number | null } };
 
-/** How long a team reporter over the relay count sleeps before it looks again (a person's word or Continue resets it). */
-export const RELAY_WAIT_MS = 30_000;
 /**
- * (Stage 5.6g, D263 supplement) The team reporter's phase that waits for the relay count (D150), not a person's Stop's
- * hold (src/queue-hold.ts). Its durable name stays "held": a reporter stored in that phase goes on from it after a
- * restart or an update, and a new name would need the task's version 2 and a migration for no change anyone sees.
+ * (Stage 5.6g, D263 supplement) The team reporter's phase that waited for the relay count (D150), not a person's Stop's
+ * hold (src/queue-hold.ts). (Stage 12.6g, D656) The count is gone; the phase stays under its durable name "held" so a
+ * reporter stored in it before goes on: it tells at once ("tell").
  */
 export const RELAY_HELD = "held" as const;
 /**
  * What a team reporter tells the lead, and the key of the run's end it tells (one report per run end). `follow` (Stage
- * 5.3d): a person's Stop held the message; once told, the reporter follows it (phase "follow"). `free`: not counted
- * toward MAX_RELAYED (a held or withdrawn message's notice: a person's doing, as the stall watch's notice). `sleep`
+ * 5.3d): a person's Stop held the message; once told, the reporter follows it (phase "follow"). `sleep`
  * (Stage 6.1p, D343): a held message a reporter follows by notify; once told, it sleeps on this request id ("settle").
  */
-type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean; sleep?: string; withdrawn?: true };
+type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; sleep?: string; withdrawn?: true };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
@@ -380,23 +369,21 @@ export function createTeams(deps: TeamDeps) {
   const waitMs = deps.gateWaitMs ?? (Number(stubEnv("PIAYN_TEAM_GATE_MS")) > 0 ? Number(stubEnv("PIAYN_TEAM_GATE_MS")) : GATE_WAIT_MS);
   // (no owner's list given, a bare createTeams: the lead's model only)
   const models: LinkedModelDeps = deps.models ?? { allowed: () => [], problem: async () => "no model checks here", known: () => false, pinned: () => undefined, clampThinking: deps.clampThinking, levels: deps.levels };
-  const paused = `The team sent ${MAX_RELAYED} messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue).${DONT}`;
 
   // ---- the team reporter (Stage 5.0h, D266; after pi-pocket (MIT) 856401c2, f5dc13bd, as a durable task instead of a
   // run-end event, like the subagent Reporter, D98): one per message the lead sends (start, send), a background task of
-  // the lead's conversation made in the commit that counts the message. It finds the message's submission in the
+  // the lead's conversation made in the commit that records the message. It finds the message's submission in the
   // member (by its request id), waits until it is settled and tells the lead, as a team message from the member, the
   // final answer of the run that took it, why it failed, or that it was stopped. Only the lead's messages: a person who
   // works in a member's session does not wake the lead each time, and a member's message to the lead or a peer asks for
-  // a reply instead. The report counts toward MAX_RELAYED (over it, it waits until a person writes or Continue); two
-  // messages one run took report once (the same answer). Request id "team:answer:<member>:<key>" (team: the unattended
-  // MCP gate's "team" origin), so a restart never tells it twice.
+  // a reply instead. Two messages one run took report once (the same answer). Request id
+  // "team:answer:<member>:<key>" (team: the unattended MCP gate's "team" origin), so a restart never tells it twice.
   // (Stage 9.5e, D450) `at`: when the lead sent the message (none: a reporter made before 9.5e); a lead's stop after it
   // silences its "stopped"
   // (Stage 12.5k, D648) `bg`: it follows a relayed background task's message (src/features/background.ts tell; requestId
   // "background:<ids>"), which the task's courier sends with its notify: it starts asleep on it ("settle")
   type ReporterInput = { name: string; memberId: string; requestId: string; at?: number; bg?: true };
-  // (RELAY_HELD is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
+  // (RELAY_HELD was the relay count's wait, kept for a stored reporter; "follow", Stage 5.3d, a message a person's Stop held)
   // (Stage 6.1p, D343) A reporter made from 6.1p on starts at "call": a wait (no invocation) for the tool call that sends
   // the message, which carries this reporter's notify keyed by its request id; "sent": its submission, then a sleep on
   // it (none: the message did not go); "settle": what woke it, told through "tell" as before (a held message: told it
@@ -450,15 +437,15 @@ export function createTeams(deps: TeamDeps) {
         return await afterMove(runtime, context, name, memberId, w.requestId);
       }
       if (w.kind === "gone" && w.why === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
-      report = w.kind === "gone" ? { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true }
-        : w.kind === "held" ? { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId, free: true }
+      report = w.kind === "gone" ? { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }) }
+        : w.kind === "held" ? { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId }
         : await reportFor(runtime, name, memberId, w.s, Number(w.s.id), context);
     } catch (e: any) { report = errorReport(e, runtime, context, name, memberId, key); }
     await tell(runtime, context, report);
   };
   /**
    * (Stage 10.4f, D494) An old phase's report: the message under `requestId`, read once and told as reportFor tells it;
-   * not settled: failed (UPDATED), not counted toward MAX_RELAYED. Never a `follow` or a `sleep`: told once, then the end.
+   * not settled: failed (UPDATED). Never a `follow` or a `sleep`: told once, then the end.
    * (Stage 11.4z, D577) An error reading it: errorReport.
    */
   const tellOnce = async (runtime: any, context: any, name: string, memberId: string, requestId: string) => {
@@ -466,7 +453,7 @@ export function createTeams(deps: TeamDeps) {
     try {
       const s = await settledOnce(deps.harness!(), runtime, memberId, { requestId }, context);
       report = s ? await reportFor(runtime, name, memberId, s, Number(s.id), context)
-        : { note: "failed", key: `u${requestId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: UPDATED }), free: true };
+        : { note: "failed", key: `u${requestId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: UPDATED }) };
     } catch (e: any) { report = errorReport(e, runtime, context, name, memberId, requestId); }
     await tell(runtime, context, report);
   };
@@ -516,33 +503,15 @@ export function createTeams(deps: TeamDeps) {
           // (Stage 9.5e, D450) the lead stopped the member after it sent this message: its answer said so, no report (a
           // person's Stop that held the message still tells: its follow goes on)
           if ((report.note === "stopped" || report.withdrawn) && !report.follow && !report.sleep && rec.stop && (task.input.at ?? 0) <= rec.stop.at) return terminal;
-          if (!report.free) {
-            if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: RELAY_HELD, report } };
-            state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
-          }
           rec.reported = [...(rec.reported ?? []), report.key].slice(-50);
           return { status: "running", checkpoint: { phase: "send", report } };
         }, context);
         changed(runtime.conversationId);
       },
-      // over the relay count: it waits until a person writes or Continue (the count goes down), looking again every
-      // RELAY_WAIT_MS at most, then tells
+      // (Stage 12.6g, D656) a reporter stored over the old relay count: told now ("tell" sends it)
       [RELAY_HELD]: async (task, runtime, context) => {
         const report = (task.state.checkpoint as Extract<ReporterState, { phase: typeof RELAY_HELD }>).report;
-        const signal = signalOf(runtime, context);
-        const watch: any = await runtime.watchDoc(TeamDoc, runtime.conversationId, context).catch(() => undefined);
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(done, RELAY_WAIT_MS);
-            function done() { clearTimeout(timer); signal?.removeEventListener("abort", stop); resolve(); }
-            function stop() { clearTimeout(timer); reject(signal!.reason); }
-            if (signal?.aborted) return stop();
-            signal?.addEventListener("abort", stop, { once: true });
-            const look = (v: any) => { if (v === null || (v?.relay?.sent ?? 0) < MAX_RELAYED) done(); };
-            if (watch) { look(watch.value); watch.start(onDocValue(look)); }
-          });
-        } finally { await watch?.stop?.(); }
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
+        await tell(runtime, context, report);
       },
       send: async (task, runtime, context) => {
         const { name, memberId } = task.input;
@@ -651,7 +620,7 @@ export function createTeams(deps: TeamDeps) {
       const leadId = link ? String(Number(link.sessionId)) : callerId;
       const me = link ? String(link.name) : LEAD;
       if (link && !alive(await metaOf(api, leadId, context))) return reply(`The team's lead was deleted: the team is over.${DONT}`, true);
-      const doc: TeamState = ((await api.snapshot(TeamDoc, Number(leadId), context).catch(() => undefined)) as any) ?? { members: {}, relay: { sent: 0 } };
+      const doc: TeamState = ((await api.snapshot(TeamDoc, Number(leadId), context).catch(() => undefined)) as any) ?? { members: {} };
       if (link && own(doc.members, me)?.sessionId !== callerId) return reply(`You are no longer in the team.${DONT}`, true);
       const action = String(args?.action ?? "");
       const signal: AbortSignal | undefined = context?.abortSignal instanceof AbortSignal ? context.abortSignal : undefined;
@@ -678,12 +647,11 @@ export function createTeams(deps: TeamDeps) {
         }
         if (!lines.length && !gone) return reply("No team yet: start a member.");
         if (gone) lines.push(`Deleted members: ${gone} (their names can be used again).`);
-        lines.push(`Messages without the user: ${Math.min(doc.relay?.sent ?? 0, MAX_RELAYED)} of ${MAX_RELAYED}.`);
         return reply(lines.join("\n"));
       }
       // (Stage 9.5e, D450; after pi-pocket (MIT) 0.33 e04def74 #494) the lead stops a member: its current run and the
       // messages waiting in its queue (the subagent tool's stop: agent.ts stopSession), the reason in both records, no
-      // report for what it stopped, nothing counted toward the relay
+      // report for what it stopped
       if (action === "stop") {
         if (link) return reply(`Only the lead stops members: send to "${LEAD}" if one should stop.`, true);
         const name = typeof args?.name === "string" ? args.name.trim() : "";
@@ -730,30 +698,25 @@ export function createTeams(deps: TeamDeps) {
           target = rec.sessionId;
         }
         // never into PiP's conversation (Stage 3.3l; as webhooks' hookSession): it holds the tools over every session.
-        // Checked before the relay count: a refused send counts nothing
+        // Checked before anything is written
         if ((await metaOf(api, target, context))?.pip) return reply(`${to} is PiP's conversation: the team sends nothing there.${DONT}`, true);
-        // counted on the lead's record first: a team over the cap sends nothing. (Stage 5.0h) The lead's message to a
-        // member: its team reporter in the same commit (the end of the run that takes it comes back by itself)
+        // the member's last ask on the lead's record first. (Stage 5.0h) The lead's message to a member: its team
+        // reporter in the same commit (the end of the run that takes it comes back by itself)
         const fromLead = !link && to !== LEAD;
         let notify: Notify | undefined;
         let before: Pick<TeamMember, "asked" | "askedAt"> = {};
         const askedAt = Date.now();
-        const ok: boolean = await api.commit(async (tx: any) => {
+        await api.commit(async (tx: any) => {
           notify = undefined;
           const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
-          if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return false;
-          state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
           const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
           if (r) { before = { asked: r.asked, askedAt: r.askedAt }; r.asked = maskClip(message.trim(), 300, { exec: true }); r.askedAt = askedAt; }
           if (fromLead) notify = await follow(tx, api.conversationId, to, target, requestId);
-          return true;
         }, context);
-        if (!ok) { changed(leadId); return reply(paused, true); }
         const why = await deliver(target, to, me, callerId, message, requestId, args?.steer === true, signal, notify);
-        // a refused send counts nothing (as PiP's giveCap): its count back, the member's last ask as it was (its reporter ends by itself)
+        // a refused send: the member's last ask as it was (its reporter ends by itself)
         if (why) await api.commit(async (tx: any) => {
           const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
-          if (state.relay) state.relay.sent = Math.max(0, state.relay.sent - 1);
           const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
           if (r?.askedAt === askedAt) { if (before.asked === undefined) delete r.asked; else r.asked = before.asked; if (before.askedAt === undefined) delete r.askedAt; else r.askedAt = before.askedAt; }
         }, context);
@@ -779,8 +742,7 @@ export function createTeams(deps: TeamDeps) {
       const lead: any = await api.agent(context);
       const model = lead?.model;
       if (!model) return reply("This session has no model yet: a member could not run.", true);
-      // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing and, before
-      // the commit, counts nothing toward the relay
+      // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing
       const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(lead?.thinkingLevel ?? "off") });
       if ("refuse" in pick) return reply(def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse, true);
       const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}) } : undefined;
@@ -809,11 +771,10 @@ export function createTeams(deps: TeamDeps) {
       const made: { id?: string; why?: string } = await api.commit(async (tx: any) => {
         notify = undefined;
         // reads first: the record, and the meta of a member of that name (another call may have started one meanwhile).
-        // No count of members (Stage 3.8g, D150): the relay count below bounds starts without the user
+        // No count of members (Stage 3.8g, D150; since Stage 12.6g, D656 no relay count either)
         const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
         const prev = own(state.members, name) as TeamMember | undefined;
         if (prev && !prev.deletedAt && alive(await tx.doc(deps.meta, Number(prev.sessionId)))) return { why: `${name} is in the team already; send to it.` };
-        if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { why: paused };
         // the lead's (or the chosen) model and the lead's folder (or the cwd chosen); its own instructions after the
         // member's; never the subagent tool (a tool filter)
         const cid = await createLinkedSession(tx, {
@@ -826,7 +787,6 @@ export function createTeams(deps: TeamDeps) {
           ...(wt ? { extraMeta: { worktreePending: true, worktreeClaim: wt.claim } } : {}),
         });
         state.members[name] = { sessionId: cid, startedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder && !wt ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
-        state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // (Stage 5.0h) its first run's end comes back to the lead by itself (tables read above: tx.doc only below)
         notify = await follow(tx, api.conversationId, name, cid, requestId);
         // its card in the lead's transcript (display-only: the tool's result tells the model)
@@ -841,10 +801,9 @@ export function createTeams(deps: TeamDeps) {
       if (attaching) {
         const got = await attaching;
         if ("refuse" in got) {
-          // the member is deleted (not in the trash); the start counts nothing toward the relay
+          // the member is deleted (not in the trash)
           await api.commit(async (tx: any) => {
             const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
-            if (state.relay) state.relay.sent = Math.max(0, state.relay.sent - 1);
             const r = own(state.members, name) as TeamMember | undefined;
             if (r && r.sessionId === made.id && !r.deletedAt) r.deletedAt = Date.now();
           }, context);
@@ -927,7 +886,7 @@ export function createTeams(deps: TeamDeps) {
   /**
    * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each member's mark stored in
    * one commit, then a team message from it (note "stalled") under "team:stall:<member>:<since>", which pi-durable takes
-   * once, so a restart between the two sends it once. Not counted toward MAX_RELAYED (no tool call sent it). A member
+   * once, so a restart between the two sends it once. A member
    * that is gone, another session under that name, or a spell told already is left out. The names told.
    */
   const tellStalled = async (leadId: string, news: readonly StallNews[], context: any): Promise<string[]> => {

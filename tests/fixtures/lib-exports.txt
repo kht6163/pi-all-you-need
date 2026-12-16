@@ -226,7 +226,6 @@ tabTitle
 teamMembers
 teamOf
 teamParent
-teamPaused
 teamStatusKey
 themeChoice
 thinkingChoice

@@ -1,18 +1,15 @@
 // Agent Teams (Stage 3.3g, D97; adapted from pi-pocket (MIT) web/linked-sessions.js): the session state's `team`, read
 // safely. A lead's members join its subagents in the header pill, the list and the cards (public/app.d/subagents.js); a
-// member's lead and peers make its line under the header; the relay bar and the team message cards: public/app.d/teams.js.
+// member's lead and peers make its line under the header; the team message rows: web/features/teams.
 const STATUSES = ["working", "idle", "deleted"];
 const ID = /^\d{1,15}$/;
 const member = (m: any) => ({ name: m.name, id: m.id, status: STATUSES.includes(m.status) ? m.status : "idle" });
 const valid = (m: any) => m && typeof m.name === "string" && typeof m.id === "string" && ID.test(m.id);
-/** The state's team: {role: "lead"|"member", members, relay: {sent, max, paused}, name?, lead?}, or null. */
+/** The state's team: {role: "lead"|"member", members, name?, lead?}, or null. */
 export function teamOf(state: any) {
   const t = state && state.team;
   if (!t || (t.role !== "lead" && t.role !== "member")) return null;
-  const r = t.relay || {};
-  const max = Number(r.max) > 0 ? Number(r.max) : 20;
-  const sent = Math.max(0, Math.min(Number(r.sent) || 0, max));
-  const out: any = { role: t.role, members: (Array.isArray(t.members) ? t.members : []).filter(valid).map(member), relay: { sent, max, paused: r.paused === true } };
+  const out: any = { role: t.role, members: (Array.isArray(t.members) ? t.members : []).filter(valid).map(member) };
   if (t.role === "member") {
     const l = t.lead || {};
     if (typeof l.id !== "string" || !ID.test(l.id)) return null;
@@ -44,11 +41,6 @@ export function teamParent(state: any) {
   const t: any = teamOf(state);
   if (!t || t.role !== "member") return null;
   return { kind: "team", sessionId: t.lead.id, name: t.name, title: t.lead.title, gone: t.lead.gone, peers: t.lead.gone ? [] : t.members.filter((m: any) => m.status !== "deleted") };
-}
-/** The relay count while the team is paused ({sent, max}), else null. */
-export function teamPaused(state: any) {
-  const t: any = teamOf(state);
-  return t && t.relay.paused && !(t.lead && t.lead.gone) ? { sent: t.relay.sent, max: t.relay.max } : null;
 }
 /** The i18n key of a member's status (an unknown one reads as idle). */
 export function teamStatusKey(status: any) { return `team.status.${STATUSES.includes(status) ? status : "idle"}`; }
