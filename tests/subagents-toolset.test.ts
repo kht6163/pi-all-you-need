@@ -70,7 +70,7 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
       expect([tool, args, readOnlyCall(tool, args), blockedReadOnly(tool, args) === undefined, blockedInPlanMode(tool, args) === undefined]).toEqual([tool, args, ok, ok, ok]);
     }
     expect(blockedReadOnly("write", {})).toBe("This session is read-only: The write tool can change things, so it is blocked. Read and use read-only commands, and say in your answer what should change.");
-    expect(blockedReadOnly("bash", { command: "rm x" })).toBe("This session is read-only: This command is not a simple read-only one, so it is blocked. Read and use read-only commands, and say in your answer what should change.");
+    expect(blockedReadOnly("bash", { command: "rm x" })).toBe("This session is read-only: This command is not a simple read-only one: it has the command `rm`, which is not one of the read-only commands (cat, head, tail, grep, rg, find, ls, git status/log/diff/show, …). Read and use read-only commands, and say in your answer what should change.");
     expect(READ_ONLY).toStartWith("This session is read-only: ");
     // (Stage 3.9x) the subagent tool: through the plan guard (src/subagents.ts holds it to the plan), never a read-only session's
     for (const action of ["spawn", "message", "stop", "list"]) {

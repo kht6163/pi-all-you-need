@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
-import { blockedInPlanMode, blockedReadOnly, commandWords, PLAN_APPROVED, PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO, planField, READ_ONLY, readOnlyCall, readOnlyCommand, registerOpenTool } from "../src/plan.ts";
+import { blockedInPlanMode, blockedReadOnly, commandWords, notReadOnlyWhy, PLAN_APPROVED, PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO, planField, READ_ONLY, readOnlyCall, readOnlyCommand, registerOpenTool } from "../src/plan.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { pollState, sseState, stateOf } from "./helpers/http.ts";
@@ -38,6 +38,49 @@ describe("plan.ts: what may run in plan mode", () => {
     for (const command of ["rm -rf build", "git commit -am x", "git -c core.pager=evil log", "git diff --output=patch.diff", "git log --outp=log.txt", "find . -name x -delete", "find . -exec rm {} ;", "sort -o out.txt in.txt", "sort --compress=sh big.txt", "rg --pre ./run.sh foo", "printf -v 'a[$(touch pwned)]' x", "sed -i s/a/b/ f", "ls && rm x", "npm install", "uniq in out", "tree -o x", ""]) {
       expect([command, readOnlyCommand(command)]).toEqual([command, false]);
     }
+    // (Stage 12.6b, D650) `sed -n <N|M,N>p <file>` reads lines of one file; any other sed is refused
+    const sed = ["sed -n 5p a", "sed -n 1,40p src/plan.ts | head", "sed -n 1,5p a b", "sed -n '1w x' a", "sed -n 1e a", "sed -i 1d a", "sed -n 1,5p", "sed 5p a", "sed -n 5p -i", "sed -n '1,5p;w x' a"];
+    expect(sed.map((command) => [command, readOnlyCommand(command)])).toEqual(sed.map((command, at) => [command, at < 2]));
+  });
+
+  test("notReadOnlyWhy: the first reason a command is refused; none for a command that passes; no way around a policy", () => {
+    // (Stage 12.6b, D650, design-tools.md §3.2 A) what the refusal says after "it has "
+    const readers = "which is not one of the read-only commands (cat, head, tail, grep, rg, find, ls, git status/log/diff/show, …)";
+    const gitShown = "only git status, log, diff, show, blame, ls-files, ls-tree, rev-parse, describe, shortlog and grep, in this folder, pass";
+    const table: [string, string][] = [
+      ["grep -rn x --include=*.ts .", "the glob `*` (quote a pattern the command reads itself, e.g. `--include='*.ts'`)"],
+      ["ls > f", "the redirect `>` (drop it: the output comes back anyway)"],
+      ["grep x 2>&1", "the redirect `>` (drop it: the output comes back anyway)"],
+      ["wc -l < f", "the redirect `<` (name the file as an argument)"],
+      ["echo $HOME", "the variable or substitution `$` (write the value out)"],
+      ["echo \"`id`\"", "a backquote substitution (write the value out)"],
+      ["(ls)", "the shell syntax `(` (use plain commands joined by &&, ; or |)"],
+      ["ls # x", "the shell syntax `#` (use plain commands joined by &&, ; or |)"],
+      ["echo 'a", "an unfinished quote or line"],
+      ["", "no command"],
+      ["awk 'NR<5' a", `the command \`awk\`, ${readers}; to read lines of a file use read with offset and limit`],
+      ["sed -n 1,5p a b", "sed other than `sed -n <N|M,N>p <file>`; to read lines of a file use read with offset and limit"],
+      ["ls && rm -rf x", `the command \`rm\`, ${readers}`],
+      ["curl -X POST u", `the command \`curl\`, ${readers}`],
+      ["git commit -m x", `git \`commit\`: ${gitShown}`],
+      ["git -C d diff", `git's \`-C\`: ${gitShown}`],
+      ["git", `git without a command: ${gitShown}`],
+      ["git diff --output=p.diff", "the option `--output=p.diff` of git diff"],
+      ["find . -name x -delete", "the option `-delete` of find"],
+      ["cat a | sort -o out a", "the option `-o` of sort"],
+      ["uniq in out", "arguments that make uniq write or run something"],
+    ];
+    expect(table.map(([command]) => [command, notReadOnlyWhy(command)])).toEqual(table);
+    // a command refused has a reason, one that passes has none
+    for (const command of ["git status", "sed -n 5p a", "cat a | head -3", "find . -name '*.ts'"]) expect([command, notReadOnlyWhy(command)]).toEqual([command, undefined]);
+    // a policy refusal names no other way to the blocked effect: no other tool, no `cd` into another repository
+    for (const command of ["rm -rf x", "git commit -m x", "curl -X POST u", "git -C d diff", "echo x > f"]) {
+      expect([command, /\b(use|cd|codemode|write|edit|mcp)\b/.test(notReadOnlyWhy(command)!)]).toEqual([command, false]);
+    }
+    // the reason goes into both refusals, after the same words
+    expect(blockedInPlanMode("bash", { command: "git -C d diff" })).toBe(`Plan mode is on: This command is not a simple read-only one: it has git's \`-C\`: ${gitShown}. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`);
+    expect(blockedReadOnly("bash", { command: "awk 'NR<5' a" })).toBe(`This session is read-only: This command is not a simple read-only one: it has the command \`awk\`, ${readers}; to read lines of a file use read with offset and limit. Read and use read-only commands, and say in your answer what should change.`);
+    expect(blockedReadOnly("bash", {})).toBe("This session is read-only: This command is not a simple read-only one: it has no command. Read and use read-only commands, and say in your answer what should change.");
   });
 
   test("blockedInPlanMode: read and codemode pass, read-only bash passes, write / edit / other bash are blocked", () => {

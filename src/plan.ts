@@ -96,6 +96,12 @@ const gitReads: ArgsCheck = (args) => {
   return refuses("O", "--output", "--ext-diff", "--open-files-in-pager")(args.slice(at + 1));
 };
 
+/**
+ * (Stage 12.6b, D650) `sed -n <N|M,N>p <file>`: prints lines of one file. The script is only line numbers and `p`, so
+ * no `w`, `e` or `r` command can write or run anything (Codex's old known-safe form).
+ */
+const sedPrint: ArgsCheck = (args) => args.length === 3 && args[0] === "-n" && /^(\d+,)?\d+p$/.test(args[1]!) && !args[2]!.startsWith("-");
+
 /** `find` actions that delete, write, or run something. */
 const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]);
 
@@ -114,6 +120,7 @@ const READERS: Readonly<Record<string, ArgsCheck>> = {
   pwd: anyArgs, readlink: anyArgs, realpath: anyArgs,
   // A hostname program runs to fill in hyperlinks.
   rg: refuses("", "--pre", "--hostname-bin"),
+  sed: sedPrint,
   sha1sum: anyArgs, sha256sum: anyArgs, shasum: anyArgs, // (md5, shasum: macOS's, Stage 11.6e)
   // A compress program runs when sort spills to temporary files.
   sort: refuses("o", "--output", "--compress-program"),
@@ -134,6 +141,12 @@ const READERS: Readonly<Record<string, ArgsCheck>> = {
  * substitutions, variables, globs, subshells, background jobs, line continuations, or an unfinished quote.
  */
 export function commandWords(command: string): string[][] | undefined {
+  const words = scanCommand(command);
+  return Array.isArray(words) ? words : undefined;
+}
+
+/** commandWords, or what makes the line more than plain words: the character, or "" for an unfinished quote or line. */
+function scanCommand(command: string): string[][] | { at: string } {
   const commands: string[][] = [[]];
   let word: string | undefined;
   let quote: "'" | '"' | undefined;
@@ -151,34 +164,34 @@ export function commandWords(command: string): string[][] | undefined {
       else add(char);
     } else if (quote === '"') {
       if (char === '"') quote = undefined;
-      else if (char === "$" || char === "`") return undefined;
+      else if (char === "$" || char === "`") return { at: char };
       else if (char !== "\\") add(char);
       // Inside double quotes a backslash escapes only a quote or another backslash; before anything else it stays.
       else if (next === '"' || next === "\\") add(command[++at]!);
-      else if (next === "\n") return undefined;
+      else if (next === "\n") return { at: "" };
       else add(char);
     } else if (char === "'" || char === '"') {
       quote = char;
       add("");
     } else if (char === "\\") {
-      if (next === undefined || next === "\n") return undefined;
+      if (next === undefined || next === "\n") return { at: "" };
       add(command[++at]!);
     } else if (char === "\n" || char === ";") {
       endCommand();
     } else if (char === "|" || char === "&") {
       // A single `&` sends a job to the background.
-      if (char === "&" && next !== "&") return undefined;
+      if (char === "&" && next !== "&") return { at: char };
       if (next === char) at++;
       endCommand();
     } else if (/\s/.test(char)) {
       endWord();
     } else if ("<>()`${}*?[]!#".includes(char)) {
-      return undefined;
+      return { at: char };
     } else {
       add(char);
     }
   }
-  if (quote !== undefined) return undefined;
+  if (quote !== undefined) return { at: "" };
   endWord();
   return commands.filter((words) => words.length > 0);
 }
@@ -188,6 +201,49 @@ export function readOnlyCommand(command: string): boolean {
   const commands = commandWords(command);
   if (commands === undefined || commands.length === 0) return false;
   return commands.every(([name = "", ...args]) => Object.hasOwn(READERS, name) && READERS[name]!(args));
+}
+
+const READERS_SHOWN = "(cat, head, tail, grep, rg, find, ls, git status/log/diff/show, …)";
+const GIT_SHOWN = "only git status, log, diff, show, blame, ls-files, ls-tree, rev-parse, describe, shortlog and grep, in this folder, pass";
+/** Commands whose intent is to read lines of a file: their refusal names the allowed read of the same lines. */
+const LINE_READERS = new Set(["sed", "awk", "less", "more"]);
+const READ_LINES = "; to read lines of a file use read with offset and limit";
+
+/**
+ * (Stage 12.6b, D650) Why readOnlyCommand refuses a command, as a phrase after "it has " (the first reason), or
+ * undefined when it passes. A policy refusal: it names what is blocked; an alternative only when it is an allowed read
+ * with the same intent (quoting a pattern, the read tool for lines of a file) — never another way to the blocked effect
+ * (design-tools.md §3.2 A, §9 S13: a hint in a refusal turns into a bypass).
+ */
+export function notReadOnlyWhy(command: string): string | undefined {
+  const scanned = scanCommand(command);
+  if (!Array.isArray(scanned)) {
+    const char = scanned.at;
+    if (char === "") return "an unfinished quote or line";
+    if ("*?[]".includes(char)) return `the glob \`${char}\` (quote a pattern the command reads itself, e.g. \`--include='*.ts'\`)`;
+    if (char === ">") return "the redirect `>` (drop it: the output comes back anyway)";
+    if (char === "<") return "the redirect `<` (name the file as an argument)";
+    if (char === "$") return "the variable or substitution `$` (write the value out)";
+    if (char === "`") return "a backquote substitution (write the value out)";
+    return `the shell syntax \`${char}\` (use plain commands joined by &&, ; or |)`;
+  }
+  if (scanned.length === 0) return "no command";
+  for (const [name = "", ...args] of scanned) {
+    if (!Object.hasOwn(READERS, name)) return `the command \`${name}\`, which is not one of the read-only commands ${READERS_SHOWN}${LINE_READERS.has(name) ? READ_LINES : ""}`;
+    if (READERS[name]!(args)) continue;
+    if (name === "sed") return `sed other than \`sed -n <N|M,N>p <file>\`${READ_LINES}`;
+    if (name === "git") {
+      let at = 0;
+      while (args[at] === "--no-pager") at++;
+      const sub = args[at] ?? "";
+      if (!GIT_READS.has(sub)) return `${sub.startsWith("-") ? `git's \`${sub}\`` : sub ? `git \`${sub}\`` : "git without a command"}: ${GIT_SHOWN}`;
+      const option = args.slice(at + 1).find((arg) => !gitReads([sub, arg]));
+      return option ? `the option \`${option}\` of git ${sub}` : `options of git ${sub} that write a file or run a program`;
+    }
+    const option = args.find((arg) => !READERS[name]!([arg]));
+    return option ? `the option \`${option}\` of ${name}` : `arguments that make ${name} write or run something`;
+  }
+  return undefined;
 }
 
 /**
@@ -203,14 +259,15 @@ export function readOnlyCall(tool: string, args: Record<string, unknown>, meta?:
 /** The subagent tool (src/subagents.ts SUBAGENT_TOOL; not imported: plan.ts imports nothing), which plan mode lets through. */
 const PLAN_SUBAGENT_TOOL = "subagent";
 /** What a blocked call is, for the block texts below. */
-const blockedWhat = (tool: string) => tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
+const blockedWhat = (tool: string, args: Record<string, unknown>) => tool !== "bash" ? `The ${tool} tool can change things, so it is blocked.`
+  : `This command is not a simple read-only one: it has ${typeof args?.command === "string" ? notReadOnlyWhy(args.command) ?? "no command" : "no command"}.`;
 
 /** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
 export function blockedInPlanMode(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
   if (readOnlyCall(tool, args, meta) || openTool(tool, meta)) return undefined;
   // (Stage 3.9x) src/subagents.ts holds the subagent tool to the plan itself: spawns read-only, messages to read-only children only
   if (tool === PLAN_SUBAGENT_TOOL) return undefined;
-  return `Plan mode is on: ${blockedWhat(tool)}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
+  return `Plan mode is on: ${blockedWhat(tool, args)} Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
 }
 
 /** The read_only prompt section of a read-only session (Stage 3.4v; agent.ts prompt.register("read_only", …), order 23). */
@@ -218,7 +275,7 @@ export const READ_ONLY = "This session is read-only: it was started to look, not
 /** Why a call may not run in a read-only session (Stage 3.4v; the tool error's text), or undefined when it may. */
 export function blockedReadOnly(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
   if (readOnlyCall(tool, args, meta) || openTool(tool, meta)) return undefined;
-  return `This session is read-only: ${blockedWhat(tool)}, so it is blocked. Read and use read-only commands, and say in your answer what should change.`;
+  return `This session is read-only: ${blockedWhat(tool, args)} Read and use read-only commands, and say in your answer what should change.`;
 }
 
 /** A session's plan mode as its meta stores it: {on: true, at} while on (at: when it went on), absent while off. */
