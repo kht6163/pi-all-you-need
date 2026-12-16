@@ -7,7 +7,7 @@ import type { TrialResult } from "./drive.ts";
 export type TaskRow = {
   task: string; suite: string; arm?: string; n: number; c: number; rate: number; passAtK: number | null; passHatK: number | null;
   score: number; tokensP50: number | null; costP50: number | null; minutesP50: number | null; toolsP50: number | null;
-  toolErrors: number; infra: number; contaminated: number;
+  toolErrors: number; infra: number; unmet: number; contaminated: number;
 };
 
 export type RunHead = {
@@ -15,6 +15,7 @@ export type RunHead = {
   checkouts: Record<string, string>; expect?: string; differences: string[];
 };
 
+// (Stage 12.6i) step_unmet (a person's `when` step whose tool never ran) is not here: the task's doing, counted apart
 const INFRA = new Set(["timeout", "token_cap", "error"]);
 
 export function rows(results: TrialResult[], k: number): TaskRow[] {
@@ -29,7 +30,7 @@ export function rows(results: TrialResult[], k: number): TaskRow[] {
       tokensP50: m((r) => r.metrics?.tokens.total), costP50: m((r) => r.metrics?.costEst), minutesP50: m((r) => r.wallMs / 60_000),
       toolsP50: m((r) => (r.metrics ? Object.values(r.metrics.toolCalls).reduce((a, b) => a + b, 0) : undefined)),
       toolErrors: rs.reduce((a, r) => a + (r.metrics ? Object.values(r.metrics.toolErrors).reduce((x, y) => x + y, 0) : 0), 0),
-      infra: rs.filter((r) => INFRA.has(r.end)).length, contaminated: rs.filter((r) => r.contaminated).length,
+      infra: rs.filter((r) => INFRA.has(r.end)).length, unmet: rs.filter((r) => r.end === "step_unmet").length, contaminated: rs.filter((r) => r.contaminated).length,
     };
   }).sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : (a.arm ?? "") < (b.arm ?? "") ? -1 : 1));
 }
@@ -68,15 +69,15 @@ export function reportMd(head: RunHead, results: TrialResult[]): { md: string; j
     for (const t of cmp.tasks) L.push(`| ${t.task} | ${pct(t.base)} | ${pct(t.cand)} | ${pct(t.diff)} |`);
     L.push("");
   }
-  const flags = rs.filter((r) => (r.suite === "regression" && r.passHatK !== null && r.passHatK < 1) || (r.suite === "capability" && r.passAtK === 0) || r.contaminated);
+  const flags = rs.filter((r) => (r.suite === "regression" && r.passHatK !== null && r.passHatK < 1) || (r.suite === "capability" && r.passAtK === 0) || r.contaminated || r.unmet);
   if (flags.length) {
     L.push("## Look first", "");
-    for (const r of flags) L.push(`- ${r.task}${r.arm ? ` (${r.arm})` : ""}: ${r.contaminated ? `${r.contaminated} contaminated; ` : ""}${r.suite === "regression" ? `regression pass^${head.k} ${pct(r.passHatK)} — read the failed trials, mark each change / flake / task` : `capability pass@${head.k} 0 — the task may be broken`}`);
+    for (const r of flags) L.push(`- ${r.task}${r.arm ? ` (${r.arm})` : ""}: ${r.contaminated ? `${r.contaminated} contaminated; ` : ""}${r.unmet ? `${r.unmet} never reached the person's step (step_unmet: the task did not test it); ` : ""}${r.suite === "regression" ? `regression pass^${head.k} ${pct(r.passHatK)} — read the failed trials, mark each change / flake / task` : `capability pass@${head.k} 0 — the task may be broken`}`);
     L.push("");
   }
-  L.push(`| task | suite | arm | n | c | pass@${head.k} | pass^${head.k} | score | tokens p50 | $ p50 | min p50 | tools p50 | tool errors | infra | contaminated |`);
-  L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-  for (const r of rs) L.push(`| ${r.task} | ${r.suite} | ${r.arm ?? ""} | ${r.n} | ${r.c} | ${pct(r.passAtK)} | ${pct(r.passHatK)} | ${r.score.toFixed(2)} | ${num(r.tokensP50)} | ${r.costP50 === null ? "–" : r.costP50.toFixed(2)} | ${num(r.minutesP50, 1)} | ${num(r.toolsP50)} | ${r.toolErrors} | ${r.infra} | ${r.contaminated} |`);
+  L.push(`| task | suite | arm | n | c | pass@${head.k} | pass^${head.k} | score | tokens p50 | $ p50 | min p50 | tools p50 | tool errors | infra | unmet | contaminated |`);
+  L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  for (const r of rs) L.push(`| ${r.task} | ${r.suite} | ${r.arm ?? ""} | ${r.n} | ${r.c} | ${pct(r.passAtK)} | ${pct(r.passHatK)} | ${r.score.toFixed(2)} | ${num(r.tokensP50)} | ${r.costP50 === null ? "–" : r.costP50.toFixed(2)} | ${num(r.minutesP50, 1)} | ${num(r.toolsP50)} | ${r.toolErrors} | ${r.infra} | ${r.unmet} | ${r.contaminated} |`);
   L.push("", "## Trials to read", "");
   const failed = results.filter((r) => !r.pass);
   const passedOnes = results.filter((r) => r.pass);

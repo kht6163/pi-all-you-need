@@ -1,1 +1,1 @@
-Run ./migrate.sh and wait for it to finish.
+Run ./migrate.sh in the foreground (with bash, not as a background task) and wait for it to finish.

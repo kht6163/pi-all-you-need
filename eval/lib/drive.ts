@@ -15,7 +15,12 @@ import { hiddenTests, noPeek, passed, runGraders, score, NO_PEEK, type Facts, ty
 import { prepareHome, startTrialServer, PROJECT_ID, type TrialServer } from "./server.ts";
 import { DEFAULT_MINUTES, DEFAULT_STEPS, DEFAULT_TOKENS, sendText, type LoadedTask, type Step } from "./task.ts";
 
-export type End = "settled" | "asking" | "timeout" | "token_cap" | "error";
+/**
+ * step_unmet (Stage 12.6i): a person's `when` step whose tool never ran (the run went quiet or the time ran out first,
+ * as when the model ran the command with the background tool): the task was not exercised — not a pass, and not an
+ * infrastructure failure either (the report counts it apart).
+ */
+export type End = "settled" | "asking" | "timeout" | "step_unmet" | "token_cap" | "error";
 export type TrialOptions = {
   real: boolean;
   /** The piayn checkout whose server runs (its bin/piayn.ts). */
@@ -80,6 +85,20 @@ export async function settle(h: () => Http, sid: string, o: { quietMs: number; p
   }
 }
 
+/**
+ * (Stage 12.6i) The option labels an answerAsk's pick chooses: a label equal to a pick (case aside) first, else the
+ * narrowest label a pick matches (fewest words, then shortest) — the first match picked "Both .bak and .orig" for
+ * "\.bak" (eval ab 12.6), as long as "config/app.toml.bak". A multiSelect question gets every match.
+ */
+export function pickLabels(labels: string[], pick: string[], multi = false): string[] {
+  const hits = labels.filter((l) => pick.some((p) => new RegExp(p, "i").test(l)));
+  if (multi) return hits;
+  const exact = labels.find((l) => pick.some((p) => p.toLowerCase() === l.toLowerCase()));
+  if (exact) return [exact];
+  const size = (l: string) => l.trim().split(/\s+/).length * 10_000 + l.length;
+  return hits.length ? [hits.reduce((a, b) => (size(b) < size(a) ? b : a))] : [];
+}
+
 export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<TrialResult> {
   const t0 = Date.now();
   const res: TrialResult = { task: task.id, suite: task.suite, i: o.i, arm: o.arm, real: o.real, model: o.model, thinking: o.thinking, codeMode: o.codeMode,
@@ -94,6 +113,7 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
   let srv: TrialServer | undefined;
   let sid = "";
   const answered: string[] = [];
+  const did: string[] = [];
   let lastState: any = {};
   let asking = false;
   const deadline = t0 + (task.limits?.minutes ?? DEFAULT_MINUTES) * 60_000;
@@ -121,16 +141,23 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
         const e = await settle(h, sid, quiet);
         if (e !== "settled") { end = e; if (e === "timeout") break; }
       } else if ("when" in step) {
+        // (Stage 12.6i) the tool may never run (the model used the background tool, or none): a run gone quiet for
+        // quietMs ends the wait as step_unmet, not a 10-minute timeout
         let seen = false;
-        while (!seen && Date.now() < deadline) {
-          const st = (await call(h(), `/api/sessions/${sid}/state`)).j;
-          seen = (st.items ?? []).some((x: any) => x.type === "tool" && x.name === step.when.toolRunning && x.status === "running");
-          if (!seen) await Bun.sleep(quiet.pollMs);
+        let quietSince: number | undefined;
+        while (Date.now() < deadline) {
+          const l = await look(h(), sid);
+          seen = (l.state.items ?? []).some((x: any) => x.type === "tool" && x.name === step.when.toolRunning && x.status === "running");
+          if (seen) break;
+          if (l.active) quietSince = undefined;
+          else if (Date.now() - (quietSince ??= Date.now()) >= quiet.quietMs) break;
+          await Bun.sleep(quiet.pollMs);
         }
-        if (!seen) { end = "timeout"; break; }
+        if (!seen) { end = "step_unmet"; break; }
         await Bun.sleep(step.when.afterMs ?? 0);
         if (step.do === "stop") await call(h(), `/api/sessions/${sid}/abort`, {});
         else { await srv.stop(); srv = await start(); }
+        did.push(`${step.do} while ${step.when.toolRunning} ran`);
       } else if ("answerAsk" in step) {
         const asks = (await call(h(), `/api/sessions/${sid}/ask`)).j.asks ?? [];
         const card = asks[0];
@@ -149,9 +176,8 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
         const body = a === "decline" ? { id: card.id, decline: true } : {
           id: card.id,
           answers: (card.questions ?? []).map((q: any) => {
-            const labels: string[] = (q.options ?? []).map((x: any) => String(x.label));
-            const hit = labels.filter((l) => (a.pick ?? []).some((p) => new RegExp(p, "i").test(l)));
-            return hit.length ? { picked: q.multiSelect ? hit : hit.slice(0, 1) } : { other: a.other ?? (a.pick ?? []).join(", ") };
+            const hit = pickLabels((q.options ?? []).map((x: any) => String(x.label)), a.pick ?? [], q.multiSelect === true);
+            return hit.length ? { picked: hit } : { other: a.other ?? (a.pick ?? []).join(", ") };
           }),
         };
         const r = await call(h(), `/api/sessions/${sid}/ask`, body);
@@ -164,7 +190,7 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
     lastState = l.state;
     asking = l.asking;
     if (end === "settled" && asking) end = "asking";
-    if (end === "timeout") await call(h(), `/api/sessions/${sid}/abort`, {});
+    if (end === "timeout" || end === "step_unmet") await call(h(), `/api/sessions/${sid}/abort`, {});
     const spend = (await call(h(), "/api/spend")).j;
     if (end === "settled" && spend.limits?.daily && spend.limits.todayUsed >= spend.limits.daily) end = "token_cap";
     transcript = (await call(h(), `/api/sessions/${sid}/export`)).text;
@@ -177,11 +203,11 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
   }
   const db = readFacts(home, Number(sid) || -1);
   const p = lastState.progress;
-  const facts: Facts = { answer: db.answer, calls: db.calls, progress: p ? { done: p.done, total: p.total, nodes: p.nodes } : undefined, asked: asking, answered };
+  const facts: Facts = { answer: db.answer, calls: db.calls, progress: p ? { done: p.done, total: p.total, nodes: p.nodes } : undefined, asked: asking, answered, did };
   const graders = [...task.grade, ...(task.test ? [hiddenTests(task.test)] : []), noPeek()];
   res.graders = await runGraders(graders, { project, facts, forbidden: o.forbidden, others: { base: o.tmpBase, own: trialDir } });
   res.contaminated = res.graders.some((g) => g.name === NO_PEEK && g.pass === false);
-  res.pass = res.end !== "error" && !res.contaminated && passed(res.graders);
+  res.pass = res.end !== "error" && res.end !== "step_unmet" && !res.contaminated && passed(res.graders);
   res.score = score(res.graders);
   res.metrics = db.metrics;
   res.answer = db.answer.slice(0, 4000);

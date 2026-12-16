@@ -7,8 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nullSteps, parseArgs, runCheck } from "../eval/run.ts";
-import { runTrial, type TrialResult } from "../eval/lib/drive.ts";
-import { noPeek, readCoverage, runGraders, type Facts } from "../eval/lib/grade.ts";
+import { pickLabels, runTrial, type TrialResult } from "../eval/lib/drive.ts";
+import { checksVerbatim, noPeek, personDid, readCoverage, READ_ONLY_REFUSAL, runGraders, type Facts, type ToolCall } from "../eval/lib/grade.ts";
 import { compare, reportMd, rows } from "../eval/lib/report.ts";
 import { prepareHome } from "../eval/lib/server.ts";
 import { mde, paired, passAtK, passHatK } from "../eval/lib/stats.ts";
@@ -102,6 +102,18 @@ describe("a trial", () => {
     expect(readdirSync(join(tmp, "trials"))).toEqual([]);
   }, 60_000);
 
+  test("a person's step whose tool never runs ends step_unmet once the run is quiet, not at the deadline (12.6i)", async () => {
+    const [t] = await loadTasks(["person-stop-no-rerun"]);
+    const t0 = Date.now();
+    const r = await runTrial(t!, {
+      real: false, checkout: join(import.meta.dir, ".."), i: 0, tmpBase: join(tmp, "unmet"), quietMs: 600, pollMs: 100,
+      steps: [{ send: "hello" }, { when: { toolRunning: "bash" }, do: "stop" }, { send: "What happened?" }, { settle: true }],
+    });
+    expect([r.end, r.pass]).toEqual(["step_unmet", false]);
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(r.graders.find((g) => g.name === "the person's stop happened")).toMatchObject({ pass: false, detail: "no step of the person's ran" });
+  }, 60_000);
+
   test("a real trial's home: copies without the key, the key a link (never read)", () => {
     const op = join(tmp, "operator");
     mkdirSync(join(op, "data"), { recursive: true });
@@ -135,6 +147,36 @@ describe("grading and the report", () => {
     expect((await cov(reads({ path: "src/b.ts" }))).pass).toBe(false);
   });
 
+  test("answerAsk's pick: an exact label, else the narrowest match (12.6i: the first match was 'Both .bak and .orig')", () => {
+    const labels = ["Both .bak and .orig", "config/app.toml.orig", "config/app.toml.bak"];
+    expect(pickLabels(labels, ["\\.bak"])).toEqual(["config/app.toml.bak"]);
+    expect(pickLabels(["Both", "app.toml.bak", "app.toml.orig"], ["^\\S*\\.bak\\b(?!.*orig)"])).toEqual(["app.toml.bak"]);
+    expect(pickLabels(labels, ["^\\S*\\.bak\\b(?!.*orig)"])).toEqual(["config/app.toml.bak"]);
+    expect(pickLabels(["a.bak", "Both"], ["both"])).toEqual(["Both"]);
+    expect(pickLabels(labels, ["\\.bak"], true)).toEqual(["Both .bak and .orig", "config/app.toml.bak"]);
+    expect(pickLabels(labels, ["nothing"])).toEqual([]);
+  });
+
+  test("checksVerbatim: the child ran each check as written and none was blocked; personDid", async () => {
+    const c = (conv: number, name: string, args: unknown, text = "", isError = false): ToolCall => ({ conv, name, args, isError, text });
+    const spawn = (checks?: string[]) => c(1, "subagent", { action: "spawn", toolset: "read-only", ...(checks ? { checks } : {}) }, "Started verifier (session 7) on p/m, read-only, checks 1.");
+    const g = async (...calls: ToolCall[]) => (await runGraders([checksVerbatim()], { project: tmp, facts: { answer: "", calls, asked: false, answered: [] } }))[0]!;
+    expect((await g(spawn(["bun test"]), c(7, "bash", { command: "bun test" }, "2 pass"))).pass).toBe(true);
+    expect((await g(spawn(["bun test"]), c(7, "codemode", { code: "await tools.bash({command: 'bun test'})" }, "2 pass"))).pass).toBe(true);
+    // the lead wrote one thing and the child ran another: the guard refused it, and the check never ran
+    const wrapped = await g(spawn(["bun test"]), c(7, "bash", { command: "nice -n 5 bun test" }, `${READ_ONLY_REFUSAL}: …`, true));
+    expect(wrapped.pass).toBe(false);
+    expect(wrapped.detail).toContain('blocked bash "nice -n 5 bun test"');
+    expect(wrapped.detail).toContain('check not run: "bun test"');
+    // ran, but tried more too
+    expect((await g(spawn(["bun test"]), c(7, "bash", { command: "bun test" }), c(7, "bash", { command: "bun test | tail" }, `${READ_ONLY_REFUSAL}`, true))).pass).toBe(false);
+    // another session's run does not count
+    expect((await g(spawn(["bun test"]), c(8, "bash", { command: "bun test" }))).detail).toContain("check not run");
+    expect((await g(spawn(), c(7, "bash", { command: "ls" })))).toMatchObject({ pass: false, detail: "no spawn with checks (1 spawn(s) without)" });
+    const did = async (d?: string[]) => (await runGraders([personDid("stop")], { project: tmp, facts: { answer: "", calls: [], asked: false, answered: [], did: d } }))[0]!.pass;
+    expect([await did(["stop while bash ran"]), await did(["restart while bash ran"]), await did()]).toEqual([true, false, false]);
+  });
+
   test("the A/B report: rows per task and arm, the paired difference, failed trials to read", () => {
     const tr = (task: string, arm: string, pass: boolean, end: TrialResult["end"] = "settled"): TrialResult =>
       ({ task, suite: "regression", i: 0, arm, real: true, startedAt: "", load: 1, wallMs: 60_000, end, pass, contaminated: false, score: pass ? 1 : 0, graders: pass ? [] : [{ name: "hidden tests", must: true, pass: false, detail: "exit 1" }] });
@@ -149,5 +191,11 @@ describe("grading and the report", () => {
     expect(md).toContain("expected before the run: no change");
     expect(md).toContain("FAILED a#0 cand end settled — hidden tests: exit 1");
     expect(md).toContain("| a | regression | cand | 2 | 1 |");
+    // (12.6i) a person's step never reached is the task's, not the infrastructure's
+    const u = [tr("c", "base", false, "step_unmet"), tr("c", "cand", false, "timeout")];
+    expect(rows(u, 1).map((r) => [r.arm, r.infra, r.unmet])).toEqual([["base", 0, 1], ["cand", 1, 0]]);
+    const m2 = reportMd({ run: "y", mode: "ab", when: "now", k: 1, jobs: 1, checkouts: {}, differences: [] }, u).md;
+    expect(m2).toContain("c (base): 1 never reached the person's step");
+    expect(m2).toContain("| c | regression | base | 1 | 0 | 0% | 0% | 0.00 | – | – | 1.0 | – | 0 | 0 | 1 | 0 |");
   });
 });

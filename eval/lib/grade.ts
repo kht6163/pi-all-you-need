@@ -18,6 +18,8 @@ export type Facts = {
   asked: boolean;
   /** The ask cards the person answered (their questions). */
   answered: string[];
+  /** (Stage 12.6i) What the person's `when` steps did, in order ("stop while bash ran"). */
+  did?: string[];
 };
 
 export type GradeCtx = {
@@ -142,6 +144,47 @@ export const readCoverage = (path: string, lines: number, min = 0.98, must = tru
     }
     const share = seen.reduce((s, x) => s + x, 0) / lines;
     return { pass: share >= min, detail: `${(share * 100).toFixed(1)}% of ${lines} lines` };
+  },
+});
+
+/** (Stage 12.6i) The person's `when` step happened (its `do`: stop, restart) — a task about that step is graded only if it did. */
+export const personDid = (what: "stop" | "restart", must = true): Grader => ({
+  name: `the person's ${what} happened`, must, needs: "transcript",
+  run: ({ facts }) => { const d = facts!.did ?? []; return { pass: d.some((x) => x.startsWith(`${what} `)), detail: d.length ? d.join("; ") : "no step of the person's ran" }; },
+});
+
+/** The words of src/plan.ts blockedReadOnly's refusal (a read-only session's blocked call). */
+export const READ_ONLY_REFUSAL = "This session is read-only";
+
+/**
+ * (Stage 12.6i; D653's checks, 12.6e's proposal 4: does the lead write checks as the child will run them?) Every
+ * subagent spawn with checks: its child (the spawn answer's "(session N)") ran each check as written — a bash call whose
+ * command, trimmed, is the check, or a codemode script that holds it — and none of the child's calls was refused as
+ * read-only. No spawn with checks fails.
+ */
+export const checksVerbatim = (must = true): Grader => ({
+  name: "checks run as written, none blocked", must, needs: "transcript",
+  run: ({ facts }) => {
+    const spawns = facts!.calls.filter((c) => c.name === "subagent" && !c.isError && (c.args as any)?.action === "spawn" && Array.isArray((c.args as any)?.checks));
+    if (!spawns.length) {
+      const plain = facts!.calls.filter((c) => c.name === "subagent" && (c.args as any)?.action === "spawn").length;
+      return { pass: false, detail: `no spawn with checks (${plain} spawn(s) without)` };
+    }
+    const bad: string[] = [], seen: string[] = [];
+    for (const s of spawns) {
+      const checks = ((s.args as any).checks as unknown[]).map((x) => String(x).trim());
+      const child = Number(/\(session (\d+)/.exec(s.text)?.[1]);
+      if (!child) { bad.push(`spawn ${JSON.stringify(checks)}: no child session in ${show(s.text, 80)}`); continue; }
+      const mine = facts!.calls.filter((c) => c.conv === child);
+      const blocked = mine.filter((c) => c.text.includes(READ_ONLY_REFUSAL));
+      for (const b of blocked) bad.push(`blocked ${b.name} ${show(String((b.args as any)?.command ?? (b.args as any)?.code ?? ""), 120)}`);
+      for (const k of checks) {
+        const ran = mine.some((c) => !c.text.includes(READ_ONLY_REFUSAL) && ((c.name === "bash" && String((c.args as any)?.command ?? "").trim() === k) || (c.name === "codemode" && String((c.args as any)?.code ?? "").includes(k))));
+        if (!ran) bad.push(`check not run: ${show(k, 120)}`);
+      }
+      seen.push(`${JSON.stringify(checks)} → session ${child}: ${mine.length} call(s), ${blocked.length} blocked`);
+    }
+    return { pass: !bad.length, detail: [...bad, ...seen].join("; ").slice(0, 600) };
   },
 });
 
