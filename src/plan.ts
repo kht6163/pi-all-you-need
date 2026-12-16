@@ -200,8 +200,14 @@ function scanCommand(command: string): string[][] | { at: string } {
 export function readOnlyCommand(command: string): boolean {
   const commands = commandWords(command);
   if (commands === undefined || commands.length === 0) return false;
-  return commands.every(([name = "", ...args]) => Object.hasOwn(READERS, name) && READERS[name]!(args));
+  return commands.every(([name = "", ...args], at) => Object.hasOwn(READERS, name) && READERS[name]!(args) && !gitAfterCd(commands, at));
 }
+
+/**
+ * (Stage 12.6h, D657) Whether the command at `at` is git after a `cd` earlier in the line: refused like `git -C`, as git
+ * in another folder reads that repository's config, which can name a program to run (core.fsmonitor, a pager).
+ */
+const gitAfterCd = (commands: readonly string[][], at: number) => commands[at]![0] === "git" && commands.slice(0, at).some(([name]) => name === "cd");
 
 const READERS_SHOWN = "(cat, head, tail, grep, rg, find, ls, git status/log/diff/show, …)";
 const GIT_SHOWN = "only git status, log, diff, show, blame, ls-files, ls-tree, rev-parse, describe, shortlog and grep, in this folder, pass";
@@ -228,9 +234,12 @@ export function notReadOnlyWhy(command: string): string | undefined {
     return `the shell syntax \`${char}\` (use plain commands joined by &&, ; or |)`;
   }
   if (scanned.length === 0) return "no command";
-  for (const [name = "", ...args] of scanned) {
+  for (const [index, [name = "", ...args]] of scanned.entries()) {
     if (!Object.hasOwn(READERS, name)) return `the command \`${name}\`, which is not one of the read-only commands ${READERS_SHOWN}${LINE_READERS.has(name) ? READ_LINES : ""}`;
-    if (READERS[name]!(args)) continue;
+    if (READERS[name]!(args)) {
+      if (gitAfterCd(scanned, index)) return `git after \`cd\`: ${GIT_SHOWN}`;
+      continue;
+    }
     if (name === "sed") return `sed other than \`sed -n <N|M,N>p <file>\`${READ_LINES}`;
     if (name === "git") {
       let at = 0;

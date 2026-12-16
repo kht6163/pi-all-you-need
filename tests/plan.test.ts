@@ -32,10 +32,10 @@ describe("plan.ts: what may run in plan mode", () => {
   });
 
   test("only commands that read pass, with arguments that keep them reading", () => {
-    for (const command of ["ls -la ~/src", "cat package.json | head -20", "cd src && grep -rn TODO .", "find . -name '*.ts' -not -path './node_modules/*'", "git status", "git --no-pager log --oneline -5", "rg --glob '*.md' pi", "wc -l src/plan.ts; pwd", "md5 -q a.txt", "shasum -a 256 a.txt"]) { // (md5, shasum: macOS's md5sum and sha256sum, Stage 11.6e)
+    for (const command of ["ls -la ~/src", "cat package.json | head -20", "cd src && grep -rn TODO .", "find . -name '*.ts' -not -path './node_modules/*'", "git status", "git --no-pager log --oneline -5", "rg --glob '*.md' pi", "wc -l src/plan.ts; pwd", "md5 -q a.txt", "shasum -a 256 a.txt", "git status; cd src && ls"]) { // (md5, shasum: macOS's md5sum and sha256sum, Stage 11.6e)
       expect([command, readOnlyCommand(command)]).toEqual([command, true]);
     }
-    for (const command of ["rm -rf build", "git commit -am x", "git -c core.pager=evil log", "git diff --output=patch.diff", "git log --outp=log.txt", "find . -name x -delete", "find . -exec rm {} ;", "sort -o out.txt in.txt", "sort --compress=sh big.txt", "rg --pre ./run.sh foo", "printf -v 'a[$(touch pwned)]' x", "sed -i s/a/b/ f", "ls && rm x", "npm install", "uniq in out", "tree -o x", ""]) {
+    for (const command of ["rm -rf build", "git commit -am x", "git -c core.pager=evil log", "git diff --output=patch.diff", "git log --outp=log.txt", "find . -name x -delete", "find . -exec rm {} ;", "sort -o out.txt in.txt", "sort --compress=sh big.txt", "rg --pre ./run.sh foo", "printf -v 'a[$(touch pwned)]' x", "sed -i s/a/b/ f", "ls && rm x", "npm install", "uniq in out", "tree -o x", "", "cd ../other && git status", "cd d; ls; git log", "cd && git --no-pager diff"]) { // (Stage 12.6h, D657) git after cd: as git -C
       expect([command, readOnlyCommand(command)]).toEqual([command, false]);
     }
     // (Stage 12.6b, D650) `sed -n <N|M,N>p <file>` reads lines of one file; any other sed is refused
@@ -65,6 +65,8 @@ describe("plan.ts: what may run in plan mode", () => {
       ["git commit -m x", `git \`commit\`: ${gitShown}`],
       ["git -C d diff", `git's \`-C\`: ${gitShown}`],
       ["git", `git without a command: ${gitShown}`],
+      ["cd d && git diff", `git after \`cd\`: ${gitShown}`], // (Stage 12.6h, D657)
+      ["git status; cd d; ls | git log", `git after \`cd\`: ${gitShown}`],
       ["git diff --output=p.diff", "the option `--output=p.diff` of git diff"],
       ["find . -name x -delete", "the option `-delete` of find"],
       ["cat a | sort -o out a", "the option `-o` of sort"],
@@ -77,6 +79,7 @@ describe("plan.ts: what may run in plan mode", () => {
     for (const command of ["rm -rf x", "git commit -m x", "curl -X POST u", "git -C d diff", "echo x > f"]) {
       expect([command, /\b(use|cd|codemode|write|edit|mcp)\b/.test(notReadOnlyWhy(command)!)]).toEqual([command, false]);
     }
+    expect(/\b(use|codemode|write|edit|mcp|-C)\b/.test(notReadOnlyWhy("cd d && git diff")!)).toBe(false);
     // the reason goes into both refusals, after the same words
     expect(blockedInPlanMode("bash", { command: "git -C d diff" })).toBe(`Plan mode is on: This command is not a simple read-only one: it has git's \`-C\`: ${gitShown}. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`);
     expect(blockedReadOnly("bash", { command: "awk 'NR<5' a" })).toBe(`This session is read-only: This command is not a simple read-only one: it has the command \`awk\`, ${readers}; to read lines of a file use read with offset and limit. Read and use read-only commands, and say in your answer what should change.`);

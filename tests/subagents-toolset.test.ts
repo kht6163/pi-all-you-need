@@ -77,6 +77,10 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
     const passes = (command: string) => blockedReadOnly("bash", { command }, meta) === undefined;
     expect(["echo ok > a.txt", "  bun run t tests/a.test.ts\n", "echo ok > b.txt", "echo ok > a.txt && rm x", "echo ok > a.txt;", "bun run t tests/a.test.ts -t x", "ls"].map(passes)).toEqual([true, true, false, false, false, false, true]);
     expect([blockedInPlanMode("bash", { command: "echo ok > a.txt" }, meta) !== undefined, readOnlyCall("bash", { command: "echo ok > a.txt" }, meta), blockedReadOnly("write", { path: "a.txt" }, meta) !== undefined]).toEqual([true, false, true]);
+    // (Stage 12.6h, D657) git after cd is refused, but a check is matched as written, so `cd X && git …` in checks passes
+    const cdGit = { toolset: "read-only", checks: ["cd sub && git log -1"] };
+    expect(["cd sub && git log -1", "cd sub && git log -2"].map((command) => blockedReadOnly("bash", { command }, cdGit) === undefined)).toEqual([true, false]);
+    expect(blockedInPlanMode("bash", { command: "cd sub && git log -1" }, cdGit)).toStartWith("Plan mode is on: This command is not a simple read-only one: it has git after `cd`: ");
     expect(checksSection(meta.checks)).toBe("You may also run exactly these commands with bash, as they are written; any other command stays blocked:\n- echo ok > a.txt\n- bun run t tests/a.test.ts");
     // (Stage 3.9x) the subagent tool: through the plan guard (src/subagents.ts holds it to the plan), never a read-only session's
     for (const action of ["spawn", "message", "stop", "list"]) {
