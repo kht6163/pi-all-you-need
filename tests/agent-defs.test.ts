@@ -184,6 +184,7 @@ describe("over HTTP (stub server)", () => {
   // (Stage 12.7a, D658; was 3.9l D174's "@<agent> <work>" started at once) every @<definition> anywhere in the text asks
   // this session's model to call it: the message goes as any other, the model's input gets one line naming them
   test("a person's @<agent>: a message to this session's model, with a line asking it to call those definitions; no subagent started", async () => {
+    expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
     const s = await newSession(c);
     const ASK = (names: string) => `The person asks you to call these agent definitions for this message: ${names} (subagent spawn or team start with agent: <name>).`;
     // at the start, as "@name work" was: no longer started at once
@@ -204,5 +205,17 @@ describe("over HTTP (stub server)", () => {
     expect(st2.subagents ?? []).toEqual([]);
     // a name that is no definition, a definition's name glued to a word: a message as before, no line
     expect(await reply(s, "@nobody hello x@reviewer")).toBe("stub reply: @nobody hello x@reviewer");
+    // (Stage 12.7c) only the calls this session can make with each definition: team start only for one whose use has
+    // team, and only while this session can lead (the teams switch on, not plan mode)
+    const SUB = (names: string) => `The person asks you to call these agent definitions for this message: ${names} (subagent spawn with agent: <name>).`;
+    expect((await put(TEST_PROJECT, { name: "tester", description: "runs tests", use: ["subagent"], instructions: "Test." })).status).toBe(200);
+    expect(await reply(s, "@tester then @reviewer")).toBe("stub reply: @tester then @reviewer" + "The person asks you to call these agent definitions for this message: tester, reviewer (subagent spawn with agent: <name>; team start too for reviewer).");
+    expect(await reply(s, "@tester alone")).toBe(`stub reply: @tester alone${SUB("tester")}`);
+    expect((await c.post(`/api/sessions/${s}/plan`, { on: true })).status).toBe(200);
+    expect(await reply(s, "@reviewer plan it")).toBe(`stub reply: @reviewer plan it${SUB("reviewer")}`);
+    expect((await c.post(`/api/sessions/${s}/plan`, { on: false })).status).toBe(200);
+    expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);
+    const off = String(await reply(s, "@reviewer and @helper"));
+    expect([off, off.includes("team start")]).toEqual([`stub reply: @reviewer and @helper${SUB("reviewer, helper")}`, false]);
   }, 60_000);
 });

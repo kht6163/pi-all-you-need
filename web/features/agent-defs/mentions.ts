@@ -1,7 +1,7 @@
 // The composer's @ list of agent definitions (Stage 3.9l, D174; was public/app.d/agent-defs.js until Stage 8.7b): the
 // definitions the open session may call (GET /api/sessions/<id>/agents), above the files (hook "mentionItems" 100,
-// web/features/composer/mentions.ts), only at the start of the text (the server starts "@<name> <work>" only there); a
-// pick writes "@<name> ". `event: agents` (a save or delete anywhere) asks again and reloads the tab's open view.
+// web/features/composer/mentions.ts), wherever the text's @ list opens (Stage 12.7a, D658: the server asks the session's
+// model to call each "@<name>" a message holds, src/features/messages.ts agentAsk); a pick writes "@<name> ". `event: agents` (a save or delete anywhere) asks again and reloads the tab's open view.
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import type { MentionItem } from "../../core/stores.ts";

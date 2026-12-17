@@ -23,8 +23,8 @@ export type MessageRouteDeps = {
   expandFor: (conv: any, text: string) => Promise<Expanded | undefined>;
   /** src/features/pip.ts registerPipRoutes' about: the quoted passages the owner sends PiP. */
   pipRoutes: Pick<ReturnType<typeof registerPipRoutes>, "about">;
-  /** src/features/agent-defs.ts callableDefs: the definitions an "@<agent>" may name in this session (the @ list's); undefined: gone. */
-  callableAgents: (conv: any) => Promise<{ name: string }[] | undefined>;
+  /** src/features/agent-defs.ts callableDefs: the definitions an "@<agent>" may name in this session (the @ list's; `team`: a team start may name it too); undefined: gone. */
+  callableAgents: (conv: any) => Promise<{ name: string; team: boolean }[] | undefined>;
   /** src/server.ts readBody and MAX_REQUEST_BODY: the body read with its cap (passed: importing server.ts would make a value-import cycle). */
   readBody: (req: Request, max: number) => Promise<string | undefined>;
   MAX_REQUEST_BODY: number;
@@ -41,12 +41,17 @@ const AT_NAME = /(?:^|[\s([{])@([a-z0-9][a-z0-9-]{0,39})(?=[.,;:!?)\]}]*(?:\s|$)
 
 /**
  * (Stage 12.7a, D658) The line asking the model to call the definitions `text` names with "@<name>" (each once, in the
- * order written; only names in `callable`), or undefined when it names none.
+ * order written; only names in `callable`), or undefined when it names none. (Stage 12.7c) It names only the calls this
+ * session can make: subagent spawn always (callableDefs), team start only for the definitions marked `team`.
  */
-function agentAsk(text: string, callable: readonly string[]): string | undefined {
+function agentAsk(text: string, callable: readonly { name: string; team: boolean }[]): string | undefined {
   const names: string[] = [];
-  for (const m of text.matchAll(AT_NAME)) if (callable.includes(m[1]!) && !names.includes(m[1]!)) names.push(m[1]!);
-  return names.length ? `The person asks you to call these agent definitions for this message: ${names.join(", ")} (subagent spawn or team start with agent: <name>).` : undefined;
+  for (const m of text.matchAll(AT_NAME)) if (callable.some((d) => d.name === m[1]) && !names.includes(m[1]!)) names.push(m[1]!);
+  if (!names.length) return undefined;
+  const team = names.filter((n) => callable.find((d) => d.name === n)!.team);
+  const how = team.length === names.length ? "subagent spawn or team start with agent: <name>"
+    : team.length ? `subagent spawn with agent: <name>; team start too for ${team.join(", ")}` : "subagent spawn with agent: <name>";
+  return `The person asks you to call these agent definitions for this message: ${names.join(", ")} (${how}).`;
 }
 
 export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, callableAgents, readBody, MAX_REQUEST_BODY, preparing }: MessageRouteDeps): void {
@@ -93,7 +98,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
     // model to call it: the message goes as any other, with one line for the model after the typed text (sendMessage's
     // context, as PiP's quoted passages: the transcript shows what the person wrote). Any other "@word" ("@file") is text.
     if (/(?:^|[\s([{])@[a-z0-9]/.test(body.text)) {
-      const ask = agentAsk(body.text, ((await callableAgents(conv).catch(() => [])) ?? []).map((d) => d.name));
+      const ask = agentAsk(body.text, (await callableAgents(conv).catch(() => [])) ?? []);
       if (ask) about = about ? `${about}\n\n${ask}` : ask;
     }
     // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The

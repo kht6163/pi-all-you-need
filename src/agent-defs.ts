@@ -1,7 +1,8 @@
 /**
  * Agent definitions (Stage 3.9l, D174; the wiki's mockup "agent-defs"): subagents and team members the user defines
  * ahead, one Markdown file each, that a session's agent starts by name (`subagent spawn {agent}` / `team start {agent}`,
- * src/subagents.ts / src/teams.ts) and a person starts by writing "@<name> <work>" (src/server.ts, the messages route).
+ * src/subagents.ts / src/teams.ts); a person's "@<name>" anywhere in a message asks the session's model to call it
+ * (Stage 12.7a, D658: src/features/messages.ts agentAsk; 3.9l's "@<name> <work>" started by the server is gone).
  *
  * Where: the global ones in $PIAYN_HOME/agents/<name>.md (this machine, read and written with node:fs: piayn's own
  * folder, out of every sandbox's reach until Stage 6.4), a project's in <project root>/.piayn/agents/<name>.md (read

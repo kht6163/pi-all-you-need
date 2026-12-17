@@ -19,6 +19,7 @@ import { context, sessionProject, SessionMeta, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { SUBAGENTS_EXTENSION } from "../subagents.ts";
+import { TEAMS_EXTENSION } from "../teams.ts";
 import type { CodedError, Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import { refusalReply, refuse } from "../refusal.ts";
 
@@ -95,12 +96,16 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
 /**
  * The definitions a person may call with "@<name>" in session `conv` (the @ list's, and the messages route's, Stage
  * 12.7a, D658): those for subagents, when the subagents switch is on and the session is neither linked nor PiP; [] else.
+ * `team` (Stage 12.7c): this session may also start it as a team member — its use has team and the session can lead
+ * (the teams switch on, not a workflow node, not in plan mode nor read-only: the team tool is blocked there, in a project:
+ * a start needs one; as src/teams.ts leadSection). The @ list does not show it (GET .../agents keeps its fields).
  * undefined: no such session.
  */
-export async function callableDefs({ agent, defs, extensions }: Pick<AgentDefRouteDeps, "agent" | "extensions"> & { defs: Pick<AgentDefs, "effective"> }, conv: any): Promise<FoundDef[] | undefined> {
+export async function callableDefs({ agent, defs, extensions }: Pick<AgentDefRouteDeps, "agent" | "extensions"> & { defs: Pick<AgentDefs, "effective"> }, conv: any): Promise<(FoundDef & { team: boolean })[] | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   if (!meta?.createdAt || meta.deletedAt) return undefined;
   if (meta.parent || meta.pip || !extensions.isEnabled(SUBAGENTS_EXTENSION)) return [];
   const pid = await sessionProject(agent, conv).catch(() => "");
-  return (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent"));
+  const lead = !!pid && extensions.isEnabled(TEAMS_EXTENSION) && !meta.workflow && meta.plan?.on !== true && meta.toolset !== "read-only";
+  return (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent")).map((d) => ({ ...d, team: lead && d.use.includes("team") }));
 }
