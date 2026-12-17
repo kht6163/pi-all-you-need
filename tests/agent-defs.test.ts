@@ -231,6 +231,11 @@ describe("over HTTP (stub server)", () => {
       expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
       expect([await listed(s), await reply(s, "@lead-ish go")]).toEqual([["helper", "lead-ish", "reviewer", "tester"], `stub reply: @lead-ish go${TEAM("lead-ish")}`]);
       expect(await reply(s, "@tester @lead-ish @reviewer")).toBe("stub reply: @tester @lead-ish @reviewer" + "The person asks you to call these agent definitions for this message: tester, lead-ish, reviewer (subagent spawn or team start for reviewer; subagent spawn for tester; team start for lead-ish; each with agent: <name>).");
+      // (Stage 12.7e) the team-lead switch off: it only hides the team_lead section, team start still works, so the
+      // team-only definition stays listed and its line still says team start
+      expect((await c.post("/api/extensions", { id: "team-lead", on: false })).status).toBe(200);
+      expect([await listed(s), await reply(s, "@lead-ish again")]).toEqual([["helper", "lead-ish", "reviewer", "tester"], `stub reply: @lead-ish again${TEAM("lead-ish")}`]);
+      expect((await c.post("/api/extensions", { id: "team-lead", on: null })).status).toBe(200);
       // subagents off, teams on: only definitions for team members, team start only; a subagent-only one is gone
       expect((await c.post("/api/extensions", { id: "subagents", on: false })).status).toBe(200);
       const so = String(await reply(s, "@reviewer @tester @lead-ish"));
@@ -241,9 +246,20 @@ describe("over HTTP (stub server)", () => {
     } finally {
       await c.post("/api/extensions", { id: "subagents", on: true });
       await c.post("/api/extensions", { id: "teams", on: false });
+      await c.post("/api/extensions", { id: "team-lead", on: null }); // (back to the default: on)
+    }
+    // (Stage 12.7e) real children made over HTTP (subagent spawn, read-only and all tools): a parent, so [] whatever
+    // their toolset; an @ in a message to one goes without the line (subagents on here: a top session would list them)
+    for (const toolset of ["read-only", "all"]) {
+      const t = await tool(c, s, "subagent", { action: "spawn", name: `at-${toolset}`, message: "hello", toolset });
+      const kid = /\(session (\d+)/.exec(String(t.output))?.[1] ?? "";
+      expect([t.status, kid !== ""]).toEqual(["done", true]);
+      await until(kid, (x) => !x.busy && x.items.some((i: any) => i.type === "assistant") && x);
+      expect([(await c.get(`/api/sessions/${kid}/agents`)).j.agents, await reply(kid, "@reviewer @helper look")]).toEqual([[], "stub reply: @reviewer @helper look"]);
     }
     // sessions that cannot lead, which HTTP cannot make at the top (read-only and workflow sessions are children, with a
-    // parent: []; a new session needs a project): callableDefs over their meta, and the line it gives
+    // parent: []; a new session needs a project): callableDefs over their meta, and the line it gives (canLead's own
+    // check; real sessions get [] from their parent, so the children above are the real path)
     const meta = (over: Record<string, unknown>) => ({ createdAt: 1, projectId: "p1", ...over });
     const direct = async (m: any, on: string[]) => {
       const list = (await callableDefs({ agent: { harness: { snapshot: async () => m }, projectOf: (x: any) => x.projectId ?? "" } as any, defs: { effective: async () => [DEF(), DEF({ name: "tester", use: ["subagent"] }), DEF({ name: "lead-ish", use: ["team"] })] }, extensions: { isEnabled: (id: string) => on.includes(id) } as any }, { id: 7 }))!;
