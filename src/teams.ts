@@ -359,6 +359,17 @@ export const RELAY_HELD = "held" as const;
 type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; sleep?: string; withdrawn?: true };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
+/**
+ * (Stage 12.7d) Whether a live session with meta `meta` in project `project` ("": none) may lead a team, its switches
+ * aside: no parent (not a member, a subagent or a workflow node), not PiP, not in plan mode (the team tool is blocked
+ * there), not read-only, in a project (a start needs one). The team_lead section's (with the teams and team-lead
+ * switches) and the @ list's (src/features/agent-defs.ts callableDefs, with the teams switch: team start for a
+ * definition) one test.
+ */
+export function canLead(meta: any, project: string): boolean {
+  return !!meta?.createdAt && !meta.deletedAt && !meta.parent && !meta.workflow && !meta.pip && meta.plan?.on !== true && meta.toolset !== "read-only" && !!project;
+}
+
 const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
 const DONT = " Do not work around it: tell the user.";
 
@@ -880,8 +891,7 @@ export function createTeams(deps: TeamDeps) {
     const read = input?.read;
     if (!read?.snapshot) return undefined;
     const meta: any = await read.snapshot(deps.meta, input.conversationId, BACKGROUND_CONTEXT).catch(() => undefined);
-    if (!alive(meta) || meta.parent || meta.workflow || meta.pip || meta.plan?.on === true || meta.toolset === "read-only" || !deps.projectOf(meta)) return undefined;
-    return LEAD_TEXT;
+    return canLead(meta, alive(meta) ? deps.projectOf(meta) : "") ? LEAD_TEXT : undefined;
   };
   /**
    * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each member's mark stored in

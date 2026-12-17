@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { applyDef, checkDef, defsSection, formatDef, parseDef, VERIFIER_TEMPLATE, type FoundDef } from "../src/agent-defs.ts";
 import { VERIFIER_DEF } from "../src/shared/verifier.ts";
 import { freeName } from "../src/subagents.ts";
+import { callableDefs } from "../src/features/agent-defs.ts";
+import { agentAsk } from "../src/features/messages.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, newSession, pollState, sseEvents, stateOf, tool, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -217,5 +219,42 @@ describe("over HTTP (stub server)", () => {
     expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);
     const off = String(await reply(s, "@reviewer and @helper"));
     expect([off, off.includes("team start")]).toEqual([`stub reply: @reviewer and @helper${SUB("reviewer, helper")}`, false]);
+    // (Stage 12.7d) a definition is callable when either call is possible: subagent spawn (the subagents switch on, its
+    // use has subagent) or team start (this session can lead, its use has team); the line names only those
+    const TEAM = (names: string) => `The person asks you to call these agent definitions for this message: ${names} (team start with agent: <name>).`;
+    const listed = async (id: string) => ((await c.get(`/api/sessions/${id}/agents`)).j.agents as any[]).map((a) => a.name).sort();
+    expect((await put(TEST_PROJECT, { name: "lead-ish", description: "long work", use: ["team"], instructions: "Lead." })).status).toBe(200);
+    // a team-only definition while this session cannot lead (teams off): not listed, no line
+    expect([await listed(s), await reply(s, "@lead-ish go")]).toEqual([["helper", "reviewer", "tester"], "stub reply: @lead-ish go"]);
+    try {
+      // it can lead: listed, the line says team start only; mixed with others, each group named
+      expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+      expect([await listed(s), await reply(s, "@lead-ish go")]).toEqual([["helper", "lead-ish", "reviewer", "tester"], `stub reply: @lead-ish go${TEAM("lead-ish")}`]);
+      expect(await reply(s, "@tester @lead-ish @reviewer")).toBe("stub reply: @tester @lead-ish @reviewer" + "The person asks you to call these agent definitions for this message: tester, lead-ish, reviewer (subagent spawn or team start for reviewer; subagent spawn for tester; team start for lead-ish; each with agent: <name>).");
+      // subagents off, teams on: only definitions for team members, team start only; a subagent-only one is gone
+      expect((await c.post("/api/extensions", { id: "subagents", on: false })).status).toBe(200);
+      const so = String(await reply(s, "@reviewer @tester @lead-ish"));
+      expect([await listed(s), so, so.includes("subagent spawn")]).toEqual([["helper", "lead-ish", "reviewer"], `stub reply: @reviewer @tester @lead-ish${TEAM("reviewer, lead-ish")}`, false]);
+      // both off: nothing
+      expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);
+      expect([await listed(s), await reply(s, "@reviewer @lead-ish")]).toEqual([[], "stub reply: @reviewer @lead-ish"]);
+    } finally {
+      await c.post("/api/extensions", { id: "subagents", on: true });
+      await c.post("/api/extensions", { id: "teams", on: false });
+    }
+    // sessions that cannot lead, which HTTP cannot make at the top (read-only and workflow sessions are children, with a
+    // parent: []; a new session needs a project): callableDefs over their meta, and the line it gives
+    const meta = (over: Record<string, unknown>) => ({ createdAt: 1, projectId: "p1", ...over });
+    const direct = async (m: any, on: string[]) => {
+      const list = (await callableDefs({ agent: { harness: { snapshot: async () => m }, projectOf: (x: any) => x.projectId ?? "" } as any, defs: { effective: async () => [DEF(), DEF({ name: "tester", use: ["subagent"] }), DEF({ name: "lead-ish", use: ["team"] })] }, extensions: { isEnabled: (id: string) => on.includes(id) } as any }, { id: 7 }))!;
+      return [list.map((d) => d.name), agentAsk("@reviewer @tester @lead-ish", list) ?? ""];
+    };
+    const both = ["subagents", "teams"];
+    expect(await direct(meta({}), both)).toEqual([["reviewer", "tester", "lead-ish"], "The person asks you to call these agent definitions for this message: reviewer, tester, lead-ish (subagent spawn or team start for reviewer; subagent spawn for tester; team start for lead-ish; each with agent: <name>)."]);
+    for (const m of [meta({ toolset: "read-only" }), meta({ projectId: undefined }), meta({ workflow: { run: "r", node: "n" } }), meta({ plan: { on: true } })]) {
+      expect(await direct(m, both)).toEqual([["reviewer", "tester"], SUB("reviewer, tester")]);
+      expect(await direct(m, ["teams"])).toEqual([[], ""]);
+    }
+    expect(await direct(meta({ workflow: { run: "r", node: "n" }, parent: { sessionId: "1", kind: "subagent", name: "n" } }), both)).toEqual([[], ""]);
   }, 60_000);
 });

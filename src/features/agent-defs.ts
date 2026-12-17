@@ -10,8 +10,9 @@
  * 400 bad_agent_def {field} / bad_agent_scope, 404 no_such_project, 409 agent_def_exists {name} / agent_def_io /
  * project_unavailable, 500 agent_def_io. A save or delete pushes `event: agents {scope}` to every open stream.
  * - GET /api/sessions/<id>/agents -> 200 {agents: [{name, description, scope}]}: the definitions a person may call with
- *   "@<name>" in that session (subagents: the switch on, not a linked session nor PiP); [] otherwise (callableDefs; the
- *   messages route asks the model to call the ones a message names, Stage 12.7a, D658).
+ *   "@<name>" in that session (not a linked session nor PiP: those for subagents while that switch is on, and those for
+ *   team members while this session can lead a team, Stage 12.7d); [] otherwise (callableDefs; the messages route asks
+ *   the model to call the ones a message names, Stage 12.7a, D658).
  * Definitions' texts are never logged (only the scope and names).
  */
 import { DEF_LEVELS, DEF_LIMITS, AgentDefError, type AgentDefs, type FoundDef } from "../agent-defs.ts";
@@ -19,7 +20,7 @@ import { context, sessionProject, SessionMeta, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { SUBAGENTS_EXTENSION } from "../subagents.ts";
-import { TEAMS_EXTENSION } from "../teams.ts";
+import { canLead, TEAMS_EXTENSION } from "../teams.ts";
 import type { CodedError, Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import { refusalReply, refuse } from "../refusal.ts";
 
@@ -95,17 +96,23 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
 
 /**
  * The definitions a person may call with "@<name>" in session `conv` (the @ list's, and the messages route's, Stage
- * 12.7a, D658): those for subagents, when the subagents switch is on and the session is neither linked nor PiP; [] else.
- * `team` (Stage 12.7c): this session may also start it as a team member — its use has team and the session can lead
- * (the teams switch on, not a workflow node, not in plan mode nor read-only: the team tool is blocked there, in a project:
- * a start needs one; as src/teams.ts leadSection). The @ list does not show it (GET .../agents keeps its fields).
- * undefined: no such session.
+ * 12.7a, D658), each with the calls this session can make with it (Stage 12.7c, 12.7d): `subagent` — the subagents
+ * switch on and its use has subagent; `team` — the teams switch on, the session can lead (src/teams.ts canLead, as the
+ * team_lead section: not in plan mode nor read-only, in a project, ...) and its use has team. A definition with neither
+ * is left out; a linked session or PiP gets []. The @ list does not show the flags (GET .../agents keeps its fields).
+ * undefined: no such session. (The team-lead switch only shows the team_lead section: the team tool's start does not
+ * need it, so it is not asked here.)
  */
-export async function callableDefs({ agent, defs, extensions }: Pick<AgentDefRouteDeps, "agent" | "extensions"> & { defs: Pick<AgentDefs, "effective"> }, conv: any): Promise<(FoundDef & { team: boolean })[] | undefined> {
+export async function callableDefs({ agent, defs, extensions }: Pick<AgentDefRouteDeps, "agent" | "extensions"> & { defs: Pick<AgentDefs, "effective"> }, conv: any): Promise<(FoundDef & { subagent: boolean; team: boolean })[] | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   if (!meta?.createdAt || meta.deletedAt) return undefined;
-  if (meta.parent || meta.pip || !extensions.isEnabled(SUBAGENTS_EXTENSION)) return [];
+  if (meta.parent || meta.pip) return [];
+  const sub = extensions.isEnabled(SUBAGENTS_EXTENSION);
+  const teams = extensions.isEnabled(TEAMS_EXTENSION);
+  if (!sub && !teams) return [];
   const pid = await sessionProject(agent, conv).catch(() => "");
-  const lead = !!pid && extensions.isEnabled(TEAMS_EXTENSION) && !meta.workflow && meta.plan?.on !== true && meta.toolset !== "read-only";
-  return (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent")).map((d) => ({ ...d, team: lead && d.use.includes("team") }));
+  const lead = teams && canLead(meta, pid);
+  return (await defs.effective(pid || undefined).catch(() => []))
+    .map((d) => ({ ...d, subagent: sub && d.use.includes("subagent"), team: lead && d.use.includes("team") }))
+    .filter((d) => d.subagent || d.team);
 }

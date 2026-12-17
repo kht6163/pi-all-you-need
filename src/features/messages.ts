@@ -23,8 +23,8 @@ export type MessageRouteDeps = {
   expandFor: (conv: any, text: string) => Promise<Expanded | undefined>;
   /** src/features/pip.ts registerPipRoutes' about: the quoted passages the owner sends PiP. */
   pipRoutes: Pick<ReturnType<typeof registerPipRoutes>, "about">;
-  /** src/features/agent-defs.ts callableDefs: the definitions an "@<agent>" may name in this session (the @ list's; `team`: a team start may name it too); undefined: gone. */
-  callableAgents: (conv: any) => Promise<{ name: string; team: boolean }[] | undefined>;
+  /** src/features/agent-defs.ts callableDefs: the definitions an "@<agent>" may name in this session (the @ list's; `subagent` / `team`: a subagent spawn / a team start may name it); undefined: gone. */
+  callableAgents: (conv: any) => Promise<{ name: string; subagent: boolean; team: boolean }[] | undefined>;
   /** src/server.ts readBody and MAX_REQUEST_BODY: the body read with its cap (passed: importing server.ts would make a value-import cycle). */
   readBody: (req: Request, max: number) => Promise<string | undefined>;
   MAX_REQUEST_BODY: number;
@@ -41,16 +41,21 @@ const AT_NAME = /(?:^|[\s([{])@([a-z0-9][a-z0-9-]{0,39})(?=[.,;:!?)\]}]*(?:\s|$)
 
 /**
  * (Stage 12.7a, D658) The line asking the model to call the definitions `text` names with "@<name>" (each once, in the
- * order written; only names in `callable`), or undefined when it names none. (Stage 12.7c) It names only the calls this
- * session can make: subagent spawn always (callableDefs), team start only for the definitions marked `team`.
+ * order written; only names in `callable`), or undefined when it names none. (Stage 12.7c, 12.7d) It names only the
+ * calls this session can make with each (callableDefs): subagent spawn for those marked `subagent`, team start for those
+ * marked `team`. All alike: one way for all; else each group by name.
  */
-function agentAsk(text: string, callable: readonly { name: string; team: boolean }[]): string | undefined {
+export function agentAsk(text: string, callable: readonly { name: string; subagent: boolean; team: boolean }[]): string | undefined {
   const names: string[] = [];
   for (const m of text.matchAll(AT_NAME)) if (callable.some((d) => d.name === m[1]) && !names.includes(m[1]!)) names.push(m[1]!);
   if (!names.length) return undefined;
-  const team = names.filter((n) => callable.find((d) => d.name === n)!.team);
-  const how = team.length === names.length ? "subagent spawn or team start with agent: <name>"
-    : team.length ? `subagent spawn with agent: <name>; team start too for ${team.join(", ")}` : "subagent spawn with agent: <name>";
+  const of = (n: string) => callable.find((d) => d.name === n)!;
+  const both = names.filter((n) => of(n).subagent && of(n).team), sub = names.filter((n) => !of(n).team), team = names.filter((n) => !of(n).subagent);
+  const how = both.length === names.length ? "subagent spawn or team start with agent: <name>"
+    : sub.length === names.length ? "subagent spawn with agent: <name>"
+    : team.length === names.length ? "team start with agent: <name>"
+    : !team.length ? `subagent spawn with agent: <name>; team start too for ${both.join(", ")}`
+    : [both.length ? `subagent spawn or team start for ${both.join(", ")}` : "", sub.length ? `subagent spawn for ${sub.join(", ")}` : "", `team start for ${team.join(", ")}`].filter(Boolean).join("; ") + "; each with agent: <name>";
   return `The person asks you to call these agent definitions for this message: ${names.join(", ")} (${how}).`;
 }
 
