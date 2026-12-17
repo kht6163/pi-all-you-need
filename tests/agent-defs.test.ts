@@ -2,7 +2,7 @@
 // the file format, a call's values over a definition's (locks), the prompt section; over HTTP with the stub model:
 // /api/agents (global in $PIAYN_HOME/agents, a project's in .piayn/agents with its .gitignore, shadowing, a rename, a
 // broken file), the composer's @ list, the agent_defs section, subagent spawn / team start {agent} (the child's
-// instructions, toolset, the card), a lock's refusal, and a person's "@<agent> <work>". Run:
+// instructions, toolset, the card), a lock's refusal, and a person's "@<agent>" (asks the model, Stage 12.7a, D658). Run:
 //   bun test tests/agent-defs.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -181,20 +181,28 @@ describe("over HTTP (stub server)", () => {
     expect(await reply(child.id, "STUB_SECTION:agent_defs")).toBe("agent_defs=(none)");
   }, 60_000);
 
-  test("a person's \"@<agent> <work>\": started at once, the call and the card in the transcript, the report back; other @ text is a message", async () => {
+  // (Stage 12.7a, D658; was 3.9l D174's "@<agent> <work>" started at once) every @<definition> anywhere in the text asks
+  // this session's model to call it: the message goes as any other, the model's input gets one line naming them
+  test("a person's @<agent>: a message to this session's model, with a line asking it to call those definitions; no subagent started", async () => {
     const s = await newSession(c);
-    const r = await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer STUB_CWD", requestId: "at-1" });
-    expect([r.status, r.j.agentCall?.name, r.j.agentCall?.agent]).toEqual([202, "reviewer", "reviewer"]);
-    const st = await until(s, (x) => !x.busy && x.items.some((i: any) => i.type === "subagent-report") && x);
-    const call = st.items.find((i: any) => i.type === "agent-call");
-    expect(call).toMatchObject({ agent: "reviewer", text: "@reviewer STUB_CWD", sessionId: r.j.agentCall.sessionId });
-    expect(st.items.find((i: any) => i.type === "subagent")).toMatchObject({ name: "reviewer", agent: { name: "reviewer", scope: "project", by: "person" } });
-    expect(st.items.find((i: any) => i.type === "user")).toBeUndefined(); // (nothing went to this session's model as a message)
-    const cs = await state(r.j.agentCall.sessionId);
-    expect(cs.items.find((i: any) => i.type === "user").text).toBe("STUB_CWD");
-    await waitLog(srv, ", by a person's @)");
-    // empty work, attachments, a name that is no definition (a message as before)
-    expect((await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer   " })).j).toMatchObject({ code: "agent_call_empty", params: { name: "reviewer" } });
-    expect(await reply(s, "@nobody hello")).toBe("stub reply: @nobody hello");
+    const ASK = (names: string) => `The person asks you to call these agent definitions for this message: ${names} (subagent spawn or team start with agent: <name>).`;
+    // at the start, as "@name work" was: no longer started at once
+    const r = await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer look", requestId: "at-1" });
+    expect([r.status, r.j.agentCall, typeof r.j.id]).toEqual([202, undefined, "string"]);
+    const st = await until(s, (x) => !x.busy && x.items.some((i: any) => i.type === "assistant") && x);
+    expect(st.items.find((i: any) => i.type === "assistant").text).toBe(`stub reply: @reviewer look${ASK("reviewer")}`);
+    expect([st.items.find((i: any) => i.type === "user").text, st.subagents ?? [], st.items.some((i: any) => i.type === "agent-call" || i.type === "subagent")]).toEqual(["@reviewer look", [], false]);
+    // in the middle, two of them (one twice), with an attachment: once each, in the order written; the transcript keeps the text
+    expect((await c.post(`/api/sessions/${s}/uploads`, { name: "a.txt", data: btoa("x") })).status).toBe(201);
+    const before = (await state(s)).items.filter((x: any) => x.type === "assistant").length;
+    const m = await c.post(`/api/sessions/${s}/messages`, { text: "see @a.txt then @helper and @reviewer, @helper again", attachments: [{ name: "a.txt" }] });
+    expect(m.status).toBe(202);
+    const st2 = await until(s, (x) => { const a = x.items.filter((i: any) => i.type === "assistant"); return !x.busy && a.length > before && x; });
+    const said = String(st2.items.filter((i: any) => i.type === "assistant").at(-1).text);
+    expect([said.startsWith("stub reply: see @a.txt then @helper and @reviewer, @helper again"), said.includes(ASK("helper, reviewer"))]).toEqual([true, true]);
+    expect(st2.items.filter((i: any) => i.type === "user").at(-1)).toMatchObject({ text: "see @a.txt then @helper and @reviewer, @helper again", attachments: [{ name: "a.txt" }] });
+    expect(st2.subagents ?? []).toEqual([]);
+    // a name that is no definition, a definition's name glued to a word: a message as before, no line
+    expect(await reply(s, "@nobody hello x@reviewer")).toBe("stub reply: @nobody hello x@reviewer");
   }, 60_000);
 });

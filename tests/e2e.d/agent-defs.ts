@@ -1,8 +1,8 @@
 // Stage 3.9l (D174): agent definitions in Chrome (web/features/agent-defs since Stage 8.2i; public/app.d/agent-defs.js). Settings > Agent definitions sits right
 // after Subagents & team and opens on the open session's project; New agent opens the editor (thinking lowest first,
 // the caller's level first), a save lists the card (its chips) and writes the project's file; the composer's @ lists
-// the definition above the files at the start of the text, a pick writes "@<name> ", and sending it starts the subagent
-// at once (the person's call and the card with its definition line in the log, the report after it). At 390 px the
+// the definition above the files wherever the @ is, a pick writes "@<name> " (a second one after it too), and sending
+// it is a message to the session's model as typed (Stage 12.7a, D658: no subagent started by the server). At 390 px the
 // editor does not scroll sideways and its bar stays in sight. The definition is deleted at the end (later modules see
 // none). No refused request from the page.
 import { expect } from "bun:test";
@@ -52,27 +52,29 @@ export default [
     },
   },
   {
-    name: "agent-defs (Stage 3.9l): @ lists it above the files; a pick and a send start it at once; the call and its card",
+    name: "agent-defs (Stage 3.9l; 12.7a, D658): @ lists it above the files, also mid-text and after a picked one; a send is a message as typed",
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await page.eval(typeIn(`document.getElementById("text")`, "@e2e"));
-      await page.eval(`(() => { const x = document.getElementById("text"); x.setSelectionRange(4, 4); x.dispatchEvent(new Event("input")); })()`);
-      await page.until(`!document.getElementById("mention").hidden && !!document.querySelector("#mention .ag-mn")`, "the @ list with the agent");
-      expect(await page.eval(`[document.querySelector("#mention .cmd-head").textContent, document.querySelector("#mention .ag-mn .mn-name").textContent, document.querySelector("#mention .ag-mn").getAttribute("aria-selected")]`))
-        .toEqual([await tr(page, "mention.agents"), NAME, "true"]);
-      await page.key("Enter", "Enter", 13);
-      await page.until(`document.getElementById("text").value === "@${NAME} " && document.getElementById("mention").hidden`, "picked: @name and a space");
-      await submit(page, `@${NAME} STUB_CWD`);
-      await page.until(`!!document.querySelector("#col .ag-call") && !!document.querySelector("#col .sa-card .sa-open[data-peek-agent]") && !!document.querySelector("#col .sa-report, #col [data-itype='subagent-report']")`, "the call, the card, the report", 30000);
-      expect(await page.eval<string>(`document.querySelector("#col .ag-call .ag-at").textContent`)).toBe(`@${NAME}`);
-      // (Stage 10.8e, SM) the definition's line is the preview's head's, not the row's
-      expect(await page.eval(`!!document.querySelector("#col .sa-card .ag-def")`)).toBe(false);
-      await page.eval(`document.querySelector("#col .sa-card .sa-open[data-peek-agent]").click()`);
-      await page.until(`!document.getElementById("peek").hidden && !!document.querySelector("#peek .peek-head .ag-def")`, "the preview, its head's definition line", 15000);
-      expect(await page.eval<string>(`document.querySelector("#peek .peek-head .ag-def").textContent`)).toBe(await tr(page, "agents.card.byPerson", { name: NAME, scope: await tr(page, "agents.scope.project") }));
-      await page.eval(`document.getElementById("peek-close").click()`);
-      await page.until(`document.getElementById("peek").hidden`, "the preview closed");
+      const atCaret = (v: string) => `(() => { const x = document.getElementById("text"); x.setSelectionRange(${v.length}, ${v.length}); x.dispatchEvent(new Event("input")); })()`;
+      const listed = async () => {
+        await page.until(`!document.getElementById("mention").hidden && !!document.querySelector("#mention .ag-mn")`, "the @ list with the agent");
+        expect(await page.eval(`[document.querySelector("#mention .cmd-head").textContent, document.querySelector("#mention .ag-mn .mn-name").textContent, document.querySelector("#mention .ag-mn").getAttribute("aria-selected")]`))
+          .toEqual([await tr(page, "mention.agents"), NAME, "true"]);
+        await page.key("Enter", "Enter", 13);
+      };
+      await page.eval(typeIn(`document.getElementById("text")`, "ask @e2e"));
+      await page.eval(atCaret("ask @e2e"));
+      await listed();
+      await page.until(`document.getElementById("text").value === "ask @${NAME} " && document.getElementById("mention").hidden`, "picked mid-text: @name and a space");
+      const second = `ask @${NAME} and @e2e`;
+      await page.eval(typeIn(`document.getElementById("text")`, second));
+      await page.eval(atCaret(second));
+      await listed();
+      await page.until(`document.getElementById("text").value === "ask @${NAME} and @${NAME} " && document.getElementById("mention").hidden`, "a second one picked");
+      await submit(page, `ask @${NAME} then STUB_CWD`);
+      await page.until(`[...document.querySelectorAll("#col .msg-user .bubble")].some((m) => m.textContent.includes("ask @${NAME} then STUB_CWD"))`, "the message as typed", 30000);
+      expect(await page.eval(`!!document.querySelector("#col .ag-call, #col .sa-card")`)).toBe(false); // (no subagent started by the server)
     },
   },
   {

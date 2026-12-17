@@ -1,11 +1,10 @@
 /**
  * A person's message: its route (moved out of src/server.ts in Stage 5.7s15, review R8 S9, unchanged): POST
  * /api/sessions/<id>/messages (its text and attachments, whenBusy steer / followUp / interrupt, PiP's quoted passages,
- * an "@<agent>" call, the send gate, a typed template or skill), registered by registerMessageRoutes with
+ * "@<agent>" asks to call a definition, the send gate, a typed template or skill), registered by registerMessageRoutes with
  * src/server.ts sessionRoute where the handler was. fetch()'s own checks of this path (MESSAGES_POST) stay there.
  */
-import { imageInput, InputRejected, InterruptNotSent, notePersonMessage, QueueChanging, QueueFull, sendMessage, SendRefused, SessionGone, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
-import type { createAgentDefs } from "../agent-defs.ts";
+import { imageInput, InputRejected, InterruptNotSent, notePersonMessage, QueueChanging, QueueFull, sendMessage, SendRefused, SessionGone, sessionWorktree, type Agent } from "../agent.ts";
 import { ProjectError } from "../projects.ts";
 import { ExpansionTooLarge, SkillOff, type expandCommand, type Expanded } from "../prompts.ts";
 import { personRequest } from "../mcp/tools.ts";
@@ -24,8 +23,8 @@ export type MessageRouteDeps = {
   expandFor: (conv: any, text: string) => Promise<Expanded | undefined>;
   /** src/features/pip.ts registerPipRoutes' about: the quoted passages the owner sends PiP. */
   pipRoutes: Pick<ReturnType<typeof registerPipRoutes>, "about">;
-  /** src/agent-defs.ts createAgentDefs: the definitions an "@<agent>" call may name. */
-  agentDefs: Pick<ReturnType<typeof createAgentDefs>, "effective">;
+  /** src/features/agent-defs.ts callableDefs: the definitions an "@<agent>" may name in this session (the @ list's); undefined: gone. */
+  callableAgents: (conv: any) => Promise<{ name: string }[] | undefined>;
   /** src/server.ts readBody and MAX_REQUEST_BODY: the body read with its cap (passed: importing server.ts would make a value-import cycle). */
   readBody: (req: Request, max: number) => Promise<string | undefined>;
   MAX_REQUEST_BODY: number;
@@ -33,7 +32,24 @@ export type MessageRouteDeps = {
   preparing?: (id: string) => boolean;
 };
 
-export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY, preparing }: MessageRouteDeps): void {
+/**
+ * An "@<name>" where the composer's @ list opens (web/lib/core-composer.ts mentionAt: the text's start, after white space
+ * or an opening bracket), the name as a definition's (src/agent-defs.ts), ending at white space or the end, punctuation
+ * before them allowed ("@a, @b."; "@a.md" is not a).
+ */
+const AT_NAME = /(?:^|[\s([{])@([a-z0-9][a-z0-9-]{0,39})(?=[.,;:!?)\]}]*(?:\s|$))/g;
+
+/**
+ * (Stage 12.7a, D658) The line asking the model to call the definitions `text` names with "@<name>" (each once, in the
+ * order written; only names in `callable`), or undefined when it names none.
+ */
+function agentAsk(text: string, callable: readonly string[]): string | undefined {
+  const names: string[] = [];
+  for (const m of text.matchAll(AT_NAME)) if (callable.includes(m[1]!) && !names.includes(m[1]!)) names.push(m[1]!);
+  return names.length ? `The person asks you to call these agent definitions for this message: ${names.join(", ")} (subagent spawn or team start with agent: <name>).` : undefined;
+}
+
+export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, callableAgents, readBody, MAX_REQUEST_BODY, preparing }: MessageRouteDeps): void {
   sessionRoute("messages", {}, async ({ req, srv, conv, id, gone }) => {
     if (req.method !== "POST") return;
     // (Stage 6.8j) a session whose worktree is being made: the send waits for it (git may take minutes on a large
@@ -72,30 +88,13 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       if ("refuse" in a) return a.refuse;
       about = a.part;
     }
-    // "@<agent> <work>" (Stage 3.9l, D174): a person calls one of the agent definitions at once (src/subagents.ts
-    // spawnByPerson): its subagent starts with the rest as its work, nothing goes to this session's model now (the report
-    // comes back to it as any child's). Only a name that is a definition this session may call: anything else ("@file",
-    // "@./x") is a message as before.
-    const call = /^@([a-z0-9][a-z0-9-]{0,39})(?=\s|$)([\s\S]*)$/.exec(body.text);
-    if (call) {
-      const pid = await sessionProject(agent, conv).catch(() => "");
-      const def = (await agentDefs.effective(pid || undefined).catch(() => [])).find((d) => d.name === call[1] && d.use.includes("subagent"));
-      if (def) {
-        if (atts.length) return json(...refusalReply(refuse(Refusal, "agent_call_attachments", "an @agent call takes no attachments", { status: 400 }), "none"));
-        const work = call[2]!.trim();
-        if (!work) return json(...refusalReply(refuse(Refusal, "agent_call_empty", `say what ${def.name} should do after @${def.name}`, { status: 400, params: { name: def.name } }), "none"));
-        try {
-          const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
-          if (g.refuse) return g.refuse;
-          await notePersonMessage(String(conv.id)); // a person writes (as a message)
-          const r = await agent.callAgent(conv, def.name, work, body.text, mark);
-          if ("refuse" in r) return json(...refusalReply(refuse(Refusal, "agent_call_refused", r.refuse, { status: 409, params: { name: def.name } }), "none"));
-          return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
+    // (Stage 12.7a, D658; was 3.9l D174's "@<agent> <work>" started at once by the server) every "@<name>" of a
+    // definition this session may call (the @ list's), anywhere in the text and any number of them, asks this session's
+    // model to call it: the message goes as any other, with one line for the model after the typed text (sendMessage's
+    // context, as PiP's quoted passages: the transcript shows what the person wrote). Any other "@word" ("@file") is text.
+    if (/(?:^|[\s([{])@[a-z0-9]/.test(body.text)) {
+      const ask = agentAsk(body.text, ((await callableAgents(conv).catch(() => [])) ?? []).map((d) => d.name));
+      if (ask) about = about ? `${about}\n\n${ask}` : ask;
     }
     // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
     // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its

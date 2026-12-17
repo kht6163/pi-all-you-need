@@ -259,6 +259,7 @@ entryViews.register(SUBAGENT_ENTRY_KIND, {
     const d = entry.data;
     if (!d || typeof d.name !== "string" || typeof d.sessionId !== "string") return;
     // (Stage 3.9l, D174) the agent definition it came from, and a person's "@<agent>" call: what they wrote, before it
+    // (kept cards: since Stage 12.7a, D658, an "@<agent>" is a message asking the model, src/features/messages.ts)
     const agent = cardAgent(d.agent);
     if (agent?.by === "person" && typeof d.text === "string") items.push({ type: "agent-call", agent: agent.name, text: maskAll(d.text), sessionId: d.sessionId, ...stamp(entry, d) });
     items.push({ type: "subagent", name: d.name, sessionId: d.sessionId, ...(agent ? { agent } : {}), ...stamp(entry, d) });

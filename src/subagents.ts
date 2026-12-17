@@ -74,8 +74,6 @@ export const REPORT_TAG = "subagent-answer";
 export const GATHER_MS = 2_000;
 /** How long a courier that met something unexpected waits before it looks again. */
 const RETRY_MS = 5_000;
-/** Longest text of a person's "@<agent>" call its card keeps (Stage 3.9l). */
-export const MAX_CALL_TEXT = 4000;
 /** The spawn card in the parent's transcript (display-only: no model message). */
 export const SUBAGENT_ENTRY_KIND = "piayn.subagent";
 /** The batched reports to the parent (an input entry: its content is what the parent's model reads). */
@@ -84,7 +82,7 @@ export const REPORT_ENTRY_KIND = "piayn.subagent-report";
  * The parent agent's message in its child (Stage 4.7n, D226; after pi-pocket (MIT) 10303069): an input entry whose
  * content is the brief as the agent wrote it (what the child's model reads, unchanged); data.fromId is the parent's
  * session. The transcript shows it as the parent's card (item "subagent-message"), not as the person's message. A
- * person's "@<agent> <work>" stays their own message (a plain user entry), as does a reporter task made before 4.7n.
+ * person's "@<agent> <work>" (before Stage 12.7a) stayed their own message (a plain user entry), as does a reporter task made before 4.7n.
  */
 export const SUBAGENT_MESSAGE_KIND = "piayn.subagent-message";
 
@@ -265,7 +263,7 @@ export const childInstructions = (name: string) => `You are the subagent "${name
 // a child's branch drops them (agent.ts branchSession, src/links.ts linkInstructions)
 registerLinkKind("subagent", { instructions: childInstructions });
 
-/** What a spawn's card says of the definition it came from (Stage 3.9l, D174): its name, where it is, what the call replaced, who called. */
+/** What a spawn's card says of the definition it came from (Stage 3.9l, D174): its name, where it is, what the call replaced, who called (by "person": a person's "@<agent>" started it at once, before Stage 12.7a, D658 — kept cards only). */
 export type CardAgent = { name: string; scope: "global" | "project"; over?: string[]; by?: "person" };
 /** (Stage 5.5b: src/linked-session.ts, which the team tool shares) */
 export { freeName } from "./linked-session.ts";
@@ -385,7 +383,7 @@ export function createSubagents(deps: SubagentDeps) {
   // followUp (Stage 3.4v): the message waits for the child's current work (whenBusy "followUp"); a task made before it
   // (no field) steers, as every message did (the task's version stays: an added input field replays as it was)
   // fromAgent (Stage 4.7n): the parent's agent wrote the message (the tool's spawn and message), so it goes in as
-  // SUBAGENT_MESSAGE_KIND; absent (a person's "@<agent>", a task made before it): a plain user message
+  // SUBAGENT_MESSAGE_KIND; absent (a person's "@<agent>" before Stage 12.7a, a task made before it): a plain user message
   // (Stage 12.5k, D648) relay: it follows a relayed background task's message (src/features/background.ts tell, requestId
   // "background:<ids>", sent by the task's courier with its notify): it starts asleep on it ("settle"), `message` empty
   type ReporterInput = { name: string; sessionId: string; message: string; requestId: string; followUp?: true; fromAgent?: true; relay?: true };
@@ -587,8 +585,8 @@ export function createSubagents(deps: SubagentDeps) {
   // ---- the tool ----
   const reply = (text: string, isError = false, details?: JsonObject) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
 
-  // ---- a spawn (the tool's, or a person's "@<agent>" message: Stage 3.9l, D174) ----
-  /** What a spawn reads and commits through: the tool's api, or the parent's conversation (a person's call). */
+  // ---- a spawn (the tool's; a person's "@<agent>" asks the model for one since Stage 12.7a, D658) ----
+  /** What a spawn reads and commits through: the tool's api. */
   type SpawnIo = { parentId: string; conversationId: any; commit: <T>(fn: (tx: any) => Promise<T>) => Promise<T>; snapshot: (doc: any, id: number) => Promise<any>; agent: () => Promise<any> };
   const toolIo = (api: any, context: any): SpawnIo => ({
     parentId: String(api.conversationId), conversationId: api.conversationId, commit: (fn) => api.commit(fn, context),
@@ -597,10 +595,9 @@ export function createSubagents(deps: SubagentDeps) {
   type Spawned = { text: string; name: string; sessionId: string } | { refuse: string };
   /**
    * Starts a child of the parent `io` names: `args` as the tool's (name, model, thinking, toolset; Stage 3.9l: agent,
-   * instructions, extraInstructions), `message` its first work. `by`: a person's "@<agent> <work>" (the card shows
-   * what they wrote). A refusal makes nothing.
+   * instructions, extraInstructions), `message` its first work. A refusal makes nothing.
    */
-  const spawnChild = async (io: SpawnIo, meta: any, args: any, message: string, requestId: string, by?: { text: string }): Promise<Spawned> => {
+  const spawnChild = async (io: SpawnIo, meta: any, args: any, message: string, requestId: string): Promise<Spawned> => {
     const parentId = io.parentId;
     const doc: SubagentsState = (await io.snapshot(SubagentsDoc, Number(io.conversationId))) ?? { agents: {} };
     const isLive = async (rec: ChildRecord) => { const m: any = await io.snapshot(deps.meta, Number(rec.sessionId)); return !!m?.createdAt && !m.deletedAt && !rec.deletedAt; };
@@ -661,7 +658,7 @@ export function createSubagents(deps: SubagentDeps) {
     const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(parent?.thinkingLevel ?? "off") });
     if ("refuse" in pick) return { refuse: def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse };
     const run = pick.model, thinking = pick.thinking;
-    const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}), ...(by ? { by: "person" as const } : {}) } : undefined;
+    const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}) } : undefined;
     const now = Date.now();
     const sessionId: string = await io.commit(async (tx: any) => {
       // reads first: the parent's record, and the meta of a child of that name (another call may have spawned it
@@ -684,32 +681,15 @@ export function createSubagents(deps: SubagentDeps) {
         ...(checks ? { extraMeta: { checks: [...checks] } } : {}),
       });
       state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}), ...(writes ? { writes: [...writes] } : {}), ...(checks ? { checks: checks.length } : {}) };
-      // its card in the parent's transcript (display-only: the tool's result tells the model; a person's call: what they wrote)
-      await tx.appendEntry(io.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}), ...(by ? { text: maskClip(by.text, MAX_CALL_TEXT, { exec: true }) } : {}) } });
-      await tx.createTask(Reporter, { name, sessionId: cid, message, requestId, ...(by ? {} : { fromAgent: true as const }) }, BACKGROUND(io.conversationId));
+      // its card in the parent's transcript (display-only: the tool's result tells the model)
+      await tx.appendEntry(io.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}) } });
+      await tx.createTask(Reporter, { name, sessionId: cid, message, requestId, fromAgent: true as const }, BACKGROUND(io.conversationId));
       return cid;
     });
     if (!sessionId) return { refuse: `${name} exists already: list them.` };
-    deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${run.provider}/${run.modelId}${pick.other ? ", not the parent's" : ""}, thinking ${thinking}${toolset ? `, read-only${forced ? " (plan mode)" : ""}` : ""}${writes ? `, ${writes.length} write pattern(s)` : ""}${checks ? `, ${checks.length} check(s)` : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""}${by ? ", by a person's @" : ""})`);
+    deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${run.provider}/${run.modelId}${pick.other ? ", not the parent's" : ""}, thinking ${thinking}${toolset ? `, read-only${forced ? " (plan mode)" : ""}` : ""}${writes ? `, ${writes.length} write pattern(s)` : ""}${checks ? `, ${checks.length} check(s)` : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""})`);
     changed(parentId);
     return { name, sessionId, text: `Started ${name} (session ${sessionId}) on ${run.provider}/${run.modelId}${pick.note}${toolset ? `, read-only${forced ? ` (plan mode is on${dropped ? "; its writes dropped" : ""})` : ""}` : ""}${checks ? `, checks ${checks.length}` : ""}${writes ? `, writes ${writes.join(", ")} (its write and edit elsewhere are refused; bash is not checked)` : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${SPAWNED}` };
-  };
-  /**
-   * A person's "@<agent> <work>" (Stage 3.9l, D174; src/server.ts, the messages route): the definition's subagent of
-   * session `conv` started at once, its work `message`, the definition as it is (no replacement); `text`: what the
-   * person wrote (its card shows it). Its report comes back to the session as any child's.
-   */
-  const spawnByPerson = async (conv: any, context: any, agentName: string, message: string, text: string, requestId: string): Promise<Spawned> => {
-    if (!deps.enabled()) return { refuse: "subagents are off (Settings > Extensions)" };
-    const io: SpawnIo = {
-      parentId: String(conv.id), conversationId: conv.id, commit: (fn) => conv.commit(fn, context),
-      snapshot: (doc, id) => deps.harness().snapshot(doc, id, context).catch(() => undefined), agent: () => conv.agent(context),
-    };
-    const meta: any = await io.snapshot(deps.meta, Number(conv.id));
-    if (!meta?.createdAt || meta.deletedAt) return { refuse: "no such session" };
-    if (meta.parent || meta.pip) return { refuse: "this session does not start subagents" };
-    if (message.length > MAX_SUBAGENT_MESSAGE) return { refuse: `the work is longer than ${MAX_SUBAGENT_MESSAGE} characters` };
-    return spawnChild(io, meta, { agent: agentName }, message, requestId, { text });
   };
   const tool: any = defineTool({
     name: SUBAGENT_TOOL,
@@ -795,7 +775,7 @@ export function createSubagents(deps: SubagentDeps) {
         if (counted.length) lines.push(`${lines.length ? "Not at work" : "None at work"}: ${counted.join(", ")}. list with name "all" lists every one.`);
         return reply(lines.length ? lines.join("\n") : "No subagents.");
       }
-      // a spawn (Stage 3.9l: one shared with a person's "@<agent>" call, spawnChild below)
+      // a spawn (spawnChild below)
       if (action === "spawn") {
         const message = typeof args?.message === "string" ? args.message : "";
         if (!message.trim()) return reply("spawn needs a message.", true);
@@ -900,5 +880,5 @@ export function createSubagents(deps: SubagentDeps) {
     }, BACKGROUND_CONTEXT);
     return task === undefined ? undefined : { taskId: task, key: requestId };
   };
-  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled, putReports, workflows: workflows.byPerson, bgReporter };
+  return { tool, toolExtension, taskExtension, section, Reporter, Courier, tellStalled, putReports, workflows: workflows.byPerson, bgReporter };
 }

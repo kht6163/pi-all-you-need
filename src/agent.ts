@@ -1725,11 +1725,6 @@ export async function openAgent(opts: AgentOptions) {
      * Move queued message `sid` to "steer" / "followUp", or send it now ("interrupt"), under the session lock (Stage 3.8c,
      * src/queue-move.ts): "moved" | "gone" | "changing" | "not_movable"; SessionGone for a deleted session.
      */
-    /**
-     * A person's "@<agent> <work>" (Stage 3.9l, D174, src/subagents.ts spawnByPerson): the definition's subagent started
-     * in `conv` at once; {name, sessionId} or {refuse} (nothing made). `text`: what the person wrote, for its card.
-     */
-    callAgent: (conv: any, agentName: string, message: string, text: string, requestId: string) => subagents.spawnByPerson(conv, context, agentName, message, text, requestId),
     /** The stall watch's news for a subagent's parent (Stage 5.0g, D265, src/features/stall-watch.ts; subagents.ts tellStalled). */
     tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
     /** A person's retry and cancel of a workflow (Stage 5.2h, D276, src/features/workflows.ts; src/workflows.ts). */

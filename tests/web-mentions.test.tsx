@@ -3,8 +3,8 @@
 // over the `composer` store with Popups.tsx's MentionPopup, and web/features/agent-defs/mentions.ts's items. The list
 // from /files (asked once, again with ?since= after a while), ↑/↓ wrapping, Enter / Tab pick, Esc closes until that @ is
 // gone, nothing while an IME composes, a folder keeps the popup on its files, a click picks (mousedown only keeps the
-// focus), the box's aria, the / popup first, no session no popup, the agent definitions above the files at the start
-// only. The lib helpers (mentionAt, suggestFiles, insertMention): tests/ui-mention.test.ts. Browser flow:
+// focus), the box's aria, the / popup first, no session no popup, the agent definitions above the files wherever the @
+// is (Stage 12.7a, D658). The lib helpers (mentionAt, suggestFiles, insertMention): tests/ui-mention.test.ts. Browser flow:
 // tests/e2e.d/agent-defs.ts, tests/e2e.test.ts.
 // Run: bun test tests/web-mentions.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -115,7 +115,7 @@ describe("the @ popup", () => {
     expect(p.box().hidden).toBe(true);
   });
 
-  test("agent definitions (Stage 3.9l): above the files under their own head, at the start of the text only; a pick writes @name and a space", async () => {
+  test("agent definitions (Stage 3.9l; 12.7a, D658: anywhere in the text): above the files under their own head; a pick writes @name and a space; another after it", async () => {
     agents = [{ name: "reviewer", description: "reviews code", scope: "global" }, { name: "mapper", description: "maps", scope: "project" }];
     const p = page();
     await p.type("@ma");
@@ -124,8 +124,18 @@ describe("the @ popup", () => {
     expect(p.box().querySelector(".ag-mn .cmd-kind")!.textContent).toBe(T("agents.scope.project"));
     expect(await p.key("Enter")).toBe(true);
     expect(p.ta.value).toBe("@mapper ");
-    await p.type("go @ma");
-    expect(p.rows().some((r) => r.includes("mapper"))).toBe(false);
+    // (12.7a, D658) a second @ after the picked one, after a file and an image's mark, in the middle of a line: the
+    // definitions still come first, and a pick writes there
+    await p.type("@mapper @rev");
+    expect(p.rows()).toEqual([`[${T("mention.agents")}]`, ">reviewer"]); // (no file holds "rev")
+    expect(await p.key("Enter")).toBe(true);
+    expect(p.ta.value).toBe("@mapper @reviewer ");
+    for (const before of ["see @src/main.ts ", "[Image#1] ", "go on, ", "first line\nthen "]) {
+      await p.type(`${before}@ma`);
+      expect([before, p.rows().slice(0, 2)]).toEqual([before, [`[${T("mention.agents")}]`, ">mapper"]]);
+    }
+    expect(await p.key("Enter")).toBe(true);
+    expect(p.ta.value).toBe("first line\nthen @mapper ");
   });
 
   test("another session: closed, only its list kept", async () => {

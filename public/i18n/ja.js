@@ -11,7 +11,7 @@
     "mention.agents": "エージェント",
     "mention.files": "ファイル",
     "agents.title": "エージェント定義",
-    "agents.lede": "あらかじめ定義したサブエージェントとチームメンバー。セッションのエージェントが名前で呼び出し、呼ぶときにモデル・思考・ツール・指示を上書きできます(定義で固定した項目は除く)。メッセージの先頭に @名前 と書くと自分で呼び出せます。",
+    "agents.lede": "あらかじめ定義したサブエージェントとチームメンバー。セッションのエージェントが名前で呼び出し、呼ぶときにモデル・思考・ツール・指示を上書きできます(定義で固定した項目は除く)。メッセージのどこかに @名前 と書くと(複数でも)、セッションのエージェントにその呼び出しを頼めます。",
     "agents.view": "表示",
     "agents.add": "新しいエージェント",
     "agents.addVerifier": "検証者テンプレートを追加",
@@ -97,9 +97,6 @@
     "err.bad_agent_scope": "グローバルかプロジェクトを選んでください",
     "err.agent_def_exists": "{name} という名前のエージェントはすでにあります",
     "err.agent_def_io": "定義ファイルを読み書きできませんでした",
-    "err.agent_call_empty": "@{name} の後に {name} の作業を書いてください",
-    "err.agent_call_refused": "エージェントを開始できませんでした",
-    "err.agent_call_attachments": "@エージェントの呼び出しには添付できません",
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph

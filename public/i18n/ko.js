@@ -33,7 +33,7 @@
     "mention.agents": "에이전트",
     "mention.files": "파일",
     "agents.title": "에이전트 정의",
-    "agents.lede": "미리 정해 둔 서브에이전트·팀원. 세션의 에이전트가 이름으로 부르고, 부를 때 모델·생각·도구·지시문을 덮어쓸 수 있어요(정의에서 고정한 항목은 빼고). 메시지 맨 앞에 @이름을 쓰면 직접 부를 수 있어요.",
+    "agents.lede": "미리 정해 둔 서브에이전트·팀원. 세션의 에이전트가 이름으로 부르고, 부를 때 모델·생각·도구·지시문을 덮어쓸 수 있어요(정의에서 고정한 항목은 빼고). 메시지 어디든 @이름을 쓰면(여러 개도) 세션의 에이전트에게 그 에이전트를 부르라고 부탁해요.",
     "agents.view": "보기",
     "agents.add": "새 에이전트",
     "agents.addVerifier": "검증자 템플릿 추가",
@@ -119,9 +119,6 @@
     "err.bad_agent_scope": "전역이나 프로젝트를 고르세요",
     "err.agent_def_exists": "{name}이라는 에이전트가 이미 있어요",
     "err.agent_def_io": "정의 파일을 읽거나 쓰지 못했어요",
-    "err.agent_call_empty": "@{name} 뒤에 {name}이 할 일을 써 주세요",
-    "err.agent_call_refused": "에이전트를 시작하지 못했어요",
-    "err.agent_call_attachments": "@에이전트 호출에는 첨부를 붙일 수 없어요",
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph

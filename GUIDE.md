@@ -2737,7 +2737,7 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   To keep a tool from every session, turn it off with its "use" box. piayn still records where a turn's words came
   from (an `ask` card and a PR comment proposal say so): a message counts as a person's only when it came through a person's own action: the
   message box (also Steer, Interrupt, and a queued or held message edited and sent again, or sent from the held list),
-  Resend, a plan's approval, or an `@agent` call. Anything else counts as not a person's, including a message that was
+  Resend, or a plan's approval. Anything else counts as not a person's, including a message that was
   held across the update that brought this rule (it shows as from "Unknown" and cannot be edited).
 
 ## HTTP

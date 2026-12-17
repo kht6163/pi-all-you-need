@@ -10,10 +10,11 @@
  * 400 bad_agent_def {field} / bad_agent_scope, 404 no_such_project, 409 agent_def_exists {name} / agent_def_io /
  * project_unavailable, 500 agent_def_io. A save or delete pushes `event: agents {scope}` to every open stream.
  * - GET /api/sessions/<id>/agents -> 200 {agents: [{name, description, scope}]}: the definitions a person may call with
- *   "@<name>" in that session (subagents: the switch on, not a linked session nor PiP); [] otherwise.
+ *   "@<name>" in that session (subagents: the switch on, not a linked session nor PiP); [] otherwise (callableDefs; the
+ *   messages route asks the model to call the ones a message names, Stage 12.7a, D658).
  * Definitions' texts are never logged (only the scope and names).
  */
-import { DEF_LEVELS, DEF_LIMITS, AgentDefError, type AgentDefs } from "../agent-defs.ts";
+import { DEF_LEVELS, DEF_LIMITS, AgentDefError, type AgentDefs, type FoundDef } from "../agent-defs.ts";
 import { context, sessionProject, SessionMeta, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
@@ -85,11 +86,21 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
   // the composer's @ list: what a person may call in this session
   sessionRoute("agents", {}, async ({ req, conv, gone }) => {
     if (req.method !== "GET") return;
-    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
-    if (!meta?.createdAt || meta.deletedAt) return gone();
-    if (meta.parent || meta.pip || !extensions.isEnabled(SUBAGENTS_EXTENSION)) return json(200, { agents: [] });
-    const pid = await sessionProject(agent, conv).catch(() => "");
-    const list = (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent"));
+    const list = await callableDefs({ agent, defs, extensions }, conv);
+    if (!list) return gone();
     return json(200, maskDeep({ agents: list.map((d) => ({ name: d.name, description: d.description, scope: d.scope })) }));
   });
+}
+
+/**
+ * The definitions a person may call with "@<name>" in session `conv` (the @ list's, and the messages route's, Stage
+ * 12.7a, D658): those for subagents, when the subagents switch is on and the session is neither linked nor PiP; [] else.
+ * undefined: no such session.
+ */
+export async function callableDefs({ agent, defs, extensions }: Pick<AgentDefRouteDeps, "agent" | "extensions"> & { defs: Pick<AgentDefs, "effective"> }, conv: any): Promise<FoundDef[] | undefined> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  if (!meta?.createdAt || meta.deletedAt) return undefined;
+  if (meta.parent || meta.pip || !extensions.isEnabled(SUBAGENTS_EXTENSION)) return [];
+  const pid = await sessionProject(agent, conv).catch(() => "");
+  return (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent"));
 }

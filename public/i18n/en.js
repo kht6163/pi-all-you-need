@@ -11,7 +11,7 @@
     "mention.agents": "Agents",
     "mention.files": "Files",
     "agents.title": "Agent definitions",
-    "agents.lede": "Subagents and team members defined ahead. A session's agent starts one by name, and may replace its model, thinking, tools and instructions when it does (except what the definition locks). Type @name at the start of a message to start one yourself.",
+    "agents.lede": "Subagents and team members defined ahead. A session's agent starts one by name, and may replace its model, thinking, tools and instructions when it does (except what the definition locks). Write @name anywhere in a message (several if you like) to ask the session's agent to call them.",
     "agents.view": "View",
     "agents.add": "New agent",
     "agents.addVerifier": "Add verifier template",
@@ -97,9 +97,6 @@
     "err.bad_agent_scope": "Choose global or a project",
     "err.agent_def_exists": "An agent named {name} exists already",
     "err.agent_def_io": "The definition file could not be read or written",
-    "err.agent_call_empty": "Say what {name} should do after @{name}",
-    "err.agent_call_refused": "The agent could not be started",
-    "err.agent_call_attachments": "An @agent call takes no attachments",
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph

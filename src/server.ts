@@ -80,7 +80,7 @@ import { skillJobRunning } from "./skills/job.ts";
 import { createSkillModes } from "./skills/modes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { createRestartGate, registerAboutRoutes } from "./features/about.ts";
-import { registerAgentDefRoutes } from "./features/agent-defs.ts";
+import { callableDefs, registerAgentDefRoutes } from "./features/agent-defs.ts";
 import { registerAllDesignsRoutes } from "./features/all-designs.ts";
 import { antigravityService, registerAntigravityRoutes } from "./features/antigravity.ts";
 import { archifyFolders } from "./features/archify.ts";
@@ -1318,7 +1318,7 @@ export async function serve(opts: ServeOptions) {
     });
     return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
   });
-  registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY, preparing: (id) => prepares.has(id) }); // a person's message (Stage 5.7s15: src/features/messages.ts)
+  registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, callableAgents: (conv) => callableDefs({ agent, defs: agentDefs, extensions }, conv), readBody, MAX_REQUEST_BODY, preparing: (id) => prepares.has(id) }); // a person's message (Stage 5.7s15: src/features/messages.ts)
   // Stop (stopRun, above: the queue held, Stage 5.0d; the goal loop ended) -> {ok, held: how many wait held now}.
   sessionRoute("abort", {}, async ({ req, conv, id }) => {
     if (req.method !== "POST") return;

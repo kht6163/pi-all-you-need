@@ -12,7 +12,7 @@
     "mention.agents": "代理",
     "mention.files": "文件",
     "agents.title": "代理定义",
-    "agents.lede": "预先定义的子代理和团队成员。会话中的代理按名称启动它们,启动时可以覆盖模型、思考、工具和指令(定义锁定的项除外)。在消息开头写 @名称 即可亲自启动。",
+    "agents.lede": "预先定义的子代理和团队成员。会话中的代理按名称启动它们,启动时可以覆盖模型、思考、工具和指令(定义锁定的项除外)。在消息任意位置写 @名称(可写多个),即可请会话的代理调用它们。",
     "agents.view": "视图",
     "agents.add": "新建代理",
     "agents.addVerifier": "添加验证者模板",
@@ -98,9 +98,6 @@
     "err.bad_agent_scope": "请选择全局或某个项目",
     "err.agent_def_exists": "已有名为 {name} 的代理",
     "err.agent_def_io": "无法读写定义文件",
-    "err.agent_call_empty": "请在 @{name} 后写出 {name} 要做的事",
-    "err.agent_call_refused": "无法启动代理",
-    "err.agent_call_attachments": "@代理调用不能带附件",
 
     // ---- agent-map
     // the agent map sheet (Stage 11.9y, D607): web/features/agent-graph

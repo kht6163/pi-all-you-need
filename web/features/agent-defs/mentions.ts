@@ -42,9 +42,13 @@ function listFor(id: string): Cache {
   return c;
 }
 
-/** The "mentionItems" step: the definitions matching the @ at the start of the text (null: none, the files alone). */
+/**
+ * The "mentionItems" step: the definitions matching the @ at the caret, wherever it is in the text (Stage 12.7a, D658:
+ * after a file, another definition, an image's mark, mid-line; several in one message) — each asks the session's model
+ * to call that definition (src/features/messages.ts). null: none, the files alone.
+ */
 export function agMentionItems({ sid, m }: { sid: string; m: { start: number; query: string } }): MentionItem[] | null {
-  if (!sid || m.start !== 0) return null;
+  if (!sid) return null;
   const c = listFor(sid);
   if (!c.list || !c.list.length) return null;
   const hit = c.memo.get(m.query);
