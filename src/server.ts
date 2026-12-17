@@ -666,19 +666,19 @@ export async function serve(opts: ServeOptions) {
     return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd), p.id);
   };
   /**
-   * The text a message sends when it is a typed template or skill ("/name args", "/skill:name text"; prompts.ts),
-   * else undefined (sent as typed, also "/name" that names none, or a project that cannot be read now: the send
-   * reports a gone folder itself). ExpansionTooLarge and SessionGone are thrown.
+   * The text a message sends when it is a typed template or holds skills ("/name args", "/skill:name" anywhere, Stage
+   * 12.7b; prompts.ts expandCommand), else undefined (sent as typed, also "/name" that names none, or a project that
+   * cannot be read now: the send reports a gone folder itself). ExpansionTooLarge and SessionGone are thrown.
    */
   const expandFor = async (conv: any, text: string): Promise<Expanded | undefined> => {
-    if (!text.trimStart().startsWith("/")) return undefined;
+    if (!text.trimStart().startsWith("/") && !text.includes("/skill:")) return undefined;
     let set: Awaited<ReturnType<typeof sessionCommands>>;
     try { set = await sessionCommands(conv); } catch (e) {
       if (e instanceof SessionGone) throw e;
       return undefined;
     }
     const expanded = expandCommand(text, set);
-    if (expanded) log(`session ${conv.id}: ${expanded.kind} ${maskAll(expanded.name)} expanded (${expanded.text.length} chars)`);
+    if (expanded) log(`session ${conv.id}: ${expanded.kind} ${maskAll(expanded.kind === "skill" ? expanded.skills.join(", ") : expanded.name)} expanded (${expanded.text.length} chars)`);
     return expanded;
   };
   /** /state's branch fields: the head, waited for at most HEAD_WAIT_MS (the SSE state brings a later one). */

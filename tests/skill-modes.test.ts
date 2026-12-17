@@ -93,6 +93,10 @@ describe("the order that decides a mode", () => {
     let e: any;
     try { expandCommand("/skill:aa go", set); } catch (x) { e = x; }
     expect([e instanceof SkillOff, e?.code, e?.status, e?.params]).toEqual([true, "skill_off", 409, { name: "aa" }]);
+    // (Stage 12.7b, D659) also in the middle, after a skill that is on
+    e = undefined;
+    try { expandCommand("/skill:bb go and /skill:aa", set); } catch (x) { e = x; }
+    expect([e instanceof SkillOff, e?.code, e?.params]).toEqual([true, "skill_off", { name: "aa" }]);
     expect(expandCommand("/skill:bb go", set)!.text).toContain("BB");
     // the other project: only the global override applies (aa is not off there)
     expect(src.find(root, root, undefined, PB).skills.map((s) => `${s.name}:${s.mode}`)).toEqual(["aa:auto", "bb:manual"]);
@@ -170,6 +174,9 @@ describe("over HTTP", () => {
     const items = (await idle(sa)).items.length;
     const refused = await c.post(`/api/sessions/${sa}/messages`, { text: "/skill:fixer now" });
     expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, "skill_off", { name: "fixer" }]);
+    // (Stage 12.7b, D659) in the middle of the text too
+    const mid = await c.post(`/api/sessions/${sa}/messages`, { text: "now /skill:fixer" });
+    expect([mid.status, mid.j.code, mid.j.params]).toEqual([409, "skill_off", { name: "fixer" }]);
     expect((await idle(sa)).items.length).toBe(items);
     expect(await say(sb, "/skill:fixer now")).toContain("FIXER");
     // removed again (null): the same bytes as before the changes; a removal of nothing is no change

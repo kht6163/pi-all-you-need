@@ -73,6 +73,11 @@ describe("messages, notes and answers", () => {
     const b = u.querySelector(".bubble.cmd-msg")!, det = b.querySelector("details.cmd-expanded") as HTMLDetailsElement;
     expect([b.querySelector(".cmd-typed")!.textContent, det.open, det.querySelector("summary")!.textContent, det.querySelector(".cmd-expanded-text")!.textContent, u.__text])
       .toEqual(["/review x", false, W.I18N.t("cmd.expandedTemplate", { name: "review" }), "the whole review prompt", "/review x"]);
+    // (Stage 12.7b, D659) the skills it expanded, all of them (a template's after its name)
+    d.again([["s", { type: "user", text: "blocks", entryId: 5, command: { kind: "skill", name: "fix", typed: "/skill:fix go /skill:lint", skills: ["fix", "lint"] } }],
+      ["t", { type: "user", text: "blocks", entryId: 6, command: { kind: "template", name: "review", typed: "/review /skill:lint", skills: ["lint"] } }]]);
+    expect([...d.col.querySelectorAll(".cmd-expanded summary")].map((s) => s.textContent)).toEqual([
+      W.I18N.t("cmd.expandedSkill", { name: "fix, lint" }), `${W.I18N.t("cmd.expandedTemplate", { name: "review" })} · ${W.I18N.t("cmd.expandedSkill", { name: "lint" })}`]);
     d.done();
   });
 

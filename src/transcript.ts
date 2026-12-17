@@ -77,7 +77,9 @@ const userItem = (content: any, entry: any) => {
   }));
   // a typed template / skill command (Stage 2.5e): what was typed, shown with the text it became folded below it
   const c = data.command;
-  const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed } } : {};
+  // (Stage 12.7b, D659) with the skills it expanded (an entry from before: a skill command's one name)
+  const skills = c && Array.isArray(c.skills) ? c.skills.filter((x: unknown) => typeof x === "string") : c?.kind === "skill" ? [String(c.name ?? "")] : [];
+  const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed, skills } } : {};
   // a scheduled message (Stage 2.5k): the text without the prefix the model got, and the mark
   // (one PiP scheduled into a session, Stage 3.3h: its VIA_PREFIX after that prefix goes too, and it is marked via "pip")
   if (data.scheduled) {

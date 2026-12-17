@@ -188,6 +188,18 @@ export function commandQuery(text: any) {
   return m ? m[1].toLowerCase() : null;
 }
 /**
+ * (Stage 12.7b, D659) A "/name" being typed elsewhere in the text, whose end the caret is at: after white space or at
+ * the start, nothing but white space (or the end) after it. {from, to: the token's offsets, q: its name lowercased};
+ * null else. The / popup offers skills there (the server expands a "/skill:name" anywhere).
+ */
+export function skillTokenAt(text: any, caret: any): { from: number; to: number; q: string } | null {
+  const s = String(text ?? ""), at = Number(caret);
+  if (!(at >= 0 && at <= s.length) || (at < s.length && !/\s/.test(s[at]!))) return null;
+  const m = /(?:^|\s)\/([\w:.-]*)$/.exec(s.slice(0, at));
+  if (!m) return null;
+  return { from: at - m[1]!.length - 1, to: at, q: m[1]!.toLowerCase() };
+}
+/**
  * The commands of `list` matching a commandQuery, best first: [{ ...command, hits }] (hits: offsets into the name to
  * mark). Names that start with the query, then (two letters or more) names that hold it, then names with its letters
  * in order ("/cmp" finds /compact); the registry's order inside each. "" lists them all.
@@ -317,12 +329,15 @@ export function restartedServer(beforeBoot: any, me: any) {
 export const commandTyped = (text: any, c: any) => { const v = String(text ?? "").trim(); return c.server ? v === `/${c.name}` : lower(v) === `/${c.name}`; };
 /**
  * A message that is a typed template or skill command (the user item's `command`, Stage 2.5e): {label, typed}:
- * label "/name" or "skill:name", typed what was typed (the bubble shows it, the expanded text folded below). null else.
+ * label "/name" or "skill:name", typed what was typed (the bubble shows it, the expanded text folded below), skills
+ * the skills whose blocks it got. null else.
  */
 export function commandOfItem(item: any) {
   const c = item && item.command;
   if (!c || typeof c.typed !== "string" || (c.kind !== "template" && c.kind !== "skill")) return null;
-  return { kind: c.kind, name: String(c.name || ""), typed: c.typed };
+  // (Stage 12.7b, D659) the skills it expanded (an older entry: a skill command's one name)
+  const skills: string[] = Array.isArray(c.skills) ? c.skills.filter((x: any) => typeof x === "string") : c.kind === "skill" ? [String(c.name || "")] : [];
+  return { kind: c.kind, name: String(c.name || ""), typed: c.typed, skills };
 }
 /**
  * Models (GET /api/models rows) a "/model <query>" means: the ones whose "provider/id", id or name is the query (any

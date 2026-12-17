@@ -30,7 +30,7 @@ function page(sid: string | null = "1") {
   W.stores();
   act(() => { stores().session.setState({ sid }); });
   setPage({
-    api: async (path: string) => { asked.push(path); return { commands: [{ name: "review", kind: "template", description: "review it", argumentHint: "<what>" }] }; },
+    api: async (path: string) => { asked.push(path); return { commands: [{ name: "review", kind: "template", description: "review it", argumentHint: "<what>" }, { name: "skill:fix", kind: "skill", description: "fix it" }, { name: "skill:find", kind: "skill", description: "find it" }] }; },
     newTarget: () => "p1", loggedOut: () => false,
     thinkingArgs: () => args,
   });
@@ -45,7 +45,7 @@ function page(sid: string | null = "1") {
   document.body.append(host, form);
   render(<CommandPopup />, { container: host });
   const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
-  const type = async (v: string) => { await act(async () => { ta.value = v; ta.setSelectionRange(v.length, v.length); CMD.update(); }); await settle(); };
+  const type = async (v: string, at = v.length) => { await act(async () => { ta.value = v; ta.setSelectionRange(at, at); CMD.update(); }); await settle(); };
   const key = async (k: string, o: { isComposing?: boolean } = {}) => {
     const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
     Object.defineProperty(e, "isComposing", { value: !!o.isComposing });
@@ -103,6 +103,41 @@ describe("the / popup", () => {
     const i = p.rows().findIndex((r) => r.includes("/stop"));
     await act(async () => { (p.box().querySelectorAll(".cmd-opt")[i] as HTMLElement).click(); });
     expect(notices.at(-1)).toEqual([T("cmd.needSession", { name: "stop" }), "info"]);
+  });
+
+  test("(Stage 12.7b, D659) a / in the text (after a space or a line start): the skills only; a pick puts /skill:<name> there, the rest kept; none matching (a path): no popup", async () => {
+    const p = page();
+    await p.type("fix this /");
+    expect(asked).toEqual(["/api/sessions/1/commands"]); // (the list is fetched for it too)
+    await p.type("fix this /");
+    expect([p.rows(), p.ta.getAttribute("aria-expanded")]).toEqual([[">/skill:fix", "/skill:find"], "true"]);
+    await p.type("fix this /fin");
+    expect(p.rows()).toEqual([">/skill:find"]);
+    await p.type("fix this /skill:fi");
+    expect(p.rows()).toEqual([">/skill:fix", "/skill:find"]);
+    // the caret at a token's end in the middle; ↓ then Enter: that token becomes "/skill:find ", the rest kept, the caret after it
+    await p.type("a\n/fi and more", 5);
+    expect(p.rows()).toEqual([">/skill:fix", "/skill:find"]);
+    expect(await p.key("ArrowDown")).toBe(true);
+    expect(await p.key("Enter")).toBe(true);
+    expect([p.ta.value, p.ta.selectionStart, submits]).toEqual(["a\n/skill:find and more", 14, 0]);
+    // Tab completes the same way
+    await p.type("go /fi");
+    expect(await p.key("Tab")).toBe(true);
+    expect(p.ta.value).toBe("go /skill:fix ");
+    // no template, no built-in; nothing matching, a path, a word glued to the /, the caret inside a token: no popup
+    for (const [v, at] of [["go /rev", 7], ["go /comp", 8], ["see /home/x", 11], ["see /zzz", 8], ["a/fi", 4], ["go /fix", 6]] as const) {
+      await p.type(v, at);
+      expect([v, p.box().hidden]).toEqual([v, true]);
+    }
+    // the start of the text alone: the whole list as before
+    await p.type("/rev");
+    expect(p.rows()).toEqual([">/review"]);
+    // Esc closes it until the text changes
+    await p.type("go /f");
+    expect(await p.key("Escape")).toBe(true);
+    await p.type("go /f");
+    expect(p.box().hidden).toBe(true);
   });
 
   test("\"/thinking <level>\": the page's rows under their head, the current one picked; Enter on a row sends it", async () => {

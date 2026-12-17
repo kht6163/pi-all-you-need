@@ -127,7 +127,7 @@ export async function resendFork(agent: Agent, src: any, requestId: string): Pro
   return hit ? getSession(agent, String(hit.id)) : undefined;
 }
 /** `command`: the message was a typed template / skill (Stage 2.5e): what was typed; `text` is then its expansion. */
-export type ResendCommand = { kind: "template" | "skill"; name: string; typed: string };
+export type ResendCommand = { kind: "template" | "skill"; name: string; typed: string; skills: string[] };
 export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string; command?: ResendCommand };
 /** What a resend sends again: a user message, or a parent agent's message in a subagent (Stage 4.7n: its card; the fork is the person's). */
 const isResendable = (e: any) => isUserEntry(e) || e?.kind === SUBAGENT_MESSAGE_KIND;

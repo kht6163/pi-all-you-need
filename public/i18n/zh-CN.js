@@ -2000,7 +2000,7 @@
     "ext.mcp.title": "MCP 服务器",
     "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。 SSH 主机上的服务器还需要打开 SSH 开关。",
     "ext.archify.title": "Archify 图表",
-    "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你用 /skill:archify 开始请求时使用(模型不会自行选用)。它在这台机器上运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
+    "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你的请求中含有 /skill:archify 时使用(模型不会自行选用)。它在这台机器上运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
     "ext.lsp.title": "语言服务器 (LSP)",
     "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 由 piayn 下载 rust-analyzer(GitHub 固定版本)并安装到项目所在的电脑),由其会话共用,本地项目在这台机器上运行,远程项目在 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
     "settings.mcp": "MCP", // SHORT

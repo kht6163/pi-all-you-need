@@ -98,6 +98,9 @@ describe("the design tool over HTTP", () => {
     // another session has not opened it
     const other = await newSession(c, { projectId: pid });
     expect((await call(other, { action: "check", name: "plans" })).output).toBe(NOT_OPENED);
+    // (Stage 12.7b, D659) /skill:design in the middle of a message opens it too
+    expect((await ask(other, "sketch it /skill:design", "sketch it /skill:design")).startsWith("stub reply:")).toBe(true);
+    expect((await call(other, { action: "check", name: "plans" })).output).toStartWith(`Not run: no design "plans" in this session`);
   }, 200000);
 
   test("the same page again is not saved again; check: a version again; htmlPath; a bad page's outside addresses; no screenshot route (Stage 10.5h)", async () => {

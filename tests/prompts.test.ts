@@ -62,13 +62,31 @@ describe("arguments and expansion", () => {
       templates: [{ name: "review", description: "", content: "Review $1 please", path: "/p/.pi/prompts/review.md", source: "project" as const }],
       skills: [{ name: "fix", description: "d", path: "/p/.pi/skills/fix/SKILL.md", baseDir: "/p/.pi/skills/fix", body: "\nDo the fix.\n", source: "project" as const }],
     };
-    expect(expandCommand("  /review a.ts  ", set)).toEqual({ text: "Review a.ts please", typed: "/review a.ts", kind: "template", name: "review" });
-    expect(expandCommand("/skill:fix the login\nnow", set)).toEqual({ text: '<skill name="fix" location="/p/.pi/skills/fix/SKILL.md">\nReferences are relative to /p/.pi/skills/fix.\n\nDo the fix.\n</skill>\n\nthe login\nnow', typed: "/skill:fix the login\nnow", kind: "skill", name: "fix" });
+    expect(expandCommand("  /review a.ts  ", set)).toEqual({ text: "Review a.ts please", typed: "/review a.ts", kind: "template", name: "review", skills: [] });
+    expect(expandCommand("/skill:fix the login\nnow", set)).toEqual({ text: '<skill name="fix" location="/p/.pi/skills/fix/SKILL.md">\nReferences are relative to /p/.pi/skills/fix.\n\nDo the fix.\n</skill>\n\nthe login\nnow', typed: "/skill:fix the login\nnow", kind: "skill", name: "fix", skills: ["fix"] });
     expect(expandCommand("/skill:fix", set)!.text).toBe(skillMessage(set.skills[0]!, ""));
     expect(expandCommand("/skill:fix", set)!.text.endsWith("</skill>")).toBe(true);
     // a global skill's folder is outside the tools' reach: no "References are relative to" line
     expect(skillMessage({ ...set.skills[0]!, source: "global" }, "go")).toBe('<skill name="fix" location="/p/.pi/skills/fix/SKILL.md">\nDo the fix.\n</skill>\n\ngo');
-    for (const s of ["/reviewx a", "review a", "/usr/bin/x", "/skill:nope x", "/skill:review", "x /review"]) expect([s, expandCommand(s, set)]).toEqual([s, undefined]);
+    for (const s of ["/reviewx a", "review a", "/usr/bin/x", "/skill:nope x", "/skill:review", "x /review", "a/skill:fix", "x /skill:nope", "see /skill:fixx"]) expect([s, expandCommand(s, set)]).toEqual([s, undefined]);
+  });
+  test("expandCommand (Stage 12.7b, D659): every known /skill: token at the start or after a space, one block each in order, then the request", () => {
+    const fix = { name: "fix", description: "d", path: "/p/.pi/skills/fix/SKILL.md", baseDir: "/p/.pi/skills/fix", body: "Do the fix.", source: "global" as const };
+    const lint = { ...fix, name: "lint", path: "/p/lint/SKILL.md", body: "Lint it." };
+    const set = { templates: [{ name: "review", description: "", content: "Review $1 please", path: "/p/review.md", source: "project" as const }], skills: [fix, lint] };
+    const F = '<skill name="fix" location="/p/.pi/skills/fix/SKILL.md">\nDo the fix.\n</skill>', L = '<skill name="lint" location="/p/lint/SKILL.md">\nLint it.\n</skill>';
+    // two at the start (taken off the request) and one in the middle (kept as written); a name twice: one block; an unknown name as typed
+    const typed = "/skill:lint  /skill:fix go and /skill:lint, then\n/skill:fix /skill:nope x";
+    expect(expandCommand(`  ${typed} `, set)).toEqual({ text: `${L}\n\n${F}\n\ngo and /skill:lint, then\n/skill:fix /skill:nope x`, typed, kind: "skill", name: "lint", skills: ["lint", "fix"] });
+    // only in the middle (after a space or a line start)
+    expect(expandCommand("please\n/skill:fix now", set)).toEqual({ text: `${F}\n\nplease\n/skill:fix now`, typed: "please\n/skill:fix now", kind: "skill", name: "fix", skills: ["fix"] });
+    expect(expandCommand("/skill:fix /skill:lint", set)!.text).toBe(`${F}\n\n${L}`);
+    // a template first: filled as before (the token stays in its arguments), the skills' blocks before it
+    expect(expandCommand("/review /skill:lint", set)).toEqual({ text: `${L}\n\nReview /skill:lint please`, typed: "/review /skill:lint", kind: "template", name: "review", skills: ["lint"] });
+    // the blocks together over the cap: ExpansionTooLarge
+    const big = { templates: [], skills: [{ ...fix, body: "x".repeat(EXPANDED_MAX / 2) }, { ...lint, body: "y".repeat(EXPANDED_MAX / 2) }] };
+    expect(expandCommand("/skill:fix", big)!.skills).toEqual(["fix"]);
+    expect(() => expandCommand("/skill:fix and /skill:lint", big)).toThrow(ExpansionTooLarge);
   });
 });
 
@@ -272,7 +290,7 @@ describe("templates and skills over HTTP", () => {
     expect(lastText(st)).toBe("stub reply: Please review src/a.ts (then: two words end)");
     const u = st.items.find((i: any) => i.type === "user");
     expect(u.text).toBe("Please review src/a.ts (then: two words end)");
-    expect(u.command).toEqual({ kind: "template", name: "review", typed: `/review src/a.ts "two words" end` });
+    expect(u.command).toEqual({ kind: "template", name: "review", typed: `/review src/a.ts "two words" end`, skills: [] });
     expect(u.attachments).toEqual([]);
     const list = (await c.get("/api/sessions")).j;
     const row = (list.sessions ?? list).find((x: any) => String(x.id) === sid);
@@ -284,7 +302,7 @@ describe("templates and skills over HTTP", () => {
     let st = await say(c, sid, "/skill:fixer the login page");
     const fixer = join(realpathSync(P), ".pi", "skills", "fixer");
     expect(lastText(st)).toBe(`stub reply: <skill name="fixer" location="${join(fixer, "SKILL.md")}">\nReferences are relative to ${fixer}.\n\nFIXER INSTRUCTIONS\n</skill>\n\nthe login page`);
-    expect([...st.items].reverse().find((i: any) => i.type === "user").command).toEqual({ kind: "skill", name: "fixer", typed: "/skill:fixer the login page" });
+    expect([...st.items].reverse().find((i: any) => i.type === "user").command).toEqual({ kind: "skill", name: "fixer", typed: "/skill:fixer the login page", skills: ["fixer"] });
     st = await say(c, sid, "/skill:globby");
     expect(lastText(st)).toContain("GLOBAL INSTRUCTIONS\n</skill>");
     expect(lastText(st)).not.toContain("References are relative to"); // its folder is outside the tools' reach
@@ -307,7 +325,7 @@ describe("templates and skills over HTTP", () => {
     }
     // an edited command is expanded again; an edit into plain text is a plain message
     let f = await forkUser({ text: "/review b.ts more" });
-    expect([f.fu.text, f.fu.command]).toEqual(["Please review b.ts (then: more)", { kind: "template", name: "review", typed: "/review b.ts more" }]);
+    expect([f.fu.text, f.fu.command]).toEqual(["Please review b.ts (then: more)", { kind: "template", name: "review", typed: "/review b.ts more", skills: [] }]);
     f = await forkUser({ text: "just text" });
     expect([f.fu.text, f.fu.command]).toEqual(["just text", undefined]);
   }, 40000);

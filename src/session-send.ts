@@ -250,8 +250,9 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
     // answer: from the next request). A session with its own model (meta.modelSet, read here under the lock) keeps it.
     const cur = await conv.agent(context);
     const { modelSet, own, meta: read } = await readModelChoice(conv, cur);
-    // (Stage 4.1j, D198) this send's /skill:archify loads the archify tool for its own turn (meta.archify is written below)
-    const meta = command?.kind === "skill" && command.name === ARCHIFY_ID ? { ...read, archify: true as const } : read;
+    // (Stage 4.1j, D198) this send's /skill:archify loads the archify tool for its own turn (meta.archify is written below;
+    // Stage 12.7b, D659: anywhere in the text, one of several)
+    const meta = command?.skills.includes(ARCHIFY_ID) ? { ...read, archify: true as const } : read;
     const want: NextChoice = choose ? choose(cur, modelSet, own, meta) : modelSet ? {} : { model, thinkingLevel };
     const change: { thinkingLevel?: ThinkingLevel; model?: ModelRef } = {};
     if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel as ThinkingLevel;
@@ -275,7 +276,7 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
     const content = refs.length
       ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), ...about, { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
       : scheduled ? scheduledContent(text) : about.length ? [{ type: "text", text: maskExec(text) }, ...about] : maskExec(text);
-    const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed) } } : {};
+    const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed), skills: command.skills } } : {};
     const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
     // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
     const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled || about.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
@@ -357,9 +358,10 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
         // drops the link but copies the flag, would read them as the owner's
         if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
         // the user's /skill:archify (Stage 3.9h, D170): the archify tool runs in this session from this turn on
-        if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
+        // (Stage 12.7b, D659: a skill the text expanded anywhere, one of several)
+        if (command?.skills.includes(ARCHIFY_ID)) m.archify = true;
         // the user's /skill:design (Stage 4.0e, D189): the design tool runs in this session from this turn on (never PiP's)
-        if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
+        if (command?.skills.includes(DESIGN_EXTENSION) && !m.pip) m.design = true;
         return task !== undefined ? { task, started: true } : { id };
       }, context);
       if ("full" in r) throw queueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`, !!r.asking);

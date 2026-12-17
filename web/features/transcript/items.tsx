@@ -151,6 +151,11 @@ function UserBubble({ rowKey, text, atts = [], sid = null }: { rowKey: string; t
     <button type="button" className="link-btn msg-more" aria-expanded={open} hidden={!open && fits} onClick={(e) => { e.stopPropagation(); setUnfolded(rowKey, open ? null : text); }}>{t(open ? "chat.showLess" : "chat.showMore")}</button>
   </>;
 }
+/** A command message's fold line: "Template /name" and (Stage 12.7b, D659) "Skill a, b" for the skills it expanded. */
+const cmdSummary = (c: { kind: string; name: string; skills: string[] }) => [
+  ...(c.kind === "template" ? [t("cmd.expandedTemplate", { name: c.name })] : []),
+  ...(c.skills.length ? [t("cmd.expandedSkill", { name: c.skills.join(", ") })] : []),
+].join(" · ");
 const UserView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
   useLocale();
@@ -168,7 +173,7 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
     <JobChips item={item} off={!!sc || queued} />
     {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
     {cmd
-      ? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded"><summary>{t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })}</summary><div className="cmd-expanded-text">{item.text || ""}</div></details></div>
+      ? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded"><summary>{cmdSummary(cmd)}</summary><div className="cmd-expanded-text">{item.text || ""}</div></details></div>
       : item.text || !atts.length ? <UserBubble rowKey={rowKey} text={item.text || ""} atts={atts} sid={sid} /> : null}
     {stored
       ? <div className="user-actions">

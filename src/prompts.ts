@@ -6,7 +6,8 @@
 //   /skill:<name> [text]  a skill: <folder>/.pi/skills/…/SKILL.md, <folder>/.agents/skills/…/SKILL.md (or
 //                         $PIAYN_HOME/skills/…, the server account's ~/.agents/skills/… (Stage 11.1b, D558; not
 //                         ~/.pi/agent/skills: not piayn's, Stage 11.1k), or a built-in one: Archify, src/archify.ts): its instructions in pi's
-//                         <skill> block, then the text, is the message
+//                         <skill> block, then the text, is the message. (Stage 12.7b, D659) Anywhere in the text (at
+//                         the start or after a space), several: one block per skill (expandCommand)
 //
 // <folder>: the session's folder and each folder above it up to the project root, nearest first; never above the root
 // (as context-files.ts). A session in its git worktree: up to the worktree's top only (the root's checkout is another
@@ -80,8 +81,12 @@ export type PromptTemplate = { name: string; description: string; argumentHint?:
  */
 export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true; hostDir?: string; mode?: SkillMode; modeFrom?: SkillModeFrom; selfContained?: true };
 export type CommandSet = { templates: PromptTemplate[]; skills: Skill[] };
-/** What a typed command became: the message text, and what to show and title the session by. */
-export type Expanded = { text: string; typed: string; kind: "template" | "skill"; name: string };
+/**
+ * What a typed command became: the message text, and what to show and title the session by. kind "template": the text
+ * started with a template (name); else "skill", name the first skill. skills (Stage 12.7b, D659): every skill whose
+ * block the text got, in order (a template's text may hold some too).
+ */
+export type Expanded = { text: string; typed: string; kind: "template" | "skill"; name: string; skills: string[] };
 
 const inside = (p: string, rootReal: string) => p === rootReal || p.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
 
@@ -186,24 +191,39 @@ export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "b
   const block = `<skill name="${skill.name}" location="${skill.path}">\n${refs}${skill.body.trim()}\n</skill>`;
   return request.trim() ? `${block}\n\n${request.trim()}` : block;
 }
+/** A "/skill:name" token: at the start of the text or after white space, up to the next white space. */
+const SKILL_TOKEN = /(?<=^|\s)\/skill:(\S+)/g;
 /**
- * The message a typed "/name args" or "/skill:name text" becomes; undefined for any other text (sent as typed).
- * ExpansionTooLarge past EXPANDED_MAX characters.
+ * The message a typed text becomes, or undefined (sent as typed). (Stage 12.7b, D659) Every "/skill:name" token naming a
+ * skill here, at the start or after white space, anywhere in the text: its <skill> block, one per skill in the order
+ * they first come, then the request — the text without the skill tokens it starts with (one in the middle stays as
+ * written); a name no skill has stays text. A text starting with "/name args" naming a template: that filled as before,
+ * after the blocks of the skills its text names (the tokens stay in its arguments). A token naming a skill that is off
+ * anywhere: SkillOff (409 skill_off, that name); ExpansionTooLarge past EXPANDED_MAX characters in all.
  */
 export function expandCommand(text: string, set: CommandSet): Expanded | undefined {
   const typed = text.trim();
-  const sk = /^\/skill:(\S+)(?:\s+([\s\S]*))?$/.exec(typed);
-  if (sk) {
-    const skill = set.skills.find((s) => s.name === sk[1]);
-    if (!skill) return undefined;
+  const skills: Skill[] = [];
+  let lead = 0; // where the request starts: after the skill tokens the text starts with
+  for (const m of typed.matchAll(SKILL_TOKEN)) {
+    const skill = set.skills.find((s) => s.name === m[1]);
+    if (!skill) continue;
     if (modeOf(skill) === "off") throw refuse(SkillOff, "skill_off", `the skill ${skill.name} is turned off`, { params: { name: skill.name } });
-    const msg = skillMessage(skill, sk[2] ?? "");
-    if (msg.length > EXPANDED_MAX) throw refuse(ExpansionTooLarge, "message_too_large", `the expanded skill is over ${EXPANDED_MAX} characters`);
-    return { text: msg, typed, kind: "skill", name: skill.name };
+    if (!typed.slice(lead, m.index).trim()) lead = m.index + m[0].length;
+    if (!skills.includes(skill)) skills.push(skill);
   }
   const tm = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(typed);
-  const tpl = tm ? set.templates.find((x) => x.name === tm[1]) : undefined;
-  return tpl ? { text: fillTemplate(tpl.content, parseArguments(tm![2] ?? "")), typed, kind: "template", name: tpl.name } : undefined;
+  const tpl = tm && !tm[1].startsWith("skill:") ? set.templates.find((x) => x.name === tm[1]) : undefined;
+  if (!tpl && !skills.length) return undefined;
+  const blocks = skills.map((s) => skillMessage(s, ""));
+  const used = blocks.reduce((n, b) => n + b.length + 2, 0);
+  const tooLarge = () => refuse(ExpansionTooLarge, "message_too_large", `the expanded ${tpl ? "template" : "skill"} is over ${EXPANDED_MAX} characters`);
+  if (used > EXPANDED_MAX) throw tooLarge();
+  const request = tpl ? fillTemplate(tpl.content, parseArguments(tm![2] ?? ""), EXPANDED_MAX - used) : typed.slice(lead).trim();
+  const msg = !blocks.length ? request : request.trim() ? `${blocks.join("\n\n")}\n\n${tpl ? request : request.trim()}` : blocks.join("\n\n");
+  if (msg.length > EXPANDED_MAX) throw tooLarge();
+  const names = skills.map((s) => s.name);
+  return tpl ? { text: msg, typed, kind: "template", name: tpl.name, skills: names } : { text: msg, typed, kind: "skill", name: names[0]!, skills: names };
 }
 
 const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");

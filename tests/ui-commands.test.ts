@@ -120,6 +120,11 @@ describe("lib.js slash commands", () => {
     expect(UI.serverCommands(undefined)).toEqual([]);
     expect(UI.serverCommands([{ name: "compact", kind: "template" }])).toEqual([]); // (the default: the live registry)
     expect(["/skill:", "/skill:fi", "/plan.v"].map((q) => UI.commandQuery(q))).toEqual(["skill:", "skill:fi", "plan.v"]);
+    // (Stage 12.7b, D659) a "/…" token in the text whose end the caret is at (after a space or a line start): {from, to, q}
+    expect(UI.skillTokenAt("fix /sk", 7)).toEqual({ from: 4, to: 7, q: "sk" });
+    expect(UI.skillTokenAt("a\n/skill:Fi more", 11)).toEqual({ from: 2, to: 11, q: "skill:fi" });
+    expect(UI.skillTokenAt("/fi more", 3)).toEqual({ from: 0, to: 3, q: "fi" });
+    for (const [s, at] of [["a/fi", 4], ["go /fix", 6], ["see /home/x", 11], ["go", 2], ["go /x", 99]] as const) expect([s, UI.skillTokenAt(s, at)]).toEqual([s, null]);
     const all = [...known(), ...list]; // (the known built-ins: a later /review or /planx would rank here too)
     expect(names(UI.suggestCommands("skill:", all))).toEqual(["skill:fix-bug"]);
     expect(names(UI.suggestCommands("plan", all))).toEqual(["plan", "Plan.v2"]); // (the built-in /plan first, Stage 2.5f)
@@ -130,7 +135,10 @@ describe("lib.js slash commands", () => {
     expect(UI.commandText(list[0])).toBe("/review ");
     // Enter on a name typed out: a built-in's in any case, a template's exactly (else picking it again would loop)
     expect([UI.commandTyped(" /Compact ", known()[0]), UI.commandTyped("/Plan.v2", list[1]), UI.commandTyped("/plan.v2", list[1]), UI.commandTyped("/review x", list[0])]).toEqual([true, true, false, false]);
-    expect(UI.commandOfItem({ command: { kind: "skill", name: "fix", typed: "/skill:fix now" } })).toEqual({ kind: "skill", name: "fix", typed: "/skill:fix now" });
+    // (Stage 12.7b, D659) the skills it expanded: an entry from before them, its one name
+    expect(UI.commandOfItem({ command: { kind: "skill", name: "fix", typed: "/skill:fix now" } })).toEqual({ kind: "skill", name: "fix", typed: "/skill:fix now", skills: ["fix"] });
+    expect(UI.commandOfItem({ command: { kind: "skill", name: "fix", typed: "/skill:fix /skill:lint", skills: ["fix", "lint", 5] } })!.skills).toEqual(["fix", "lint"]);
+    expect(UI.commandOfItem({ command: { kind: "template", name: "r", typed: "/r" } })!.skills).toEqual([]);
     for (const it of [{}, { command: { kind: "x", typed: "/a" } }, { command: { kind: "template" } }, null]) expect(UI.commandOfItem(it)).toBe(null);
   });
 

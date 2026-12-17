@@ -92,6 +92,12 @@ describe("the archify tool over HTTP", () => {
     const other = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     expect(await tools()).toContain("archify");
     expect((await runTools(c, other, `STUB_TOOL:archify ${JSON.stringify(early)}`))[0].output).toContain("Tool archify is not available");
+    // (Stage 12.7b, D659) /skill:archify in the middle of a message, after another skill token, loads it there too
+    expect((await c.post(`/api/sessions/${other}/messages`, { text: "/skill:nope draw it with /skill:archify" })).status).toBe(202);
+    const mid = await waitReply(c, other, "draw it with /skill:archify");
+    expect(mid.state.items.find((x: any) => x.type === "user" && x.command)?.command).toEqual({ kind: "skill", name: "archify", typed: "/skill:nope draw it with /skill:archify", skills: ["archify"] });
+    await c.post(`/api/sessions/${other}/messages`, { text: "STUB_TOOLS" });
+    expect(stubTools((await waitReply(c, other, "tools=")).text).names).toContain("archify");
     // a fork at a later message (Resend): its history holds the /skill:archify request
     const st = (await c.get(`/api/sessions/${sid}/state`)).j;
     const entryId = [...st.items].reverse().find((x: any) => x.type === "user" && x.text === "STUB_TOOLS").entryId;

@@ -2022,7 +2022,7 @@
     "ext.mcp.title": "MCP 서버",
     "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 써요. stdio 서버는 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결해요. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않아요(목록은 계속 고칠 수 있어요). SSH 호스트의 서버는 SSH 스위치도 켜야 돌아요.",
     "ext.archify.title": "Archify 다이어그램",
-    "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만들어요. /skill:archify로 요청을 시작했을 때만 쓰이고(모델이 스스로 고르지 않음), 이 컴퓨터에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 써요. 끄면 스킬을 제공하지 않아요.",
+    "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만들어요. 요청에 /skill:archify를 넣었을 때만 쓰이고(모델이 스스로 고르지 않음), 이 컴퓨터에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 써요. 끄면 스킬을 제공하지 않아요.",
     "ext.lsp.title": "언어 서버 (LSP)",
     "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받아요. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 piayn이 rust-analyzer(GitHub 고정 릴리스)를 내려받아 프로젝트가 있는 컴퓨터에 설치)이고, 그 세션들이 함께 쓰며, 로컬 프로젝트는 이 컴퓨터에서, 원격 프로젝트는 SSH 호스트에서 돌아요. 메모리를 써요(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있어요. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없어요.",
     "settings.mcp": "MCP", // SHORT

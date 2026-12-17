@@ -7,14 +7,17 @@
 // page's registry, web/core/commands.ts) instead of going to the model, and its text leaves the box once it worked
 // (attachments stay; not kept in the ↑ history). Not while ↑/↓ shows a recalled text. "/thinking <level>": the rows
 // app.d/commands.js's thinkingArgs makes from the page's model state. The rows: CommandPopup (Popups.tsx) from the
-// store's `cmd`. Adapted from pi-pocket (MIT) composer.js / commands.js.
+// store's `cmd`. (Stage 12.7b, D659) A "/name" typed elsewhere in the text (after a space or a line start, the caret at
+// its end: lib skillTokenAt) offers the skills alone (those the start's list has); a pick puts "/skill:name " in its
+// place, the rest of the text kept, and nothing opens when no skill matches (a path). Adapted from pi-pocket (MIT)
+// composer.js / commands.js.
 import { command, pageCommands } from "../../core/commands.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import type { CmdPop } from "../../core/stores.ts";
 import { close as closeMention, syncAria } from "./mentions.ts";
 import { page } from "../../core/page-ref.ts";
-import { commandQuery, COMMANDS, commandText, commandTyped, parseCommand, serverCommands, suggestCommands, thinkingArgQuery } from "../../lib/core-composer.ts";
+import { commandQuery, COMMANDS, commandText, commandTyped, parseCommand, serverCommands, skillTokenAt, suggestCommands, thinkingArgQuery } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 
 const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be writing a template)
@@ -51,7 +54,7 @@ function load(src: { key: string; url: string } | null) {
     lists.set(src.key, { at: now(), list: serverCommands(r && r.commands), loading: false });
     // (also when "/rev" matched no built-in and the popup is closed: the list may have it)
     const at = source(), el = box();
-    if (at && at.key === src.key && el && commandQuery(el.value) !== null) update();
+    if (at && at.key === src.key && el && (commandQuery(el.value) !== null || skillTokenAt(el.value, el.selectionStart) !== null)) update();
   }, () => { lists.set(src.key, { at: now(), list: had ? had.list : [], loading: false }); });
 }
 /** The commands the popup offers now: the built-in ones (those needing a session only with one), then the templates and skills. */
@@ -60,6 +63,15 @@ function available(): any[] {
   if (all) return C;
   const src = source(), extra = (src && (lists.get(src.key) || { list: [] }).list) || [];
   return [...(sid() ? C : C.filter((c) => !c.session)), ...extra];
+}
+
+/** (Stage 12.7b) The skills of `list` matching a token's name `q` ("fi", "skill:fi"), as suggestCommands ranks them. */
+function skillRows(q: string, list: any[]): any[] {
+  const skills = list.filter((c) => c.server && c.kind === "skill").map((c) => ({ ...c, name: c.name.slice(6), full: c.name }));
+  const name = q.replace(/^skill:/, "");
+  let found = suggestCommands(name, skills);
+  if (!found.length && q && "skill:".startsWith(q)) found = suggestCommands("", skills); // ("/sk" on its way to "/skill:")
+  return found.map(({ full, ...c }: any) => ({ ...c, name: full, hits: c.hits.map((h: number) => h + 6) }));
 }
 
 /** Closes the popup. */
@@ -86,14 +98,16 @@ export function update(): boolean {
     set({ q: null, arg: { head: r.head, note: r.note }, items: r.items, pick, key: el.value, all: false, sid: sid() });
     return true;
   }
-  if (q === null || el.value !== closedFor) closedFor = null;
+  // (Stage 12.7b, D659) a "/name" elsewhere in the text: the skills only
+  const tok = q === null && !browsing && caret ? skillTokenAt(el.value, el.selectionStart) : null;
+  if ((q === null && !tok) || el.value !== closedFor) closedFor = null;
   if (q === null || sid()) all = false;
-  if (q !== null) load(source());
-  const items: any[] = q === null || closedFor !== null ? [] : suggestCommands(q, available());
+  if (q !== null || tok) load(source());
+  const items: any[] = closedFor !== null ? [] : q !== null ? suggestCommands(q, available()) : tok ? skillRows(tok.q, available()) : [];
   if (!items.length) { close(); return false; }
-  const was = get();
+  const was = get(), at = tok ? tok.q : q;
   closeMention();
-  set({ q, items, pick: was && !was.arg && was.q === q ? Math.min(was.pick, items.length - 1) : 0, all, sid: sid() });
+  set({ q: at, items, pick: was && !was.arg && was.q === at && !was.span === !tok ? Math.min(was.pick, items.length - 1) : 0, all, sid: sid(), ...(tok ? { span: { from: tok.from, to: tok.to } } : {}) });
   return true;
 }
 
@@ -107,8 +121,22 @@ function put(words: string) {
   const c = composer();
   c?.autosize(); c?.sync(); c?.scheduleDraft();
 }
-/** "/name" (and a space for its argument) into the box. */
-function fill(c: any) { put(commandText(c)); update(); }
+/**
+ * "/name" (and a space for its argument) into the box; (Stage 12.7b) a skill picked for a "/name" elsewhere in the
+ * text: "/skill:name " in that token's place, the rest kept (no second space before a space there), the caret after it.
+ */
+function fill(c: any) {
+  const span = get()?.span, el = box();
+  if (!span || !el || c.kind !== "skill") { put(commandText(c)); update(); return; }
+  const v = el.value, rest = v.slice(span.to), words = `/${c.name}${rest.startsWith(" ") ? "" : " "}`;
+  el.value = v.slice(0, span.from) + words + rest;
+  el.focus();
+  const end = span.from + c.name.length + 2;
+  el.setSelectionRange(end, end);
+  const cp = composer();
+  cp?.autosize(); cp?.sync(); cp?.scheduleDraft();
+  update();
+}
 /** A picked "/thinking" row: its text into the box; `run` sends it (the command runs). */
 function chooseArg(it: any, run: boolean) {
   if (!it) return;
@@ -147,7 +175,9 @@ export function key(e: KeyboardEvent): boolean {
   }
   if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); fill(c); return true; }
   // Enter picks, unless the picked name is typed out already: then it is sent as typed (and runs)
-  if (e.key === "Enter" && !e.shiftKey && !commandTyped(el.value, c)) { e.preventDefault(); choose(c); return true; }
+  // (a skill for a "/name" elsewhere: that token typed out)
+  const typedOut = pop.span ? el.value.slice(pop.span.from, pop.span.to) === `/${c.name}` : commandTyped(el.value, c);
+  if (e.key === "Enter" && !e.shiftKey && !typedOut) { e.preventDefault(); choose(c); return true; }
   return false;
 }
 

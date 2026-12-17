@@ -2930,7 +2930,8 @@
     "command": {
      "kind": "template",
      "name": "fix",
-     "typed": "/fix the bug"
+     "typed": "/fix the bug",
+     "skills": []
     },
     "entryId": 10,
     "at": 1760000009000

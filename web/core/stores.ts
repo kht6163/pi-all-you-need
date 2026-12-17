@@ -191,6 +191,8 @@ export type CmdPop = {
   arg?: { head: string; note: { text: string; sub?: string; group?: string } | null };
   /** /help with no session open: every command, those needing a session marked off. */
   all: boolean; sid: string | null;
+  /** (Stage 12.7b, D659) a "/name" typed elsewhere in the text: its offsets (the rows are skills; a pick replaces it). */
+  span?: { from: number; to: number };
 };
 
 /** (Stage 8.7b) An attachment of a session's draft as its chip shows it. */
