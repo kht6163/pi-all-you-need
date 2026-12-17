@@ -115,7 +115,10 @@ describe("a Work map card's detail", () => {
     expect(texts(".amap-d-l1 > span:not(.amap-st)")).toEqual(["t4", tt("ag.wave", { n: 2 })]);
     // (Stage 12.4b, D633) mine: no session to view (a card with one opens its preview instead of a detail)
     expect([texts(".amap-d-who > span"), $("#amap-map .amap-d-acts")]).toEqual([["Me", tt("ag.d.askedAt", { time: texts(".amap-d-s[data-part=asked] .amap-d-n")[0] })], null]);
-    // the heads and buttons in English in every language (D632)
+    // the heads and buttons in English in every language (D632). The box is a lazy chunk (Detail.tsx FeedbackBox): its
+    // own sign to wait for — the feedback list above it comes with the fake api's answer, before the chunk may have
+    // drawn (Stage 12.7f: CI run 49997177249 asserted the box's label when only the list was there)
+    await waitFor(() => expect(part("feedback-box")).not.toBeNull());
     expect([texts("#amap-map .amap-d-s > h3").map((h) => h.replace(/\d.*$/, "")), $("#amap-map .amap-f-l")!.textContent, $("#amap-map .amap-f-send")!.textContent]).toEqual([["Work handed", "Decisions", "What it did", "What changed", "Feedback"], "Feedback on t4", "Send feedback"]);
     // the parts
     expect(part("asked")!.querySelector(".amap-d-box")!.textContent).toBe("fix the parser, test it first");
@@ -124,7 +127,6 @@ describe("a Work map card's detail", () => {
     const quote = part("decisions")!.querySelector<HTMLButtonElement>(".amap-d-quote")!;
     expect(quote.textContent).toBe(tt("ag.d.quote"));
     // (Stage 12.2g) the feedback box takes the quote: its words in the box as a quote, the focus there, the store's words taken
-    await waitFor(() => expect($("#amap-f-text")).not.toBeNull());
     await act(async () => { quote.click(); });
     await waitFor(() => expect(($("#amap-f-text") as HTMLTextAreaElement).value).toBe("> keep the old API\n\n"));
     expect([agm.getState().quote, document.activeElement?.id]).toEqual([{ n: 1, key: "todo:t4", text: "" }, "amap-f-text"]);
