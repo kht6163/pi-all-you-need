@@ -363,6 +363,14 @@ describe("following the end (scroll.ts)", () => {
     b.log.dispatchEvent(new Event("wheel")); b.log.scrollTop = 2050; b.log.dispatchEvent(new Event("scroll"));
     b.grow(70); watch!();
     expect(stickJump()).toEqual([true, true, 2120]);
+    // (Stage 12.8c, D661) a finger's weak drag up from the end (30 px, within atBottom's 80): not following at once, Jump
+    // to latest shown, a growth's watch leaves it there (before, it put the log back at its end); at the end it follows
+    b.log.dispatchEvent(new Event("touchstart")); b.log.dispatchEvent(new Event("touchmove"));
+    b.log.scrollTop = 2090; b.log.dispatchEvent(new Event("scroll")); dispatchEvent(new Event("touchend"));
+    watch!();
+    expect(stickJump()).toEqual([false, false, 2090]);
+    b.log.dispatchEvent(new Event("touchmove")); b.log.scrollTop = 2120; b.log.dispatchEvent(new Event("scroll"));
+    expect(stickJump()).toEqual([true, true, 2120]);
     // a press then a scroll (the scrollbar's thumb dragged to the end, a finger's swipe): the log moved, no card opened
     b.log.dispatchEvent(new Event("wheel")); b.log.scrollTop = 1700; b.log.dispatchEvent(new Event("scroll"));
     b.log.dispatchEvent(new Event("pointerdown")); b.log.scrollTop = 2120; b.log.dispatchEvent(new Event("scroll")); dispatchEvent(new Event("pointerup"));

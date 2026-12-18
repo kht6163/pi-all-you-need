@@ -42,6 +42,13 @@
 // following, so a size change (#col's, #dock's) put it at the end too. Now a landing on a place stops following at once,
 // no scroll of ours to the end runs while it moves, and where it rests (LAND_REST frames with the log in the same place)
 // says whether the log follows. Jump to latest's lands at the end and follows at once, as before.
+//   (Stage 12.8c, D661) A reader's scroll up off the end stops following at once, however small; only the end (gap < 1)
+// starts it again. Before, a reader's scroll set it to atBottom's 80 px: a finger's weak drag up from the end (30-70 px,
+// Samsung Internet on a phone) still followed, so the next state (followEnd) or growth (#col's, #hist's) put the log back
+// at its end under the finger (the log shook and did not go up; a strong drag passed 80 px in one event and stopped it).
+// Not by the log's place alone: up and off the end is the reader's (scroll anchoring that moves the log up keeps the
+// end's gap, the layout's clamp keeps it at the end); a reader's scroll down short of the end leaves it as it was.
+// Scrolls that are not a reader's still go by atBottom, as before.
 import { stores } from "../../core/store.ts";
 import { atBottom } from "../../lib/core-sessions.ts";
 
@@ -86,6 +93,9 @@ const key = (): void => { handAt = performance.now(); handed = true; };
 const hand = (): void => { touchedAt = performance.now(); key(); };
 /** The log at its end while following, no hand or key for 500 ms: its next scroll is not a reader's. */
 const settled = (): void => { if (!landing && performance.now() - Math.max(touchedAt, handAt) >= 500) handed = false; };
+/** (Stage 12.8c) The log's place at its last scroll event or our last scroll to its end (a scroll up is from there). */
+let lastTop = 0;
+
 /**
  * The log to its end (every scroll of ours to it: the state's, a later growth's, the frame's room, a cached paint); not
  * while a landing moves it (Stage 12.4f: its rest decides).
@@ -93,6 +103,7 @@ const settled = (): void => { if (!landing && performance.now() - Math.max(touch
 export function logToEnd(log: HTMLElement | null = $("log")): void {
   if (!log || landing) return;
   log.scrollTop = log.scrollHeight;
+  lastTop = log.scrollTop;
   if (S().stick) settled();
   if (behind) { behind = false; syncJump(); }
 }
@@ -143,6 +154,7 @@ export function landLog(scroll: (log: HTMLElement) => void, end = false): void {
   log.classList.add("log-drawn");
   try { scroll(log); }
   finally {
+    lastTop = log.scrollTop; // (Stage 12.8c: a landing's place is the next scroll's start; a smooth one's events move it)
     requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === landSeq) log.classList.remove("log-drawn"); }));
     if (!end) landed(log, seq);
   }
@@ -152,12 +164,16 @@ export function landLog(scroll: (log: HTMLElement) => void, end = false): void {
 export function installScroll(): void {
   const log = $("log");
   if (!log) return;
+  lastTop = log.scrollTop;
   log.addEventListener("scroll", () => {
-    const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
+    const gap = log.scrollHeight - log.scrollTop - log.clientHeight, up = log.scrollTop < lastTop;
+    lastTop = log.scrollTop;
     // (Stage 12.4f) a landing's scroll: where it rests decides
     if (landing) { syncJump(); return; }
     // (Stage 12.3v) following, no reader's hand since it was at its end: not the reader's scroll — at its end again
     if (S().stick && !handed) { if (gap >= 1) logToEnd(log); }
+    // (Stage 12.8c, D661) the reader's: up off the end stops following at once, at the end starts it, else as it was
+    else if (handed) { if (gap < 1) setStick(true); else if (up) setStick(false); }
     else setStick(atBottom(log.scrollHeight, log.scrollTop, log.clientHeight));
     if (S().stick && gap < 1) settled();
     if (gap < 1) behind = false;

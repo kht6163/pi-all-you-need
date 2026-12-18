@@ -8,6 +8,8 @@
 // every item drawn (no containment: #log.log-drawn). Stage 12.1u: at the end, many tool calls at once are followed (a desktop
 // and a phone), a person's wheel up still stops it; a step's made-up reader scroll starts with a wheel, as a person's does.
 // Stage 12.3c: at the end, a row grown by its job chips and the to-do line above the composer keep it there.
+// Stage 12.8c: on a phone, a finger's weak drag up from the end (Chrome's touch input) stops following at once, in a
+// stopped session and a streaming one; dragged back to the end it follows again.
 import { expect } from "bun:test";
 import { freshSession, laterSession, osMedia, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
@@ -96,6 +98,27 @@ const wheelUp = async (page: E2ECtx["page"]) => {
   const at = await page.eval<number[]>(`(() => { const b = document.getElementById("log").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
   for (let i = 0; i < 3; i++) await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at[0], y: at[1], deltaX: 0, deltaY: -400 });
 };
+
+/**
+ * (Stage 12.8c, D661) A finger's slow drag over the log's middle, Chrome's own touch input (8 moves, 30 ms apart): `dy`
+ * > 0 moves the finger down (the log scrolls up, to earlier items); the finger rests 300 ms before it lifts (no fling)
+ * unless `fling`.
+ */
+const drag = async (page: E2ECtx["page"], dy: number, fling = false) => {
+  const at = await page.eval<number[]>(`(() => { const b = document.getElementById("log").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2 - ${dy > 0 ? 150 : -150}]; })()`);
+  await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
+  for (let i = 1; i <= 8; i++) {
+    await page.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at[0], y: at[1] + (i * dy) / 8 }] });
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  if (!fling) await new Promise((r) => setTimeout(r, 300)); // (held still before the lift: no fling)
+  await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+};
+/** (Stage 12.8c) The last item grows by a few lines. */
+const GROW_SOME = GROW.replace("repeat(1500)", "repeat(20)");
+/** (Stage 12.8c) A streaming run's state: the 400 items, then `k` calls, the last one running. */
+const STREAM = (k: number) => `(() => { const items = ${ITEMS}; for (let i = 0; i < ${k}; i++) items.push({ type: "tool", id: "ls" + i, name: "bash", args: { command: "seq " + i }, status: i === ${k} - 1 ? "running" : "done", output: "line\\n".repeat(3 + (i % 5) * 4), entryId: 4000 + i });
+  __piayn.render({ ...__piayn.lastState, items, busy: true, live: null, earlier: false, e2eLV: true }); })()`;
 
 export default [
   {
@@ -186,6 +209,30 @@ export default [
         await page.until(`innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px, touch");
         await page.until(END, "a phone: the log at its end, following", 3000);
         await burst("a phone");
+        // (Stage 12.8c, D661) a finger's weak drag up from the end (20-70 px; before, within atBottom's 80 px it still
+        // followed and the next state or growth put it back at the end: Samsung Internet's shaking log) stops following
+        // at once and the log stays where the finger left it, through later states and growth, a stopped session's and
+        // a streaming one's; Jump to latest shows. Dragged back down to the end: following again, Jump to latest hidden,
+        // the next growth followed
+        const weak: any[] = [];
+        for (const what of ["stopped", "streaming"]) {
+          await page.eval(what === "stopped" ? DRAW() : STREAM(1));
+          await page.until(END, `${what}: at the end, following`, 3000);
+          await page.eval(`__piayn.logTouchedAt = -Infinity`);
+          await drag(page, 48);
+          await page.eval(FRAMES);
+          const top = await page.eval<number>(`document.getElementById("log").scrollTop`);
+          const gap = (await page.eval<any>(GAP)).gap;
+          for (let k = 2; k <= 4; k++) { await page.eval(what === "stopped" ? DRAW() : STREAM(k)); await page.eval(GROW_SOME); await page.eval(FRAMES); }
+          weak.push([what, gap >= 20 && gap < 80, Math.abs((await page.eval<number>(`document.getElementById("log").scrollTop`)) - top) < 1, await page.eval<boolean>(`__piayn.stick`), await page.eval<boolean>(JUMP)]);
+          for (let n = 0; n < 3 && !(await page.eval<boolean>(END)); n++) { await drag(page, -400, true); await page.eval(FRAMES); } // (a fling's length is Chrome's)
+          try { await page.until(`${END} && !(${JUMP})`, `${what}: dragged back to the end, following`, 3000); }
+          catch (e) { throw new Error(`${(e as Error).message}: ${JSON.stringify([weak, await page.eval(GAP), await page.eval(JUMP)])}`); }
+          await page.eval(what === "stopped" ? GROW_SOME : STREAM(5));
+          await page.eval(FRAMES);
+          await page.until(`${END} && !(${JUMP})`, `${what}: the next growth followed`, 3000);
+        }
+        expect(weak).toEqual([["stopped", true, true, false, true], ["streaming", true, true, false, true]]);
         await page.eval(`document.activeElement && document.activeElement.blur()`);
         await page.eval(`(() => { const l = document.getElementById("log"); l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
         await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "a phone: Jump to latest shown");
