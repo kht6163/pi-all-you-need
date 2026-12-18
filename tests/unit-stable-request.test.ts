@@ -16,6 +16,9 @@ test("after the redraw point: a section patch and tool changes are not sent, a r
   expect(out).toEqual([base, user("q", 2), answer(3), { role: "user", content: [{ type: "text", text: ruleNote("plan_mode", "<plan_mode>\nplan\n</plan_mode>") }], timestamp: 4 }, user("q2", 5)]);
   expect(ruleNote("read_only", null)).toBe('[note] The system prompt\'s "read_only" part no longer applies.');
   expect(ruleNote("team_lead", "x")).toBe('[note] The system prompt\'s "team_lead" part is now:\nx');
+  // (Stage 12.8b) the SSH host (its platform found later), the cwd and the goal are rules too; another section is not
+  const later = [...msgs, answer(6), sys(7, { sections: { ssh_host: "<ssh_host>\nlinux\n</ssh_host>", cwd: "<cwd>\n/r\n</cwd>", memory: "m" } }), user("q3", 8)];
+  expect(stableRequest(later)!.slice(5)).toEqual([answer(6), ...["cwd", "ssh_host"].map((k) => ({ role: "user", content: [{ type: "text", text: ruleNote(k, (later[6] as any).sections[k]) }], timestamp: 7 })), user("q3", 8)]);
   // the same entries, the same messages; the stored ones untouched
   expect(stableRequest(msgs)).toEqual(out);
   expect((msgs[3] as any).sections.team).toBe("<team>\na, b\n</team>");

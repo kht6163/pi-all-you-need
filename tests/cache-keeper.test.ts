@@ -6,11 +6,13 @@
 // request) waits on a slow bash call: the refresh is counted in the session's usage, and nothing with the switch off.
 // Run: bun test tests/cache-keeper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluateCacheWarming, getCacheWarmingDelayMs } from "@earendil-works/pi-ai";
 import { addUsageTo, ANTHROPIC_PROMPT_CACHE, CACHE_KEEPER_EXTENSION, CacheKeeper, envOff, MAX_AGE_MS, payloadHash, ratesFor, spendAllows, ttlOf, warmingModel, type KeeperDeps } from "../src/cache-keeper.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { NO_CACHE_KEEPER, startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -367,9 +369,18 @@ describe("over HTTP: a slow tool call with an Anthropic-like stub model", () => 
 describe("over HTTP: the head as at the last redraw (stub-cache)", () => {
   let srv: Srv, c: Client;
   const KEY = "stub-cache-key-0123456789abcdef";
+  const HOME = join(tmp, "home-head"), ROOT = join(HOME, "workspace");
   beforeAll(async () => {
+    // (Stage 12.8b) the seeded project a git repository with a commit: the session gets a worktree, then loses it
+    mkdirSync(ROOT, { recursive: true });
+    const git = hostGitFor(join(tmp, "git-home"));
+    mkdirSync(join(tmp, "git-home"), { recursive: true });
+    writeFileSync(join(ROOT, "a.txt"), "a\n");
+    git(ROOT, ["init", "-q"]);
+    git(ROOT, ["add", "-A"]);
+    git(ROOT, ["commit", "-q", "-m", "init"]);
     srv = await startServer({
-      home: join(tmp, "home-head"), seedProject: true,
+      home: HOME, seedProject: true,
       env: { ...NO_CACHE_KEEPER, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: KEY, PIAYN_STUB_CACHE_TTL: "600" },
       args: ["--model", "stub-cache/stub-cache-model"],
     });
@@ -377,8 +388,10 @@ describe("over HTTP: the head as at the last redraw (stub-cache)", () => {
   }, 40_000);
   afterAll(() => srv?.stop());
 
-  test("a section patch keeps the bytes, plan mode is a note at once, a switched-off tool's call is refused, a compaction redraws", async () => {
-    const id = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
+  test("a section patch keeps the bytes; plan mode, the goal and the cwd are notes at once; a switched-off tool's call is refused, a compaction redraws", async () => {
+    const made = await c.post("/api/sessions", { projectId: TEST_PROJECT, worktree: true });
+    expect(made.status).toBe(201);
+    const id = made.j.id;
     let n = 0;
     const probe = async () => {
       const k = ++n;
@@ -401,6 +414,25 @@ describe("over HTTP: the head as at the last redraw (stub-cache)", () => {
     expect(continues(p1, p2)).toBe(true);
     expect(p2.notes).toHaveLength(1);
     expect(p2.notes[0]).toStartWith(`[note] The system prompt's "plan_mode" part is now:\n<plan_mode>`);
+    // (Stage 12.8b) the goal set and dropped: a note each in the next request (in plan mode: no goal check ends it)
+    expect((await c.post(`/api/sessions/${id}/goal`, { command: "true" })).status).toBe(200);
+    const g1 = await probe();
+    expect(continues(p2, g1)).toBe(true);
+    expect(g1.notes.slice(1)).toHaveLength(1);
+    expect(g1.notes[1]).toStartWith(`[note] The system prompt's "goal" part is now:\n`);
+    expect(g1.notes[1]).toContain("This session has a goal: `true` must pass");
+    expect((await c.post(`/api/sessions/${id}/goal`, { clear: true })).j.changed).toBe(true);
+    const g2 = await probe();
+    expect(continues(g1, g2)).toBe(true);
+    expect(g2.notes.slice(2)).toEqual([`[note] The system prompt's "goal" part no longer applies.`]);
+    // (Stage 12.8b) the worktree removed: the next request says the cwd is the project root now
+    expect((await c.del(`/api/sessions/${id}/worktree`)).status).toBe(200);
+    const w = await probe();
+    expect(continues(g2, w)).toBe(true);
+    expect(w.notes.slice(3)).toHaveLength(1);
+    expect(w.notes[3]).toStartWith(`[note] The system prompt's "cwd" part is now:\n`);
+    expect(w.notes[3]).toContain(ROOT);
+    expect(w.notes[3]).not.toContain(".piayn/worktrees");
     expect((await c.post(`/api/sessions/${id}/plan`, { on: false })).status).toBe(200);
     // C5: a tool switched off stays listed (the head) and its call is refused
     expect((await c.post("/api/extensions", { id: "session-history", on: false })).status).toBe(200);
@@ -409,7 +441,7 @@ describe("over HTTP: the head as at the last redraw (stub-cache)", () => {
       const { text } = await waitReply(c, id, "tool finished", 20_000);
       expect(text).toContain("Tool session_history is not available");
       const p3 = await probe();
-      expect(continues(p2, p3)).toBe(true);
+      expect(continues(w, p3)).toBe(true);
       // C3: a compaction redraws: the head of that moment (the instructions in it)
       expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_BIG:${"lorem ipsum dolor sit amet ".repeat(4000)}` })).status).toBe(202);
       await waitReply(c, id, "", 20_000);

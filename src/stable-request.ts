@@ -19,8 +19,8 @@
  *       again, so every later request sends the same bytes after a server restart too. Without a known cache lifetime
  *       (ttlOf undefined) there is no (c).
  * After R a system message is not sent, except
- *   - a rule section (RULE_SECTIONS: plan mode, read-only, team lead) it sets or removes: a `[note]` user message in its
- *     place (D337's form), so the rule applies from the next request;
+ *   - a rule section (RULE_SECTIONS: plan mode, read-only, team lead, cwd, SSH host, goal) it sets or removes: a `[note]`
+ *     user message in its place (D337's form), so the rule applies from the next request;
  *   - a tool it adds under a new name in a session without code mode (no codemode tool in the stored tools now): kept,
  *     the tools only, as before (tool_search's only way to load a tool there, src/mcp/tool-search.ts; one rewrite).
  * So a tool turned off stays listed until the next redraw (pi-durable refuses its call: "Tool X is not available"), a
@@ -38,8 +38,14 @@ import { STUB_PROVIDER } from "./models.ts";
  */
 export const stableHeadFor = (provider: unknown): boolean => provider !== STUB_PROVIDER;
 
-/** Sections that change how the model must act now: sent at once, as a note in the patch's place. */
-export const RULE_SECTIONS: readonly string[] = ["plan_mode", "read_only", "team_lead"];
+/**
+ * Sections that change how the model must act now: sent at once, as a note in the patch's place. (Stage 12.8b) Also:
+ * - cwd: a worktree removed or handed on changes it with no model message (session-folder.ts detachWorktree,
+ *   handOverWorktree): the model would go on working in a folder that is gone;
+ * - ssh_host: what is known of the host (its platform) can come after the first request (src/ssh/remote.ts);
+ * - goal: set or dropped with no model message (session-meta.ts setGoal / clearGoal), and it decides when work ends.
+ */
+export const RULE_SECTIONS: readonly string[] = ["plan_mode", "read_only", "team_lead", "cwd", "ssh_host", "goal"];
 /** The code mode tool's name (pi-durable/codemode CODEMODE_TOOL_NAME). */
 const CODEMODE = "codemode";
 /** The stored redraw points kept (the newest; one a rewind or a compaction left out of the view is skipped). */

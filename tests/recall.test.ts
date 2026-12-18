@@ -143,7 +143,7 @@ test("(design §3.2) the note after a compaction summary: that message only, str
   // (Stage 12.8a, D660) after src/stable-request.ts in the hook order (src/agent.ts: stable head, then this note): the
   // summary keeps its note, a later patch is not sent, plan mode is a note; either order gives the same messages
   const base = { role: "system", content: "", sections: { cwd: "c" }, timestamp: 2 };
-  const later = [{ role: "user", content: [{ type: "text", text: wrap("did x") }], timestamp: 1 }, base, { role: "user", content: "q", timestamp: 3 }, { role: "system", content: "", sections: { cwd: "d", plan_mode: "p" }, timestamp: 4 }];
+  const later = [{ role: "user", content: [{ type: "text", text: wrap("did x") }], timestamp: 1 }, base, { role: "user", content: "q", timestamp: 3 }, { role: "system", content: "", sections: { memory: "d", plan_mode: "p" }, timestamp: 4 }]; // (cwd is a rule since Stage 12.8b)
   const both = recallRequest(stableRequest(later)!)!;
   expect(both.map((m: any) => m.role)).toEqual(["user", "system", "user", "user"]);
   expect(both[0].content[0].text).toBe(wrap("did x") + RECALL_NOTE);
