@@ -21,7 +21,7 @@ import { containsKnownSecretDeep, createMaskMemo, cutTail, errLine, lineCut, mas
 import { DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, timingModels } from "./models.ts";
 import { createStubModels, createStubProviders, stubThinkingOn } from "./stub-models.ts"; // the tests' stub model and providers (Stage 9.0f, D440)
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
-import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
+import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper, ttlOf } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { refuse } from "./refusal.ts";
@@ -30,6 +30,7 @@ import { withRestartNote } from "./restart-note.ts"; // (Stage 11.2b, D566)
 import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
+import { expiredPoint, StableHeadDoc, stableRequest, withRedraw } from "./stable-request.ts"; // the head as at the last redraw (Stage 12.8a, D660)
 import { pickSystemFiles, SYSTEM_FILES_EXTENSION, type SystemFiles, type SystemFilesSource } from "./system-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { createRememberTool, MEMORY_EXTENSION, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
@@ -1455,6 +1456,26 @@ export async function openAgent(opts: AgentOptions) {
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return (await goalYield(answer, api, hookCtx)) ?? todoYield(api); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts
+    // (Stage 12.8a, D660) the system prompt and tools as at the last redraw, rule sections as notes: src/stable-request.ts.
+    // Before the recall note (it changes only the summary's text) and the cache keeper's wrap (it warms what was sent).
+    hook(GenerationTask, { beforeRequest: (async (request: any, api: any, hookCtx: any) => {
+      const cid = api.conversationId;
+      let redraws: number[] = (await api.snapshot(StableHeadDoc, cid, hookCtx).catch(() => undefined))?.redraws ?? [];
+      const ref = (await api.agent?.(hookCtx).catch(() => undefined))?.model;
+      // the tests' stub model (no prompt cache; PIAYN_STUB only) is sent every change at once, as before: the features'
+      // tests read a switch's effect in the same session; D660's own tests use real API conversions and stub-cache
+      if (ref?.provider === STUB_PROVIDER) return undefined;
+      let model: any;
+      try { model = ref ? api.models?.getModel?.(ref.provider, ref.modelId) : undefined; } catch { model = undefined; }
+      const at = expiredPoint(request.messages, redraws, api.now(), model ? ttlOf(model, api.settings?.stream) : undefined, cacheKeeper.keeper.warmedAt(String(cid)));
+      if (at !== undefined) {
+        // (c) stored before it is used: a retry and a restart send these bytes again
+        await api.commit(async (tx: any) => { const d = await tx.doc(StableHeadDoc, cid); d.redraws = withRedraw(d.redraws ?? [], at); return undefined; }, hookCtx);
+        redraws = withRedraw(redraws, at);
+      }
+      const messages = stableRequest(request.messages, redraws);
+      return messages ? { messages } : undefined;
+    }) as any }),
     hook(GenerationTask, { beforeRequest: (async (request: any, api: any) => { // (Stage 12.6d, D652) the note after a summary: src/recall.ts
       if (!ext.isEnabled(SESSION_HISTORY_EXTENSION)) return undefined;
       const messages = recallRequest(request.messages);

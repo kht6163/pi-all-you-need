@@ -3,10 +3,10 @@
  * cb25977c, aca2a057, 07de0e2f): pi-durable's search over the deferred MCP tools (src/mcp/tools.ts deferPlan), with
  * - an exact match first: a query that is only names of waiting tools (spaces or commas between) finds exactly those (a
  *   BM25 search for one name also matches every tool whose text mentions it), else BM25 with a small default limit;
- * - the prompt cache kept: a load appends the tool to the request's tools, where the provider's prompt cache starts,
- *   unless the model takes tool changes in the messages (compat supportsMidConvoSystemMessages and
- *   supportsMidConvoToolChanges: Anthropic's tool_addition). On any other model, when the session has code mode
- *   (codemode offered), nothing is loaded: the result tells how to call each match from a codemode script
+ * - the prompt cache kept: a load appends the tool to the request's tools, where the provider's prompt cache starts.
+ *   (Stage 12.8a, D660: the same on every model; a model's mid-conversation tool changes, Anthropic's tool_addition, are
+ *   not used, and src/stable-request.ts keeps a code mode session's tools list as at its last redraw.) When the session
+ *   has code mode (codemode offered), nothing is loaded: the result tells how to call each match from a codemode script
  *   (`await tools.<name>({...})`, scripts reach deferred tools: pi-durable's `agent.callable`), with its description and
  *   JSON Schema, and the tools list never changes. Without code mode the match is loaded as before (the only way to
  *   call it; the cache prefix is written again once). The tool's name, description and parameters are fixed.
@@ -24,11 +24,6 @@ export const TOOL_SEARCH_SCHEMA_CHARS = 8000;
 export const TOOL_SEARCH_DESCRIPTION = "Find MCP tools that are not offered yet, before you use one. The query is their exact names (mcp__<server>__<tool>; several separated by commas) or words to search for. The result says how to use each match: from your next call, or from a codemode script.";
 
 type Waiting = { name: string; description?: string; parameters?: unknown };
-/** Whether a model takes tool changes in the messages (pi-ai's tool_addition): both compat flags. */
-export const nativeToolChanges = (compat: unknown): boolean => {
-  const c = compat as { supportsMidConvoSystemMessages?: unknown; supportsMidConvoToolChanges?: unknown } | undefined;
-  return c?.supportsMidConvoSystemMessages === true && c?.supportsMidConvoToolChanges === true;
-};
 /** The waiting tools a query names exactly (every word a waiting tool's name, duplicates once), else undefined. */
 export function exactNames(query: string, waiting: readonly string[]): string[] | undefined {
   const words = String(query).split(/[\s,]+/).filter(Boolean);
@@ -47,15 +42,9 @@ export function codemodeUse(tools: readonly Waiting[]): string {
 /** The tool (one registration; src/mcp/tools.ts adds it to a project's MCP extension when any tool is deferred). */
 export function createMcpToolSearchTool(): any {
   const search: any = createToolSearchTool();
-  /** Whether a load would change this session's tools list: not native, and code mode is offered. */
-  const throughCodemode = async (api: any, context: any): Promise<boolean> => {
-    const agent = await api.agent(context);
-    if (!(agent.tools ?? []).some((t: any) => t?.name === CODEMODE_TOOL_NAME)) return false;
-    const ref = agent.model;
-    let compat: unknown;
-    try { compat = ref ? api.models?.getModel?.(ref.provider, ref.modelId)?.compat : undefined; } catch { compat = undefined; }
-    return !nativeToolChanges(compat);
-  };
+  /** Whether a match goes through code mode (the session offers codemode) instead of being loaded. */
+  const throughCodemode = async (api: any, context: any): Promise<boolean> =>
+    ((await api.agent(context)).tools ?? []).some((t: any) => t?.name === CODEMODE_TOOL_NAME);
   return {
     ...search,
     description: TOOL_SEARCH_DESCRIPTION,

@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { searchWords } from "../src/agent.ts";
+import { ruleNote, stableRequest } from "../src/stable-request.ts";
 import { HISTORY_MAX, historyList, historyRead, historySearch, RECALL_NOTE, recallRequest } from "../src/recall.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
@@ -139,6 +140,15 @@ test("(design §3.2) the note after a compaction summary: that message only, str
   expect(msgs[0]!.content[0]!.text).toBe(wrap("did x")); // (the input is left as it is)
   expect(recallRequest([{ role: "user", content: wrap("s") }])![0].content).toBe(wrap("s") + RECALL_NOTE);
   expect(recallRequest([{ role: "user", content: "hi" }, { role: "assistant", content: [{ type: "text", text: wrap("s") }] }])).toBeUndefined();
+  // (Stage 12.8a, D660) after src/stable-request.ts in the hook order (src/agent.ts: stable head, then this note): the
+  // summary keeps its note, a later patch is not sent, plan mode is a note; either order gives the same messages
+  const base = { role: "system", content: "", sections: { cwd: "c" }, timestamp: 2 };
+  const later = [{ role: "user", content: [{ type: "text", text: wrap("did x") }], timestamp: 1 }, base, { role: "user", content: "q", timestamp: 3 }, { role: "system", content: "", sections: { cwd: "d", plan_mode: "p" }, timestamp: 4 }];
+  const both = recallRequest(stableRequest(later)!)!;
+  expect(both.map((m: any) => m.role)).toEqual(["user", "system", "user", "user"]);
+  expect(both[0].content[0].text).toBe(wrap("did x") + RECALL_NOTE);
+  expect(both[3].content[0].text).toBe(ruleNote("plan_mode", "p"));
+  expect(stableRequest(recallRequest(later)!)).toEqual(both);
 });
 
 test("plan mode and read-only sessions allow it", () => {

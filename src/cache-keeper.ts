@@ -198,6 +198,8 @@ export class CacheKeeper {
   #warms = 0;
   #spent = 0;
   #tokens = 0;
+  /** (Stage 12.8a, D660) When each conversation's cache was last refreshed (a matched refresh's send), newest MAX_PENDING. */
+  readonly #warmedAt = new Map<string, number>();
 
   constructor(deps: KeeperDeps) {
     this.#d = {
@@ -211,6 +213,8 @@ export class CacheKeeper {
 
   /** Totals since start (refreshes sent and their cost), and how many waits are being kept warm now. */
   status(): KeeperStatus { return { warming: this.#entries.size, warms: this.#warms, spent: this.#spent, tokens: this.#tokens }; }
+  /** (Stage 12.8a, D660) When conversation `cid`'s cache was last refreshed here, or undefined (src/stable-request.ts: not expired then). */
+  warmedAt(cid: string): number | undefined { return this.#warmedAt.get(cid); }
   /** Sets the spend check (the server, once the spend ledger exists). */
   setAllowed(fn: (conversationId: string) => boolean): void { this.#d.allowed = fn; }
 
@@ -337,6 +341,8 @@ export class CacheKeeper {
       if (matched && tokensOf(message?.usage) > 0) {
         const u = cleanUsage(message.usage);
         this.#warms++; entry.warms++;
+        this.#warmedAt.delete(entry.conversationId); this.#warmedAt.set(entry.conversationId, now);
+        while (this.#warmedAt.size > MAX_PENDING) this.#warmedAt.delete(this.#warmedAt.keys().next().value!);
         this.#spent += u.cost.total; entry.spent += u.cost.total;
         this.#tokens += u.totalTokens;
         await this.#d.record(entry.conversationId, message).catch((e: any) => this.#d.log(`cache keeper: session ${entry.conversationId}: a refresh's usage was not recorded: ${errLine(e)}`));

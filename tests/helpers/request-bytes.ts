@@ -9,6 +9,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { EndpointStore, type Endpoint } from "../../src/endpoints.ts";
 import { buildCliproxyProvider } from "../../src/models.ts";
+import { stableRequest } from "../../src/stable-request.ts";
 
 /** Request headers a case may pin: the session ones pi-ai adds (Responses: session-id, x-client-request-id). */
 const SESSION_HEADERS = /^(session-id|session_id|x-session-id|x-client-request-id|x-session-affinity)$/i;
@@ -313,6 +314,25 @@ export async function requestBytes(keyEnv: string): Promise<Record<string, strin
         (a) => { codexOn("openai-completions"); return { messages: [...m0, a[0], result(callOf(a[0]), "read", [{ type: "text", text: "sea" }]), a[1], user("Thanks.", 6)], options: o("high", "s-rs-4"), answer: openaiStream([{ role: "assistant", content: "Welcome." }]) }; },
       ], true);
       codexOn("openai-responses");
+    }
+    // (Stage 12.8a, D660; src/stable-request.ts) a section patch at a turn's start, then plan mode turned on in a tool
+    // loop, sent as stableRequest makes them: the head unchanged, plan mode a [note] in its place. Each request continues
+    // the one before it to its end (tests/request-bytes.test.ts STABLE_CASES), on each API.
+    for (const [api, modelId, answerOf] of [
+      ["anthropic-messages", "claude-thinker", (t: string, call?: [string, string]) => anthropicStream([{ text: t }, ...(call ? [{ tool: { id: call[0], name: "read", input: { path: call[1] } } }] : [])], call ? "tool_use" : "end_turn")],
+      ["openai-completions", "gpt-thinker", (t: string, call?: [string, string]) => openaiStream([{ role: "assistant", content: t }, ...(call ? [callDelta(call[0], "read", JSON.stringify({ path: call[1] }))] : [])], call ? "tool_calls" : "stop")],
+      ["openai-responses", "gpt-codex", (t: string, call?: [string, string]) => responsesStream([{ text: t }, ...(call ? [{ call: { id: call[0], name: "read", args: JSON.stringify({ path: call[1] }) } }] : [])])],
+    ] as const) {
+      const m0 = [system({ preamble: "<preamble>Work carefully.</preamble>", team: "<team>\nmembers: a\n</team>", cwd: "<cwd>/work</cwd>" }), user("Hello.")];
+      const team = { role: "system", content: "", sections: { team: "<team>\nmembers: a, b\n</team>" }, toolsRemoved: [{ name: "note" }], timestamp: T + 4 };
+      const plan = { role: "system", content: "", sections: { plan_mode: "<plan_mode>\nPlan only.\n</plan_mode>" }, timestamp: T + 7 };
+      const send = (msgs: any[]) => stableRequest(msgs) ?? msgs;
+      const id = (a: any) => a.content.find((p: any) => p.type === "toolCall").id;
+      await run(`stable head (${api}): a section patch, then plan mode in a tool loop`, C, modelId, [
+        () => ({ messages: send(m0), options: o(undefined, `s-st-${api}`), answer: answerOf("Hi.") }),
+        (a) => ({ messages: send([...m0, a[0], user("Read d.txt.", 3), team]), options: o(undefined, `s-st-${api}`), answer: answerOf("Reading.", ["call_s1", "d.txt"]) }),
+        (a) => ({ messages: send([...m0, a[0], user("Read d.txt.", 3), team, a[1], result(id(a[1]), "read", [{ type: "text", text: "dee" }], 6), plan]), options: o(undefined, `s-st-${api}`), answer: answerOf("It says dee.") }),
+      ]);
     }
     return out;
   } finally {
