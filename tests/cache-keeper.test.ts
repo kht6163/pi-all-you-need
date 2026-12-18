@@ -361,3 +361,63 @@ describe("over HTTP: a slow tool call with an Anthropic-like stub model", () => 
     expect(s.models[0].costMicro).toBeGreaterThan(offSpend.models[0].costMicro);
   }, 30_000);
 });
+
+// (Stage 12.8a, D660; src/stable-request.ts) Over HTTP with the stub-cache model (a 10-minute cache here, so no request
+// of the test comes after it expired): what each request carried (STUB_PROMPT, src/stub-models.ts stubCacheProvider).
+describe("over HTTP: the head as at the last redraw (stub-cache)", () => {
+  let srv: Srv, c: Client;
+  const KEY = "stub-cache-key-0123456789abcdef";
+  beforeAll(async () => {
+    srv = await startServer({
+      home: join(tmp, "home-head"), seedProject: true,
+      env: { ...NO_CACHE_KEEPER, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: KEY, PIAYN_STUB_CACHE_TTL: "600" },
+      args: ["--model", "stub-cache/stub-cache-model"],
+    });
+    c = client(srv.base);
+  }, 40_000);
+  afterAll(() => srv?.stop());
+
+  test("a section patch keeps the bytes, plan mode is a note at once, a switched-off tool's call is refused, a compaction redraws", async () => {
+    const id = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
+    let n = 0;
+    const probe = async () => {
+      const k = ++n;
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_PROMPT:${k}` })).status).toBe(202);
+      const { text } = await waitReply(c, id, `prompt ${k}=`, 20_000);
+      return JSON.parse(text.slice(text.indexOf("=") + 1)) as { head: string; keys: string[]; msgs: string[]; notes: string[] };
+    };
+    /** b's messages begin with all of a's and its head is a's: b continues a to its end. */
+    const continues = (a: any, b: any) => b.head === a.head && a.msgs.every((m: string, i: number) => b.msgs[i] === m);
+    const p0 = await probe();
+    expect(p0.keys).not.toContain("instructions");
+    // C1: a section that is not a rule (the session's instructions) waits; the bytes go on
+    expect((await c.post(`/api/sessions/${id}/instructions`, { text: "Answer in haiku." })).status).toBe(200);
+    const p1 = await probe();
+    expect(continues(p0, p1)).toBe(true);
+    expect(p1.notes).toEqual([]);
+    // C2: plan mode comes in the next request as a note, the bytes before it unchanged
+    expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
+    const p2 = await probe();
+    expect(continues(p1, p2)).toBe(true);
+    expect(p2.notes).toHaveLength(1);
+    expect(p2.notes[0]).toStartWith(`[note] The system prompt's "plan_mode" part is now:\n<plan_mode>`);
+    expect((await c.post(`/api/sessions/${id}/plan`, { on: false })).status).toBe(200);
+    // C5: a tool switched off stays listed (the head) and its call is refused
+    expect((await c.post("/api/extensions", { id: "session-history", on: false })).status).toBe(200);
+    try {
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: 'STUB_TOOL:session_history {"action":"list"}' })).status).toBe(202);
+      const { text } = await waitReply(c, id, "tool finished", 20_000);
+      expect(text).toContain("Tool session_history is not available");
+      const p3 = await probe();
+      expect(continues(p2, p3)).toBe(true);
+      // C3: a compaction redraws: the head of that moment (the instructions in it)
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_BIG:${"lorem ipsum dolor sit amet ".repeat(4000)}` })).status).toBe(202);
+      await waitReply(c, id, "", 20_000);
+      expect((await c.post(`/api/sessions/${id}/compact`, {})).j.outcome).toBe("done");
+      const p4 = await probe();
+      expect(p4.head).not.toBe(p0.head);
+      expect(p4.keys).toContain("instructions");
+      expect(p4.keys).not.toContain("plan_mode");
+    } finally { expect((await c.post("/api/extensions", { id: "session-history", on: null })).status).toBe(200); }
+  }, 60_000);
+});

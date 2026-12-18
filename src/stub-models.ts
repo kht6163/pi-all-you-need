@@ -74,7 +74,8 @@ import { registerListen } from "./bind.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { createFauxCore, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { calculateCost, createModels } from "@earendil-works/pi-ai/models";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentSystemMessage, getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import { createHash } from "node:crypto";
 import { TITLE_PROMPT } from "./titles.ts";
 import { STUB_PROVIDER } from "./models.ts";
 import { createProvider, envApiKeyAuth, type Provider } from "@earendil-works/pi-ai";
@@ -547,6 +548,10 @@ export function createStubProviders(): Provider[] {
  * hands its payload (the messages, tools and max_tokens) to onPayload as an adapter does (a throw there ends it before
  * anything is "sent"), and its usage is faux's per-session prompt cache estimate, priced at the model's rates.
  * "STUB_BASH:<cmd>" calls bash; after a tool result: "tool finished: <result>"; anything else: "stub-cache reply".
+ * (Stage 12.8a, D660) "STUB_TOOL:<name> <json args>" calls that tool; "STUB_PROMPT:<n>" answers "prompt <n>=<JSON {head:
+ * sha256 (16 hex) of the system prompt and tools the request carries (pi-ai's fold of its system messages), keys: the
+ * head's section keys, msgs: a sha256 (16 hex) of each other message in order, notes: the user messages starting
+ * "[note] "}>" (tests/cache-keeper.test.ts: what src/stable-request.ts sent).
  */
 function stubCacheProvider(ttlSeconds: number): Provider {
   const id = "stub-cache";
@@ -557,8 +562,18 @@ function stubCacheProvider(ttlSeconds: number): Provider {
   const models = core.models.map((m: any) => ({ ...m, promptCache: { short: ttlSeconds, long: 3600 } }));
   const reply = (ctx: any) => {
     const msgs = (ctx.messages ?? []).filter((m: any) => m?.role !== "system");
-    const last = msgs[msgs.length - 1];
+    // (Stage 12.8a) the message answered: a rule's [note] (src/stable-request.ts) may follow it
+    const last = msgs.findLast((m: any) => !(m?.role === "user" && textOfMsg(m).startsWith("[note] ")));
     if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${textOfMsg(last).slice(0, 500)}`);
+    const probe = /^STUB_PROMPT:(\d+)$/.exec(textOfMsg(last).trim());
+    if (probe) {
+      const h = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex").slice(0, 16);
+      const head: any = getCurrentSystemMessage(ctx.messages ?? []);
+      const notes = msgs.filter((m: any) => m?.role === "user" && textOfMsg(m).startsWith("[note] ")).map((m: any) => textOfMsg(m));
+      return fauxAssistantMessage(`prompt ${probe[1]}=${JSON.stringify({ head: h(head), keys: Object.keys(head?.sections ?? {}), msgs: msgs.map(h), notes })}`);
+    }
+    const tool = /^STUB_TOOL:(\S+) (\{[\s\S]*\})$/.exec(textOfMsg(last).trim());
+    if (tool) return fauxAssistantMessage(fauxToolCall(tool[1]!, JSON.parse(tool[2]!)), { stopReason: "toolUse" });
     const bash = /^STUB_BASH:([\s\S]+)$/.exec(textOfMsg(last).trim());
     if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 120 }), { stopReason: "toolUse" });
     return fauxAssistantMessage(`${id} reply`);

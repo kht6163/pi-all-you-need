@@ -30,7 +30,7 @@ import { withRestartNote } from "./restart-note.ts"; // (Stage 11.2b, D566)
 import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
-import { expiredPoint, StableHeadDoc, stableRequest, withRedraw } from "./stable-request.ts"; // the head as at the last redraw (Stage 12.8a, D660)
+import { expiredPoint, StableHeadDoc, stableHeadFor, stableRequest, withRedraw } from "./stable-request.ts"; // the head as at the last redraw (Stage 12.8a, D660)
 import { pickSystemFiles, SYSTEM_FILES_EXTENSION, type SystemFiles, type SystemFilesSource } from "./system-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { createRememberTool, MEMORY_EXTENSION, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
@@ -1462,9 +1462,7 @@ export async function openAgent(opts: AgentOptions) {
       const cid = api.conversationId;
       let redraws: number[] = (await api.snapshot(StableHeadDoc, cid, hookCtx).catch(() => undefined))?.redraws ?? [];
       const ref = (await api.agent?.(hookCtx).catch(() => undefined))?.model;
-      // the tests' stub model (no prompt cache; PIAYN_STUB only) is sent every change at once, as before: the features'
-      // tests read a switch's effect in the same session; D660's own tests use real API conversions and stub-cache
-      if (ref?.provider === STUB_PROVIDER) return undefined;
+      if (!stableHeadFor(ref?.provider)) return undefined; // (the tests' stub model)
       let model: any;
       try { model = ref ? api.models?.getModel?.(ref.provider, ref.modelId) : undefined; } catch { model = undefined; }
       const at = expiredPoint(request.messages, redraws, api.now(), model ? ttlOf(model, api.settings?.stream) : undefined, cacheKeeper.keeper.warmedAt(String(cid)));

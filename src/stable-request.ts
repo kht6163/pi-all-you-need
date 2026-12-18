@@ -27,6 +27,16 @@
  * tool turned on is not listed until then (a codemode script calls it), a changed description keeps the old one.
  */
 import { defineDoc } from "@earendil-works/pi-durable";
+import { STUB_PROVIDER } from "./models.ts";
+
+/**
+ * Whether a request to `provider` is sent this way: every provider but the tests' stub model (piayn-stub, models.ts
+ * STUB_PROVIDER), which exists only under PIAYN_STUB=1 (bin/piayn.ts serve's `stub`, src/agent.ts createStubModels):
+ * the features' tests read a switch's effect on it in the same session, so it is sent every change at once, as before.
+ * Only that id: a real provider without a known cache lifetime keeps its head too (it has no (c), nothing more).
+ * D660's own tests use real API conversions and the stub-cache provider (tests/cache-keeper.test.ts).
+ */
+export const stableHeadFor = (provider: unknown): boolean => provider !== STUB_PROVIDER;
 
 /** Sections that change how the model must act now: sent at once, as a note in the patch's place. */
 export const RULE_SECTIONS: readonly string[] = ["plan_mode", "read_only", "team_lead"];
