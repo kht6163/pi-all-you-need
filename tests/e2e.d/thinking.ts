@@ -4,8 +4,25 @@
 // "/thinking " list (3.6h, D129: the levels under the model's head, the current one marked, filtered; a model without
 // levels names the ones with; Tab fills, Esc closes) is tests/web-page-me.test.ts "thinkingArgs: …" (the rows from the
 // page's model state) and tests/web-commands.test.tsx "\"/thinking <level>\": …" (the popup drawn from them).
+// Stage 12.9k: on a phone (360, 390, 412 px, touch) the row's five tools (+, the chip, Plan, the gauge, Send or Stop) stay
+// inside it, 44 px tall, no words under 13 px, and "Claude Opus 5.5 xhigh" shows whole from 390 px (the chip had a 44vw cap);
+// at 1280 px the row as before.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+// a held stub answer whose flag never comes: the agent at work (Stop shown) until the step stops it
+const HOLD = `STUB_HOLD:/nonexistent/piayn-e2e-thinking-${process.pid}`;
+/** The composer's tool row: each shown item's box, the chip's name cut or not, its font, the page's overflow. */
+const ROW = `(() => {
+  const row = document.querySelector("#form .composer-row"), rb = row.getBoundingClientRect();
+  const items = [...row.querySelectorAll("#attach, #model-chip, #plan-chip, #composer-meter, #composer-send button")].filter((n) => n.getClientRects().length);
+  const name = document.getElementById("model-chip-text");
+  return { items: items.map((n) => { const b = n.getBoundingClientRect(); return [n.id || n.className, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }),
+    out: items.filter((n) => { const b = n.getBoundingClientRect(); return b.left < rb.left - 0.5 || b.right > rb.right + 0.5; }).map((n) => n.id),
+    name: name.clientWidth, cut: name.scrollWidth > name.clientWidth, short: name.scrollWidth - name.clientWidth,
+    fonts: [...new Set([name, document.getElementById("model-chip-think"), document.getElementById("plan-chip")].filter(Boolean).map((n) => parseFloat(getComputedStyle(n).fontSize)))],
+    over: document.scrollingElement.scrollWidth - innerWidth };
+})()`;
 
 const ROWS = [
   { provider: "alpha", providerName: "Alpha", id: "deep", name: "Alpha Deep", reasoning: true, thinkingLevels: ["off", "low", "medium", "high"] },
@@ -37,6 +54,46 @@ export default [
         await shows(`{ provider: "zeta", modelId: "flat" }`, "", "Zeta Flat", "");
       } finally {
         await page.eval(`(() => { __piayn.closeModelMenu && __piayn.closeModelMenu(false); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
+      }
+    },
+  },
+  {
+    name: "the model chip fits a phone's row (Stage 12.9k): \"Claude Opus 5.5 xhigh\" uncut at 390 and 412 px, idle and at work; nothing leaves the row; the desktop row as before",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const rows = [{ provider: "anthropic", providerName: "Anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", reasoning: true, thinkingLevels: ["off", "low", "medium", "high", "xhigh"] }];
+      const set = `(__piayn.modelRows = ${JSON.stringify(rows)}, __piayn.modelsAt = Date.now(),
+        __piayn.sessionInfo = { ...__piayn.sessionInfo, model: { provider: "anthropic", modelId: "claude-opus-5-5" }, thinkingLevel: "xhigh", modelSet: true, pinned: false }, __piayn.renderChip())`;
+      const shows = () => page.until(`(${set}, document.getElementById("model-chip-text").textContent === "Claude Opus 5.5" && document.getElementById("model-chip-think").textContent === "xhigh")`, "the chip: Claude Opus 5.5 xhigh");
+      try {
+        await submit(page, "hello");
+        await page.until(`!__piayn.busy && document.getElementById("composer-meter")?.hidden === false`, "answered, the row's gauge");
+        // the desktop row as before: the chip's cap 300 px (min(300px, 44vw) at 1280 px), 13 px words, 8 px between the tools
+        await viewport(page, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await shows();
+        const desk = await page.eval<any>(ROW);
+        expect([desk.cut, desk.fonts, desk.over, await page.eval(`[getComputedStyle(document.getElementById("model-chip")).maxWidth, getComputedStyle(document.querySelector("#form .composer-row")).columnGap]`)])
+          .toEqual([false, [13], 0, ["300px", "8px"]]);
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        for (const busy of [false, true]) {
+          if (busy) { await submit(page, HOLD); await page.until(`__piayn.busy && document.querySelector("#composer-send .stop")`, "at work, Stop"); }
+          for (const width of [360, 390, 412]) {
+            await viewport(page, { width, height: 844, deviceScaleFactor: 2, mobile: true });
+            await shows();
+            const m = await page.eval<any>(ROW);
+            // nothing leaves the row, the page never scrolls sideways; no text under 13 px, every tool 44 px tall
+            expect([width, busy, m.items.map((x: any[]) => x[0]).length, m.out, m.over, Math.min(...m.fonts) >= 13, m.items.every((x: any[]) => x[4] >= 44)]).toEqual([width, busy, 5, [], 0, true, true]);
+            // the name uncut at 390 px and wider (360: an ellipsis may show)
+            if (width >= 390) expect([width, busy, m.cut]).toEqual([width, busy, false]);
+          }
+        }
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await viewport(page, null);
+        if (await page.eval<boolean>(`!!__piayn.busy`)) { await postFromPage(page, `/api/sessions/${sid}/abort`, {}); await page.until(`!__piayn.busy`, "stopped"); }
+        await page.eval(`(() => { __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }
     },
   },

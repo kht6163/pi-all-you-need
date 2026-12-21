@@ -109,6 +109,15 @@
   .composer textarea{ padding:6px 0; } /* (Stage 9.9c, D466; review R98) the text field the row's whole width, the tools' row under it (mock p1) */
   :root[data-view=empty] .composer-wrap{ padding-bottom:calc(var(--s-3) + env(safe-area-inset-bottom)); }
 }
+/* (Stage 12.9k) a phone: the composer's tool row tighter (the wrap's sides 8 px, the box's left 8 px — the text keeps its
+   16 px —, 4 px between the tools), so the model chip has room for its whole name (web/features/model-chip) */
+@media (max-width: 599px){
+  .composer-wrap{ padding-left:calc(var(--s-2) + env(safe-area-inset-left)); padding-right:calc(var(--s-2) + env(safe-area-inset-right)); }
+  .composer{ padding-left:var(--s-2); }
+  .composer textarea{ padding-left:var(--s-2); }
+  .composer .composer-row{ gap:var(--s-1); }
+  .composer .row-push{ margin-left:calc(-1 * var(--s-1)); } /* (the empty push: one gap, not two) */
+}
 /* ---------- piayn: drawer / collapsed sidebar ---------- */
 /* Desktop: the sidebar's panel button collapses it; the menu button brings it back. Below 900px it is a drawer
    (menu button or Ctrl/Cmd+K opens; scrim, Esc, the panel button or picking a session closes). */

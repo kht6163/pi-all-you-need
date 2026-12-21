@@ -42,8 +42,14 @@
 .mm-foot{ display:flex; justify-content:flex-end; }
 .mm-foot:has(> [hidden]:only-child){ display:none; }
 @media (max-width: 899px){
-  .model-chip{ height:max(36px, var(--control-h)); max-width:44vw; }
+  /* (Stage 12.9k) no fixed cap below 900 px: the chip takes what the row leaves (the others never shrink), so a name like
+     "Claude Opus 5.5" shows whole at 390 px (44vw cut it to about 80 px); the home's cap is home.css's */
+  .model-chip{ height:max(36px, var(--control-h)); max-width:none; }
   .model-menu{ width:calc(100% - 2 * var(--s-3)); max-height:min(65dvh, 520px); }
   .mm-opt{ min-height:44px; }
   .mm-star{ width:44px; }
+}
+/* (Stage 12.9k) a phone's row: the chip's words at 13 px (the desktop's size; --fs-md is 14 there), its insides tighter */
+@media (max-width: 599px){
+  .model-chip{ gap:2px; padding:0 2px 0 var(--s-1); font-size:13px; }
 }

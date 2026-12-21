@@ -109,3 +109,4 @@ button.cxp-row:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
    totals (MeterFace draws them: hidden here); it never shrinks — the model chip before it does */
 .composer-meter{ margin:0; padding:4px 6px; min-height:var(--control-h); min-width:var(--control-h); justify-content:center; font-variant-numeric:tabular-nums; } /* (44 px on touch: --control-h) */
 .composer-meter .meter-tokens{ display:none; }
+@media (max-width: 599px){ .composer-meter{ padding-inline:2px; } } /* (Stage 12.9k) a phone's row: room for the model chip; still 44 px or wider */
