@@ -37,7 +37,7 @@ const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
 await standInPage({
-  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(`${name}:${order}`, fn); },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
   backStack: {
     open: (key: string, close: () => void) => { page.layers.push([key, close]); },
@@ -135,9 +135,9 @@ describe("the plan's pieces (moved from web/lib/cleanup.ts)", () => {
 
 describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/projects imports them)", () => {
   /** What removeSession does with the handler: the added values, each raced with 1.5 s, then each a line or none. */
-  async function confirm(s: unknown) {
+  async function confirm(s: unknown, order = 6) {
     const more: Promise<any>[] = [];
-    page.hookFns.get("deleteConfirm")!(s, (p: Promise<any>) => { more.push(p); });
+    page.hookFns.get(`deleteConfirm:${order}`)!(s, (p: Promise<any>) => { more.push(p); });
     const fs = await Promise.all(more.map((p) => Promise.race([p, Bun.sleep(1500)])));
     return { lines: () => fs.filter((f) => typeof f === "function").map((f) => f()).filter(Array.isArray), slots: more.length };
   }
@@ -175,6 +175,32 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/
     W.fakeApi({ "/api/sessions/7/worktree": Object.assign(new Error("none"), { code: "no_worktree" }) });
     expect((await confirm({ id: "7", worktree: { branch: "b" } })).lines()).toEqual([]);
   });
+  // (Stage 12.9c, D662) hook deleteConfirm 39: how many worktrees go at the trash's end (GET /api/cleanup/session-worktrees:
+  // its own, the ones its commands made, its children's; its team members' only those GET /team says go: inWorktree) —
+  // forced, uncommitted changes too (the user's decision Q1); no line when none
+  test("(Stage 12.9c) the worktrees a delete takes along: one line with how many (the agents' made ones apart), none when none", async () => {
+    const Z = { own: 0, made: 0, children: { own: 0, made: 0 }, members: [] };
+    W.fakeApi({
+      "/api/cleanup/session-worktrees?id=7": { own: 1, made: 2, children: { own: 0, made: 1 }, members: [{ id: "20", own: 0, made: 1 }, { id: "21", own: 1, made: 5 }] },
+      "/api/sessions/7/team": { role: "lead", members: [{ name: "a", id: "20", inWorktree: true }, { name: "b", id: "21", inWorktree: false }] },
+      "/api/cleanup/session-worktrees?id=8": { ...Z, own: 1 },
+      "/api/cleanup/session-worktrees?id=9": Z,
+      "/api/cleanup/session-worktrees?id=10": Object.assign(new Error("down"), { code: "no_such_session" }),
+    });
+    const c = await confirm({ id: "7", title: "t" }, 39);
+    expect([c.slots, c.lines()]).toEqual([1, [["cf-warn", tt("cleanup.deleteWorktreesMade", { count: 5, made: 4 })]]]);
+    expect(W.calls).toEqual(["/api/cleanup/session-worktrees?id=7", "/api/sessions/7/team"]);
+    expect((await confirm({ id: "8" }, 39)).lines()).toEqual([["cf-warn", tt("cleanup.deleteWorktrees", { count: 1 })]]);
+    for (const id of ["9", "10"]) expect((await confirm({ id }, 39)).lines()).toEqual([]);
+    expect(W.calls.filter((x: string) => x.includes("/team"))).toEqual(["/api/sessions/7/team"]); // (no member: no GET /team)
+    for (const l of ["ko", "en"]) withLocale(l, () => {
+      for (const k of ["cleanup.deleteWorktrees", "cleanup.deleteWorktreesMade"]) {
+        const x = tt(k, { count: 5, made: 4 });
+        expect([l, k, x.includes("5"), k.endsWith("Made") ? x.includes("4") : true, /정리 시트|cleanup sheet/i.test(x)]).toEqual([l, k, true, true, false]);
+      }
+    });
+    withLocale("ko", () => expect(tt("cleanup.deleteWorktreesMade", { count: 5, made: 4 })).toBe("워크트리 5개(에이전트가 만든 4개)는 휴지통 기간이 끝나면 지워져요. 커밋 안 한 변경도 함께 지워져요(그 브랜치에만 있는 커밋이 있는 브랜치는 남아요). 지금 지우려면 휴지통에서 영구 삭제하세요."));
+  });
   test("a project's look: GET /api/cleanup/worktrees?project=, its lines drawn again when it answers; given to the vanilla page by name", async () => {
     let done!: (v: unknown) => void;
     W.fakeApi({ "/api/cleanup/worktrees?project=p1": () => new Promise((r) => { done = r; }) });
@@ -198,8 +224,8 @@ describe("the archived sessions' cleanup sheet (React)", () => {
   };
   const close = () => act(() => closeCleanup(false));
 
-  test("its ways in and its layer: hooks deleteConfirm 6, launcher 86, Settings > Projects' part 26; the overlay's occasions as before; the frame always in the body, hidden", () => {
-    expect(page.hooks.filter(([n]) => ["deleteConfirm", "settingsTab", "launcher"].includes(n))).toEqual([["deleteConfirm", 6], ["launcher", 86]]);
+  test("its ways in and its layer: hooks deleteConfirm 6 and 39, launcher 86, Settings > Projects' part 26; the overlay's occasions as before; the frame always in the body, hidden", () => {
+    expect(page.hooks.filter(([n]) => ["deleteConfirm", "settingsTab", "launcher"].includes(n))).toEqual([["deleteConfirm", 6], ["deleteConfirm", 39], ["launcher", 86]]);
     expect(slots.list("settingsProjects").map((c) => c.order)).toEqual([26]); // (a slot part of the tab since Stage 8.5k)
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["cleanup", { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 }]]);
     const box = $("cu-sheet");
@@ -223,7 +249,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
       expect(cleanup.getState().open).toBe(true);
       close();
       let item: any;
-      page.hookFns.get("launcher")!({ act: (label: string, icon: string, run: () => void, more: object) => { item = { label, icon, run, more }; } });
+      page.hookFns.get("launcher:86")!({ act: (label: string, icon: string, run: () => void, more: object) => { item = { label, icon, run, more }; } });
       expect([item.label, item.icon]).toEqual([tt("cleanup.title"), "archive"]);
       await act(async () => item.run());
       expect([cleanup.getState().open, page.log.some((l) => l[0] === "leaveSettings")]).toEqual([true, true]);
@@ -521,6 +547,38 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
     fail = true;
     await act(async () => { $("cu-git-again").click(); });
     await waitFor(() => expect(document.querySelector("#cu-body .cu-error")?.textContent).toBe(tt("cleanup.gitFailed", { error: W.lib.requestErrorText("project_unavailable", "boom") })));
+    close();
+  });
+
+  // (Stage 12.9c, D662) the worktrees an agent made (recorded on its session): their own group with their owner, before
+  // outside piayn; the owner live: clean ones ticked, ones with changes manual (the owner still said); the owner in the
+  // trash: confirm; a branch the agent made: its owner
+  test("(Stage 12.9c) the agents' worktrees: their group, their owner; their branch with its owner", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const LIVE = { id: "42", title: "Lead", state: "live" }, TRASH = { id: "9", title: "Old", state: "trash" };
+    const AG = {
+      ...EMPTY, project: "p",
+      worktrees: [
+        WT("a1", { path: "/home/u/wt-a", group: "agent", owner: LIVE, branch: "agent/a" }),
+        WT("a2", { path: "/home/u/wt-b", group: "agent", owner: LIVE, branch: "agent/b", loss: { ...L0, changes: 1 }, remove: "manual", why: "changes" }),
+        WT("a3", { path: "/home/u/wt-c", group: "agent", owner: TRASH, branch: "agent/c", loss: { ...L0, changes: 2 }, remove: "confirm" }),
+        WT("o1", { path: ".pi/wt/beta", group: "outside", branch: "beta" }),
+      ],
+      branches: [{ name: "agent/a", tip: H("f"), unique: null, last: null, why: "no_worktree", owner: LIVE, agent: true, remove: "checked_out", where: "/home/u/wt-a" }],
+    };
+    setApi(async (path) => { if (path === "/api/cleanup/git?project=p") return AG; throw new Error("HTTP 404"); });
+    page.project = "p";
+    await act(async () => openCleanup("git"));
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(5));
+    expect(text("#cu-body .cu-ghead-text")).toEqual([tt("cleanup.gitAgent"), tt("cleanup.gitOutside"), tt("cleanup.gitBranches")]);
+    expect(["a1", "a2", "a3", "o1"].map((k) => box(k)?.checked ?? null)).toEqual([true, null, false, true]);
+    expect(["a1", "a2", "a3", "o1"].map((k) => row(k).querySelector(".cu-gsub")!.textContent)).toEqual([
+      tt("cleanup.gitAgentBy", { title: "Lead" }),
+      `${tt("cleanup.gitAgentBy", { title: "Lead" })} · ${tt("cleanup.gitManualChanges")}`,
+      tt("cleanup.gitAgentTrash", { title: "Old" }),
+      tt("cleanup.gitOutsideNote"),
+    ]);
+    expect(row("agent/a").querySelector(".cu-gsub")!.textContent).toBe(`${tt("cleanup.gitBranchHeld", { path: "/home/u/wt-a" })} · ${tt("cleanup.gitAgentBy", { title: "Lead" })}`);
     close();
   });
 

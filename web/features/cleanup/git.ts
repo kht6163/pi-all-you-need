@@ -2,18 +2,19 @@
 // lookGit — the API's shape is in .wt/notes/11.8/W3a.md) turned into rows and words: the groups (inside a session's
 // worktree, piayn's folder without a session, outside piayn), the branches, the first picks (clean and safe only), what
 // the picked ones lose (a confirm row: its uncommitted changes and env files; a branch: its own commits) and each row's
-// words as [key, params] for the dictionary. No React here (tests/web-cleanup.test.tsx reads it directly).
+// words as [key, params] for the dictionary. (Stage 12.9c, D662) The worktrees an agent made (recorded on its session):
+// the group `agent`, each with its owner (also beside why it cannot be ticked); a branch an agent made: its owner. No React here (tests/web-cleanup.test.tsx reads it directly).
 
 export type GitOwner = { id: string; title?: string; state: "live" | "trash" | "deleted" };
 export type GitLoss = { changes: number; env: number; unknown: boolean; inner: number; locked: number };
 export type WtRow = {
-  key: string; path: string; group: "nested" | "piayn" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
+  key: string; path: string; group: "nested" | "piayn" | "agent" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
   loss: GitLoss | null; bytes: number | null; locked: { reason?: string } | null;
   remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
-  why: "unused" | "owner_gone" | "no_worktree"; remove: "safe" | "confirm" | "checked_out" | "manual"; where?: string; unlock?: string;
+  why: "unused" | "owner_gone" | "no_worktree"; remove: "safe" | "confirm" | "checked_out" | "manual"; where?: string; unlock?: string; agent?: true;
 };
 export type GitRecords = { prunable: number; locked: { path: string; reason?: string; unlock: string }[]; gone: { id: string; title: string }[] };
 export type GitLook = { project?: string; ms?: number; worktrees: WtRow[]; records: GitRecords; branches: BranchRow[]; unknown: string[]; more: boolean };
@@ -31,8 +32,8 @@ export function gitLookOf(r: unknown): GitLook {
     records: { prunable: Number(rec.prunable) || 0, locked: arr(rec.locked), gone: arr(rec.gone) },
   };
 }
-export const GROUPS = ["nested", "piayn", "outside"] as const;
-export const GROUP_KEY: Record<WtRow["group"], string> = { nested: "cleanup.gitNested", piayn: "cleanup.gitPiayn", outside: "cleanup.gitOutside" };
+export const GROUPS = ["nested", "piayn", "agent", "outside"] as const;
+export const GROUP_KEY: Record<WtRow["group"], string> = { nested: "cleanup.gitNested", piayn: "cleanup.gitPiayn", agent: "cleanup.gitAgent", outside: "cleanup.gitOutside" };
 export const wtPick = (r: WtRow) => `w:${r.key}`;
 export const brPick = (b: BranchRow) => `b:${b.name}`;
 /** A box to tick: a worktree that is clean or shows its loss (confirm), a branch safe or with its own commits (confirm). */
@@ -92,11 +93,23 @@ export function wtMeta(r: WtRow): Word[] {
   if (!r.locked && (r.remove === "clean" || r.remove === "confirm")) out.push(r.bytes === null || r.bytes === undefined ? ["cleanup.sizeNA"] : ["", { bytes: r.bytes }]);
   return out;
 }
+/** (Stage 12.9c) An agent's worktree's owner: the session that made it (live, in the trash, deleted). */
+function agentOwner(o: GitOwner | undefined): Word {
+  const title = o ? o.title || `#${o.id}` : "";
+  return o?.state === "trash" ? ["cleanup.gitAgentTrash", { title }] : o?.state === "deleted" ? ["cleanup.gitAgentDeleted", { title }] : ["cleanup.gitAgentBy", { title }];
+}
+/** The second line's words: an agent's worktree's owner first (Stage 12.9c), then wtSub's (unless that is the owner). */
+export function wtSubs(r: WtRow): Word[] {
+  if (r.group !== "agent") return [wtSub(r)];
+  const w = wtSub(r);
+  return r.remove === "manual" || r.remove === "in_use" ? [agentOwner(r.owner), w] : [w];
+}
 /** The second line: why it cannot be ticked, or whose it is. */
 export function wtSub(r: WtRow): Word {
   if (r.remove === "in_use") return ["cleanup.gitInUse"];
   if (r.remove === "manual") return r.why === "locked" ? ["cleanup.gitManualLocked"] : r.why === "unknown" ? ["cleanup.gitManualUnknown"] : ["cleanup.gitManualChanges"];
   if (r.group === "outside") return ["cleanup.gitOutsideNote"];
+  if (r.group === "agent") return agentOwner(r.owner);
   const o = r.owner;
   if (!o) return ["cleanup.gitPiaynUnknown"];
   const title = o.title || `#${o.id}`;
@@ -119,10 +132,13 @@ export function brMeta(b: BranchRow): Word {
 }
 /** A branch's second line: where it is held, or whose it was and its last commit. */
 export function brSub(b: BranchRow): Word[] {
-  if (b.remove === "checked_out") return [["cleanup.gitBranchHeld", { path: b.where || "" }]];
-  const out: Word[] = [];
   const o = b.owner;
-  if (b.why === "unused") out.push(["cleanup.gitBranchUnused", { title: o?.title || (o ? `#${o.id}` : "") }]);
+  // (Stage 12.9c) a branch an agent made: its owner, after where it is checked out
+  const agent: Word[] = b.agent && o ? [agentOwner(o)] : [];
+  if (b.remove === "checked_out") return [["cleanup.gitBranchHeld", { path: b.where || "" }], ...agent];
+  const out: Word[] = [];
+  if (agent.length) out.push(...agent);
+  else if (b.why === "unused") out.push(["cleanup.gitBranchUnused", { title: o?.title || (o ? `#${o.id}` : "") }]);
   else if (o && o.state === "trash") out.push(["cleanup.gitInTrash", { title: o.title || `#${o.id}` }]);
   else if (o && o.state === "deleted") out.push(["cleanup.gitBranchDeleted"]);
   else out.push(["cleanup.gitBranchNoSession"]);

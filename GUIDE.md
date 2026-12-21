@@ -1974,6 +1974,19 @@ not in use start ticked; **고른 것 지우기** asks first — a live session'
 be writing there — then removes them and looks again. A project on an SSH host is listed from its host when it is
 connected; one that is not gets a line of its own (its host is not connected) and is not waited for (Stage 12.3g).
 
+**Worktrees an agent made** (Stage 12.9): a git worktree the agent makes itself (`git worktree add` in its bash, a
+script's bash, a background task or a `!` command) is recorded on the session that ran the command, a subagent's or
+a team member's on its own session. It goes with that session: when the session is deleted for good (its 7 days in
+the trash are up, or **Delete for good**) the worktree folder is removed like the session's own worktree, uncommitted
+changes in it too; its branch the agent made with it goes only when it has no commits of its own. The delete
+confirmation says how many worktrees go that way (the session's own, the ones its agents made, its subagents' and
+those of team members in its worktree) — to remove them now, delete the session for good in the trash. Settings >
+Projects > **워크트리·브랜치 살펴보기** shows them as **에이전트가 만든 것**, each with the session that made it (live,
+in the trash or deleted), and that branch with it; a clean one can be removed there by hand, one with changes whose
+session is live is removed in a terminal, one whose session is in the trash or deleted shows what it loses before it
+is removed. A
+worktree made before this, or by hand, is not recorded and stays under **piayn 밖**.
+
 ### Find in session
 
 **Find in session** (Stage 2.5i): **Ctrl+F** / **⌘F** (or the open session's ⋯ menu > 세션에서 찾기) opens a find bar

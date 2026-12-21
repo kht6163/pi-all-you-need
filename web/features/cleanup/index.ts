@@ -1,5 +1,6 @@
 // What deleting loses with a worktree and the archived sessions' cleanup (Stage 6.0k, D333; 6.0l, D334; React since
-// Stage 8.2j, D418). Registers: the delete confirmation's lines (hook deleteConfirm 6), the project delete's look for
+// Stage 8.2j, D418). Registers: the delete confirmation's lines (hook deleteConfirm 6; 39 since Stage 12.9c: how many
+// worktrees go with it, the ones agents made among them), the project delete's look for
 // Settings > Projects (web/features/projects imports ./lines.ts), the sheet (#cu-sheet, its
 // inside a lazy chunk) with its layer's occasions, and its ways in: Settings > Projects' card under the project list
 // (a part of slot settingsProjects at 26 since 8.5k) and the launcher (86).
@@ -30,6 +31,11 @@ function deleteLines(s: { id: string; worktree?: { branch?: string } } | null, a
   for (let i = 0; i < 3; i++) add(got.then((out) => out[i] ?? (() => null)));
 }
 
+/** (Stage 12.9c, D662) hook deleteConfirm 39: ./lines.ts cleanupMadeLine (how many worktrees go at the trash's end), for any session. */
+function madeLine(s: { id: string } | null, add: (p: Promise<unknown>) => void): void {
+  if (s && s.id) add(lines().then((m) => m.cleanupMadeLine(s.id)).catch(() => null));
+}
+
 part("layers", CleanupSheet, { order: 40 }); // (Stage 8.9g, D438)
 
 /** Settings > Projects: the card under the project list (a slot part of the tab since Stage 8.5k). */
@@ -40,6 +46,7 @@ contribute("settingsProjects", { order: 26, Component: CuCardPart });
 
 if (page.has("on")) {
   hook("deleteConfirm", 6, deleteLines);
+  hook("deleteConfirm", 39, madeLine);
   entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { page.leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space orphans parent team members subagents" }));
   overlay("cleanup", () => closeCleanup(), { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 });
 }

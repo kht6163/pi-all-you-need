@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
@@ -169,4 +169,55 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
       expect([existsSync(live.outer), branches(root).includes(`piayn/${live.id}`)]).toEqual([true, true]);
     }, 120_000);
   }
+
+  // (Stage 12.9c, D662) a worktree an agent made itself (its bash's `git worktree add`, recorded on its session by
+  // src/worktree-track.ts: meta.madeWorktrees) is in the group `agent` with its owner, not outside piayn; one made by
+  // hand (no record) stays outside piayn. Its owner live: clean, removable; with changes, manual. Its owner in the trash:
+  // its loss shown (confirm). Its `made` branch is a branch row with its owner. GET /api/cleanup/session-worktrees says
+  // how many worktrees a session's delete takes along (its own piayn one, the ones it made, its subagents').
+  test("local: the worktrees an agent made (group agent, its owner; a subagent's too) and how many a delete takes", async () => {
+    const root = repo(join(tmp, "agent-proj"));
+    const pid = String((await c.post("/api/projects", { path: root })).j.id);
+    const lead = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    await runTools(c, lead, "STUB_BASH:git status"); // (the repository's first look: its baseline)
+    const made = `${root}-made`, hand = `${root}-hand`;
+    const [t] = await runTools(c, lead, `STUB_BASH:git worktree add -q -b agent/made ${made}`);
+    expect(t.status).toBe("done");
+    hostGit(root, ["worktree", "add", "-q", "-b", "by-hand", hand, "HEAD"]);
+    const look = async () => (await c.get(`/api/cleanup/git?project=${pid}`)).j;
+    let g = await poll("the agent's worktree in its group", async () => { const x = await look(); return x.worktrees.some((w: any) => w.group === "agent") ? x : undefined; }, { ms: 20_000 });
+    const rowOf = (x: any, p: string) => x.worktrees.find((w: any) => w.path === p);
+    expect(g.worktrees.map((w: any) => [w.path, w.group, w.owner?.id ?? null, w.owner?.state ?? null, w.remove])).toEqual([
+      [made, "agent", lead, "live", "clean"],
+      [hand, "outside", null, null, "clean"],
+    ]);
+    const br = (x: any, n: string) => x.branches.find((b: any) => b.name === n);
+    expect([br(g, "agent/made")?.owner?.id, br(g, "agent/made")?.agent, br(g, "agent/made")?.remove, br(g, "by-hand")]).toEqual([lead, true, "checked_out", undefined]);
+    // a subagent's own: in the group too, its owner the subagent; the lead's delete counts it
+    const [sp] = await runTools(c, lead, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "wt-sa", message: "hi" })}`);
+    const sa = /\(session (\d+)/.exec(String(sp.output))?.[1] ?? "";
+    expect(sa).not.toBe("");
+    await pollState(c, sa, (s) => !s.busy && s, { ms: 20_000 });
+    const saWt = `${root}-sa`;
+    await runTools(c, sa, `STUB_BASH:git worktree add -q ${saWt}`);
+    g = await poll("the subagent's worktree", async () => { const x = await look(); return rowOf(x, saWt)?.group === "agent" ? x : undefined; }, { ms: 20_000 });
+    expect(rowOf(g, saWt).owner.id).toBe(sa);
+    const count = async (id: string) => (await c.get(`/api/cleanup/session-worktrees?id=${id}`)).j;
+    expect(await count(lead)).toEqual({ own: 0, made: 1, children: { own: 0, made: 1 }, members: [] });
+    expect(await count(sa)).toEqual({ own: 0, made: 1, children: { own: 0, made: 0 }, members: [] });
+    const other = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
+    expect(await count(other)).toEqual({ own: 1, made: 0, children: { own: 0, made: 0 }, members: [] });
+    expect([(await c.get("/api/cleanup/session-worktrees?id=x")).status, (await c.get("/api/cleanup/session-worktrees?id=999999")).status]).toEqual([400, 404]);
+    // with changes: manual while its owner is live; the owner in the trash: confirm, and a forced removal takes it and
+    // its made branch (no commit of its own: D601)
+    writeFileSync(join(made, "a.txt"), "changed\n");
+    g = await look();
+    expect([rowOf(g, made).remove, rowOf(g, made).why]).toEqual(["manual", "changes"]);
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    g = await look();
+    expect([rowOf(g, made).group, rowOf(g, made).owner.state, rowOf(g, made).remove]).toEqual(["agent", "trash", "confirm"]);
+    const r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, made).key, head: rowOf(g, made).head }], force: true });
+    expect([r.status, r.j.done.length, r.j.stayed]).toEqual([200, 1, []]);
+    expect([existsSync(made), branches(root).includes("agent/made"), branches(root).includes("by-hand")]).toEqual([false, false, true]);
+  }, 120_000);
 });

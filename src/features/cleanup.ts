@@ -25,7 +25,7 @@
  * gone since Stage 7.0d, D377.)
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
-import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
+import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
@@ -38,6 +38,9 @@ import { lookTmp, removeSessionTmp, sessionTmpDir, tmpSessionIds, type TmpLook }
 import { WORKTREE_REMOVE_MS, withRepoGate, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, RouteFn } from "./route.ts";
 import { removeSessionWorktree } from "./worktree.ts";
+import { SubagentsDoc } from "../subagents.ts";
+import { TeamDoc } from "../teams.ts";
+import { WorkflowDefsDoc, WorkflowDoc } from "../workflows.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
 export const LOOK_PARALLEL = 3;
@@ -77,6 +80,13 @@ export function orphanOf(m: any, pm: any): Orphan | undefined {
   if (!pm?.createdAt || pm.deletedAt) return { why: "parent_deleted", parent, kind };
   if (kind === "member" && p.ended) return { why: "team_ended", parent, kind };
   return undefined;
+}
+
+/** (Stage 12.9c) A meta's made worktree records not gone (src/worktree-track.ts MadeWorktree), as the git look takes them. */
+export function madeRecords(m: any): GitMade[] {
+  const l = Array.isArray(m?.madeWorktrees) ? m.madeWorktrees : [];
+  return l.filter((x: any) => x && !x.gone && typeof x.common === "string" && typeof x.admin === "string" && typeof x.mark === "string")
+    .map((x: any) => ({ common: x.common, admin: x.admin, at: Number(x.at) || 0, mark: x.mark, ...(typeof x.made === "string" ? { made: x.made } : {}) }));
 }
 
 const KEY = /^[0-9a-f]{16}$/, TIP = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -233,6 +243,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     const now = Date.now();
     const sessions: GitSession[] = [];
     const wtOf = (w: any) => (w && typeof w.path === "string" && typeof w.branch === "string" && !w.shared ? { path: w.path, branch: w.branch, ...(typeof w.made === "string" ? { made: w.made } : {}) } : undefined);
+    const madeOf = (m: any) => { const l = madeRecords(m); return l.length ? { made: l } : {}; };
     let cursor: any;
     for (let pages = 0; pages < 100_000; pages++) {
       const c0 = cursor;
@@ -245,13 +256,13 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (m.deletedAt) {
           const it = items[id], w = wtOf(it?.worktree ?? m.worktree);
           const inTrash = !!it && trashState(it, now) === "trash";
-          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)) });
+          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m) });
           continue;
         }
         const w = wtOf(m.worktree);
         const conv = await getSession(agent, id);
         const cwd = conv ? (await conv.agent(context).catch(() => undefined))?.cwd : undefined;
-        sessions.push({ id, title, state: "live", ...(w ? { worktree: w } : {}), holds: !!w, ...(typeof cwd === "string" ? { cwd } : {}) });
+        sessions.push({ id, title, state: "live", ...(w ? { worktree: w } : {}), holds: !!w, ...(typeof cwd === "string" ? { cwd } : {}), ...madeOf(m) });
       }
       if (!page.next) break;
       cursor = page.next;
@@ -263,6 +274,37 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       return { id, title: maskAll(m.title || "") || "(untitled)", state };
     };
     return { sessions, owner };
+  };
+  /**
+   * (Stage 12.9c, D662) How many worktrees a session's delete takes along at its trash's end: its own (piayn's, not one
+   * it shares) and the ones it made (its records not gone); its children's the same, the children its delete takes as
+   * the delete does (a top-level session's: the subagents its record names, src/features/subagents.ts, and the workflow
+   * nodes and pruned runs' sessions, src/features/workflows.ts — live ones); its team members' each (the web picks the
+   * ones GET /team says go with it: inWorktree, the delete's own test).
+   */
+  const deleteCount = async (id: string) => {
+    const m = await metaOf(id);
+    if (!m?.createdAt || m.deletedAt) return undefined;
+    const own = (x: any) => (x?.worktree && typeof x.worktree.path === "string" && !x.worktree.shared ? 1 : 0);
+    const live = async (sid: string) => { const x = await metaOf(sid); return x?.createdAt && !x.deletedAt && (await getSession(agent, sid)) ? x : undefined; };
+    const children = { own: 0, made: 0 }, members: { id: string; own: number; made: number }[] = [];
+    if (!m.parent) {
+      const ids = new Set<string>();
+      const sub: any = await agent.harness.snapshot(SubagentsDoc, Number(id) as any, context).catch(() => undefined);
+      for (const r of Object.values((sub?.agents ?? {}) as Record<string, any>)) if (NUM_ID.test(String(r?.sessionId))) ids.add(String(Number(r.sessionId)));
+      const wf: any = await agent.harness.snapshot(WorkflowDoc, Number(id) as any, context).catch(() => undefined);
+      const defs: any = await agent.harness.snapshot(WorkflowDefsDoc, Number(id) as any, context).catch(() => undefined);
+      for (const s of defs?.pruned ?? []) if (NUM_ID.test(String(s))) ids.add(String(Number(s)));
+      for (const run of Object.values((wf?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (NUM_ID.test(String(s))) ids.add(String(Number(s)));
+      for (const sid of ids) { const x = await live(sid); if (x) { children.own += own(x); children.made += madeRecords(x).length; } }
+      const team: any = await agent.harness.snapshot(TeamDoc, Number(id) as any, context).catch(() => undefined);
+      for (const r of Object.values((team?.members ?? {}) as Record<string, any>)) {
+        if (r?.deletedAt || !NUM_ID.test(String(r?.sessionId))) continue;
+        const x = await live(String(Number(r.sessionId)));
+        if (x) members.push({ id: String(Number(r.sessionId)), own: own(x), made: madeRecords(x).length });
+      }
+    }
+    return { own: own(m), made: madeRecords(m).length, children, members };
   };
   /** (Stage 11.9v) A project of a git request (404 no_such_project) and its backend (409 project_unavailable: its host). */
   const gitProject = (pid: unknown) => {
@@ -346,13 +388,13 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         return json(200, { done, stayed });
       }
       // (Stage 11.9v, D604) GET /api/cleanup/git?project=<id> -> {project, ms, worktrees: [{key, path (relative to the
-      // root when inside it), group: nested | piayn | outside, owner?: {id, title, state: live | trash | deleted}, branch?,
+      // root when inside it), group: nested | piayn | agent (12.9c) | outside, owner?: {id, title, state: live | trash | deleted}, branch?,
       // head?, detached?, loss: {changes, env, unknown, inner, locked} | null (its own and every worktree's inside it),
       // bytes | null, locked: {reason?} | null, remove: clean | confirm | manual | in_use, why?: changes | locked | unknown
       // (manual's), unlock? (a locked one's terminal line)}], records: {prunable, locked: [{path, reason?, unlock}], gone:
       // [{id, title}] (a live session's own folder gone: its banner)}, branches: [{name, tip, unique | null, last: {subject,
       // at} | null, owner?, why: unused | owner_gone | no_worktree, remove: safe | confirm | checked_out | manual, where?,
-      // unlock?}], unknown: [why], more} (at most GIT_ITEMS_MAX of each). POST {project, worktrees?: [{key, head}], branches?:
+      // unlock?, agent? (12.9c: a record's made branch)}], unknown: [why], more} (at most GIT_ITEMS_MAX of each). POST {project, worktrees?: [{key, head}], branches?:
       // [{name, tip}], prune?: true, force?: true} (looked at again: src/cleanup-git.ts actGit) -> {done: [{key} | {name} |
       // {prune}], stayed: [{key | name | prune, why: moved | in_use | dirty | locked | checked_out | commits | not_offered |
       // look_failed | failed, message?}]}; 400 bad_cleanup, 404 no_such_project.
@@ -374,6 +416,16 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         const out = await withRepoGate(b, p.path, () => actGit(b, p.path, home, pick, { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL, slowMs: WORKTREE_REMOVE_MS }));
         log(`cleanup of project ${body.project}'s worktrees and branches: ${out.done.length} done, ${out.stayed.length} stayed${pick.force ? " (forced where offered)" : ""}`);
         return json(200, out);
+      }
+      // (Stage 12.9c, D662) GET /api/cleanup/session-worktrees?id=<session> -> {own, made, children: {own, made},
+      // members: [{id, own, made}]} (deleteCount above: the delete confirmation's line); 400 bad_cleanup, 404 no_such_session.
+      if (url.pathname === "/api/cleanup/session-worktrees") {
+        if (req.method !== "GET") return json(405, { error: "method not allowed" });
+        const id = url.searchParams.get("id") ?? "";
+        if (!NUM_ID.test(id)) return json(...refusalReply(refuse(Refusal, "bad_cleanup", "send ?id=<session id>", { status: 400 }), "none"));
+        const n = await deleteCount(String(Number(id)));
+        if (!n) return json(...refusalReply(refuse(Refusal, "no_such_session", "no such session", { status: 404, params: { session: id } }), "none"));
+        return json(200, n);
       }
       // (Stage 11.2d, D568) GET /api/cleanup/orphans -> {sessions: [{id, title, projectId, updatedAt, kind: member |
       // subagent, why: parent_deleted | team_ended, name?, parent: {id, title? (its meta still there), trash? (restorable

@@ -38,6 +38,28 @@ export function cleanupDeleteLines(s: { id: string; worktree?: { branch?: string
   const me = cleanupAsk(`/api/sessions/${encodeURIComponent(s.id)}/worktree`, "no_worktree"), soon = cleanupSoon(me);
   for (let i = 0; i < 4; i++) add(soon.then(() => () => { const l = cleanupSessionLines(me.r)[i]; return l ? line(l) : null; }));
 }
+/**
+ * (Stage 12.9c, D662) hook deleteConfirm 39: how many worktrees go with the session at its trash's end (GET
+ * /api/cleanup/session-worktrees: its own, the ones its commands made, its subagents' and workflow nodes'; its team
+ * members' only for the ones GET /team says work in its worktree, inWorktree: the delete's own test) — removed forced,
+ * uncommitted changes too (the user's decision Q1, 2026-12-21). One warning line, with the agents' made ones apart;
+ * none when there is none or the look failed.
+ */
+export async function cleanupMadeLine(id: string): Promise<(() => [string, string]) | null> {
+  const n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : 0);
+  try {
+    const r = (await api(`/api/cleanup/session-worktrees?id=${encodeURIComponent(id)}`)) as { own?: unknown; made?: unknown; children?: { own?: unknown; made?: unknown }; members?: { id?: unknown; own?: unknown; made?: unknown }[] };
+    let count = n(r?.own) + n(r?.made) + n(r?.children?.own) + n(r?.children?.made), made = n(r?.made) + n(r?.children?.made);
+    const members = Array.isArray(r?.members) ? r.members.filter((m) => m && n(m.own) + n(m.made) > 0) : [];
+    if (members.length) {
+      const team = (await api(`/api/sessions/${encodeURIComponent(id)}/team`).catch(() => null)) as { members?: { id?: unknown; inWorktree?: unknown }[] } | null;
+      const going = new Set((Array.isArray(team?.members) ? team.members : []).filter((m) => m && m.inWorktree === true).map((m) => String(m.id)));
+      for (const m of members) if (going.has(String(m.id))) { count += n(m.own) + n(m.made); made += n(m.made); }
+    }
+    if (!count) return null;
+    return () => ["cf-warn", made ? t("cleanup.deleteWorktreesMade", { count, made }) : t("cleanup.deleteWorktrees", { count })];
+  } catch { return null; }
+}
 /** A project delete's look (deleteProject): every session's worktree, added up. */
 export const cleanupProjectAsk = (pid: string): Look => cleanupAsk(`/api/cleanup/worktrees?project=${encodeURIComponent(pid)}`);
 /** Its lines, drawn again when the answer comes. */

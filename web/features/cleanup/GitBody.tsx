@@ -15,7 +15,7 @@ import { PartSelect } from "../../ui/select.tsx";
 import { page } from "../../core/page-ref.ts";
 import { formatBytes, requestErrorText } from "../../lib/core-errors.ts";
 import { projectLabel, relTime } from "../../lib/core-sessions.ts";
-import { brCheckable, brMeta, brPick, brSub, gitBodies, gitDefaults, gitLookOf, gitTally, GROUP_KEY, GROUPS, shortPath, WHY_KEY, wtCheckable, wtLoss, wtMeta, wtPick, wtSub, type BranchRow, type GitLook, type Word, type WtRow } from "./git.ts";
+import { brCheckable, brMeta, brPick, brSub, gitBodies, gitDefaults, gitLookOf, gitTally, GROUP_KEY, GROUPS, shortPath, WHY_KEY, wtCheckable, wtLoss, wtMeta, wtPick, wtSubs, type BranchRow, type GitLook, type Word, type WtRow } from "./git.ts";
 import { cleanup, cuStep, focus, type CleanupState } from "./store.ts";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
@@ -110,7 +110,7 @@ function Path({ p }: { p: string }) {
 }
 function WtLine({ r, s, t }: { r: WtRow; s: CleanupState; t: T }) {
   const can = wtCheckable(r), on = can && !!s.picks[wtPick(r)], busy = s.step !== "list";
-  const sub = wtSub(r), meta = wtMeta(r).map((w) => say(t, w)).join(" · ");
+  const sub = wtSubs(r).map((w) => say(t, w)).join(" · "), meta = wtMeta(r).map((w) => say(t, w)).join(" · ");
   const inner = (
     <>
       <Pick id={wtPick(r)} on={on} can={can} busy={busy} />
@@ -120,7 +120,7 @@ function WtLine({ r, s, t }: { r: WtRow; s: CleanupState; t: T }) {
           {r.branch || r.detached ? <span className="cu-gbr"><Icon name="git-branch" />{r.branch || (r.head || "").slice(0, 7)}</span> : null}
           <span className="cu-gmeta">{meta}</span>
         </span>
-        <span className="cu-gsub">{say(t, sub)}</span>
+        <span className="cu-gsub">{sub}</span>
         {r.unlock ? <code className="cu-gcode">{r.unlock}</code> : null}
         {on ? wtLoss(r).map((w) => <span key={w[0]} className="cu-gloss">{say(t, w)}</span>) : null}
       </span>

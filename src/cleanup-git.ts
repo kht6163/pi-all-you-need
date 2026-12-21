@@ -22,13 +22,22 @@
 //   session's worktree any name, a piayn folder's piayn/* one; outside piayn none: not piayn's); then prune (records
 //   without a folder, not the locked ones); then the branches (update-ref -d <ref> <tip>: CAS; one with commits of its
 //   own only with `force`). The caller holds the repository gate (src/worktrees.ts withRepoGate).
+// - (Stage 12.9c, D662) A worktree outside piayn that a session of this home made itself (its meta.madeWorktrees, not
+//   gone: src/worktree-track.ts) is in the group `agent` with that session as its owner: a record matches the row whose
+//   path its admin folder's gitdir names now (<common>/worktrees/<admin>/gitdir — git rewrites it on a move) while that
+//   folder's logs/HEAD still gives the record's fingerprint (`mark`: not another worktree that took the same admin name
+//   later). Its loss: `confirm` when its owner is not live (in the trash or deleted: its end removes it forced, the user's
+//   decision Q1), else `manual` as outside piayn; its removal settles the branch the record says it made (D601). Its
+//   `made` branch is a branch row with its owner (`agent`). One that is not recorded stays outside piayn.
 // Paths, branch names and subjects are the repository's text: masked. A path inside the root is shown relative to it.
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { maskAll, maskClip } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { projectKeyOs, sameKey, withinKey } from "./platform/path-key.ts";
 import { git } from "./project-runner.ts";
 import { WORKTREES_DIR } from "./worktree-gone.ts";
+import { gitdirFolder, markOf } from "./worktree-track.ts";
 import { branchVerdict, listWorktrees, lookNested, removeChecked, type RemoveErrorCode, type WtBackend, type WtEntry } from "./worktree-life.ts";
 import { folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "./worktree-loss.ts";
 
@@ -41,18 +50,24 @@ export type GitOwner = { id: string; title?: string; state: GitOwnerState };
  * A session of this home in the project: `holds` — its worktree is still its own (a live session's; a deleted one's
  * while it is in the trash or its finish has not ended); `cwd`: a live one's folder.
  */
-export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; cwd?: string };
+export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; cwd?: string; made?: readonly GitMade[] };
+/** (Stage 12.9c) A worktree the session made itself, as its record says (src/worktree-track.ts MadeWorktree, not gone). */
+export type GitMade = { common: string; admin: string; at: number; mark: string; made?: string };
+/** The made records a look reads at most (each: two small files). */
+export const MADE_LOOK_MAX = 200;
 export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined> };
 
 export type GitLoss = { changes: number; env: number; unknown: boolean; inner: number; locked: number };
 export type WtRow = {
-  key: string; path: string; group: "nested" | "piayn" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
+  key: string; path: string; group: "nested" | "piayn" | "agent" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
   loss: GitLoss | null; bytes: number | null; locked: { reason?: string } | null;
   remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
   why: "unused" | "owner_gone" | "no_worktree"; remove: "safe" | "confirm" | "checked_out" | "manual"; where?: string; unlock?: string;
+  /** (Stage 12.9c) a branch its owner's command made with a worktree it made (that record's `made`) */
+  agent?: true;
 };
 export type GitRecords = { prunable: number; locked: { path: string; reason?: string; unlock: string }[]; gone: { id: string; title: string }[] };
 export type GitLook = { worktrees: WtRow[]; records: GitRecords; branches: BranchRow[]; unknown: string[]; more: boolean };
@@ -76,6 +91,28 @@ function pathsOf(r: WtBackend, root: string) {
   const inside = (p: string, d: string) => (withinKey(os, p, d) || P.within(p, d)) && !same(p, d);
   const shown = (p: string) => maskAll(same(p, root) ? "." : inside(p, root) ? P.rel(root, p) : p);
   return { P, same, inside, shown };
+}
+
+/** A small file's text where the repository is (this computer, or an SSH host's file helper), or undefined. */
+async function readSmall(r: WtBackend, path: string): Promise<string | undefined> {
+  if (r.kind === "local") return readFile(path, "utf8").then((s) => s.slice(0, 4096), () => undefined);
+  const x: any = await r.fs?.call("readTextFile", [path]).catch(() => undefined);
+  return x?.ok && typeof x.value === "string" ? x.value.slice(0, 4096) : undefined;
+}
+/**
+ * (Stage 12.9c) The sessions' made records by the folder each names now: its admin folder's gitdir, kept only while the
+ * folder's logs/HEAD gives the record's mark (above). At most MADE_LOOK_MAX records, the newest first.
+ */
+async function madeByPath(r: WtBackend, home: GitHome): Promise<{ path: string; s: GitSession; m: GitMade }[]> {
+  const P = r.path ?? POSIX_PATHS;
+  const all = home.sessions.flatMap((s) => (s.made ?? []).map((m) => ({ s, m }))).sort((a, b) => b.m.at - a.m.at).slice(0, MADE_LOOK_MAX);
+  const found = await Promise.all(all.map(async ({ s, m }) => {
+    const admin = P.join(m.common, "worktrees", m.admin);
+    const [gitdir, logs] = await Promise.all([readSmall(r, P.join(admin, "gitdir")), readSmall(r, P.join(admin, "logs", "HEAD"))]);
+    const path = gitdirFolder(gitdir, P);
+    return path && markOf(logs, m.at) === m.mark ? { path, s, m } : undefined;
+  }));
+  return found.filter((x): x is NonNullable<typeof x> => !!x);
 }
 
 const sumLoss = (own: WorktreeLoss | null, n: Awaited<ReturnType<typeof lookNested>> | null): GitLoss => {
@@ -107,6 +144,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
   const liveOwn = (path: string) => home.sessions.find((s) => s.holds && s.worktree && same(s.worktree.path, path));
   const ownerOf = (s: GitSession): GitOwner => ({ id: s.id, title: s.title, state: s.state });
   const piaynDir = P.join(root, WORKTREES_DIR);
+  const made = home.sessions.some((s) => s.made?.length) ? await madeByPath(r, home) : [];
   const rows: WtFull[] = [];
   for (let i = 0; i < others.length; i++) {
     const e = others[i]!, kind = kinds[i];
@@ -130,7 +168,11 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
       const m = /^(\d+)(?:-\d+)?$/.exec(P.basename(e.path));
       owner = sameOwner ? ownerOf(sameOwner) : m ? await home.owner(String(Number(m[1]))) : undefined;
       settle = branch?.startsWith("piayn/") ? branch : sameOwner?.worktree?.made === branch ? branch : undefined;
-    } else group = "outside";
+    } else {
+      const rec = made.find((x) => same(x.path, e.path));
+      if (rec) { group = "agent"; owner = ownerOf(rec.s); settle = rec.m.made && rec.m.made === branch ? branch : undefined; }
+      else group = "outside";
+    }
     rows.push({
       key: rowKey(e.path), path: shown(e.path), group, ...(owner ? { owner } : {}), ...(branch ? { branch: maskAll(branch) } : {}),
       ...(e.head ? { head: e.head } : {}), ...(e.detached ? { detached: true as const } : {}),
@@ -138,7 +180,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
       remove: "manual", why: "unknown", abs: e.path, ...(settle ? { settle } : {}),
     });
   }
-  const order = { nested: 0, piayn: 1, outside: 2 } as const;
+  const order = { nested: 0, piayn: 1, agent: 2, outside: 3 } as const;
   rows.sort((a, b) => order[a.group] - order[b.group] || byName(a.path, b.path));
   const more = rows.length > GIT_ITEMS_MAX;
   const shownRows = rows.slice(0, GIT_ITEMS_MAX).filter((x) => !o.keys || o.keys.has(x.key));
@@ -152,7 +194,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
     const l = looked[i];
     if (l) { x.loss = l.loss; x.bytes = l.bytes; }
     const inUse = home.sessions.some((s) => s.state === "live" && s.cwd && (same(s.cwd, x.abs) || inside(s.cwd, x.abs)));
-    const forceable = (x.group === "nested" || x.group === "piayn") && !!x.owner && x.owner.state !== "live";
+    const forceable = x.group !== "outside" && !!x.owner && x.owner.state !== "live";
     delete x.why;
     if (inUse) x.remove = "in_use";
     else if (x.locked) { x.remove = "manual"; x.why = "locked"; x.unlock = unlockLine(P, root, x.abs, false); }
@@ -170,6 +212,9 @@ async function lookBranches(r: WtBackend, root: string, home: GitHome, entries: 
   const { P, same, shown } = pathsOf(r, root);
   const madeOf = new Map<string, GitSession>();
   for (const s of home.sessions) if (s.worktree?.made) madeOf.set(s.worktree.made, s);
+  // (Stage 12.9c) the branches the sessions' commands made with a worktree (a record's `made`)
+  const agentMade = new Set<string>();
+  for (const s of home.sessions) for (const m of s.made ?? []) if (m.made && !madeOf.has(m.made)) { madeOf.set(m.made, s); agentMade.add(m.made); }
   const extra = [...madeOf.keys()].filter((b) => !b.startsWith("piayn/")).slice(0, GIT_ITEMS_MAX).map((b) => `refs/heads/${b}`);
   const res = await git(r, root, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(subject)", "refs/heads/piayn/", ...extra], { maxBytes: 4 * 1024 * 1024 });
   if (res.code !== 0 || res.truncated || res.timedOut) return { rows: [], unknown: ["git for-each-ref failed"], more: false };
@@ -182,11 +227,13 @@ async function lookBranches(r: WtBackend, root: string, home: GitHome, entries: 
     const sess = madeOf.get(name) ?? (() => { const m = /^piayn\/(\d+)(?:-\d+)?$/.exec(name); return m ? home.sessions.find((s) => s.id === String(Number(m[1]))) : undefined; })();
     const idOf = /^piayn\/(\d+)(?:-\d+)?$/.exec(name)?.[1];
     const owner: GitOwner | undefined = sess ? { id: sess.id, title: sess.title, state: sess.state } : idOf ? await home.owner(String(Number(idOf))) : undefined;
-    const why: BranchRow["why"] = owner?.state === "live" ? (sess?.worktree && sess.holds ? "unused" : "no_worktree") : "owner_gone";
+    const agent = agentMade.has(name);
+    const why: BranchRow["why"] = owner?.state === "live" ? (!agent && sess?.worktree && sess.holds ? "unused" : "no_worktree") : "owner_gone";
     rows.push({
       name: maskAll(name), tip: tip!, unique: null, last: { subject: maskClip(subject.join("\0"), 200), at: Number(at) || 0 }, ...(owner ? { owner } : {}), why,
       remove: holder ? "checked_out" : "manual",
       ...(holder ? { where: shown(holder.path), ...(holder.locked && missing.has(holder.path) ? { unlock: unlockLine(P, root, holder.path, true) } : {}) } : {}),
+      ...(agent ? { agent: true as const } : {}),
       look: !holder && (!o.names || o.names.has(name)),
     });
   }
