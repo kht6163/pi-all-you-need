@@ -34,11 +34,14 @@ import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { badRequestId, isJsonObject, OBJECT_REQUIRED, Refusal, refusalBody, refusalReply, refuse } from "../refusal.ts";
 import { stubEnv } from "../stub-env.ts";
+import type { WorktreeWindows } from "../worktree-track.ts";
 
 export type ShellRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
   projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** (Stage 12.9a, D662) a command is a window of the worktree tracking (src/worktree-track.ts). */
+  track?: WorktreeWindows;
 };
 
 /** (Stage 5.0v) The request ids of a session's commands kept in memory to answer a retry (the newest ones). */
@@ -74,7 +77,7 @@ type Running = {
   done: Promise<void>; ended: () => void;
 };
 
-export function registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState, refreshState }: ShellRouteDeps): void {
+export function registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState, refreshState, track }: ShellRouteDeps): void {
   const timeoutMs = Number(stubEnv("PIAYN_SHELL_TIMEOUT_MS")) > 0 ? Number(stubEnv("PIAYN_SHELL_TIMEOUT_MS")) : SHELL_TIMEOUT_MS;
   /** By the conversation's numeric id ("07" and "7" are one session). */
   const running = new Map<string, Running>();
@@ -129,6 +132,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       // made on its host by its helper (none when that fails: the command runs as before)
       const tmp = p.host ? ((await b.tmp?.env(String(conv.id)).catch((e: any) => { log(`session ${conv.id}: its temporary folder on the host: ${errLine(e)}`); return undefined; })) ?? {}) : sessionTmpEnv(p.path, String(conv.id), { log });
       const all = { ...tmp, ...env };
+      await track?.open(`shell:${r.id}`, String(conv.id), "shell", r.command);
       const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal, ...(Object.keys(all).length ? { env: all } : {}) });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
@@ -136,6 +140,8 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       // (a stop before the command started: run() rejects with "aborted")
       if (r.stopped) return { ...base, status: "stopped", code: null, ms: Date.now() - t0, output: "" };
       return { ...base, status: "failed", code: null, ms: Date.now() - t0, output: "", error: errLine(e, 500, { exec: true }) };
+    } finally {
+      await track?.close(`shell:${r.id}`);
     }
   }
 

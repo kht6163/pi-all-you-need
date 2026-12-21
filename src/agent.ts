@@ -310,6 +310,11 @@ export type AgentOptions = {
   runGoalCheck?: (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => Promise<{ code: number | null; output: string; timedOut: boolean; gone?: true }>;
   /** (Stage 11.9x, D606) Whether a session's worktree folder is gone (deleted outside piayn, D605): the todo waking then only notes it. Absent: a tool result saying so is all it sees. */
   worktreeGone?: (t: { conversationId: string; projectId?: string | null; cwd: string }) => Promise<boolean>;
+  /**
+   * (Stage 12.9a, D662) The worktrees agents make themselves (src/worktree-track.ts): each bash call (a script's nested
+   * ones too) is a window, opened before it runs and closed after; a run's end settles an SSH host's. Absent: none recorded.
+   */
+  worktreeTrack?: import("./worktree-track.ts").WorktreeWindows;
   /** How long a goal check may run (default goals.ts CHECK_TIMEOUT_MS; tests shorten it). */
   goalTimeoutMs?: number;
   /** Called after the goal hook changed a session's goal (the server pushes the new state to its open streams). */
@@ -1402,6 +1407,8 @@ export async function openAgent(opts: AgentOptions) {
   // or an edit that worked gets the errors it added to its file appended (src/lsp/tool.ts afterEdit), inside its lock.
   const lspTools = opts.lsp ? createLspTools(opts.lsp) : undefined;
   const lspChecked = <T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T => withLspCheck(tool, lspTools, () => ext.isEnabled(LSP_EXTENSION));
+  /** (Stage 12.9a) A bash call's window key: the session and the call (a script's nested call has its own id). */
+  const bashWindow = (call: any, api: any): string => `bash:${api?.conversationId}:${call?.parent?.callId ?? ""}:${call?.id ?? call?.callId ?? ""}`;
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any, queueMove.task as any, GoalCheckTask as any, TodoNudgeTask as any],
@@ -1415,6 +1422,8 @@ export async function openAgent(opts: AgentOptions) {
       // before storage and the call marked (models.ts); the args check also covers nested calls (a script's tools.*
       // calls, checked with their final arguments). Logged without the value.
       beforeTool: async (call: any, api: any) => {
+        // (Stage 12.9a, D662) a bash call is a window of the worktree tracking (closed by afterTool, which a block's result passes too)
+        if (call?.name === "bash" && opts.worktreeTrack) await opts.worktreeTrack.open(bashWindow(call, api), String(api?.conversationId), "bash", String(call?.arguments?.command ?? ""));
         const inner = call?.parent ? " (nested in codemode)" : "";
         if (call?.[SECRET_REFUSED] || containsKnownSecretDeep(call?.arguments ?? {})) {
           opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
@@ -1447,14 +1456,15 @@ export async function openAgent(opts: AgentOptions) {
       // value for the script is built from this masked result, so a script never sees a known secret either.
       // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see readCutTail)
       // (Stage 6.2x, D346) bash's in the output array pi-durable gave: it keeps its notice of a cut output (keepOutput)
-      afterTool: (call: any, result: any, api: any) => {
+      afterTool: async (call: any, result: any, api: any) => {
+        if (call?.name === "bash" && opts.worktreeTrack) await opts.worktreeTrack.close(bashWindow(call, api)); // (Stage 12.9a, D662)
         workGate.ran(String(api?.conversationId), call, result); // (Stage 11.9x, D606: a call that ran counts for plan first)
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         const masked = readCutTail(call, maskExecDeep(result)); // output, details and diagnostics
         // (Stage 11.2b, D566) a call a server restart cut off: a note that it may be checked and run again (src/restart-note.ts)
         return withRestartNote(call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
       },
-    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return (await goalYield(answer, api, hookCtx)) ?? todoYield(api); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
+    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); void opts.worktreeTrack?.settle(String(api?.conversationId)); progressSeen(api?.conversationId, answer); return (await goalYield(answer, api, hookCtx)) ?? todoYield(api); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts
     // (Stage 12.8a, D660) the system prompt and tools as at the last redraw, rule sections as notes: src/stable-request.ts.
     // Before the recall note (it changes only the summary's text) and the cache keeper's wrap (it warms what was sent).

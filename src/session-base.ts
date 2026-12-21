@@ -115,6 +115,10 @@ export const context = BACKGROUND_CONTEXT;
 //   subagent spawn {checks} or a read-only workflow node's (src/workflow-graph.ts normalizeChecks: at most 8, trimmed,
 //   each once). The read_only tool guard lets a bash command through when it is one of them (src/plan.ts
 //   blockedReadOnly), the read_only section lists them. Never changed; a fork starts without.
+// - madeWorktrees: (Stage 12.9a, D662) the worktrees the session's own commands made (its bash calls, a script's nested
+//   ones, its background tasks, its "!cmd"), as src/worktree-track.ts saw them: not piayn's own (meta.worktree). Written
+//   apart from its run, on a deleted session's meta too; a fork, a subagent and a team member start without (each child
+//   records what it made itself).
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -123,7 +127,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
 /** (Stage 11.9t, D601) `made`: the branch piayn made for it (at attach; a rename by nameBranch follows, the branch picker's switch does not) — the one its removal may delete. */
 export type SessionWorktree = { path: string; branch: string; source: string; made?: string; shared?: true; owner?: string; copied?: { path: string; size: number; mtimeMs: number }[] };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; setupPending?: { command: string; at: number }; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string }; speed?: "fast" | "ultrafast"; checks?: string[] }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; setupPending?: { command: string; at: number }; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string }; speed?: "fast" | "ultrafast"; checks?: string[]; madeWorktrees?: import("./worktree-track.ts").MadeWorktree[] }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",

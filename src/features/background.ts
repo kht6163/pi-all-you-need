@@ -94,6 +94,7 @@ import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { stubEnv } from "../stub-env.ts";
 import { goneWorktree } from "../confined-env.ts";
 import { worktreeGoneText } from "../worktree-gone.ts";
+import type { WorktreeWindows } from "../worktree-track.ts";
 
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 
@@ -145,6 +146,8 @@ export type BackgroundDeps = {
   pgids?: string;
   /** (Stage 10.9g, D541) the CPU looks (tests: their own); absent: one of the server's. */
   cpu?: BgCpu;
+  /** (Stage 12.9a, D662) a task is a window of the worktree tracking (src/worktree-track.ts) from its spawn to its end. */
+  track?: WorktreeWindows;
 };
 
 export class BackgroundTasks {
@@ -402,8 +405,10 @@ export class BackgroundTasks {
       if (this.closing) throw new Error("the server is stopping");
       if (!b.spawn) throw new Error("this project cannot run background tasks");
       const env = { ...place.tmp, ...o.env };
+      await this.deps.track?.open(`bg:${rec.id}`, sid, "background", command);
       proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(Object.keys(env).length ? { env } : {}) });
     } catch (e: any) {
+      void this.deps.track?.close(`bg:${rec.id}`);
       Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
       this.save();
       this.changed(sid);
@@ -474,6 +479,7 @@ export class BackgroundTasks {
   }
   private finish(live: Live, code: number | null): void {
     this.freeSlot(live.rec.id); // (Stage 10.9g, D542: the next heavy one starts)
+    void this.deps.track?.close(`bg:${live.rec.id}`);
     live.quiet?.stop();
     live.unwatch?.();
     live.out.end();

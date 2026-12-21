@@ -546,6 +546,22 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     } finally { expect((await c.post("/api/extensions", { id: "teams", on: null })).status).toBe(200); }
   }, 60000);
 
+  // (Stage 12.9a, D662) a task is a window of the worktree tracking: what it made is recorded on its session (the log
+  // line comes after the meta's commit; its fields: tests/unit-worktree-track.test.ts, tests/bash-tool.test.ts)
+  test.skipIf(!Bun.which("git"))("a worktree a task makes is recorded on its session", async () => {
+    const { hostGitFor } = await import("./helpers/git.ts");
+    const R = join(tmp, "bg-repo");
+    mkdirSync(R, { recursive: true });
+    const git = hostGitFor(tmp);
+    git(R, ["init", "-q"]);
+    git(R, ["commit", "-q", "--allow-empty", "-m", "init"]);
+    const pr = (await c.post("/api/projects", { path: R })).j;
+    const id = await newSession(c, { projectId: pr.project?.id ?? pr.id });
+    const tid = idOf(await call({ action: "start", command: `git worktree add -q -b feat/bg ${join(tmp, "bg-made")}` }, id));
+    await waitLog(s, `background task ${tid} exited with code 0`);
+    await waitLog(s, `session ${id} made worktree bg-made with its branch (background)`);
+  }, 40000);
+
   test("a deleted session's task is killed", async () => {
     const gone = await newSession(c, { projectId: pid });
     const g = await task(idOf(await call({ action: "start", command: "sleep 60" }, gone)), gone);

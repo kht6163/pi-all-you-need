@@ -243,3 +243,71 @@ describe("keepOutput (Stage 6.2x, D346)", () => {
     expect(seen).toEqual([{ severity: "warn", code: "other", message: "kept" }]);
   });
 });
+
+// (Stage 12.9a, D662) the worktrees the agent's bash makes (src/worktree-track.ts) through the real hooks (in-process
+// agent, a real repository): a bash call's window records its `git worktree add -b` on the session's meta, after the
+// call (its admin folder is there by afterTool); a script's nested bash too; a child session's (a team member's) on the
+// child's own meta, not its lead's; one entered only, or made and removed in one call, is not recorded.
+describe("worktrees the agent's bash makes (Stage 12.9a, D662)", () => {
+  test("recorded on the session that ran the command: a bash call, a script's nested one, a linked child's", async () => {
+    const { mkdirSync, realpathSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const A = await import("../src/agent.ts");
+    const { WorktreeTrack, madeWriter } = await import("../src/worktree-track.ts");
+    const { tmpHome } = await import("./helpers/env.ts");
+    const { hostGitFor } = await import("./helpers/git.ts");
+    const { poll } = await import("./helpers/poll.ts");
+    const tmp = tmpHome("piayn-bashwt-");
+    const dir = join(tmp, "repo");
+    mkdirSync(dir, { recursive: true });
+    const git = hostGitFor(tmp, { trim: true });
+    git(dir, ["init", "-q"]);
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "init"]);
+    const root = realpathSync(dir);
+    const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))) as Record<string, string>;
+    const backend: any = { kind: "local", fs: {}, run: async (argv: readonly string[], o: any) => {
+      const r = Bun.spawnSync([...argv], { cwd: o?.cwd ?? root, env: { ...own, HOME: tmp, ...(o?.env ?? {}) } });
+      return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString(), truncated: false, timedOut: false };
+    } };
+    const logs: string[] = [];
+    let agent: any;
+    const track = new WorktreeTrack({ place: async () => ({ root, backend, remote: false }), write: madeWriter({ harness: () => agent?.harness, log: (l) => logs.push(l) }), log: (l) => logs.push(l) });
+    agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, codeMode: "on", worktreeTrack: track });
+    try {
+      const made = async (c: any): Promise<any[]> => ((await agent.harness.snapshot(A.SessionMeta, c.id, A.context)) as any)?.madeWorktrees ?? [];
+      const idle = (c: any, _what: string) => c.waitForIdle(A.context);
+      const lead: any = await A.createSession(agent, dir);
+      await idle(lead, "a new session");
+      await A.sendMessage(lead, "STUB_BASH:git status", { choose: agent.chooseNext });  // (the first window: the repository's baseline)
+      await idle(lead, "the first call");
+      const a = join(tmp, "wt-a");
+      await A.sendMessage(lead, `STUB_BASH:git worktree add -q -b feat/a ${a}`, { choose: agent.chooseNext });
+      const one = await poll("the bash call's record", () => made(lead), { ok: (l) => l.length === 1, ms: 20_000 });
+      expect(one[0]).toMatchObject({ path: realpathSync(a), admin: "wt-a", branch: "feat/a", made: "feat/a", how: "bash", common: realpathSync(join(dir, ".git")) });
+      expect(one[0].mark).toMatch(/^[0-9a-f]{40} \d+$/);
+      await idle(lead, "the bash call");
+      // a script's nested bash call (code mode, on by default)
+      const b = join(tmp, "wt-b");
+      await A.sendMessage(lead, `STUB_CODE:const r = await tools.bash({ command: "git worktree add -q -b feat/b ${b}" }); return r;`, { choose: agent.chooseNext });
+      const two = await poll("the nested call's record", () => made(lead), { ok: (l) => l.length === 2, ms: 20_000 });
+      expect(two[1]).toMatchObject({ admin: "wt-b", made: "feat/b", how: "bash" });
+      await idle(lead, "the script");
+      // entered only, made and removed in one call: nothing more
+      await A.sendMessage(lead, `STUB_BASH:cd ${a} && git status && git worktree add -q -b brief ${join(tmp, "wt-brief")} && git worktree remove ${join(tmp, "wt-brief")}`, { choose: agent.chooseNext });
+      await idle(lead, "the entering call");
+      // a linked child (a team member): its own meta, not its lead's
+      const child: any = await A.createSession(agent, dir);
+      await child.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, child.id)).parent = { sessionId: String(lead.id), kind: "team", name: "m" }; }, A.context);
+      const c = join(tmp, "wt-c");
+      await A.sendMessage(child, `STUB_BASH:git worktree add -q -b feat/c ${c}`, { choose: agent.chooseNext });
+      const kid = await poll("the child's record", () => made(child), { ok: (l) => l.length === 1, ms: 20_000 });
+      expect(kid[0]).toMatchObject({ admin: "wt-c", made: "feat/c" });
+      await idle(child, "the child's call");
+      expect((await made(lead)).map((x) => x.admin)).toEqual(["wt-a", "wt-b"]);
+      expect(logs.filter((l) => l.includes("not written") || l.includes("failed"))).toEqual([]);
+    } finally {
+      await agent?.harness.close(A.context).catch(() => {});
+      await agent?.codemode.close().catch(() => {});
+    }
+  }, 60_000);
+});

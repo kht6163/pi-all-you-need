@@ -23,6 +23,7 @@ import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } fr
 import { worktreeCapable } from "./worktree-capable.ts"; // (whether each project can have a worktree: its default env, Stage 12.4m)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
 import { POSIX_PATHS } from "./path-flavor.ts"; // (a team member's worktree folder, Stage 11.9u)
+import { serverTrack } from "./worktree-track.ts"; // (the worktrees agents make themselves, Stage 12.9a)
 import { attachWorktree, handOverWorktree, setWorktreeClaim } from "./session-folder.ts"; // (a worktree node's worktree, Stage 12.0g)
 import type { NodeWorktreeDeps } from "./workflows.ts"; // (Stage 12.0g, D615)
 import { checkNewBranch, copyPlan, setupChoice } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
@@ -474,7 +475,10 @@ export async function serve(opts: ServeOptions) {
   const webRenderer = { renderer: setRendererHome({ dir: join(paths.data, "webtools"), pgids: paths.pgids, log, setting: () => webtools.rendererPath(), installed: () => webInstaller.pinned()?.path }), installer: webInstaller };
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
-  const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent, pgids: paths.pgids });
+  // (Stage 12.9a, D662) the worktrees agents make themselves, recorded on their sessions (src/worktree-track.ts): the
+  // windows are the agent's bash calls, background tasks and "!cmd"; an SSH host's project only while its host is ready
+  const worktreeTrack = serverTrack({ agent: () => agent, project: (id) => projects.get(id), backend: (p) => quietBackend(p), log });
+  const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent, pgids: paths.pgids, track: worktreeTrack });
   // Antigravity (Stage 9.5j, D451, src/features/antigravity.ts): the owner's agy as background tasks of its own kind
   const antigravity = antigravityService({ tasks: background.tasks, extensions, log, dataDir: paths.data, agent: () => agent, hostHome, runDir: paths.run, pgids: paths.pgids });
   // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;
@@ -577,6 +581,7 @@ export async function serve(opts: ServeOptions) {
     webSearch: webSearchDeps, // web_search's saved SearXNG (Stage 12.4h, D637)
     workflowWorktree: { check: (p) => nodeWorktrees.check(p), make: (o) => nodeWorktrees.make(o), take: (o) => nodeWorktrees.take(o), tip: (o) => nodeWorktrees.tip(o) }, // worktree nodes' worktrees (Stage 12.0g, D615); called only by a workflow, after nodeWorktrees exists
     worktreeGone, // the todo waking skips a session whose worktree folder is gone (Stage 11.9x, D606)
+    worktreeTrack, // the worktrees its bash calls make, recorded on the session (Stage 12.9a, D662)
   });
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l), mark: join(paths.data, LEGACY_SCAN_FILE) }); } finally { migrated(); }
@@ -1370,7 +1375,7 @@ export async function serve(opts: ServeOptions) {
   registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)
   const push = registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
   registerPrCreateRoutes({ sessionRoute, json, log, agent, codedError, extensions, folderOf, projects, dataDir: paths.data, gh: ghRunners, push }); // a pull request from a pushed branch (Stage 9.9f, D477-D478)
-  registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
+  registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState, track: worktreeTrack }); // "!cmd" (Stage 3.1c)
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
   registerAntigravityRoutes({ route, sessionRoute, json, log, agent, svc: antigravity.svc, extensions, registerState: sessionState.register, refreshState }); // Antigravity runs, their approval and cards (Stage 9.5j, D451)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)

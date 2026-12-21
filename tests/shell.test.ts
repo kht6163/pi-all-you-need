@@ -371,6 +371,12 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
     expect((await c.post(`/api/sessions/${wid}/shell`, { command: "pwd; cat a.txt" })).status).toBe(202);
     const st = await until("the card", () => state(wid), (x: any) => shells(x).length === 1 && !x.shell);
     expect(shells(st)[0]).toMatchObject({ status: "done", code: 0, output: `${join(R, ".piayn", "worktrees", wid)}\none\n` });
+    // (Stage 12.9a, D662) a worktree its command makes is recorded on the session (the log line after the meta's commit;
+    // its fields: tests/unit-worktree-track.test.ts); the session's own (piayn's) is not
+    expect((await c.post(`/api/sessions/${wid}/shell`, { command: `git worktree add -q -b feat/sh ${join(tmp, "sh-made")}` })).status).toBe(202);
+    await until("its card", () => state(wid), (x: any) => shells(x).length === 2 && !x.shell);
+    await waitLog(s, `session ${wid} made worktree sh-made with its branch (shell)`);
+    expect(s.log()).not.toContain(`made worktree ${wid} `);
   }, 40000);
 
   test("(5.0v) a retry with the same requestId runs the command once: while it runs (202 repeat), once it ended (200 repeat); bad ids refused", async () => {
