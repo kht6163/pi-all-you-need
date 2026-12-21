@@ -1096,7 +1096,15 @@ writeFileSync(profile + "/DevToolsActivePort", srv.port + "\\n/devtools/browser/
   test.skipIf(!chrome)("page.events (Stage 4.8b): a crashed renderer is recorded with its time, and a navigation brings the page back (what runStep's report and clean-up rely on)", async () => {
     const { page } = await shared();
     const before = page.events.length;
-    void page.send("Page.crash").catch(() => {}); // (never answered: the renderer goes)
+    // (Stage 12.8d) the renderer ends itself by chrome://kill (a SIGTERM to itself), not Page.crash: Page.crash's crash is
+    // a hardware exception that Chrome's crash handler (chrome_crashpad_handler) takes first, writing a minidump, and the
+    // renderer stays in its exit until that is done (macOS runner: state "U<E" while the handler ran at 34–57 % CPU, the
+    // notice 0.73 s after vs chrome://kill's 0.24 s, CI run 50698987738; with the handler stopped on Linux: no notice in
+    // 5 s, chrome://kill's in 20 ms). On a macOS VM 2 minutes up at load 34 the handler took over a minute: no notice in
+    // 5 s, and the dead page answered nothing until Chrome closed (holdRequests next: 60 s, run 50697394116). What is
+    // tested is the page's side (Inspector.targetCrashed for a renderer gone, page.events, a navigation back), the same
+    // for a killed renderer; Linux's core-dump wait (Stage 10.6b, launchBrowser's ulimit) was the same kind of delay
+    void page.send("Page.navigate", { url: "chrome://kill" }).catch(() => {}); // (its renderer goes before it loads)
     const end = Date.now() + 5000;
     while (!page.events.slice(before).some((e) => e.endsWith("the page's renderer crashed")) && Date.now() < end) await Bun.sleep(20);
     expect(page.events.slice(before).map((e) => e.replace(/^\S+ /, ""))).toContain("the page's renderer crashed");
