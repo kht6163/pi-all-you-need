@@ -115,6 +115,13 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
     expect((await c.post(`/api/trash/${d}/purge`, {})).status).toBe(200);
     await poll("the maker's worktree gone", () => !existsSync(my), { ms: 15_000 });
     expect(git(R, ["branch", "--list", "mk/y"]).trim()).toBe("");
+    // (Stage 12.9e, D662 D2) the lead for good: its `lx` goes though `in-lead` worked in it — that one went to the trash
+    // with it (deleted: not a session at work), purged with it
+    expect(existsSync(lx)).toBe(true);
+    const pr = await c.post(`/api/trash/${lead}/purge`, {});
+    expect([pr.status, pr.j.purged]).toEqual([200, expect.arrayContaining([lead, a])]);
+    await waitLog(srv, `session ${lead}: removed the worktree ${lx} it made (branch lead/x deleted: its commits are all in other branches)`);
+    expect(existsSync(lx)).toBe(false);
   }, 90_000);
 
   test("a bad members value: 400, nothing deleted", async () => {

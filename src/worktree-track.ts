@@ -344,6 +344,25 @@ export function madeWriter(o: { harness: () => any; log: (line: string) => void 
   };
 }
 
+/**
+ * (Stage 12.9b, D662; moved here in 12.9e) Marks `recs` gone on session `id`'s meta (a record by its common folder, admin
+ * name and fingerprint), under its lock as madeWriter writes — a deleted session's too (its meta stays until its rows
+ * are purged). The trash's finish (src/features/deleted.ts dropMade) and the cleanup sheet's removal (src/features/
+ * cleanup.ts, Stage 12.9e) write it. Never throws: a failure is logged.
+ */
+export async function markMadeGone(h: any, id: string, recs: readonly Pick<MadeWorktree, "common" | "admin" | "mark">[], log: (line: string) => void): Promise<void> {
+  if (!recs.length) return;
+  const conv = await h.conversation(Number(id), context).catch(() => undefined);
+  if (!conv) return;
+  const at = Date.now();
+  const same = (a: Pick<MadeWorktree, "common" | "admin" | "mark">, b: MadeWorktree) => a.common === b.common && a.admin === b.admin && a.mark === b.mark;
+  await withSessionLock(id, () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m?.createdAt || !Array.isArray(m.madeWorktrees)) return;
+    m.madeWorktrees = m.madeWorktrees.map((x: MadeWorktree) => (x.gone === undefined && recs.some((r) => same(r, x)) ? { ...x, gone: at } : x));
+  }, context)).catch((e: any) => log(`session ${id}: its worktree records not written: ${maskAll(String(e?.message ?? e))}`));
+}
+
 /** The server's tracker: a session's project (its meta) and that project's backend (an SSH host's when it is ready). */
 export function serverTrack(o: {
   agent: () => Agent | undefined; project: (id: string) => Project | undefined;

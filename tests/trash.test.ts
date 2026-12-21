@@ -3,7 +3,7 @@
 // gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
@@ -107,6 +107,8 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect([r.status, r.j.name]).toEqual([201, name]);
   };
   const start = async (env: Record<string, string> = {}) => { s = await startServer({ home, env: { ...SERVER_ENV, ...env } }); c = client(s.base); };
+  // (Stage 12.9e) the reads of liveFolders this file's lines fail while it is there (src/features/deleted.ts failingReads)
+  const READ_FAIL = join(tmp, "live-read-fail");
   afterAll(async () => { await s?.stop(); });
 
   // (Stage 12.9d) the repository, the server, its project and a worktree session with an upload, before any test: each
@@ -117,7 +119,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     writeFileSync(join(R, "a.txt"), "one\n");
     hostGit(R, ["add", "-A"]);
     hostGit(R, ["commit", "-q", "-m", "init"]);
-    await start();
+    await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
     const p = await c.post("/api/projects", { path: R });
     expect(p.status).toBe(201);
     pid = p.j.project?.id ?? p.j.id;
@@ -211,7 +213,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
   // with them when it holds no commit of its own; one it only checked out stays; one that is not the recorded one any
   // more (made again: another fingerprint; git's record gone: a plain folder there now) is left alone. A restore before
   // the finish finds them all as they were.
-  test("the worktrees its bash made go at its finish (forced, made branches with no commit of their own); others stay; a restore keeps all", async () => {
+  test("the worktrees its bash made go at its finish (forced, made branches with no commit of their own); others stay; a restore keeps all; none while a session is not read (fail closed)", async () => {
     const W = (n: string) => join(R, ".wt-made", n);
     hostGit(R, ["branch", "old"], { GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" }); // (one the agent only checks out: never its to delete; made long before its window)
     const m = String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -244,11 +246,32 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     const up = await c.post("/api/projects", { path: W("used") });
     expect(up.status).toBe(201);
     const upid = up.j.project?.id ?? up.j.id;
-    expect((await c.post("/api/sessions", { projectId: upid })).status).toBe(201);
+    const us = await c.post("/api/sessions", { projectId: upid });
+    expect(us.status).toBe(201);
+    const u = String(us.j.id);
+    // (Stage 12.9e) fail closed: while a session's meta, its agent (cwd) or the scan of them all cannot be read, none of
+    // the worktrees m made goes (any session may work in one); another session finished with it goes on (its uploads).
+    // Read again (the file gone), the next finish's look again finds `used` kept by u and removes the others.
+    const x = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    await upload(x);
     expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
-    expect((await c.post(`/api/trash/${m}/purge`, {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${x}/delete`, {})).status).toBe(200);
+    const mine = ["clean", "work", "old", "used"];
+    const rounds = [[`meta ${u}`, `session ${u}'s meta not read (no meta read (PIAYN_LIVE_READ_FAIL))`], [`agent ${u}`, `session ${u}'s agent not read (no agent read (PIAYN_LIVE_READ_FAIL))`], ["scan", "the sessions not scanned (no scan read (PIAYN_LIVE_READ_FAIL))"]] as const;
+    for (const [line, why] of rounds) {
+      writeFileSync(READ_FAIL, `${line}\n`);
+      const all = await c.post("/api/trash/purge", {}); // (the first: m and x; then none: the look again alone)
+      expect(all.status).toBe(200);
+      if (line.startsWith("meta")) expect(all.j.purged).toEqual(expect.arrayContaining([m, x]));
+      await waitLog(s, `session ${m}: the worktrees it made wait, none removed: ${why}; looked at again at the next finish`);
+      expect(mine.map((n) => existsSync(W(n)))).toEqual([true, true, true, true]);
+    }
+    await waitLog(s, `session ${x}: removed its uploads`);
+    expect(existsSync(upPath(x))).toBe(false);
+    rmSync(READ_FAIL);
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200);
     expect(existsSync(W("used"))).toBe(true);
-    await waitLog(s, `it made kept: 1 session(s) still work in it`);
+    await waitLog(s, `session ${m}: the worktree ${W("used")} it made kept: 1 session(s) still work in it`);
     expect(["clean", "work", "old"].map((n) => existsSync(W(n)))).toEqual([false, false, false]);
     expect([existsSync(W("again")), existsSync(join(W("gone"), "keep.txt"))]).toEqual([true, true]);
     const left = branches().split("\n");

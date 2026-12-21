@@ -29,6 +29,8 @@
 //   later). Its loss: `confirm` when its owner is not live (in the trash or deleted: its end removes it forced, the user's
 //   decision Q1), else `manual` as outside piayn; its removal settles the branch the record says it made (D601). Its
 //   `made` branch is a branch row with its owner (`agent`). One that is not recorded stays outside piayn.
+//   (Stage 12.9e) actGit names the records of the `agent` rows it removed (`madeGone`): the caller marks them gone on
+//   their owner's meta, so a removal by hand counts no more (the delete line's `made`, the finish's look).
 // Paths, branch names and subjects are the repository's text: masked. A path inside the root is shown relative to it.
 import { createHash } from "node:crypto";
 import { maskAll, maskClip } from "./mask.ts";
@@ -72,8 +74,8 @@ export type BranchRow = {
 };
 export type GitRecords = { prunable: number; locked: { path: string; reason?: string; unlock: string }[]; gone: { id: string; title: string }[] };
 export type GitLook = { worktrees: WtRow[]; records: GitRecords; branches: BranchRow[]; unknown: string[]; more: boolean };
-/** A row with what only the server keeps: its real path, the branch its removal settles. */
-type WtFull = WtRow & { abs: string; settle?: string };
+/** A row with what only the server keeps: its real path, the branch its removal settles, (Stage 12.9e) an agent row's record. */
+type WtFull = WtRow & { abs: string; settle?: string; rec?: { id: string; m: GitMade } };
 
 /** A worktree row's key: its path's (git's) hash, so a request names a row and never a path. */
 export const rowKey = (path: string): string => createHash("sha256").update(path).digest("hex").slice(0, 16);
@@ -156,7 +158,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
     if (sameOwner?.holds) continue; // (a session's own: the session list's, or its finish's)
     const branch = e.branch?.replace(/^refs\/heads\//, "");
     const container = home.sessions.filter((s) => s.worktree && inside(e.path, s.worktree.path)).sort((a, b) => b.worktree!.path.length - a.worktree!.path.length)[0];
-    let group: WtRow["group"], owner: GitOwner | undefined, settle: string | undefined, left: true | undefined;
+    let group: WtRow["group"], owner: GitOwner | undefined, settle: string | undefined, left: true | undefined, made1: WtFull["rec"];
     if (container) { group = "nested"; owner = ownerOf(container); settle = branch; }
     else if (same(P.dirname(e.path), piaynDir)) {
       group = "piayn";
@@ -167,12 +169,13 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
       const rec = made.find((x) => same(x.path, e.path));
       if (rec) { group = "agent"; owner = ownerOf(rec.s); settle = rec.m.made && rec.m.made === branch ? branch : undefined; left = rec.s.left; }
       else group = "outside";
+      if (rec) made1 = { id: rec.s.id, m: rec.m };
     }
     rows.push({
       key: rowKey(e.path), path: shown(e.path), group, ...(owner ? { owner } : {}), ...(branch ? { branch: maskAll(branch) } : {}),
       ...(e.head ? { head: e.head } : {}), ...(e.detached ? { detached: true as const } : {}),
       ...(left ? { left } : {}), loss: null, bytes: null, locked: e.locked ? { ...(e.locked.reason ? { reason: maskClip(e.locked.reason, 200) } : {}) } : null,
-      remove: "manual", why: "unknown", abs: e.path, ...(settle ? { settle } : {}),
+      remove: "manual", why: "unknown", abs: e.path, ...(settle ? { settle } : {}), ...(made1 ? { rec: made1 } : {}),
     });
   }
   const order = { nested: 0, piayn: 1, agent: 2, outside: 3 } as const;
@@ -200,7 +203,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
     else { x.remove = "manual"; x.why = "changes"; }
   });
   const branches = await lookBranches(r, root, home, entries, missing, o);
-  return { worktrees: shownRows.map(({ abs: _a, settle: _s, ...row }) => row), rows: shownRows, entries, records, branches: branches.rows, unknown: [...unknown, ...branches.unknown], more: more || branches.more };
+  return { worktrees: shownRows.map(({ abs: _a, settle: _s, rec: _r, ...row }) => row), rows: shownRows, entries, records, branches: branches.rows, unknown: [...unknown, ...branches.unknown], more: more || branches.more };
 }
 
 async function lookBranches(r: WtBackend, root: string, home: GitHome, entries: readonly WtEntry[], missing: ReadonlySet<string>, o: { budgetMs: number; parallel: number; names?: ReadonlySet<string> }): Promise<{ rows: BranchRow[]; unknown: string[]; more: boolean }> {
@@ -252,8 +255,8 @@ export type GitStayed = ({ key: string } | { name: string } | { prune: true }) &
 const STAYED_OF: Record<RemoveErrorCode, string> = { nested_changes: "dirty", nested_locked: "locked", look_failed: "look_failed", remove_failed: "failed" };
 
 /** The removal of what the person picked (above). Inside the repository gate. */
-export async function actGit(r: WtBackend, root: string, home: GitHome, pick: GitPick, o: { budgetMs: number; parallel: number; slowMs: number }): Promise<{ done: GitDone[]; stayed: GitStayed[] }> {
-  const done: GitDone[] = [], stayed: GitStayed[] = [];
+export async function actGit(r: WtBackend, root: string, home: GitHome, pick: GitPick, o: { budgetMs: number; parallel: number; slowMs: number }): Promise<{ done: GitDone[]; stayed: GitStayed[]; madeGone: { id: string; m: GitMade }[] }> {
+  const done: GitDone[] = [], stayed: GitStayed[] = [], madeGone: { id: string; m: GitMade }[] = [];
   const P = r.path ?? POSIX_PATHS;
   const look = await lookGit(r, root, home, { budgetMs: o.budgetMs, parallel: o.parallel, keys: new Set(pick.worktrees.map((w) => w.key)), names: new Set(), bytes: false });
   if (look.unknown.length && !look.entries.length) {
@@ -270,7 +273,7 @@ export async function actGit(r: WtBackend, root: string, home: GitHome, pick: Gi
       const forced = x.remove === "confirm" && pick.force;
       if (x.remove === "confirm" && !forced) { stayed.push({ key: w.key, why: "dirty" }); continue; }
       const out = await removeChecked(r, root, { path: x.abs, ...(x.settle ? { made: x.settle } : {}) }, { slowMs: o.slowMs, from: root, ...(forced ? { discardNested: true } : { plainOuter: true }) });
-      if (out.removed) { done.push({ key: w.key }); byKey.delete(w.key); continue; }
+      if (out.removed) { done.push({ key: w.key }); if (x.rec) madeGone.push(x.rec); byKey.delete(w.key); continue; }
       stayed.push({ key: w.key, why: out.why === "remove_failed" && !forced ? "dirty" : STAYED_OF[out.why], ...(out.message ? { message: maskClip(out.message, 300) } : {}) });
     }
   }
@@ -291,5 +294,5 @@ export async function actGit(r: WtBackend, root: string, home: GitHome, pick: Gi
       if (d.code === 0) done.push({ name: b.name }); else stayed.push({ name: b.name, why: "moved" });
     }
   }
-  return { done, stayed };
+  return { done, stayed, madeGone };
 }

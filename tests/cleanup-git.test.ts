@@ -210,9 +210,11 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     const gone = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, saWt).key, head: rowOf(g, saWt).head }] });
     expect([gone.status, gone.j.done, gone.j.stayed]).toEqual([200, [{ key: rowOf(g, saWt).key }], []]);
     expect(existsSync(saWt)).toBe(false);
+    // (Stage 12.9e) removed by hand: its record gone on its owner's meta, so a delete's count has it no more (before: made 1)
+    expect(typeof storedMeta(home, sa)?.madeWorktrees?.[0]?.gone).toBe("number");
     const count = async (id: string) => (await c.get(`/api/cleanup/session-worktrees?id=${id}`)).j;
-    expect(await count(lead)).toEqual({ own: 0, made: 1, children: { own: 0, made: 1 }, members: [] });
-    expect(await count(sa)).toEqual({ own: 0, made: 1, children: { own: 0, made: 0 }, members: [] });
+    expect(await count(lead)).toEqual({ own: 0, made: 1, children: { own: 0, made: 0 }, members: [] });
+    expect(await count(sa)).toEqual({ own: 0, made: 0, children: { own: 0, made: 0 }, members: [] });
     const other = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
     expect(await count(other)).toEqual({ own: 1, made: 0, children: { own: 0, made: 0 }, members: [] });
     expect([(await c.get("/api/cleanup/session-worktrees?id=x")).status, (await c.get("/api/cleanup/session-worktrees?id=999999")).status]).toEqual([400, 404]);
@@ -227,5 +229,7 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     const r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, made).key, head: rowOf(g, made).head }], force: true });
     expect([r.status, r.j.done.length, r.j.stayed]).toEqual([200, 1, []]);
     expect([existsSync(made), branches(root).includes("agent/made"), branches(root).includes("by-hand")]).toEqual([false, false, true]);
+    // (Stage 12.9e) its owner in the trash: its record marked gone too (its finish has nothing left to look at)
+    expect(storedMeta(home, lead)?.madeWorktrees?.map((x: any) => typeof x.gone)).toEqual(["number"]);
   }, 120_000);
 });
