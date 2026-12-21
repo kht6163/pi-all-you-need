@@ -54,6 +54,9 @@
 // or more, or a fold at it — and a rule between); the graph view says the links by its arrows only (the list view keeps
 // a card's line of links); no "Me" on a card, a job's head or a working-now row (the detail keeps it); a card's first
 // line only for a pill with a time, else the mark at its title's start and the owner chip at its title line's right.
+// (Stage 12.9j, D664 supplement) a job's head names its owners only folded; the summary has no working chip at 0 (?
+// stays) and, for a plan of no jobs, no ✓ chip or bar (its To-do band's head says done of total); a phone's card shows a
+// not-yet-handed owner's icon and name only.
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -252,7 +255,11 @@ function todoFacts(t: T, c: TodoCard, plan: TodoCard[], prog: Record<string, Map
   const chip = o.kind === "me" ? <span className="amap-by amap-by--me">{t("todo.byMe")}</span>
     : o.kind === "workflow" ? <span className="amap-by"><Icon name="activity" cls="amap-bi" /><span className="amap-byn">{t("wf.card", { name: o.name })}{rn ? ` · ${rn.id}` : ""}</span></span>
     : child ? <span className="amap-by"><Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /><span className="amap-byn">{o.name}</span></span>
-    : <span className="amap-by amap-by--plan"><span className="amap-byn">{t("todo.byPlanned", { name: o.name })}</span></span>;
+    // (Stage 12.9j) not handed yet: the sentence ("To hand to x") on a desktop; a phone's card shows the icon and the name
+    // only (CSS, max-width 899 px — the sentence cut the name off at the title line's 45%); the sentence its title and name
+    : <span className="amap-by amap-by--plan" title={t("todo.byPlanned", { name: o.name })} aria-label={t("todo.byPlanned", { name: o.name })}>
+      <Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi amap-by-pi" /><span className="amap-byn"><span className="amap-byw">{t("todo.byPlanned", { name: o.name })}</span><span className="amap-byo">{o.name}</span></span>
+    </span>;
   const fb = fbs[`todo:${n.id}`];
   const label = [`${n.id}, ${n.title}`, time ? `${word} ${time}` : word, o.kind !== "me" ? t("ag.aOwner", { name: rn ? `${o.name} · ${rn.id}` : o.name }) : "",
     waits.length ? t("ag.aWaits", { ids: waits.join(", ") }) : "", fb?.open ? t("ag.b.fbOpen", { count: fb.open }) : ""].filter(Boolean).join(", ");
@@ -528,7 +535,7 @@ export function cardKeyOf(work: string): string {
 }
 
 /** (Stage 12.2a; Stage 12.2g: "Needs a check" counts the feedback answers this browser has not seen — `checks` the cards to check, `answers` those answers.) */
-/** (Stage 12.9h, D664) `doneChip`: the ✓ chip shows (a plan of jobs: two open or more; else as before); its bar only once one is done. */
+/** (Stage 12.9h, D664) `doneChip`: the ✓ chip shows (a plan of jobs: two open or more; Stage 12.9j: a plan of no jobs, none — its band's head says done of total; runs only: as before); its bar only once one is done. (Stage 12.9j) working: only when some (D621 had it always). */
 function Summary({ keys, done, total, onGo, checks, answers, doneChip }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number; doneChip: boolean }) {
   const t = useT();
   // (Stage 12.4d, D635) a chip: its state's icon and its number; its sentence (ag.sum.*) its name and its title
@@ -538,7 +545,7 @@ function Summary({ keys, done, total, onGo, checks, answers, doneChip }: { keys:
   return (
     <div className="amap-sum-w">
       <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
-        {MAP_CATS.filter((c) => c === "working" || (c === "done" ? doneChip : keys[c].length)).map((c) => (
+        {MAP_CATS.filter((c) => (c === "done" ? doneChip : keys[c].length)).map((c) => (
           <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
             <Mark w={CAT_MARK[c]} />{shown(c)}
           </button>
@@ -663,7 +670,8 @@ function JobBand({ j, folded, onFold, sid, children }: { j: MapJob; folded: bool
           </button>
         </h3>
         <span className="amap-job-c"><b>{`${j.done}/${j.total}`}</b> <small>{t("ag.jobSteps")}</small></span>
-        <p className="amap-job-m"><JobOwners j={j} /><span className="amap-job-w">{when}</span>{go}</p>
+        {/* (Stage 12.9j, D664 supplement; mock N5) its owners only folded — unfolded, its cards' owner chips say them */}
+        <p className="amap-job-m">{folded ? <JobOwners j={j} /> : null}<span className="amap-job-w">{when}</span>{go}</p>
         {j.done > 0 ? <progress className="amap-bar amap-job-bar" max={Math.max(1, j.total)} value={j.done} aria-hidden="true" /> : null}
       </div>
       {folded ? null : <div className="amap-job-in">{children}</div>}
@@ -1087,7 +1095,7 @@ export function AgBody() {
       <div className="amap-body" ref={body} onScroll={scrolled} onWheel={scrolled} onTouchMove={scrolled} onKeyDown={keys}
         onFocus={(e) => { const k = (e.target as HTMLElement).dataset?.f; if (k && k !== cur) setCur(k); }}>
         <p className="amap-said" aria-live="polite">{said}</p>
-        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} doneChip={!jobs || jobs.filter((j) => !j.ended).length > 1} /> : null}
+        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} doneChip={jobs ? jobs.filter((j) => !j.ended).length > 1 : !m.todo.length} /> : null}
         {rows.length ? <NowBox rows={rows} prog={prog} now={now} onGo={openD} /> : null}
         <Roving.Provider value={first}><Open.Provider value={openD}>
           {!jobs && m.todo.length ? (

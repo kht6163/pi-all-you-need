@@ -150,7 +150,10 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
     const hotCss = AG.match(/\.amap-n--doing,[^{]*\{[^}]*background:color-mix\(in (oklab|oklch), var\(--live\) (\d+)%, var\(--amap-card\)\)/);
     const nowCss = AG.match(/\.amap-now\{[^}]*background:color-mix\(in (oklab|oklch), var\(--live\) (\d+)%, var\(--surface\)\)/);
     const tintOf = (sel: RegExp, name: string) => Number(AG.match(new RegExp(`${sel.source}\\{[^}]*${name}:(\\d+)%`))?.[1] ?? NaN);
-    expect([hotCss?.[2], nowCss?.[2]]).toEqual(["9", "7"]);
+    // (Stage 12.9j) and a card at work's pills take that tint (--amap-tint-hot): without it they keep --amap-tint and the
+    // pill check below would measure a tint no card uses
+    const hotRule = AG.match(/\.amap-n--doing,[^{]*\{([^}]*)\}/)?.[1] ?? "";
+    expect([hotCss?.[2], nowCss?.[2], /--amap-tint:var\(--amap-tint-hot\)/.test(hotRule)]).toEqual(["9", "7", true]);
     const mixHot = hotCss![1] === "oklab" ? mixLab : mix, mixNow = nowCss![1] === "oklab" ? mixLab : mix;
     for (const [theme, vars] of [["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()) }], ["light", Object.fromEntries(LIGHT())]] as const) {
       const v = new Map(Object.entries(vars));

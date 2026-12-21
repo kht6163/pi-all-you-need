@@ -56,6 +56,12 @@ export default [
         // head (t1) is folded at its head's right until opened
         const GROUP = (sel: string) => `document.querySelector('#amap-map [data-band="todo"] ${sel}')`;
         expect(await page.eval<unknown[]>(`[${GROUP("[data-group=tasks]")}.getBoundingClientRect().bottom <= ${GROUP("[data-chain=t1]")}.getBoundingClientRect().top, !!${CARD("todo/t1")}, ${GROUP(".amap-g-more")}.textContent]`)).toEqual([true, false, "▸✓Done 1"]);
+        // (Stage 12.9h, D664) between two groups a 1 px line; (Stage 12.9j) a row's title as big as a card's, the group's
+        // head and the summary's chips 13.5 px
+        const px = (sel: string, p = "fontSize") => `getComputedStyle(${sel})["${p}"]`;
+        expect(await page.eval<string[]>(`[${px(GROUP("[data-chain=t1]"), "borderTopWidth")}, ${px(GROUP("[data-chain=t1]"), "borderTopStyle")}, ${px(GROUP("[data-group=tasks]"), "borderTopWidth")},
+          ${px(`${CARD("todo/t3")}.querySelector(".amap-row-t")`)}, ${px(`${CARD("todo/t2")}.querySelector(".amap-tt")`)}, ${px(GROUP(".amap-g-t"))}, ${px(GROUP(".amap-g-h"))}, ${px(`${MAP}.querySelector(".amap-sum-b")`)}]`))
+          .toEqual(["1px", "solid", "0px", "14px", "14px", "13.5px", "13.5px", "13.5px"]);
         await page.eval(`${GROUP(".amap-g-more")}.click()`);
         await page.until(`${CARD("todo/t1")}`, "the chain's done head opened");
         // (D610) a column of #app right of the conversation; its edge: ← widens it by 16 (kept in this browser)
@@ -133,7 +139,7 @@ export default [
       await freshSession(ctx);
       await page.eval(`localStorage.removeItem("piayn.agmap.legend")`); // (Stage 12.4d: the first-use line shows)
       await submit(page, tool("todo", { set: [
-        { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", state: "doing", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"] },
+        { id: "w1", title: "design", job: "Work map", state: "done" }, { id: "w2", title: "build", job: "Work map", state: "doing", after: ["w1"] }, { id: "w3", title: "check", job: "Work map", after: ["w2"], by: { subagent: "ci-wait" } },
         { id: "s1", title: "repro", job: "Scroll follow", state: "done" },
       ] }));
       await page.until(`!__piayn.busy && !__piayn.sending`, "the plan set");
@@ -166,12 +172,28 @@ export default [
         await legend(page);
         await page.eval(`${MAP}.querySelector(".amap-first-ok").click()`);
         await page.until(`!${MAP}.querySelector(".amap-first") && localStorage.getItem("piayn.agmap.legend") === "1"`, "the first-use line gone, kept");
+        // (Stage 12.9j) w3's owner chip (to hand to ci-wait, not started): the whole sentence shown on a desktop, its title
+        // and name the same; the List view's cards 640 px at most too (the graph's BOX.max)
+        const CHIP = `${CARD("todo/w3")}.querySelector(".amap-tl > .amap-by--plan")`;
+        const chipSeen = `[${CHIP}.innerText.trim(), ${CHIP}.title, ${CHIP}.getAttribute("aria-label")]`;
+        const [shown, title, named] = await page.eval<string[]>(chipSeen);
+        expect([shown === title, named === title, title.includes("ci-wait"), title.length > "ci-wait".length]).toEqual([true, true, true, true]);
+        await page.eval(`[...${MAP}.querySelectorAll(".amap-seg-b")][0].click()`);
+        await page.until(`localStorage.getItem("piayn.agmap.view") === "list" && ${CARD("todo/w3")}`, "the List view");
+        expect(await page.eval<string>(`getComputedStyle(${CARD("todo/w3")}).maxWidth`)).toBe("640px");
+        await page.eval(`[...${MAP}.querySelectorAll(".amap-seg-b")][1].click()`);
+        await page.until(`localStorage.getItem("piayn.agmap.view") === "graph" && ${MAP}.querySelector(".amap-graph--on")`, "the Graph view again");
         // a phone: the page no wider than the screen; w3's mark and title on one line, its card the job's inner width
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && ${CARD("todo/w3")} && ${FITS}`, what: "the jobs on the phone" });
         await legend(page); // (Stage 12.4d: the legend inside the phone's screen)
         expect(await page.eval<unknown[]>(`(() => { const st = ${CARD("todo/w3")}.querySelector(".amap-st--in").getBoundingClientRect(), id = ${CARD("todo/w3")}.querySelector(".amap-id").getBoundingClientRect();
           return [document.documentElement.scrollWidth <= innerWidth, id.top < st.bottom && id.left >= st.right - 1]; })()`)).toEqual([true, true]);
         expect(await page.eval<unknown[]>(FLAT)).toEqual(["0px", "0px", "rgba(0, 0, 0, 0)", true, 0, false, true, 13.5]);
+        // (Stage 12.9j) the phone: the owner chip shows its icon and the name only ("To hand to …" cut it to "To hand to ···"),
+        // the sentence its title and name; dashed still (not handed yet)
+        const [pShown, pTitle] = await page.eval<string[]>(chipSeen);
+        expect([pShown, pTitle === title, await page.eval<unknown[]>(`[${CHIP}.querySelector("svg")?.getBoundingClientRect().width > 0, getComputedStyle(${CHIP}).borderTopStyle, ${CHIP}.querySelector(".amap-byn").scrollWidth <= ${CHIP}.querySelector(".amap-byn").clientWidth + 1]`)])
+          .toEqual(["ci-wait", true, [true, "dashed", true]]);
       } finally {
         await viewport(page, null);
       }
