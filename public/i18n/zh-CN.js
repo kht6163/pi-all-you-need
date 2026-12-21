@@ -139,7 +139,6 @@
     "ag.sum.check": "待检查 {count}",
     "ag.sum.blocked": "受阻 {count}",
     "ag.sum.failed": "失败 {count}",
-    "ag.sum.done": "完成 {done}/{total}",
     "ag.sum.fbAnswers": "反馈答复 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "图标含义",

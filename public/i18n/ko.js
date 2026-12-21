@@ -160,7 +160,6 @@
     "ag.sum.check": "확인 필요 {count}",
     "ag.sum.blocked": "막힘 {count}",
     "ag.sum.failed": "실패 {count}",
-    "ag.sum.done": "완료 {done}/{total}",
     "ag.sum.fbAnswers": "피드백 답 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "아이콘 뜻",

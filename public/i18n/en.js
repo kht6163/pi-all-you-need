@@ -138,7 +138,6 @@
     "ag.sum.check": "Needs a check {count}",
     "ag.sum.blocked": "Blocked {count}",
     "ag.sum.failed": "Failed {count}",
-    "ag.sum.done": "Done {done}/{total}",
     "ag.sum.fbAnswers": "Feedback answers {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "What the icons mean",

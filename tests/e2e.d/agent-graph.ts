@@ -34,6 +34,35 @@ async function legend(page: Parameters<E2EStep["run"]>[0]["page"]) {
   await page.key("Escape", "Escape", 27);
   await page.until(`!${POP} && document.activeElement === ${HELP} && ${SHOWN}`, "the legend closed by Esc, the focus on ?, the pane still there");
 }
+/**
+ * (Stage 12.9p) the legend in a language: each description's and the foot note's [lines, words on its last line] (a word's
+ * line: the top of its last box, Range). A lone last word (lines > 1, one word) is what text-wrap: pretty takes away.
+ */
+async function legendLines(page: Parameters<E2EStep["run"]>[0]["page"], lang: string): Promise<number[][]> {
+  const HELP = `${MAP}.querySelector(".amap-sum-help")`, POP = `${MAP}.querySelector(".amap-legend")`;
+  const was = await page.eval<string>(`PiaynI18n.locale()`);
+  try {
+    await page.eval(`PiaynI18n.setLocale(${JSON.stringify(lang)})`);
+    await page.until(`document.documentElement.lang === ${JSON.stringify(lang)}`, `the page in ${lang}`);
+    await page.eval(`${HELP}.click()`);
+    await page.until(`${POP} && ${POP}.contains(document.activeElement)`, "the legend open");
+    const lines = await page.eval<number[][]>(`[...${POP}.querySelectorAll(".amap-lg-d, .amap-lg-n")].map((el) => {
+      const tops = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode());) for (const m of n.data.matchAll(/\\S+/g)) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); const rs = r.getClientRects(); tops.push(rs[rs.length - 1].top); }
+      const last = Math.max(...tops), ls = [];
+      for (const t of [...tops].sort((a, b) => a - b)) if (!ls.length || t - ls[ls.length - 1] > 2) ls.push(t);
+      return [ls.length, tops.filter((t) => last - t <= 2).length]; })`);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`!${POP}`, "the legend closed");
+    return lines;
+  } finally {
+    await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
+  }
+}
+const lone = (ls: number[][]) => ls.filter(([lines, last]) => lines! > 1 && last === 1).length;
+/** (Stage 12.9p) each job head's Show in chat: [its right end's gap to the head's inner right end, the head not wider than itself]. */
+const GO_GAPS = `[...document.querySelectorAll("#amap-map .amap-job-h")].map((h) => { const g = h.querySelector(".amap-job-go"), cs = getComputedStyle(h), r = h.getBoundingClientRect();
+  return [Math.round((r.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) - g.getBoundingClientRect().right) * 100) / 100, h.scrollWidth <= h.clientWidth + 1]; })`;
 
 export default [
   {
@@ -174,6 +203,9 @@ export default [
         // in it; Esc closes it (the pane stays), the focus on ?; Got it: the line gone, kept in this browser
         expect(await page.eval<unknown[]>(`[[...document.querySelectorAll("#amap-map .amap-st--ico, #amap-map .amap-bw")].every((p) => p.title && p.querySelector(".amap-said").getBoundingClientRect().width <= 1), document.querySelectorAll("#amap-map .amap-st--ico").length > 0, !!${MAP}.querySelector(".amap-first")]`)).toEqual([true, true, true]);
         await legend(page);
+        // (Stage 12.9p) the legend's descriptions: no lone last word (text-wrap: pretty), in English and in Korean
+        const en = await legendLines(page, "en"), ko = await legendLines(page, "ko");
+        expect([en.length, lone(en), ko.length, lone(ko)]).toEqual([9, 0, 9, 0]);
         await page.eval(`${MAP}.querySelector(".amap-first-ok").click()`);
         await page.until(`!${MAP}.querySelector(".amap-first") && localStorage.getItem("piayn.agmap.legend") === "1"`, "the first-use line gone, kept");
         // (Stage 12.9j) w3's owner chip (to hand to ci-wait, not started): the whole sentence shown on a desktop, its title
@@ -189,7 +221,15 @@ export default [
           return all.filter((n) => !n.ignored && n.role?.value === "StaticText").map((n) => n.name?.value ?? "").join("");
         };
         const [shown, title, named] = await page.eval<string[]>(chipSeen);
-        expect<unknown[]>([shown === title, named, title.includes("ci-wait"), title.length > "ci-wait".length, await axText()]).toEqual([true, null, true, true, title]);
+        // (Stage 12.9p) a card is a button: the card's name says the sentence ("To hand to ci-wait", not "handed to"), the
+        // chip hidden from a screen reader (the sentence once)
+        const cardName = async (): Promise<string> => {
+          const { result } = await page.send("Runtime.evaluate", { expression: CARD("todo/w3") });
+          const { nodes } = await page.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
+          return (nodes as { name?: { value: string } }[])[0]?.name?.value ?? "";
+        };
+        const said = await cardName();
+        expect<unknown[]>([shown === title, named, title.includes("ci-wait"), title.length > "ci-wait".length, await axText(), said.includes(title), said.split("ci-wait").length - 1]).toEqual([true, null, true, true, "", true, 1]);
         await page.eval(`[...${MAP}.querySelectorAll(".amap-seg-b")][0].click()`);
         await page.until(`localStorage.getItem("piayn.agmap.view") === "list" && ${CARD("todo/w3")}`, "the List view");
         expect(await page.eval<string>(`getComputedStyle(${CARD("todo/w3")}).maxWidth`)).toBe("640px");
@@ -207,9 +247,18 @@ export default [
         const [pShown, pTitle] = await page.eval<string[]>(`[[...${CHIP}.querySelectorAll(".amap-byw, .amap-byo")].filter((e) => e.getBoundingClientRect().width > 1).map((e) => e.innerText.trim()).join(""), ${CHIP}.title]`);
         expect([pShown, pTitle === title, await page.eval<unknown[]>(`[${CHIP}.querySelector("svg")?.getBoundingClientRect().width > 0, getComputedStyle(${CHIP}).borderTopStyle, ${CHIP}.querySelector(".amap-byn").scrollWidth <= ${CHIP}.querySelector(".amap-byn").clientWidth + 1]`)])
           .toEqual(["ci-wait", true, [true, "dashed", true]]);
-        // (Stage 12.9o) a screen reader: the sentence (off the screen, not display:none), not the name (aria-hidden)
-        expect([await axText(), await page.eval<unknown[]>(`[getComputedStyle(${CHIP}.querySelector(".amap-byw")).display !== "none", ${CHIP}.querySelector(".amap-byw").getBoundingClientRect().width <= 1, ${CHIP}.querySelector(".amap-byo").getAttribute("aria-hidden")]`)])
-          .toEqual([title, [true, true, "true"]]);
+        // (Stage 12.9p; 12.9o: the chip's sentence) a screen reader: the card's name says the sentence, the chip nothing
+        expect([await axText(), (await cardName()).includes(title), await page.eval<unknown[]>(`[${CHIP}.querySelector(".amap-byw").getBoundingClientRect().width <= 1, ${CHIP}.getAttribute("aria-hidden")]`)])
+          .toEqual(["", true, [true, "true"]]);
+        // (Stage 12.9p) Show in chat at the head's right end on a phone as on a desktop (unfolded, then folded: its owners
+        // in the head), the head and the page no wider
+        const goGaps = async () => (await page.eval<[number, boolean][]>(GO_GAPS)).map(([gap, fits]) => [Math.abs(gap) <= 1, fits]);
+        expect([await goGaps(), await page.eval<boolean>(`document.documentElement.scrollWidth <= innerWidth`)]).toEqual([[[true, true]], true]);
+        await page.eval(`${JOBS}[0].querySelector(".amap-job-b").click()`);
+        await page.until(`${JOBS}[0].querySelector(".amap-job-o") && !${CARD("todo/w3")}`, "the job folded, its owners in its head");
+        expect([await goGaps(), await page.eval<boolean>(`document.documentElement.scrollWidth <= innerWidth`)]).toEqual([[[true, true]], true]);
+        await page.eval(`${JOBS}[0].querySelector(".amap-job-b").click()`);
+        await page.until(`${CARD("todo/w3")}`, "the job unfolded again");
       } finally {
         await viewport(page, null);
       }

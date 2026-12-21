@@ -139,7 +139,7 @@ describe("the bands", () => {
     const s = mka();
     s.subagents[0] = { name: "test-runner", id: "11", status: "working" };
     s.progress.nodes.push(node("t10", "doing", { by: { subagent: "test-runner" }, since: 50 }));
-    let m = agentMap(s);
+    const m = agentMap(s);
     const card = (id: string) => m.todo.find((c) => c.node.id === id)!;
     // t4 handed at 100, t10 at 50: t10 at work, t4 its turn next (still handed off: the count and the class word)
     expect([card("t4").live, card("t4").turn, cardWord(card("t4")), card("t10").turn, cardWord(card("t10"))]).toEqual(["delegated", true, "queued-turn", undefined, "delegated"]);
@@ -149,15 +149,12 @@ describe("the bands", () => {
     // the run under t7 (a running, b pending), wf3 (y queued), the agents (loose working but stalled, alice working)
     expect(sum).toEqual({ keys: {
       working: ["todo/t7", "todo/t2", "todo/t10", "wf1/a", "agent/31"], queued: ["todo/t4", "wf3/y"], check: ["agent/12"], blocked: ["todo/t8"], failed: [], done: ["todo/t1", "todo/t3"],
-    }, done: 2, total: 10 });
+    } }); // (Stage 12.9p: no done of total — the heads say it)
     expect(mapNow(m).map((r) => [r.key, r.turn, r.who ?? "", r.first ?? ""])).toEqual([
       ["todo/t7", false, "auth", ""], ["todo/t2", false, "", ""], ["todo/t10", false, "test-runner", ""], ["wf1/a", false, "auth", ""], ["agent/12", false, "loose", ""], ["agent/31", false, "alice", ""],
       ["todo/t4", true, "test-runner", "t10"], ["wf3/y", true, "other", ""],
     ]);
     expect(mapFollow(m)).toBe("todo/t7");
-    // no plan: done of the working runs' nodes
-    m = agentMap({ ...s, progress: undefined });
-    expect([mapSummary(m).done, mapSummary(m).total]).toEqual([0, 3]);
   });
   test("todoWaits: the open ones it waits for", () => {
     const nodes = mapTodo(mka());
@@ -335,9 +332,9 @@ describe("the jobs", () => {
     const s = jobsState();
     // (Stage 12.3k, D628) the summary line and the overview's popover: the open jobs' cards (j3 ended: its own line); all ended: every card
     const m = agentMap(s), sum = mapSummary(m);
-    expect([sum.done, sum.total, mapOpenTodo(m).map((c) => c.node.id).join(","), sum.keys.done]).toEqual([1, 6, "u1,w1,w2,w3,s1,s2", ["todo/w1"]]);
+    expect([mapOpenTodo(m).map((c) => c.node.id).join(","), sum.keys.done]).toEqual(["u1,w1,w2,w3,s1,s2", ["todo/w1"]]);
     const ended = { progress: { source: "todo", nodes: [node("a", "done", { job: "j1" }), node("b", "done", { job: "j2" })] } }, em = agentMap(ended);
-    expect([mapSummary(em).done, mapSummary(em).total, mapOpenTodo(em).length]).toEqual([2, 2, 2]);
+    expect([mapSummary(em).keys.done, mapOpenTodo(em).length]).toEqual([["todo/a", "todo/b"], 2]);
   });
   test("a job's graph: its nodes only, no edge to another job's node (an after across jobs is left out)", () => {
     const s = jobsState(), js = mapJobs(s, agentMap(s))!;

@@ -258,6 +258,13 @@ describe("the agent map pane", () => {
     W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": {} });
     await act(async () => { band("run:wf1")!.querySelector<HTMLElement>(".amap-retry")!.click(); });
     await waitFor(() => expect(W.calls).toEqual(["/api/sessions/5/workflows/wf1/retry"]));
+    // (Stage 12.9p, D664 supplement) a plan of runs only: each run's band head says done of total (wf.done), so the
+    // summary has no ✓ chip and no bar — the head's words are not said again
+    const wf1 = { ...s.workflows[0], nodes: [{ id: "c", state: "completed", wave: 1, dependsOn: [] }, ...s.workflows[0].nodes] };
+    await setState({ workflows: [wf1], subagents: [s.subagents[2]] });
+    await waitFor(() => expect(band("todo")).toBeNull());
+    expect([[...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat), $("#amap-map .amap-sum-w > progress"), band("run:wf1")!.querySelector(".amap-band-h .amap-bs")!.textContent!.includes(tt("wf.done", { done: 1, total: 3 }))])
+      .toEqual([["working", "failed"], null, true]);
     await setState({});
     expect([$("#amap-map .amap-empty")!.textContent, document.querySelectorAll("#amap-map [data-band]").length]).toEqual([tt("ag.empty"), 0]);
     await act(async () => { closeAgentMap(); });
@@ -540,10 +547,11 @@ describe("the agent map pane", () => {
     await waitFor(() => expect(jobs().map((x) => x.dataset.job)).toEqual(["j2", "j1"]));
     expect([band("todo"), $("#amap-map .amap-jf"), $("#amap-map .amap-job-hid"), localStorage.getItem("piayn.agmap.jobs")]).toEqual([null, null, null, null]);
     const [j2, j1] = jobs();
-    // two open jobs: the summary's ✓ adds up their cards (and its bar); a job's head: its bar once one is done, no "Me"
+    // (Stage 12.9p, D664 supplement; was: two open jobs, the summary's ✓ and its bar) no ✓ chip, no summary bar however many
+    // jobs are open — each job's head says its done of total (and its bar once one is done); no "Me"
     const doneChip = () => $("#amap-map .amap-sum-b--done");
-    expect([seen(doneChip()!), !!$("#amap-map .amap-sum-w > progress"), !!j2!.querySelector(".amap-job-bar"), !!j1!.querySelector(".amap-job-bar"), j1!.querySelector(".amap-job-o"), /(^|\W)Me(\W|$)/.test(j1!.querySelector(".amap-job-h")!.textContent!)])
-      .toEqual(["1/3", true, false, true, null, false]);
+    expect([doneChip(), $("#amap-map .amap-sum-w > progress"), [...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat), !!j2!.querySelector(".amap-job-bar"), !!j1!.querySelector(".amap-job-bar"), j1!.querySelector(".amap-job-c b")?.textContent, j1!.querySelector(".amap-job-o"), /(^|\W)Me(\W|$)/.test(j1!.querySelector(".amap-job-h")!.textContent!)])
+      .toEqual([null, null, ["blocked"], false, true, "1/2", null, false]);
     // (Stage 12.4b) the chain w1 → w2 in the job's band, its done head w1 folded until opened (one chain: its head for the fold)
     expect([...j1!.querySelectorAll("[data-f]")].map((x) => (x as HTMLElement).dataset.f)).toEqual(["todo/w2"]);
     await act(async () => { j1!.querySelector<HTMLElement>(".amap-g-more")!.click(); });
@@ -594,10 +602,13 @@ describe("the agent map pane", () => {
     expect([doneChip(), $("#amap-map .amap-sum-w > progress"), ended().querySelector(".amap-jl-t")!.textContent, ended().querySelector(".amap-jl-r")!.textContent]).toEqual([null, null, tt("ag.jobEnded", { count: 2 }), fmtClock(120)]);
     // (Stage 12.9j, D664 supplement; mock N5) a job's owners in its head only while it is folded (unfolded, its cards' chips say them)
     const j1h = () => $('#amap-map [data-job="j1"]')!;
-    // (Stage 12.9o) the not-handed chip: its sentence its title (no aria-label on a span); its name (a phone's) hidden from a screen reader
-    const w2c = j1h().querySelector('[data-f="todo/w2"] .amap-by')!;
-    expect([w2c.getAttribute("title"), w2c.getAttribute("aria-label"), w2c.querySelector(".amap-byw")!.textContent, w2c.querySelector(".amap-byo")!.getAttribute("aria-hidden"), j1h().querySelector(".amap-job-o")])
+    // (Stage 12.9o) the not-handed chip: its sentence its title (no aria-label on a span); (Stage 12.9p) the card's name
+    // says it ("To hand to helper", not "handed to helper" — a card is a button: its own name is what is read), the chip
+    // hidden from a screen reader (the sentence not read twice)
+    const w2 = j1h().querySelector<HTMLElement>('[data-f="todo/w2"]')!, w2c = w2.querySelector(".amap-by")!;
+    expect([w2c.getAttribute("title"), w2c.getAttribute("aria-label"), w2c.querySelector(".amap-byw")!.textContent, w2c.getAttribute("aria-hidden"), j1h().querySelector(".amap-job-o")])
       .toEqual([tt("todo.byPlanned", { name: "helper" }), null, tt("todo.byPlanned", { name: "helper" }), "true", null]);
+    expect([w2.getAttribute("aria-label")!.includes(tt("todo.byPlanned", { name: "helper" })), w2.getAttribute("aria-label")!.includes(tt("ag.aOwner", { name: "helper" }))]).toEqual([true, false]);
     await act(async () => { j1h().querySelector<HTMLElement>(".amap-job-b")!.click(); });
     expect([j1h().querySelector("[data-f]"), j1h().querySelector(".amap-job-o")?.textContent]).toEqual([null, "helper"]);
     await act(async () => { j1h().querySelector<HTMLElement>(".amap-job-b")!.click(); });

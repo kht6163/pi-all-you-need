@@ -259,12 +259,15 @@ function todoFacts(t: T, c: TodoCard, plan: TodoCard[], prog: Record<string, Map
     : child ? <span className="amap-by"><Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /><span className="amap-byn">{o.name}</span></span>
     // (Stage 12.9j) not handed yet: the sentence ("To hand to x") on a desktop; a phone's card shows the icon and the name
     // only (CSS, max-width 899 px — the sentence cut the name off at the title line's 45%); the sentence its title and name
-    // (Stage 12.9o) a screen reader reads the sentence alone (a phone hides it off the screen, not display:none; the name aria-hidden); no aria-label on a span
-    : <span className="amap-by amap-by--plan" title={t("todo.byPlanned", { name: o.name })}>
-      <Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi amap-by-pi" /><span className="amap-byn"><span className="amap-byw">{t("todo.byPlanned", { name: o.name })}</span><span className="amap-byo" aria-hidden="true">{o.name}</span></span>
+    // (Stage 12.9o) no aria-label on a span; (Stage 12.9p) the card (a button, its own name) says the sentence: the chip
+    // hidden from a screen reader, not read twice
+    : <span className="amap-by amap-by--plan" title={t("todo.byPlanned", { name: o.name })} aria-hidden="true">
+      <Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi amap-by-pi" /><span className="amap-byn"><span className="amap-byw">{t("todo.byPlanned", { name: o.name })}</span><span className="amap-byo">{o.name}</span></span>
     </span>;
   const fb = fbs[`todo:${n.id}`];
-  const label = [`${n.id}, ${n.title}`, time ? `${word} ${time}` : word, o.kind !== "me" ? t("ag.aOwner", { name: rn ? `${o.name} · ${rn.id}` : o.name }) : "",
+  // (Stage 12.9p) its owner: handed ("handed to x"), or not yet ("To hand to x", the plan chip's sentence)
+  const planned = o.kind !== "me" && o.kind !== "workflow" && !child;
+  const label = [`${n.id}, ${n.title}`, time ? `${word} ${time}` : word, o.kind === "me" ? "" : planned ? t("todo.byPlanned", { name: o.name }) : t("ag.aOwner", { name: rn ? `${o.name} · ${rn.id}` : o.name }),
     waits.length ? t("ag.aWaits", { ids: waits.join(", ") }) : "", fb?.open ? t("ag.b.fbOpen", { count: fb.open }) : ""].filter(Boolean).join(", ");
   const peekName = rn && run ? `${run.name || run.id} · ${rn.id}` : o.kind !== "me" ? o.name : undefined;
   return { n, o, w, waits, word, child, rn, run, sid, p, rnLine, time, chip, fb, label, peekName };
@@ -530,7 +533,7 @@ function Band({ id, title, words, folded, onFold, sub, children }: { id: string;
   );
 }
 
-/** (Stage 12.2a, D621) The summary line: a chip per group (working and done always, the others when some), the plan's bar. */
+/** (Stage 12.2a, D621) The summary line: a chip per group some card is in (Stage 12.9p: no done chip, no bar). */
 /** (Stage 12.2g) A card's key (data-f) from its work key (todo:<id>, wf:<run>:<node>, agent:<kind>:<sid>). */
 export function cardKeyOf(work: string): string {
   const [kind, a = "", b = ""] = work.split(":");
@@ -538,26 +541,29 @@ export function cardKeyOf(work: string): string {
 }
 
 /** (Stage 12.2a; Stage 12.2g: "Needs a check" counts the feedback answers this browser has not seen — `checks` the cards to check, `answers` those answers.) */
-/** (Stage 12.9h, D664) `doneChip`: the ✓ chip shows (a plan of jobs: two open or more; Stage 12.9j: a plan of no jobs, none — its band's head says done of total; runs only: as before); its bar only once one is done. (Stage 12.9j) working: only when some (D621 had it always). */
-function Summary({ keys, done, total, onGo, checks, answers, doneChip }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number; doneChip: boolean }) {
+/**
+ * (Stage 12.9p, D664 supplement; was Stage 12.9h's ✓ chip for two open jobs or more, D621's bar) no ✓ chip, no bar: the
+ * summary does not say again what a head says — each job's head its done of total (and its bar), a plan of no jobs its
+ * To-do band's head, each run its band's head (wfHead). (Stage 12.9j) working: only when some (D621 had it always).
+ */
+function Summary({ keys, onGo, checks, answers }: { keys: Record<MapCat, string[]>; onGo: (cat: MapCat) => void; checks: number; answers: number }) {
   const t = useT();
   // (Stage 12.4d, D635) a chip: its state's icon and its number; its sentence (ag.sum.*) its name and its title
-  const said = (c: MapCat) => c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
-  const shown = (c: MapCat) => c === "done" ? `${done}/${total}` : c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
+  const said = (c: MapCat) => c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
+  const shown = (c: MapCat) => c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
   const [first, setFirst] = useState(() => read(LEGEND_KEY) !== "1");
   // (Stage 12.9o) ? is in the pane's head: no chip, no summary line (the first-use line still shows, at its place)
-  const cats = MAP_CATS.filter((c) => (c === "done" ? doneChip : keys[c].length));
+  const cats = MAP_CATS.filter((c) => c !== "done" && keys[c].length);
   if (!cats.length && !first) return null;
   return (
     <div className="amap-sum-w">
       {cats.length ? <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
         {cats.map((c) => (
-          <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
+          <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}`} data-cat={c} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
             <Mark w={CAT_MARK[c]} />{shown(c)}
           </button>
         ))}
       </div> : null}
-      {doneChip && total && done > 0 ? <progress className="amap-bar" max={total} value={done} aria-label={t("ag.sum.done", { done, total })} /> : null}
       {first ? (
         <div className="amap-first" role="note" aria-label={t("ag.lg.title")}>
           {LEGEND.map(([w, k]) => <span key={w} className={`amap-first-i amap-lg--${w}`}><Mark w={w} />{t(k)}</span>)}
@@ -1100,7 +1106,7 @@ export function AgBody() {
       <div className="amap-body" ref={body} onScroll={scrolled} onWheel={scrolled} onTouchMove={scrolled} onKeyDown={keys}
         onFocus={(e) => { const k = (e.target as HTMLElement).dataset?.f; if (k && k !== cur) setCur(k); }}>
         <p className="amap-said" aria-live="polite">{said}</p>
-        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} doneChip={jobs ? jobs.filter((j) => !j.ended).length > 1 : !m.todo.length} /> : null}
+        {many ? <Summary keys={catKeys} onGo={goCat} checks={sum.keys.check.length} answers={answers} /> : null}
         {rows.length ? <NowBox rows={rows} prog={prog} now={now} onGo={openD} /> : null}
         <Roving.Provider value={first}><Open.Provider value={openD}>
           {!jobs && m.todo.length ? (

@@ -1569,8 +1569,8 @@ Done, Dropped, To-do, List / Graph, Working now, Ended jobs, …) are English in
 the sentences follow the language (the state words show only in a card's detail and the legend; elsewhere icons say
 the state — the To-do band's numbers, a job's head, a dot; a Tasks or Chain head says its word only).
 Above them a summary line (none when no chip shows) counts the cards by state (an icon and a number a chip, only for a state some card is in —
-working, waiting their turn, needs a check, blocked, failed, done of the plan — done only when more than one job is open
-(one job's head, or the To-do band's head of a plan with no jobs, says it), with a bar once a step is done; a chip goes to its first card, again to the next; `?` in the map's head beside List / Graph
+working, waiting their turn, needs a check, blocked, failed — no done count and no bar: each job's head, the To-do band's
+head of a plan with no jobs and each run's head say done of total); a chip goes to its first card, again to the next; `?` in the map's head beside List / Graph
 shows what each icon means, Esc closes it, and the first time a line at the top says the same until **Got it**, kept in
 this browser as `piayn.agmap.legend`) and a Working now box lists what works now
 with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one
@@ -1580,7 +1580,7 @@ hover and for a screen reader: a pulsing dot working or handed off, a clock wait
 needing a check, a stopped circle blocked, ✕ failed, ✓ done, a faint – dropped; working in blue, done in green, a check
 or blocked in amber, failed in red; with how long it has worked or how long it took — a line of its own only then, else
 the icon starts the title), its owner when it is not you (right of the title; the detail says Me; one not handed
-yet in a dashed chip, "To hand to …" — on a phone its icon and name only, the sentence on hover and for a screen reader), the id and title (three
+yet in a dashed chip, "To hand to …" — on a phone its icon and name only, the sentence on hover; a screen reader hears it in the card's name, "handed to …" once handed), the id and title (three
 lines at most, the whole on hover), its result (two lines) and, when the server counts them, a linked session's
 files, commits, tests and feedback. The cards are one tab stop: the arrows move between them, Home and End, `]` and
 `[` to the next and previous card that needs attention; a screen reader hears a card's new state. On a desktop it is a pane right of the conversation (the right

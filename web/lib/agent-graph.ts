@@ -236,10 +236,6 @@ export const mapCat = (word: string): MapCat | "" => CAT[word] ?? "";
 /** The runs whose nodes show as cards in a band at work: under a node, then the others running. */
 const workRuns = (m: AgentMap): MapRun[] => [...Object.values(m.under), ...m.live];
 /**
- * The summary line: each group's card keys (a to-do card's todo/<id>, a run node's <run>/<node>, an agent's agent/<id>;
- * the ended runs not counted) and done of total — the plan's when there is one, else the working runs' nodes.
- */
-/**
  * (Stage 12.3k, D628) A plan with named jobs keeps its ended ones (no longer cleared by the person's next message): the
  * cards of the jobs still open (the unnamed ones as one job; src/shared/todo.ts todoCounted), or all of them once every
  * job ended. What the summary line and the overview's popover count and list.
@@ -249,7 +245,11 @@ export function mapOpenTodo(m: AgentMap): TodoCard[] {
   const open = new Set(todoCounted(m.todo.map((c) => c.node), ids).map((n) => n.id));
   return open.size && open.size < m.todo.length ? m.todo.filter((c) => open.has(c.node.id)) : m.todo;
 }
-export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<MapCat, string[]>; done: number; total: number } {
+/**
+ * The summary line: each group's card keys (a to-do card's todo/<id>, a run node's <run>/<node>, an agent's agent/<id>;
+ * the ended runs not counted). (Stage 12.9p) no done of total: the heads say it (the job's, the To-do band's, the run's).
+ */
+export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<MapCat, string[]> } {
   const keys = Object.fromEntries(MAP_CATS.map((c) => [c, [] as string[]])) as Record<MapCat, string[]>;
   const add = (word: string, k: string) => { const c = mapCat(word); if (c) keys[c].push(k); };
   // (Stage 12.3k, D628) the line counts the open jobs' cards (each ended job has its own line below)
@@ -258,9 +258,7 @@ export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}):
   const runs = workRuns(m);
   for (const r of runs) for (const n of r.nodes) add(n.state, `${r.id}/${n.id}`);
   for (const c of m.agents) add(prog[c.id]?.stalled ? "stalled" : c.status, `agent/${c.id}`);
-  if (m.todo.length) { const c = todo === m.todo ? m.count : todoCount(todo.map((x) => x.node)); return { keys, done: c.done, total: c.total }; }
-  const ns = runs.flatMap((r) => r.nodes).filter((n) => n.state !== "cancelled" && n.state !== "skipped");
-  return { keys, done: ns.filter((n) => n.state === "completed").length, total: ns.length };
+  return { keys };
 }
 
 /** A row of the "working now" box: what works (or waits its turn) now, its card's key. */

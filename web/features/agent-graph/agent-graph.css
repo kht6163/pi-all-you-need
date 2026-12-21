@@ -45,11 +45,10 @@
 .amap-sum-w{ margin:var(--s-1) 0 var(--s-3); }
 .amap-sum{ position:relative; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .amap-sum-b{ --c:var(--fg-muted); display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px 0 8px; border-radius:var(--r-full); font-size:13.5px; font-weight:600; color:var(--c); background:color-mix(in oklch, var(--c) var(--amap-tint), transparent); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.amap-sum-b:hover:not(:disabled){ background:color-mix(in oklch, var(--c) 24%, transparent); }
+.amap-sum-b:hover{ background:color-mix(in oklch, var(--c) 24%, transparent); }
 .amap-sum-b:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
 .amap-sum-b--working{ --c:var(--live); } .amap-sum-b--queued{ --c:var(--live); } .amap-sum-b--check, .amap-sum-b--blocked{ --c:var(--attn); }
-.amap-sum-b--failed{ --c:var(--danger); } .amap-sum-b--done{ --c:var(--success); }
-.amap-sum-b--zero{ --c:var(--fg-muted); background:transparent; box-shadow:inset 0 0 0 1px var(--border-strong); font-weight:500; cursor:default; }
+.amap-sum-b--failed{ --c:var(--danger); }
 .amap-bar{ display:block; width:100%; height:6px; margin:var(--s-2) 0 0; border:0; border-radius:3px; background:var(--surface-2); color:var(--success); overflow:hidden; -webkit-appearance:none; appearance:none; }
 .amap-bar::-webkit-progress-bar{ background:var(--surface-2); border-radius:3px; }
 .amap-bar::-webkit-progress-value{ background:var(--success); border-radius:3px; }
@@ -101,8 +100,9 @@
 .amap-lg-l > li{ grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:center; }
 .amap-lg-i{ display:inline-grid; place-items:center; width:18px; height:18px; color:var(--c, var(--fg-muted)); }
 .amap-lg-w{ font-weight:600; white-space:nowrap; }
-.amap-lg-d{ min-width:0; color:var(--fg-muted); font-size:12px; }
-.amap-lg-n{ margin:8px 0 0; padding-top:6px; border-top:1px solid var(--border); color:var(--fg-muted); font-size:12px; line-height:1.45; }
+/* (Stage 12.9p) no lone last word in a description (Chrome 117+, Safari 26+; elsewhere the wrapping as before) */
+.amap-lg-d{ min-width:0; color:var(--fg-muted); font-size:12px; text-wrap:pretty; }
+.amap-lg-n{ margin:8px 0 0; padding-top:6px; border-top:1px solid var(--border); color:var(--fg-muted); font-size:12px; line-height:1.45; text-wrap:pretty; }
 .amap-lg--doing, .amap-lg--queued-turn{ --c:var(--live); } .amap-lg--reported, .amap-lg--blocked{ --c:var(--attn); } .amap-lg--failed{ --c:var(--danger); } .amap-lg--done{ --c:var(--success); }
 .amap-first{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:var(--s-2) 0 0; padding:6px 6px 6px 10px; border:1px dashed var(--border-strong); border-radius:10px; font-size:12px; color:var(--fg-muted); }
 .amap-first-i{ display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
@@ -410,7 +410,6 @@ button.amap-jl-b:hover{ background:var(--hover); }
 .amap-job--line > .amap-job-go{ margin:0 12px 0 auto; padding:0 0 8px calc(1em + 16px); }
 #log [data-job-hit]{ outline:2px solid var(--ring); outline-offset:3px; border-radius:var(--r-md); }
 @media (max-width: 899px){
-  .amap-job-m .amap-job-go{ margin-left:0; }
   .amap-job-go{ min-height:32px; }
   .amap-job-in{ padding:var(--s-2) var(--s-2) var(--s-3); }
 }

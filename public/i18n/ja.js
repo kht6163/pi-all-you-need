@@ -138,7 +138,6 @@
     "ag.sum.check": "要確認 {count}",
     "ag.sum.blocked": "ブロック {count}",
     "ag.sum.failed": "失敗 {count}",
-    "ag.sum.done": "完了 {done}/{total}",
     "ag.sum.fbAnswers": "フィードバック回答 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "アイコンの意味",
