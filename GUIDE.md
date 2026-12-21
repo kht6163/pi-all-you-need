@@ -1549,31 +1549,37 @@ characters to every session's prompt; off, progress comes from the checklists in
 replaced the `progress` tool of Stage 5.2e; old cards still show.)
 
 **Work map** (Stage 11.9y as the agent map; a pane since Stage 12.0c; named Work map in every language since Stage
-12.2a): the open session's to-do plan (its To-do band, or a band per job), a workflow run a step handed work to under
+12.2a): the open session's to-do plan (its To-do band, or a band per job — the ended jobs behind one folded
+**Ended jobs n** line with when the last one ended, opened for the time the map is open), a workflow run a step handed work to under
 that step, the other runs, the other agents (those no step names) and the ended workflows (one folded group). A card with a
 session of its own (a subagent's, a team member's, a workflow node's, a step handed to one) opens that session's
 conversation over the map, with that card's feedback box where the message box would be (to whom, when, Tell the main
 agent too, Redo or Opinion only for an ended step); a card of yours, or one not started, opens a short detail in the
 map's place (decisions, calls, changes, the feedback sent, the same box; ← Work map or Esc goes back). Inside a band (Stage 12.4b) the steps are grouped by what links them: first **Tasks**, the
-open steps that wait for nothing and that nothing waits for, a row each; then a **Chain** box per set of linked steps,
-each its own small graph top to bottom (an arrow per wait; the box's head says its most urgent state and the chain in
-words, `a +3 → b → c`), the chains needing attention first, then those at work, then those waiting; a chain card's
-last line says what it waits for (open ones first, done ones with ✓, `+n` when they do not fit) and what waits for it.
+open steps that wait for nothing and that nothing waits for, a row each; then a **Chain** per set of linked steps,
+each its own small graph top to bottom (an arrow per wait), the chains needing attention first, then those at work,
+then those waiting. The groups are not boxed: a thin rule between them, and a small head (its most urgent state, Tasks
+or Chain) when the band has more than one group or the chain has done first steps folded; a chain's cards take the
+band's width (640 px at most). In the list view, where there are no arrows, a chain card's last line says what it waits
+for (open ones first, done ones with ✓, `+n` when they do not fit) and what waits for it.
 Done and dropped steps are folded: a chain's done first steps behind `✓ Done n ▸` at its head's right, the done tasks
 and the chains all done behind one `✓ Done n ▸` line under the band, the dropped ones (and their links) behind
 `Dropped n ▸`. They open on a click and fold again when the map opens again. The map's structure words (Chain, Tasks,
-Done, Dropped, To-do, List / Graph, Working now, All / Active, …) are English in every language; the state words and
+Done, Dropped, To-do, List / Graph, Working now, Ended jobs, …) are English in every language; the state words and
 the sentences follow the language (the state words show only in a card's detail and the legend; elsewhere icons say
-the state — the To-do band's numbers, a Tasks or Chain box's head, a job's head, the filter's Active n, a dot).
+the state — the To-do band's numbers, a Tasks or Chain head, a job's head, a dot).
 Above them a summary line counts the cards by state (an icon and a number a chip — working, waiting their turn, needs a
-check, blocked, failed, done of the plan —, with a bar; a chip goes to its first card, again to the next; `?` at its end
+check, blocked, failed, done of the plan — done only when more than one job is open (one job's head says it), with
+a bar once a step is done; a chip goes to its first card, again to the next; `?` at its end
 shows what each icon means, Esc closes it, and the first time a line under it says the same until **Got it**, kept in
 this browser as `piayn.agmap.legend`) and a Working now box lists what works now
 with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one
-handed first works). A card shows its state in colour and an icon (Stage 12.4d — a pill with no word, the word on
+handed first works) — only those whose card is folded away (a folded job or band, another run), so no box while every
+one shows. A card shows its state in colour and an icon (Stage 12.4d — a pill with no word, the word on
 hover and for a screen reader: a pulsing dot working or handed off, a clock waiting its turn, a ring waiting, a triangle
 needing a check, a stopped circle blocked, ✕ failed, ✓ done, a faint – dropped; working in blue, done in green, a check
-or blocked in amber, failed in red; with how long it has worked or how long it took), its owner, the id and title (three
+or blocked in amber, failed in red; with how long it has worked or how long it took — a line of its own only then, else
+the icon starts the title), its owner when it is not you (right of the title; the detail says Me), the id and title (three
 lines at most, the whole on hover), its result (two lines) and, when the server counts them, a linked session's
 files, commits, tests and feedback. The cards are one tab stop: the arrows move between them, Home and End, `]` and
 `[` to the next and previous card that needs attention; a screen reader hears a card's new state. On a desktop it is a pane right of the conversation (the right

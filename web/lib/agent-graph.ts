@@ -310,7 +310,7 @@ export type MapJob = {
   /** attn: a node failed, to check or blocked (the first group); ended: every node done or dropped (the last group, folded). */
   attn: boolean; ended: boolean;
   /**
-   * This browser's keys: the job's (`<id>@<at>` — a plan made again reuses j1) for the filter, its fold's (an ended
+   * This browser's keys: the job's (`<id>@<at>` — a plan made again reuses j1), its fold's (an ended
    * one's with when it ended: reopened, the key changes and it unfolds).
    */
   key: string; fold: string;
@@ -365,14 +365,6 @@ export function mapJobs(state: any, m: AgentMap): MapJob[] | null {
   const group = (j: MapJob) => (j.attn ? 0 : j.ended ? 2 : 1);
   return jobs.sort((a, b) => group(a) - group(b) || (group(a) === 2 ? (b.endedAt ?? b.lastAt) - (a.endedAt ?? a.lastAt) : b.lastAt - a.lastAt));
 }
-/** The job filter's choices: all, the jobs not ended ("live"), or one job's key. */
-export type JobPick = "all" | "live" | string;
-/** The jobs a filter shows (a job's key no job has any more: all) and how many it hides. */
-export function jobsShown(jobs: readonly MapJob[], pick: JobPick): { shown: MapJob[]; hidden: number; pick: JobPick } {
-  const p = pick === "live" || jobs.some((j) => j.key === pick) ? pick : "all";
-  const shown = p === "all" ? [...jobs] : p === "live" ? jobs.filter((j) => !j.ended) : jobs.filter((j) => j.key === p);
-  return { shown, hidden: jobs.length - shown.length, pick: p };
-}
 /** The job a card (its data-f key) or a run (by its id, handed by a node) is in, or undefined. */
 export function jobOfKey(jobs: readonly MapJob[], m: AgentMap, k: { card?: string; run?: string }): MapJob | undefined {
   const node = k.card?.startsWith("todo/") ? k.card.slice(5) : k.run ? Object.entries(m.under).find(([, r]) => r.id === k.run)?.[0] : undefined;
@@ -408,10 +400,11 @@ export type Layout = {
 /**
  * w: a card's least width (more fit a line once each can have it); h: its height when not measured; gapX: between the
  * cards of a line; gapY: between the lines of one level; levelGap: between two levels (the edges' room); head: a
- * level's head line; lane: the left margin of a one-card-a-line band's arcs.
+ * level's head line; lane: the left margin of a one-card-a-line band's arcs; max: a card's greatest width (Stage 12.9h,
+ * D664: always — a wide band's cards centred, or right of the lane).
  */
-export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number; lane: number };
-export const BOX: Box = { w: 240, h: 116, gapX: 12, gapY: 12, levelGap: 36, head: 24, lane: 22 };
+export type Box = { w: number; h: number; gapX: number; gapY: number; levelGap: number; head: number; lane: number; max: number };
+export const BOX: Box = { w: 240, h: 116, gapX: 12, gapY: 12, levelGap: 36, head: 24, lane: 22, max: 640 };
 /** (Stage 12.4b, D632) A chain's small graph: no level head lines (its edges say the order). */
 export const BOX_CHAIN: Box = { ...BOX, head: 0 };
 /** The band's width when it is not measured (a test without layout; the first drawing): a 480 px pane's inside. */
@@ -466,9 +459,10 @@ export function layoutGraph(nodes: readonly { id: string; deps: readonly string[
     const n = crossings(cols, edgesOf());
     if (n < least) { least = n; best = cols.map((c) => [...c]); }
   }
-  // the cards' width: as many lines' places of at least box.w as the band has, sharing its width (one card: all of it)
+  // the cards' width: as many lines' places of at least box.w as the band has, sharing its width (one card: all of it);
+  // (Stage 12.9h, D664) no more places than the widest level has cards (a chain of one card a level: the whole width)
   const room = Math.max(1, Math.floor(width));
-  const per = Math.max(1, Math.floor((room + box.gapX) / (box.w + box.gapX)));
+  const per = Math.max(1, Math.min(Math.floor((room + box.gapX) / (box.w + box.gapX)), Math.max(1, ...best.map((c) => c.length))));
   // a wrapping level: the cards nothing waits for first (the stable order otherwise), the lines filled from the bottom
   const lines: string[][][] = best.map((c) => {
     if (c.length <= per) return [c];
@@ -480,7 +474,7 @@ export function layoutGraph(nodes: readonly { id: string; deps: readonly string[
   });
   const flat = best.flat(), at = new Map(flat.map((id, i) => [id, i]));
   const lane = per === 1 && edgesOf().some((e) => at.get(e.to)! > at.get(e.from)! + 1) ? box.lane : 0;
-  const card = Math.max(1, lane ? room - lane : Math.floor((room - (per - 1) * box.gapX) / per));
+  const card = Math.max(1, Math.min(box.max, lane ? room - lane : Math.floor((room - (per - 1) * box.gapX) / per)));
   const hOf = (id: string) => { const h = heights[id]; return h && h > 0 ? Math.ceil(h) : box.h; };
   const pos: Layout["pos"] = {}, heads: number[] = [];
   let y = 0;

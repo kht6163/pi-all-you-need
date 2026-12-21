@@ -28,8 +28,7 @@
 // show the detail, whose ↑ ↓ step through those only.
 // (Stage 12.2g, D623) The live region's sentence is the store's (`said`: the detail's feedback box says there too); the
 // summary's "Needs a check" counts the feedback answers this browser has not seen (auto.ts answersNew) and goes to them.
-// (Stage 12.3b, D625; design jobs §1) A plan of more than one job (state progress.jobs, lib mapJobs): under the head the
-// filter's chips (all, the jobs not ended, one per job; this browser's per session, piayn.agmap.jobs), then a band per
+// (Stage 12.3b, D625; design jobs §1) A plan of more than one job (state progress.jobs, lib mapJobs): a band per
 // job in place of the one "To-do" band — the jobs needing attention, those at work by last activity, the ended ones under
 // "Ended jobs n" folded to a line (unfolded by the person: kept by a key with when it ended, so a reopened job unfolds);
 // a job's head: its state pill, name, done of total, owners, last activity, Show in chat (./jump.ts), a bar; inside, its
@@ -47,6 +46,14 @@
 // title, a screen reader's .amap-said, a button's aria-label); the detail's pill keeps its word shown. ? at the
 // summary's end opens what the icons mean (Legend); a first-use line under the summary says it once (Got it: this
 // browser's, piayn.agmap.legend).
+// (Stage 12.9h, D664; mock .wt/notes/12.9/mocks/amap-dedup, 2nd, A) Less said twice: no filter row (a job's band says
+// its state and name; the kept pick is no longer read); the ended jobs behind one folded line "Ended jobs n" with when
+// the last ended (this pane's state, as a group's fold; a way in to a card or a job behind it opens it); the summary's ✓
+// only for two open jobs or more (one: its head says it), no bar at 0; the working-now box leaves out the rows whose card
+// the map shows unfolded (none left: no box); the groups flat (no Tasks or Chain box: a small head — only for two groups
+// or more, or a fold at it — and a rule between); the graph view says the links by its arrows only (the list view keeps
+// a card's line of links); no "Me" on a card, a job's head or a working-now row (the detail keeps it); a card's first
+// line only for a pill with a time, else the mark at its title's start and the owner chip at its title line's right.
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -56,7 +63,7 @@ import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentNowText, subagentGroupCounts, subagentGroupText, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
 import { wfHead, wfNodeLine } from "../../lib/workflows.ts";
-import { MAP_CATS, agState, agentMap, cardWord, flowText, groupsOrder, groupState, jobOfKey, jobsShown, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoGroups, todoRels, todoWaits, BOX_CHAIN, GRAPH_WIDTH, type AgentMap, type Box as LayBox, type JobPick, type MapCat, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type TodoCard, type TodoChain } from "../../lib/agent-graph.ts";
+import { MAP_CATS, agState, agentMap, cardWord, flowText, groupsOrder, groupState, jobOfKey, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoGroups, todoRels, todoWaits, BOX_CHAIN, GRAPH_WIDTH, type AgentMap, type Box as LayBox, type MapCat, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type TodoCard, type TodoChain } from "../../lib/agent-graph.ts";
 import { fmtClock } from "../../lib/core-sessions.ts";
 import { jumpToEntry } from "./jump.ts";
 import { wf } from "../workflows/store.ts";
@@ -77,11 +84,6 @@ const VIEW_KEY = "piayn.agmap.view", FOLD_KEY = "piayn.agmap.fold";
 const read = (k: string): string => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch {} };
 const readFolds = (): Record<string, boolean> => { try { const o = JSON.parse(read(FOLD_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } };
-/** (Stage 12.3b) The job filter by session (its id: "all", "live" or a job's key), of the last PICKS sessions. */
-const PICK_KEY = "piayn.agmap.jobs", PICKS = 30;
-const readPicks = (): Record<string, string> => {
-  try { const o = JSON.parse(read(PICK_KEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string")) as Record<string, string> : {}; } catch { return {}; }
-};
 /**
  * The states a mark shows with an icon of the sprite (the others: a filled dot at work — it pulses —, a ring waiting).
  * (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills) each of the eight states its own shape, the word off the
@@ -329,14 +331,16 @@ function TodoExtras({ c, folded, onFold, asking }: { c: TodoCard; folded?: boole
 /** (Stage 12.4b, D632) A task's row (a node linked to no other, a done or dropped one unfolded): the pill, the id, the title, the owner, the time — one button as a card is. */
 function TodoRowView({ c, plan, prog, fbs, now, folded, onFold, asking }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; folded?: boolean; onFold?: () => void; asking: string[] }) {
   const t = useT();
-  const { n, w, word, time, chip, label, rn } = todoFacts(t, c, plan, prog, fbs, now);
+  const { n, o, w, word, time, chip, label, rn } = todoFacts(t, c, plan, prog, fbs, now);
+  // (Stage 12.9h, D664) mine: no owner chip; nothing beside the title (no chip, no time): amap-row--bare (a phone keeps the title beside the mark)
+  const owner = o.kind === "me" ? null : chip, bare = !owner && !time && !rn?.branch;
   return (
     <>
-      <Box cls={`amap-t amap-row ${amapCls(w)}`} label={label} k={`todo/${n.id}`}>
+      <Box cls={`amap-t amap-row${bare ? " amap-row--bare" : ""} ${amapCls(w)}`} label={label} k={`todo/${n.id}`}>
         <Pill w={w} word={word} />
         <span className="amap-row-t" title={`${n.id} ${n.title}`}><span className="amap-id">{n.id}</span> {n.title}</span>
         {rn?.branch ? <BranchChip b={rn.branch} /> : null}
-        {chip}
+        {owner}
         {time ? <span className="amap-row-tm">{time}</span> : null}
       </Box>
       <TodoExtras c={c} folded={folded} onFold={onFold} asking={asking} />
@@ -344,11 +348,11 @@ function TodoRowView({ c, plan, prog, fbs, now, folded, onFold, asking }: { c: T
   );
 }
 
-function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, reopened, rel }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; graph: boolean; folded?: boolean; onFold?: () => void; asking: string[]; reopened?: number; rel?: Rels }) {
+function TodoCardView({ c, plan, prog, fbs, now, folded, onFold, asking, reopened, rel }: { c: TodoCard; plan: TodoCard[]; prog: Record<string, MapProgress>; fbs: Record<string, MapFeedback>; now: number; folded?: boolean; onFold?: () => void; asking: string[]; reopened?: number; rel?: Rels }) {
   const t = useT();
-  const { n, o, w, waits, word, child, rn, p, rnLine, time, chip, fb, label } = todoFacts(t, c, plan, prog, fbs, now);
+  const { n, o, w, word, child, rn, p, rnLine, time, chip, fb, label } = todoFacts(t, c, plan, prog, fbs, now);
+  // (Stage 12.9h, D664) what it waits for: the arrows (graph) or its line of links (list) — no "← a" line
   const third = [
-    !rel && waits.length && (!graph || c.live === "waiting") ? t("ag.needs", { ids: waits.join(", ") }) : "",
     n.note || "",
     // (Stage 12.5d, D645) handed off to one that answered but waits for its own background task
     child?.waking && c.live === "delegated" ? t("ag.bgWaits") : "",
@@ -359,8 +363,7 @@ function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, 
   return (
     <>
       <Box cls={`amap-t ${amapCls(w)}`} label={label} k={`todo/${n.id}`}>
-        <span className="amap-l1"><Pill w={w} word={word} time={time} />{chip}</span>
-        <span className="amap-tt" title={`${n.id} ${n.title}`}><span className="amap-id">{n.id}</span> {n.title}</span>
+        <CardHead w={w} word={word} time={time} chip={o.kind === "me" ? null : chip} title={`${n.id} ${n.title}`}><span className="amap-id">{n.id}</span> {n.title}</CardHead>
         {third ? <Third text={third} /> : null}
         <Badges p={p} fb={fb} reopened={reopened} extra={rn?.branch ? <BranchChip b={rn.branch} /> : undefined} />
         {rel ? <RelLine rel={rel} /> : null}
@@ -368,6 +371,16 @@ function TodoCardView({ c, plan, prog, fbs, now, graph, folded, onFold, asking, 
       <TodoExtras c={c} folded={folded} onFold={onFold} asking={asking} />
     </>
   );
+}
+
+/**
+ * (Stage 12.9h, D664) A card's state and title: a first line (the pill, the owner chip) only for a pill with a time (at
+ * work, how long it took); else the mark at the title's start and the owner chip at the title line's right.
+ */
+function CardHead({ w, word, time, chip, title, children }: { w: string; word: string; time?: string; chip?: ReactNode; title?: string; children: ReactNode }) {
+  if (time) return <><span className="amap-l1"><Pill w={w} word={word} time={time} />{chip}</span><span className="amap-tt" title={title}>{children}</span></>;
+  const tt = <span className="amap-tt" title={title}><Pill w={w} word={word} cls="amap-st--in" />{children}</span>;
+  return chip ? <span className="amap-tl">{tt}{chip}</span> : tt;
 }
 
 /** (Stage 12.0g, D615) a worktree node's branch, on the card's badge line (Stage 12.2a) */
@@ -393,8 +406,7 @@ function RunCardView({ run, id, prog, fbs, now, asking }: { run: MapRun; id: str
   return (
     <>
       <Box cls={`amap-w ${amapCls(n.state)}`} label={label} k={`${run.id}/${n.id}`}>
-        <span className="amap-l1"><Pill w={n.state} word={word} time={time} />{model ? <span className="amap-by"><span className="amap-byn">{model}</span></span> : null}</span>
-        <span className="amap-tt"><span className="amap-id">{n.id}</span></span>
+        <CardHead w={n.state} word={word} time={time} chip={model ? <span className="amap-by"><span className="amap-byn">{model}</span></span> : null}><span className="amap-id">{n.id}</span></CardHead>
         {line ? <Third text={line} /> : null}
         <Badges p={p} fb={fb} extra={n.branch ? <BranchChip b={n.branch} /> : undefined} />
       </Box>
@@ -423,8 +435,7 @@ function AgentCardView({ c, prog, fbs, now }: { c: MapChild; prog: Record<string
   const { p, w, word, time, line, fb } = agentFacts(t, c, prog, fbs, now);
   return (
     <Box cls={`amap-a ${amapCls(w)}`} label={[c.name, time ? `${word} ${time}` : word].join(", ")} k={`agent/${c.id}`}>
-      <span className="amap-l1"><Pill w={w} word={word} time={time} /></span>
-      <span className="amap-tt" title={p?.stalled ? t("sb.stalledTitle") : undefined}><Icon name={c.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /> {c.name}</span>
+      <CardHead w={w} word={word} time={time} title={p?.stalled ? t("sb.stalledTitle") : undefined}><Icon name={c.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /> {c.name}</CardHead>
       {line ? <Third text={line} /> : null}
       <Badges p={p} fb={fb} />
     </Box>
@@ -517,7 +528,8 @@ export function cardKeyOf(work: string): string {
 }
 
 /** (Stage 12.2a; Stage 12.2g: "Needs a check" counts the feedback answers this browser has not seen — `checks` the cards to check, `answers` those answers.) */
-function Summary({ keys, done, total, onGo, checks, answers }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number }) {
+/** (Stage 12.9h, D664) `doneChip`: the ✓ chip shows (a plan of jobs: two open or more; else as before); its bar only once one is done. */
+function Summary({ keys, done, total, onGo, checks, answers, doneChip }: { keys: Record<MapCat, string[]>; done: number; total: number; onGo: (cat: MapCat) => void; checks: number; answers: number; doneChip: boolean }) {
   const t = useT();
   // (Stage 12.4d, D635) a chip: its state's icon and its number; its sentence (ag.sum.*) its name and its title
   const said = (c: MapCat) => c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
@@ -526,14 +538,14 @@ function Summary({ keys, done, total, onGo, checks, answers }: { keys: Record<Ma
   return (
     <div className="amap-sum-w">
       <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
-        {MAP_CATS.filter((c) => c === "working" || c === "done" || keys[c].length).map((c) => (
+        {MAP_CATS.filter((c) => c === "working" || (c === "done" ? doneChip : keys[c].length)).map((c) => (
           <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
             <Mark w={CAT_MARK[c]} />{shown(c)}
           </button>
         ))}
         <Legend />
       </div>
-      {total ? <progress className="amap-bar" max={total} value={done} aria-label={t("ag.sum.done", { done, total })} /> : null}
+      {doneChip && total && done > 0 ? <progress className="amap-bar" max={total} value={done} aria-label={t("ag.sum.done", { done, total })} /> : null}
       {first ? (
         <div className="amap-first" role="note" aria-label={t("ag.lg.title")}>
           {LEGEND.map(([w, k]) => <span key={w} className={`amap-first-i amap-lg--${w}`}><Mark w={w} />{t(k)}</span>)}
@@ -599,33 +611,16 @@ function Legend() {
 const JOB_WORD: Record<MapJobState, string> = { failed: "todo.live.failed", reported: "todo.live.reported", blocked: "todo.live.blocked", doing: "todo.live.doing", waiting: "todo.live.waiting", done: "todo.live.done" };
 const jobName = (t: T, j: MapJob): string => j.name || t("ag.todo");
 
-/** The filter's chips: all, the jobs not ended, a chip per job (in the map's order: the jobs needing attention and at work first). */
-function JobFilter({ jobs, pick, onPick }: { jobs: MapJob[]; pick: JobPick; onPick: (p: JobPick) => void }) {
-  const t = useT();
-  const live = jobs.filter((j) => !j.ended).length;
-  const chip = (p: JobPick, body: ReactNode, cls = "", said?: string) => (
-    <button key={p} type="button" className={`amap-jf-b${cls}`} aria-pressed={pick === p} aria-label={said} title={said} onClick={() => onPick(p)}>{body}</button>
-  );
-  return (
-    <div className="amap-jf" role="group" aria-label={t("ag.jobs")}>
-      {chip("all", t("ag.jobAll", { count: jobs.length }))}
-      {/* (Stage 12.4d, D635) the jobs not ended: a dot and their number, "Active n" its name and its title */}
-      {chip("live", <><Mark w="doing" /><span aria-hidden="true">{live}</span></>, " amap-jf-b--live", t("ag.jobLive", { count: live }))}
-      {jobs.map((j) => chip(j.key, <><Mark w={j.state} /><span className="amap-jf-n">{jobName(t, j)}</span>{j.ended ? null : <span className="amap-jf-c">{`${j.done}/${j.total}`}</span>}</>, ` amap-jf-b--${j.state}`))}
-    </div>
-  );
-}
-
-/** Who does a job's work: me, a subagent, a team member, a workflow (its cards' owners). */
+/** Who else does a job's work: a subagent, a team member, a workflow (its cards' owners; Stage 12.9h, D664: not me). */
 function JobOwners({ j }: { j: MapJob }) {
-  const t = useT();
-  if (!j.owners.length) return null;
+  const os = j.owners.filter((o) => o.kind !== "me");
+  if (!os.length) return null;
   return (
     <span className="amap-job-o">
-      {j.owners.slice(0, 4).map((o, i) => (
-        <span key={`${o.kind}:${o.name}`} className="amap-job-ow">{i ? " · " : ""}{o.kind === "me" ? t("todo.byMe") : <><Icon name={o.kind === "workflow" ? "activity" : o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" />{o.name}</>}</span>
+      {os.slice(0, 4).map((o, i) => (
+        <span key={`${o.kind}:${o.name}`} className="amap-job-ow">{i ? " · " : ""}<Icon name={o.kind === "workflow" ? "activity" : o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" />{o.name}</span>
       ))}
-      {j.owners.length > 4 ? ` +${j.owners.length - 4}` : ""}
+      {os.length > 4 ? ` +${os.length - 4}` : ""}
     </span>
   );
 }
@@ -669,7 +664,7 @@ function JobBand({ j, folded, onFold, sid, children }: { j: MapJob; folded: bool
         </h3>
         <span className="amap-job-c"><b>{`${j.done}/${j.total}`}</b> <small>{t("ag.jobSteps")}</small></span>
         <p className="amap-job-m"><JobOwners j={j} /><span className="amap-job-w">{when}</span>{go}</p>
-        <progress className="amap-bar amap-job-bar" max={Math.max(1, j.total)} value={j.done} aria-hidden="true" />
+        {j.done > 0 ? <progress className="amap-bar amap-job-bar" max={Math.max(1, j.total)} value={j.done} aria-hidden="true" /> : null}
       </div>
       {folded ? null : <div className="amap-job-in">{children}</div>}
     </section>
@@ -686,7 +681,7 @@ function NowBox({ rows, prog, now, onGo }: { rows: NowRow[]; prog: Record<string
         {rows.map((r) => {
           const p = r.sid ? prog[r.sid] : undefined;
           const at = r.turn ? r.first ? t("ag.turnAfter", { id: r.first }) : t("ag.turn") : p ? subagentNowText(p.now, r.asked) : "";
-          const d = [r.kind === "me" ? t("todo.byMe") : r.who || "", at].filter(Boolean).join(" · ");
+          const d = [r.kind === "me" ? "" : r.who || "", at].filter(Boolean).join(" · "); // (Stage 12.9h: no "Me")
           return (
             <li key={r.key}>
               <button type="button" className={r.turn ? "amap-now-r amap-now-r--turn" : "amap-now-r"} data-go={r.key} onClick={() => onGo(r.key)}>
@@ -729,47 +724,68 @@ export function AgBody() {
     const more = Object.keys(fresh).map(cardKeyOf).filter((k) => k && !sum.keys.check.includes(k));
     return more.length ? { ...sum.keys, check: [...sum.keys.check, ...more] } : sum.keys;
   }, [sum, fresh]);
-  const rows = useMemo(() => mapNow(m), [m]);
+  const allRows = useMemo(() => mapNow(m), [m]);
   const many = m.todo.length + Object.keys(m.under).length + m.live.length > 0;
   const folded = (key: string, dflt: boolean) => (key in folds ? folds[key]! : dflt);
   const setFold = (key: string, v: boolean) => { const next = { ...folds, [key]: v }; setFolds(next); write(FOLD_KEY, JSON.stringify(next)); };
   const fold = (key: string, dflt: boolean) => setFold(key, !folded(key, dflt));
-  // (Stage 12.3b, D625) a plan of more than one job: a band per job (null: one "To-do" band as before), the filter this
-  // browser keeps per session (piayn.agmap.jobs, the last PICKS sessions)
+  // (Stage 12.3b, D625) a plan of more than one job: a band per job (null: one "To-do" band as before)
   const jobs = useMemo(() => mapJobs(state, m), [state, m]);
-  const [picks, setPicks] = useState(readPicks);
-  const shown = jobs ? jobsShown(jobs, picks[sid] ?? "all") : null;
-  const setPick = (p: JobPick) => {
-    const next = { ...picks };
-    delete next[sid];
-    next[sid] = p;
-    for (const k of Object.keys(next).slice(0, -PICKS)) delete next[k];
-    setPicks(next);
-    write(PICK_KEY, JSON.stringify(next));
-  };
   const wantJob = useStore(agm, (s) => s.job);
   // (Stage 12.4b, D632) the groups' folds a person opened (a chain's done head, the done and dropped lines, a done
   // chain): this pane's only — never kept (opened again, or another session: all folded)
   const [opened, setOpened] = useState<{ sid: string; k: Record<string, true> }>({ sid: "", k: {} });
   const isOpen = (k: string) => opened.sid === sid && !!opened.k[k];
   const toggle = (k: string) => setOpened((o) => { const n = o.sid === sid ? { ...o.k } : {}; if (n[k]) delete n[k]; else n[k] = true; return { sid, k: n }; });
-  const openFolds = (ks: string[]) => setOpened((o) => ({ sid, k: { ...(o.sid === sid ? o.k : {}), ...Object.fromEntries(ks.map((k) => [k, true as const])) } }));
+  // (Stage 12.9h) a path's "fold:<key>" is a job's own fold (kept, piayn.agmap.fold): unfolded; the others this pane's
+  const openFolds = (ks: string[]) => {
+    const kept = ks.filter((k) => k.startsWith("fold:")).map((k) => k.slice(5));
+    if (kept.length) { const next = { ...folds, ...Object.fromEntries(kept.map((k) => [k, false])) }; setFolds(next); write(FOLD_KEY, JSON.stringify(next)); }
+    const mine = ks.filter((k) => !k.startsWith("fold:"));
+    if (mine.length) setOpened((o) => ({ sid, k: { ...(o.sid === sid ? o.k : {}), ...Object.fromEntries(mine.map((k) => [k, true as const])) } }));
+  };
   /** A to-do card's band (its job's, else the plan's) and that band's key. */
   const bandOf = (id: string): { cs: TodoCard[]; bk: string } => {
     const j = jobs?.find((x) => x.todo.some((c) => c.node.id === id));
     return j ? { cs: j.todo, bk: `job:${j.id || "-"}` } : { cs: m.todo, bk: "todo" };
   };
-  /** The folds a card is behind (to open before going to it): [] when it shows. */
+  /**
+   * The folds a card can be behind (to open before going to it): [] when it always shows with its band. (Stage 12.9h,
+   * D664) a card of an ended job: the Ended jobs line ("jobs-ended") and the job's own fold ("fold:<its key>") first.
+   */
   const foldPath = (k: string): string[] => {
     if (!k.startsWith("todo/")) return [];
     const id = k.slice(5), { cs, bk } = bandOf(id), g = todoGroups(cs);
-    if (g.done.includes(id)) return [`${bk}:done`];
-    if (g.dropped.includes(id)) return [`${bk}:drop`];
+    const j = jobs?.find((x) => x.todo.some((c) => c.node.id === id));
+    const pre = [...(j?.ended ? ["jobs-ended"] : []), ...(j && !j.archived && folded(j.fold, j.ended) ? [`fold:${j.fold}`] : [])];
+    if (g.done.includes(id)) return [...pre, `${bk}:done`];
+    if (g.dropped.includes(id)) return [...pre, `${bk}:drop`];
     const dc = g.doneChains.find((c) => c.ids.includes(id));
-    if (dc) return [`${bk}:done`, `${bk}:dc:${dc.ids[0]}`];
+    if (dc) return [...pre, `${bk}:done`, `${bk}:dc:${dc.ids[0]}`];
     const ch = g.chains.find((c) => c.head.includes(id));
-    return ch ? [`${bk}:ch:${ch.ids[0]}`] : [];
+    return ch ? [...pre, `${bk}:ch:${ch.ids[0]}`] : pre;
   };
+  /** (Stage 12.9h) Whether a fold of a path is closed now. */
+  const shut = (f: string): boolean => (f.startsWith("fold:") ? folded(f.slice(5), true) : !isOpen(f));
+  /**
+   * (Stage 12.9h, D664; mock notes N7) Whether the map shows card `k` unfolded now (by the folds, not by what was drawn):
+   * a to-do card its band (the To-do band or its job's) open and no closed fold on its path; a run's node its band (one
+   * under a step: that step's band and its own fold too); an agent's the agents' band.
+   */
+  const bandShown = (id: string): boolean => (jobs
+    ? jobs.some((j) => !j.archived && j.todo.some((c) => c.node.id === id) && !folded(j.fold, j.ended) && (!j.ended || isOpen("jobs-ended")))
+    : !folded("todo", false));
+  const onMap = (k: string): boolean => {
+    if (k.startsWith("todo/")) return bandShown(k.slice(5)) && !foldPath(k).some(shut);
+    if (k.startsWith("agent/")) return !folded("agents", many);
+    const r = [...Object.values(m.under), ...m.live].find((x) => k.startsWith(`${x.id}/`));
+    if (!r) return false;
+    if (want === r.id) return true;
+    const step = Object.keys(m.under).find((x) => m.under[x] === r);
+    const over = step === undefined || (bandShown(step) && !folded(`under:${step}`, ["completed", "failed", "cancelled"].includes(r.status)));
+    return over && !folded(`run:${r.id}`, false);
+  };
+  const rows = allRows.filter((r) => !onMap(r.key));
   const pick = (v: "list" | "graph") => { setView(v); write(VIEW_KEY, v); };
   const follow = mapFollow(m);
   const cards = () => [...(body.current?.querySelectorAll<HTMLElement>("[data-f]") ?? [])];
@@ -836,7 +852,7 @@ export function AgBody() {
     if (!jobs || (!want && !wantJob)) return;
     const j = wantJob ? jobs.find((x) => x.id === wantJob) : jobOfKey(jobs, m, { run: want });
     if (!j) return;
-    if (shown && !shown.shown.includes(j)) setPick("all");
+    if (j.ended && !isOpen("jobs-ended")) openFolds(["jobs-ended"]);
     if (!j.archived && folded(j.fold, j.ended)) setFold(j.fold, false);
     const to = () => {
       const el = [...(body.current?.querySelectorAll<HTMLElement>(wantJob ? "[data-job]" : "[data-run]") ?? [])].find((x) => (wantJob ? x.dataset.job === j.id : x.dataset.run === want));
@@ -854,7 +870,7 @@ export function AgBody() {
     const at = `${sid}\u0000${follow}`, changed = followed.current !== null && followed.current.split("\u0000")[0] === sid && followed.current !== at;
     followed.current = at;
     if (want) { [...(body.current?.querySelectorAll<HTMLElement>("[data-run]") ?? [])].find((x) => x.dataset.run === want)?.scrollIntoView?.({ block: "start" }); ours.current = Date.now(); return; }
-    if (!away && (changed || !(many || rows.length))) go(follow);
+    if (!away && (changed || !(many || allRows.length))) go(follow);
   }, [follow, seq, want, graph]);
   const scrolled = () => { if (Date.now() - ours.current > 800) setAway(true); };
   // the roving tab stop: the card last focused while it shows, else the first card
@@ -967,21 +983,26 @@ export function AgBody() {
         <span className="amap-tog-i" aria-hidden="true">{isOpen(k) ? "▾" : "▸"}</span>{body}
       </button>
     );
+    // (Stage 12.9h, D664) a chain's head only when the band has two groups or more, or a fold at it (a chain all done:
+    // none — its folded line says it); no flow in words (the graph's arrows, the list's line of links say it)
+    const groups = (g.tasks.length ? 1 : 0) + g.chains.length;
     const chainBox = (ch: TodoChain) => {
       const fk = `${bk}:ch:${ch.ids[0]}`, all = ch.state === "done" || isOpen(fk);
       const ids = all ? ch.ids : ch.ids.filter((id) => !ch.head.includes(id)), flow = flowText(ch.flow);
+      const fold = ch.head.length > 0 && ch.state !== "done";
       return (
         <section className={`amap-g amap-chain amap-g--${ch.state}`} data-chain={ch.ids[0]} key={ch.ids[0]}>
-          <div className="amap-g-h">
-            <Pill w={ch.state} word={t(JOB_WORD[ch.state])} />
-            <span className="amap-g-t">{t("ag.chain")}</span>
-            <span className="amap-g-flow" title={flow}>{flow}</span>
-            {ch.head.length && ch.state !== "done" ? tog(fk, <><span className="amap-end-ok" aria-hidden="true">✓</span>{t("ag.doneN", { count: ch.head.length })}</>, " amap-g-more") : null}
-          </div>
+          {ch.state !== "done" && (groups > 1 || fold) ? (
+            <div className="amap-g-h">
+              <Pill w={ch.state} word={t(JOB_WORD[ch.state])} />
+              <span className="amap-g-t">{t("ag.chain")}</span>
+              {fold ? tog(fk, <><span className="amap-end-ok" aria-hidden="true">✓</span>{t("ag.doneN", { count: ch.head.length })}</>, " amap-g-more") : null}
+            </div>
+          ) : null}
           <Cards graph={graph} g={{
             key: `${bk}:c:${ch.ids[0]}`, label: `${t("ag.chain")} ${flow}`, box: BOX_CHAIN, nodes: ids.map((id) => ({ id, deps: by.get(id)!.node.after ?? [] })),
             hot: new Set(ids.filter((id) => { const c = by.get(id)!; return c.live === "doing" || (c.live === "delegated" && !c.turn); })),
-            card: (id) => <TodoCardView c={by.get(id)!} plan={cs} prog={prog} fbs={fbs} now={now} graph={graph} asking={asking} reopened={reo[id]} rel={todoRels(by.get(id)!.node, cs)} {...under(id)} />,
+            card: (id) => <TodoCardView c={by.get(id)!} plan={cs} prog={prog} fbs={fbs} now={now} asking={asking} reopened={reo[id]} rel={graph ? undefined : todoRels(by.get(id)!.node, cs)} {...under(id)} />,
           }} />
         </section>
       );
@@ -1030,8 +1051,7 @@ export function AgBody() {
       </>
     );
   };
-  // (Stage 12.3b) a job's band (an ended job folded by itself; its run opened for: unfolded) and whether the bands
-  // outside the jobs show (not while the filter shows one job)
+  // (Stage 12.3b) a job's band (an ended job folded by itself; its run opened for: unfolded)
   const jobBand = (j: MapJob) => {
     const f = !j.archived && folded(j.fold, j.ended);
     return (
@@ -1040,7 +1060,9 @@ export function AgBody() {
       </JobBand>
     );
   };
-  const others = !shown || shown.pick === "all" || shown.pick === "live";
+  // (Stage 12.9h, D664) the ended jobs: one folded line, their count and when the last ended (this pane's; opened: a line a job)
+  const endedJobs = jobs?.filter((j) => j.ended) ?? [], endedOpen = isOpen("jobs-ended");
+  const lastEnded = Math.max(0, ...endedJobs.map((j) => j.endedAt ?? j.lastAt));
   if (detail && target) {
     return (
       <>
@@ -1065,8 +1087,7 @@ export function AgBody() {
       <div className="amap-body" ref={body} onScroll={scrolled} onWheel={scrolled} onTouchMove={scrolled} onKeyDown={keys}
         onFocus={(e) => { const k = (e.target as HTMLElement).dataset?.f; if (k && k !== cur) setCur(k); }}>
         <p className="amap-said" aria-live="polite">{said}</p>
-        {jobs && shown ? <JobFilter jobs={jobs} pick={shown.pick} onPick={setPick} /> : null}
-        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} /> : null}
+        {many ? <Summary keys={catKeys} done={sum.done} total={sum.total} onGo={goCat} checks={sum.keys.check.length} answers={answers} doneChip={!jobs || jobs.filter((j) => !j.ended).length > 1} /> : null}
         {rows.length ? <NowBox rows={rows} prog={prog} now={now} onGo={openD} /> : null}
         <Roving.Provider value={first}><Open.Provider value={openD}>
           {!jobs && m.todo.length ? (
@@ -1074,23 +1095,26 @@ export function AgBody() {
               {todoBand(m.todo, "todo")}
             </Band>
           ) : null}
-          {jobs && shown ? (
-            <>
-              {shown.hidden ? (
-                <p className="amap-job-hid">{t("ag.jobHidden", { count: shown.hidden })} · <button type="button" className="amap-job-all" onClick={() => setPick("all")}>{t("ag.jobShowAll")}</button></p>
-              ) : null}
-              {shown.shown.filter((j) => !j.ended).map(jobBand)}
-              {shown.shown.some((j) => j.ended) ? <p className="amap-job-end">{t("ag.jobEnded", { count: shown.shown.filter((j) => j.ended).length })}</p> : null}
-              {shown.shown.filter((j) => j.ended).map(jobBand)}
-            </>
+          {jobs ? jobs.filter((j) => !j.ended).map(jobBand) : null}
+          {endedJobs.length ? (
+            <section className="amap-ended" data-ended="">
+              <h3 className="amap-jl">
+                <button type="button" className="amap-jl-b amap-ended-b" aria-expanded={endedOpen} onClick={() => toggle("jobs-ended")}>
+                  <span className="amap-tog-i" aria-hidden="true">{endedOpen ? "▾" : "▸"}</span><span />
+                  <span className="amap-jl-t">{t("ag.jobEnded", { count: endedJobs.length })}</span>
+                  {lastEnded ? <span className="amap-jl-r">{fmtClock(lastEnded)}</span> : null}
+                </button>
+              </h3>
+              {endedOpen ? <div className="amap-ended-in">{endedJobs.map(jobBand)}</div> : null}
+            </section>
           ) : null}
-          {others ? m.live.map((r) => runBand(r, `run:${r.id}`, t("wf.card", { name: r.name || r.id }), false)) : null}
-          {others && m.agents.length ? (
+          {m.live.map((r) => runBand(r, `run:${r.id}`, t("wf.card", { name: r.name || r.id }), false))}
+          {m.agents.length ? (
             <Band id="agents" title={`${t("ag.agents")} ${m.agents.length}`} words={subagentGroupText(subagentGroupCounts(m.agents))} folded={folded("agents", many)} onFold={() => fold("agents", many)}>
               <ul className="amap-flow" aria-label={t("ag.agents")}>{m.agents.map((c) => <li className="amap-slot" key={`${c.kind}:${c.id}`}><AgentCardView c={c} prog={prog} fbs={fbs} now={now} /></li>)}</ul>
             </Band>
           ) : null}
-          {others && shown?.pick !== "live" && m.ended.length ? (
+          {m.ended.length ? (
             <Band id="ended" title={`${t("ag.ended")} ${m.ended.length}`} folded={!m.ended.some((r) => r.id === want) && folded("ended", !!(many || m.agents.length))} onFold={() => fold("ended", !!(many || m.agents.length))}>
               {m.ended.map((r) => runBand(r, `run:${r.id}`, t("wf.card", { name: r.name || r.id }), true, true))}
             </Band>

@@ -6,7 +6,7 @@
 // unknown id not throwing, the states' symbols and classes. No DOM. The sheet: tests/web-agent-graph.test.tsx; Chrome: tests/e2e.d/agent-graph.ts.
 // Run: bun run t tests/web-agent-graph.test.ts
 import { describe, expect, test } from "bun:test";
-import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapOpenTodo, mapTodo, todoWaits, mapJobs, jobsShown, jobOfKey, todoGroups, groupsOrder, flowText, todoRels } from "../web/lib/agent-graph.ts";
+import { BOX, GRAPH_WIDTH, TODO_SYMBOL, agState, agentMap, cardWord, crossings, layoutGraph, mapFeedback, mapFollow, mapHas, mapNow, mapProgress, mapSummary, mapOpenTodo, mapTodo, todoWaits, mapJobs, jobOfKey, todoGroups, groupsOrder, flowText, todoRels } from "../web/lib/agent-graph.ts";
 import { compileWorkflow } from "../src/workflow-graph.ts";
 
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, title: `title ${id}`, state, ...extra });
@@ -256,6 +256,12 @@ describe("the layout", () => {
     // measured heights: a line as tall as its tallest card (b 200 alone on its line, c 150 beside d)
     const tall = layoutGraph(nodes, 512, BOX, { b: 200, c: 150 });
     expect([tall.pos.c!.y - tall.pos.b!.y, tall.pos.e!.y - tall.pos.c!.y]).toEqual([200 + BOX.gapY, 150 + BOX.gapY]);
+    // (Stage 12.9h, D664) a line holds no more cards than the widest level: a chain of one card a level takes the band's
+    // width (a 684 px pane's 624, was two 306 px places), never wider than box.max (640: centred; with arcs, right of the lane)
+    const chain = [{ id: "p", deps: [] as string[] }, { id: "q", deps: ["p"] }, { id: "s", deps: ["q"] }];
+    const c624 = layoutGraph(chain, 624), c1000 = layoutGraph(chain, 1000), arc = layoutGraph([...chain, { id: "u", deps: ["p", "s"] }], 1000);
+    expect([BOX.max, c624.card, c624.pos.q!.x, c1000.card, c1000.pos.p!.x, c1000.pos.s!.x, c1000.width, arc.lane, arc.card, arc.pos.u!.x]).toEqual([640, 624, 0, 640, 180, 180, 1000, BOX.lane, 640, BOX.lane]);
+    expect(c1000.edges.map((e) => e.d.match(/[\d.]+/g)!.map(Number)[0])).toEqual([180 + 320, 180 + 320]);
     for (const [w, l, hs] of [[GRAPH_WIDTH, pane, {}], [366, phone, {}], [512, two, {}], [512, tall, { b: 200, c: 150 }], [1000, wide, {}]] as const) {
       const h = (id: string) => (hs as Record<string, number>)[id] ?? BOX.h;
       // every card inside the band; each level's head above its cards; the levels in order down the band
@@ -324,15 +330,14 @@ describe("the jobs", () => {
     // a run a node of j1 handed work to is in j1; a card's job
     expect([jobOfKey(js, m, { run: "wf1" })?.id, jobOfKey(js, m, { card: "todo/s2" })?.id, jobOfKey(js, m, { card: "wf1/a" })]).toEqual(["j1", "j2", undefined]);
   });
-  test("the filter: all, the jobs not ended, one job (a key no job has any more: all)", () => {
-    const s = jobsState(), js = mapJobs(s, agentMap(s))!;
-    expect([jobsShown(js, "all").hidden, jobsShown(js, "live").shown.map((j) => j.id), jobsShown(js, "live").hidden]).toEqual([0, ["j2", "j1", ""], 2]);
+  // (Stage 12.9h, D664: the filter and jobsShown are gone)
+  test("the summary line counts the open jobs' cards", () => {
+    const s = jobsState();
     // (Stage 12.3k, D628) the summary line and the overview's popover: the open jobs' cards (j3 ended: its own line); all ended: every card
     const m = agentMap(s), sum = mapSummary(m);
     expect([sum.done, sum.total, mapOpenTodo(m).map((c) => c.node.id).join(","), sum.keys.done]).toEqual([1, 6, "u1,w1,w2,w3,s1,s2", ["todo/w1"]]);
     const ended = { progress: { source: "todo", nodes: [node("a", "done", { job: "j1" }), node("b", "done", { job: "j2" })] } }, em = agentMap(ended);
     expect([mapSummary(em).done, mapSummary(em).total, mapOpenTodo(em).length]).toEqual([2, 2, 2]);
-    expect([jobsShown(js, "j1@10").shown.map((j) => j.id), jobsShown(js, "j1@10").hidden, jobsShown(js, "j1@999").pick]).toEqual([["j1"], 4, "all"]);
   });
   test("a job's graph: its nodes only, no edge to another job's node (an after across jobs is left out)", () => {
     const s = jobsState(), js = mapJobs(s, agentMap(s))!;

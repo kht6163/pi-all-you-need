@@ -122,9 +122,11 @@ export default [
     },
   },
   {
-    // (Stage 12.3b, D625; design jobs §1) a plan of two jobs: a band per job, the ended one a line, the filter's chips
-    // under the pane's head (kept in sight while the bands scroll; a phone: one line scrolled sideways, the page not wider)
-    name: "agent-graph: a plan of two jobs — a band per job, the ended one folded to a line, the filter (one line on a phone)",
+    // (Stage 12.3b, D625; design jobs §1) a plan of two jobs: a band per job, the ended one a line. (Stage 12.9h, D664)
+    // no filter row; the ended jobs behind one folded line; the groups flat (no box), a chain of one card a level as wide
+    // as the job's inside (640 at most), no line of links in the graph view; a card waiting with nothing beside its mark:
+    // the mark in its title line (a phone too), the page not wider
+    name: "agent-graph: a plan of two jobs — a band per job, the ended ones behind one folded line, flat groups, wide cards",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
@@ -140,9 +142,19 @@ export default [
         // (Stage 12.3n) a desktop session with no record opens its pane by itself once a plan with open steps shows
         // (D610, auto.ts agmState). Not clicked: the top bar's button shows a moment before that opening (76 ms at CPU x6),
         // so "not shown yet, click" could land after it and close the pane as the person did (merge line, load 14, 5dd5febd)
-        await page.until(`${SHOWN} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "true" && ${JOBS}.length === 2 && ${CARD("todo/w3")}`, "the pane opened by itself with the two jobs' bands");
-        expect(await page.eval<unknown[]>(`[${JOBS}.map((b) => b.classList.contains("amap-job--line")), document.querySelectorAll("#amap-map .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length]`)).toEqual([[false, true], 4, 1]); // (Stage 12.4b: w1, the chain's done head, folded)
+        await page.until(`${SHOWN} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "true" && ${JOBS}.length === 1 && ${CARD("todo/w3")}`, "the pane opened by itself with the open job's band");
+        const ENDED = `${MAP}.querySelector(".amap-ended-b")`;
+        expect(await page.eval<unknown[]>(`[${JOBS}.length, ${MAP}.querySelectorAll(".amap-jf, .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length, ${ENDED}.getAttribute("aria-expanded"), ${ENDED}.querySelector(".amap-jl-t").textContent]`))
+          .toEqual([1, 0, 1, "false", "Ended jobs 1"]); // (Stage 12.4b: w1, the chain's done head, folded)
         await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
+        // (Stage 12.9h, D664) flat: the chain no box; its cards the job's inner width (one card a level; 640 at most); no
+        // line of links (the arrows say it); w3 (waiting, mine, no time): its mark in its title line, no first line
+        const FLAT = `(() => { const g = ${JOBS}[0].querySelector(".amap-chain"), cs = getComputedStyle(g), gr = ${JOBS}[0].querySelector(".amap-graph--on"), w = ${CARD("todo/w3")}.getBoundingClientRect().width;
+          return [cs.borderLeftWidth, cs.borderTopWidth, cs.backgroundColor, Math.abs(w - Math.min(640, gr.clientWidth)) <= 1, ${JOBS}[0].querySelectorAll(".amap-rel").length, !!${CARD("todo/w3")}.querySelector(".amap-l1"), !!${CARD("todo/w3")}.querySelector(".amap-tt > .amap-st--in"), parseFloat(getComputedStyle(${JOBS}[0].querySelector(".amap-job-c small")).fontSize)]; })()`;
+        expect(await page.eval<unknown[]>(FLAT)).toEqual(["0px", "0px", "rgba(0, 0, 0, 0)", true, 0, false, true, 13.5]);
+        // the Ended jobs line opens (a line a job): the ended job's line
+        await page.eval(`${ENDED}.click()`);
+        await page.until(`${JOBS}.length === 2 && ${JOBS}[1].classList.contains("amap-job--line") && ${ENDED}.getAttribute("aria-expanded") === "true"`, "the ended job's line under the opened Ended jobs line");
         // the job at work: its pill in --live (the state's colour, as a card's), the ended one's mark in another
         const live = await page.eval<string>(`(() => { const p = document.createElement("i"); p.style.color = "var(--live)"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
         expect(await page.eval<boolean[]>(`[getComputedStyle(${JOBS}[0].querySelector(".amap-job-st")).color === ${JSON.stringify(live)}, getComputedStyle(${JOBS}[1].querySelector(".amap-jl-k")).color === ${JSON.stringify(live)}]`)).toEqual([true, false]);
@@ -154,13 +166,12 @@ export default [
         await legend(page);
         await page.eval(`${MAP}.querySelector(".amap-first-ok").click()`);
         await page.until(`!${MAP}.querySelector(".amap-first") && localStorage.getItem("piayn.agmap.legend") === "1"`, "the first-use line gone, kept");
-        // a phone: the chips on one line, the page no wider than the screen
+        // a phone: the page no wider than the screen; w3's mark and title on one line, its card the job's inner width
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true }, { until: `${SHOWN} && ${MAP}.getBoundingClientRect().width <= 390 && ${CARD("todo/w3")} && ${FITS}`, what: "the jobs on the phone" });
         await legend(page); // (Stage 12.4d: the legend inside the phone's screen)
-        expect(await page.eval<unknown[]>(`[new Set([...document.querySelectorAll("#amap-map .amap-jf-b")].map((b) => Math.round(b.getBoundingClientRect().top))).size, document.documentElement.scrollWidth <= innerWidth]`)).toEqual([1, true]);
-        // the filter stays in sight as the bands scroll
-        await page.eval(`(() => { const b = ${MAP}.querySelector(".amap-body"); b.scrollTop = b.scrollHeight; })()`);
-        await page.until(`(() => { const b = ${MAP}.querySelector(".amap-body").getBoundingClientRect(), f = ${MAP}.querySelector(".amap-jf").getBoundingClientRect(); return f.top >= b.top - 1 && f.top <= b.top + 2; })()`, "the filter at the top of the scrolled pane");
+        expect(await page.eval<unknown[]>(`(() => { const st = ${CARD("todo/w3")}.querySelector(".amap-st--in").getBoundingClientRect(), id = ${CARD("todo/w3")}.querySelector(".amap-id").getBoundingClientRect();
+          return [document.documentElement.scrollWidth <= innerWidth, id.top < st.bottom && id.left >= st.right - 1]; })()`)).toEqual([true, true]);
+        expect(await page.eval<unknown[]>(FLAT)).toEqual(["0px", "0px", "rgba(0, 0, 0, 0)", true, 0, false, true, 13.5]);
       } finally {
         await viewport(page, null);
       }
