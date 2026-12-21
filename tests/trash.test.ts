@@ -33,6 +33,8 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     expect([trashState(begun, 2_000), dueOf({ 6: begun }, 2_000), finished(begun)]).toEqual(["purging", ["6"], false]);
     const done: Deleted = { ...begun, wt: "done", up: "kept" };
     expect([dueOf({ 7: done }, 2_000), finished(done), finished({ ...done, up: { left: "not plain" } })]).toEqual([[], true, true]);
+    // (Stage 12.9b) the made worktrees' step as the worktree's: kept and ended count, a left one to try again does not
+    expect([finished({ ...done, mw: "kept" }), finished({ ...done, mw: { left: "x", tries: 3 } }), finished({ ...done, mw: { left: "x", tries: 1 } })]).toEqual([true, true, false]);
     expect(trashState({ ...it, old: true }, 1_000)).toBe("purging");
   });
 });
@@ -201,6 +203,51 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect(existsSync(join(upPath(x), "shot.png"))).toBe(true);
     await waitLog(s, `session ${x}: its uploads left: .piayn/uploads/${x} holds more than plain files`);
   }, 30000);
+
+  // (Stage 12.9b, D662; user decisions Q1, P1) the worktrees a session's bash made (src/worktree-track.ts records them on
+  // its meta) go at its finish as its own worktree does: forced (uncommitted changes too), the branch its command made
+  // with them when it holds no commit of its own; one it only checked out stays; one that is not the recorded one any
+  // more (made again: another fingerprint; git's record gone: a plain folder there now) is left alone. A restore before
+  // the finish finds them all as they were.
+  test("the worktrees its bash made go at its finish (forced, made branches with no commit of their own); others stay; a restore keeps all", async () => {
+    const W = (n: string) => join(R, ".wt-made", n);
+    hostGit(R, ["branch", "old"], { GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" }); // (one the agent only checks out: never its to delete; made long before its window)
+    const m = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const run = async (cmd: string) => { expect((await c.post(`/api/sessions/${m}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, m); };
+    await run("git status"); // (the repository's first look: a baseline)
+    await run(`git worktree add -q -b made/clean ${W("clean")}`);
+    await run(`git worktree add -q -b made/work ${W("work")} && git -C ${W("work")} -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m mine`);
+    await run(`git worktree add -q ${W("old")} old`);
+    await run(`git worktree add -q -b made/again ${W("again")}`);
+    await run(`git worktree add -q -b made/gone ${W("gone")}`);
+    for (const n of ["clean", "work", "old", "again", "gone"]) await waitLog(s, `session ${m} made worktree ${n}`);
+    writeFileSync(join(W("clean"), "a.txt"), "changed\n");
+    writeFileSync(join(W("clean"), "new.txt"), "not committed\n");
+    // a restore before the finish: nothing went
+    expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${m}/restore`, {})).status).toBe(200);
+    expect(["clean", "work", "old", "again", "gone"].map((n) => existsSync(W(n)))).toEqual([true, true, true, true, true]);
+    expect(branches().split("\n")).toEqual(expect.arrayContaining(["made/clean", "made/work", "old", "made/again", "made/gone"]));
+    // not the recorded ones any more: made again elsewhere's way (another commit), git's record gone (a plain folder)
+    hostGit(R, ["worktree", "remove", "--force", W("again")]);
+    const other = hostGit(R, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other"]).trim();
+    hostGit(R, ["worktree", "add", "-q", "--detach", W("again"), other]);
+    hostGit(R, ["worktree", "remove", W("gone")]);
+    mkdirSync(W("gone"));
+    writeFileSync(join(W("gone"), "keep.txt"), "someone's\n");
+    expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${m}/purge`, {})).status).toBe(200);
+    expect(["clean", "work", "old"].map((n) => existsSync(W(n)))).toEqual([false, false, false]);
+    expect([existsSync(W("again")), existsSync(join(W("gone"), "keep.txt"))]).toEqual([true, true]);
+    const left = branches().split("\n");
+    expect(["made/clean", "made/work", "old", "made/again", "made/gone"].map((x) => left.includes(x))).toEqual([false, true, true, true, true]);
+    await waitLog(s, `session ${m}: removed the worktree`);
+    await waitLog(s, "(branch made/clean deleted: its commits are all in other branches)");
+    await waitLog(s, "(branch made/work kept: 1 commit(s) only there)");
+    await waitLog(s, "it made left alone: another worktree is there now");
+    await waitLog(s, "it made left alone: git has no such worktree any more");
+    hostGit(R, ["worktree", "remove", "--force", W("again")]);
+  }, 90000);
 
   test("a restart keeps the trash; a delete cut short after its tombstone goes on, and it can be restored", async () => {
     const d = String((await c.post("/api/sessions", { projectId: pid })).j.id);

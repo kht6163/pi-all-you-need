@@ -12,6 +12,9 @@
  * next start runs before the Harness opens (src/purge.ts startupPurge); syncPurged then takes its item away (Spend keeps
  * its label in `gone`). The sessions deleted before the trash get an `old` item once (backfill).
  *
+ * (Stage 12.9b, D662) The worktrees its own commands made (meta.madeWorktrees, src/worktree-track.ts) go with the
+ * finishing too, before its own worktree, as that one does (dropMade); a restore keeps them.
+ *
  * (Stage 12.1v, D624) Its temporary folder (<root>/.piayn/tmp/<id>, src/session-tmp.ts) goes with the finishing too;
  * a restore keeps it. A start removes the folders of sessions neither live nor in the trash (sweepTmp).
  *
@@ -27,7 +30,7 @@
  *   GET  /api/trash/database, POST /api/trash/database/compact | retry (Stage 9.5g3: Settings > Projects' database line)
  * Each change goes to the open streams as `event: trash` {id, restored | purging}.
  */
-import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
+import { context, getSession, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
@@ -41,6 +44,7 @@ import type { Uploads } from "../upload.ts";
 import { ORPHAN_MIN_AGE_MS, removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
 import { branchText, madeBranch } from "../worktree-life.ts";
+import { lookRecorded, type MadeWorktree } from "../worktree-track.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
 
 const ID = /^[1-9]\d{0,15}$/;
@@ -137,6 +141,79 @@ export function registerDeleted(d: DeletedDeps) {
       return { left: errLine(e, 300), tries };
     }
   };
+  /**
+   * (Stage 12.9b, D662; user decision Q1 2026-12-21) The worktrees its own commands made (meta.madeWorktrees, src/
+   * worktree-track.ts), not seen gone: each one removed as piayn's own worktree is (removeWorktree: forced, its
+   * uncommitted changes go; inner ones with something to lose keep it all, for the cleanup sheet) and its branch with it
+   * when its window made it (`made`, P1: D601's rule — no commit of its own, not checked out) — one it only checked out
+   * is not looked at. Left alone (its record marked gone): one that is not the recorded one any more (its admin folder
+   * gone, another fingerprint: lookRecorded). Kept (looked at again, as its own worktree's sharers): one a live linked
+   * session of its, or of its parent's (a sibling member), still works in. Before its own worktree: one made inside that
+   * one goes first. The step's end, or undefined to try again later (the SSH host not ready).
+   */
+  const dropMade = async (id: string, it: Deleted): Promise<StepEnd | undefined> => {
+    const meta: any = await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+    const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
+    if (!recs.length) return "done";
+    const p = projectOf(id, it);
+    if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
+    const b = p.host ? d.quietBackend(p) : d.backends.get(p);
+    if (!b) return undefined;
+    const parent = typeof meta?.parent?.sessionId === "string" || typeof meta?.parent?.sessionId === "number" ? String(meta.parent.sessionId) : undefined;
+    const owners = [id, ...(parent && parent !== id ? [parent] : [])];
+    const sharers = async (path: string) => {
+      let n = 0;
+      for (const o of owners) n += (await worktreeSharers(d.agent, o, path).catch(() => [])).filter((c: any) => String(c?.id) !== id).length;
+      return n;
+    };
+    const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [];
+    let kept = 0, nestedOnly = true;
+    for (const rec of recs) {
+      const look = await lookRecorded(b, !!p.host, rec);
+      if ("not" in look) {
+        log(`session ${id}: the worktree ${maskAll(rec.path)} it made left alone: ${look.not === "admin_gone" ? "git has no such worktree any more" : "another worktree is there now"}`);
+        done.push(rec);
+        continue;
+      }
+      const n = await sharers(look.path);
+      if (n) { if (it.mw !== "kept") log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${n} linked session(s) still work in it`); kept++; continue; }
+      try {
+        const r = await removeWorktree(b, p.path, { path: look.path, ...(rec.made ? { made: rec.made } : {}) });
+        for (const x of r.nested) if (x.branch && x.branchGone) branchGone.push(x.branch);
+        if (r.branch?.gone) branchGone.push(r.branch.name);
+        else if (r.branch) branchKept.push({ name: r.branch.name, why: r.branch.why, ...(r.branch.unique !== undefined ? { unique: r.branch.unique } : {}) });
+        log(`session ${id}: removed the worktree ${maskAll(look.path)} it made (${rec.branch ? branchText(rec.branch, r) : "detached"})`);
+        done.push(rec);
+      } catch (e: any) {
+        if (e?.code !== "nested_worktrees") nestedOnly = false;
+        log(`session ${id}: the worktree ${maskAll(look.path)} it made was not removed: ${errLine(e)}${e?.code === "nested_worktrees" ? "; left for the cleanup sheet" : ""}`);
+        left.push(`${maskAll(look.path)}: ${errLine(e, 200)}`);
+      }
+    }
+    if (done.length) await markGone(id, done);
+    if (branchGone.length || branchKept.length) await write(id, (x) => {
+      const was = x.mbr ?? {};
+      x.mbr = {
+        ...(branchGone.length || was.gone ? { gone: [...(was.gone ?? []), ...branchGone] } : {}),
+        ...(branchKept.length || was.kept ? { kept: [...(was.kept ?? []), ...branchKept] } : {}),
+      };
+    });
+    if (kept) return "kept";
+    if (!left.length) return "done";
+    const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
+    return { left: left.join("; ").slice(0, 300), tries };
+  };
+  /** (Stage 12.9b) Marks `recs` gone on the session's meta (under its lock, as src/worktree-track.ts madeWriter writes). */
+  const markGone = async (id: string, recs: readonly MadeWorktree[]): Promise<void> => {
+    const conv = await h.conversation(Number(id) as any, context).catch(() => undefined);
+    if (!conv) return;
+    const at = Date.now(), same = (a: MadeWorktree, b: MadeWorktree) => a.common === b.common && a.admin === b.admin && a.mark === b.mark;
+    await withSessionLock(id, () => conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m?.createdAt || !Array.isArray(m.madeWorktrees)) return;
+      m.madeWorktrees = m.madeWorktrees.map((x: MadeWorktree) => (x.gone === undefined && recs.some((r) => same(r, x)) ? { ...x, gone: at } : x));
+    }, context)).catch((e: any) => log(`session ${id}: its worktree records not written: ${errLine(e)}`));
+  };
   /** Its uploads: the step's end, or undefined to try again later. */
   const dropUploads = async (id: string, it: Deleted, readers: Set<string>): Promise<StepEnd | undefined> => {
     if (it.pip) return "done"; // (PiP's own folder, data/pip/uploads: its delete hook)
@@ -198,6 +275,10 @@ export function registerDeleted(d: DeletedDeps) {
     haltAt("after-hooks");
     it = (await read())[id];
     if (!it) return;
+    if (!stepEnded(it.mw)) {
+      const r = await dropMade(id, it);
+      if (r) await write(id, (x) => { x.mw = r; });
+    }
     if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
       const r = await dropWorktree(id, it);
       if (r) await write(id, (x) => { x.wt = r; });
@@ -220,7 +301,7 @@ export function registerDeleted(d: DeletedDeps) {
     for (const id of ids) await finishOne(id, readers);
     cache = undefined;
     for (const [id, it] of Object.entries(await read())) {
-      if (it.final !== undefined && (it.wt === "kept" || it.up === "kept")) await finishOne(id, readers);
+      if (it.final !== undefined && (it.wt === "kept" || it.mw === "kept" || it.up === "kept")) await finishOne(id, readers);
     }
     await planRows(readers);
   };

@@ -3,7 +3,8 @@
 // (src/session-meta.ts deleteSessionLocked) and taken out in the restore's (restoreSessionLocked), so there is never a
 // tombstone without its item (#34: a delete cut short goes on at the next start from it, src/features/deleted.ts).
 // A deleted session is first in the trash (TRASH_DAYS: restorable), then, once its time is up or the user asked for it
-// ("delete for good"), finished (`final`): the final hooks, its worktree folder, its uploads; its rows wait for the
+// ("delete for good"), finished (`final`): the final hooks, the worktrees its commands made (Stage 12.9b), its worktree
+// folder, its uploads; its rows wait for the
 // next start (Stage 9.5g2, src/purge.ts). No dependencies on the rest of the server: session-meta.ts imports it.
 import { defineDoc } from "@earendil-works/pi-durable";
 
@@ -46,6 +47,11 @@ export type Deleted = {
   wt?: StepEnd;
   /** (Stage 11.9t, D601) what became of the branches when its worktree went: deleted (no commit of their own), kept and why */
   br?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
+  /** (Stage 12.9b, D662) the worktrees its own commands made (meta.madeWorktrees): all gone or left alone (done),
+   *  one a live linked session still works in (kept: looked at again), or what stayed and why */
+  mw?: StepEnd;
+  /** (Stage 12.9b) what became of those worktrees' branches (`made` ones only; as `br`) */
+  mbr?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
   up?: StepEnd;
   /** (Stage 12.1v, D624) its temporary folder (<root>/.piayn/tmp/<id>): tried once, not part of `finished` (a start's
    *  sweep removes what is left: src/session-tmp.ts sweepOrphanTmp) */
@@ -84,7 +90,7 @@ export function dueOf(items: Record<string, Deleted>, now: number): string[] {
   return out;
 }
 /** Every finishing step ended (kept counts: what keeps it is looked at again on its own). */
-export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || it.wt === "kept" || stepEnded(it.wt)) && (it.up === "kept" || stepEnded(it.up, 1));
+export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || it.wt === "kept" || stepEnded(it.wt)) && (it.mw === undefined || it.mw === "kept" || stepEnded(it.mw)) && (it.up === "kept" || stepEnded(it.up, 1));
 
 /**
  * A test server's halt in the middle of a delete (PIAYN_DELETE_HALT=<point>, read only with PIAYN_STUB): the process

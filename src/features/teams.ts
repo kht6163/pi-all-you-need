@@ -78,10 +78,13 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
    * 3.4w), so what the confirmation says is what happens.
    */
   const inLeadWorktree = async (leadMeta: any, member: any): Promise<boolean> => {
-    const wt = typeof leadMeta?.worktree?.path === "string" ? leadMeta.worktree.path : undefined;
-    if (!wt) return false;
+    // (Stage 12.9b, D662, user decision Q2: D567 partly reversed) a worktree the lead's own commands made (its
+    // meta.madeWorktrees, not seen gone) counts as its worktree too: it goes at the lead's finish, its members with it
+    const made: any[] = Array.isArray(leadMeta?.madeWorktrees) ? leadMeta.madeWorktrees : [];
+    const wts = [leadMeta?.worktree?.path, ...made.filter((x) => x && x.gone === undefined).map((x) => x.path)].filter((p): p is string => typeof p === "string" && !!p);
+    if (!wts.length) return false;
     const cwd = (await member.agent(context).catch(() => undefined))?.cwd;
-    return typeof cwd === "string" && within(cwd, wt);
+    return typeof cwd === "string" && wts.some((wt) => within(cwd, wt));
   };
   registerState("team", {
     order: 82, hub: true,

@@ -4,10 +4,12 @@
 // mark away again (the team's rows back under the lead). GET /team says which members are at work (`busy`). Over HTTP
 // with the stub model; the "teams" switch on. Run: bun run t tests/teams-delete.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -27,9 +29,9 @@ const until = <T>(id: string, pick: (st: any) => T, ms = 15_000) => pollState(c,
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
 const notes = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-message" && x.note).map((x: any) => x.from);
 /** The lead starts `name`; the member's id once its first answer came back. */
-async function start(lead: string, name: string): Promise<string> {
+async function start(lead: string, name: string, more: { message?: string; cwd?: string } = {}): Promise<string> {
   const before = tools(await c.get(`/api/sessions/${lead}/state`).then((r) => r.j)).length;
-  await send(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "start", name, message: "hi" })}`);
+  await send(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "start", name, message: "hi", ...more })}`);
   const t = await until(lead, (st) => { const ts = tools(st); const x = ts[ts.length - 1]; return !st.busy && ts.length > before && x.status !== "pending" && x.status !== "running" ? x : undefined; });
   const id = /\(session (\d+)\)/.exec(String(t.output))?.[1] ?? "";
   expect(id).not.toBe("");
@@ -71,6 +73,45 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
     await until(a, (s) => s.team?.lead?.gone && s);
     expect((await listedIds()).includes(a)).toBe(true);
   }, 60_000);
+
+  // (Stage 12.9b, D662; user decision Q2, D567 partly reversed) a worktree the lead's bash made (its meta.madeWorktrees)
+  // is its worktree too: a member working in it goes with the lead (GET /team says so). A worktree a member's bash made
+  // that another live member works in stays at the maker's finish (kept), and goes once that one is gone.
+  test("a member in a worktree the lead's bash made goes with it; a member's made worktree another works in stays until that one goes", async () => {
+    const R = join(tmp, "repo"), git = hostGitFor(fakeHome);
+    mkdirSync(R, { recursive: true });
+    git(R, ["init", "-q"]);
+    git(R, ["commit", "-q", "--allow-empty", "-m", "init"]);
+    const p = await c.post("/api/projects", { path: R });
+    expect(p.status).toBe(201);
+    const lead = await newSession(c, { projectId: p.j.project?.id ?? p.j.id });
+    const bash = async (cmd: string) => { await send(c, lead, `STUB_BASH:${cmd}`); await until(lead, (s) => !s.busy && s); };
+    await bash("git status"); // (the repository's first look: a baseline)
+    const lx = join(realpathSync(R), ".wt", "lx"), my = join(realpathSync(R), ".wt", "my");
+    await bash(`git worktree add -q -b lead/x ${lx}`);
+    await waitLog(srv, `session ${lead} made worktree lx`);
+    const a = await start(lead, "in-lead", { cwd: ".wt/lx" });
+    const b = await start(lead, "maker", { message: `STUB_BASH:git worktree add -q -b mk/y ${my}` });
+    await waitLog(srv, `session ${b} made worktree my`);
+    const d = await start(lead, "in-made", { cwd: ".wt/my" });
+    const team = (await c.get(`/api/sessions/${lead}/team`)).j.members as any[];
+    expect(team.map((m) => [m.id, m.inWorktree])).toEqual([[a, true], [b, false], [d, false]]);
+    // the maker for good: its worktree stays while `in-made` works there
+    expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${b}/purge`, {})).status).toBe(200);
+    await waitLog(srv, `session ${b}: the worktree ${my} it made kept: 1 linked session(s) still work in it`);
+    expect(existsSync(my)).toBe(true);
+    // the lead: `in-lead` goes with it (in the trash, by the lead), `in-made` stays
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    await waitLog(srv, `session ${a} deleted (team member in-lead of deleted session ${lead}, in its worktree)`);
+    expect((await trashItem(a))?.by).toBe(lead);
+    expect((await listedIds()).includes(d)).toBe(true);
+    // `in-made` for good: the maker's kept worktree goes (looked at again), its empty branch with it
+    expect((await c.post(`/api/sessions/${d}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${d}/purge`, {})).status).toBe(200);
+    await poll("the maker's worktree gone", () => !existsSync(my), { ms: 15_000 });
+    expect(git(R, ["branch", "--list", "mk/y"]).trim()).toBe("");
+  }, 90_000);
 
   test("a bad members value: 400, nothing deleted", async () => {
     const lead = await newSession(c);

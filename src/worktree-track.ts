@@ -299,6 +299,25 @@ function ioOf(place: TrackPlace, common: string, P: PathFlavor): RepoIo {
 }
 
 /**
+ * (Stage 12.9b, D662) A record as its repository has it now, read again where it is (this computer's files, or an SSH
+ * host's file helper): its folder from the admin folder's gitdir (a `git worktree move` changed it), and whether it is
+ * still the one recorded — the fingerprint made again the same way (markOf); without a reflog ("seen <at>") also its
+ * folder and its branch as recorded. `{ not }` when it is not (its admin folder gone: removed by anyone, or made again
+ * by something else with another fingerprint): the caller leaves it be. Never throws.
+ */
+export async function lookRecorded(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, rec: MadeWorktree): Promise<{ path: string } | { not: "admin_gone" | "other" }> {
+  const P = b.path ?? POSIX_PATHS;
+  const io = ioOf({ root: "", backend: b as TrackPlace["backend"], remote }, rec.common, P);
+  const dir = P.join(rec.common, "worktrees", rec.admin);
+  const path = gitdirFolder(await io.read(P.join(dir, "gitdir")).catch(() => undefined), P);
+  if (!path) return { not: "admin_gone" };
+  const mark = markOf(await io.read(P.join(dir, "logs", "HEAD")).catch(() => undefined), rec.at);
+  if (mark !== rec.mark) return { not: "other" };
+  if (mark.startsWith("seen ") && (path !== rec.path || headBranch(await io.read(P.join(dir, "HEAD")).catch(() => undefined)) !== rec.branch)) return { not: "other" };
+  return { path };
+}
+
+/**
  * The writes of the records: one queue per session, apart from any run; each one commit under the session lock on its
  * meta (a deleted session's too: the trash's end reads them; a purged one's: nothing). Logs what it wrote.
  */
