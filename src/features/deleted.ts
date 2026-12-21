@@ -109,6 +109,8 @@ export function registerDeleted(d: DeletedDeps) {
    * dropWorktree): looked at again by the next finish's look again (after a restart: dueOf's, the step not written).
    */
   const waiting = new Set<string>();
+  /** The made worktrees that stayed this time, for its own worktree's step (dropWorktree's `held`). */
+  type Held = { end: "kept" | "wait"; paths: string[] | null; left?: true };
 
   const projectOf = (id: string, it: Deleted): Project | undefined => {
     try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
@@ -118,9 +120,10 @@ export function registerDeleted(d: DeletedDeps) {
    * host not ready). (Stage 12.9f, D663) Kept while any session not deleted works in it — linked or not, of any project
    * (one a person opened in that folder), on the same host (src/live-folders.ts workersIn; before: its linked sessions
    * only, src/session-folder.ts worktreeSharers); "wait" while one cannot be read (fail closed). Kept or waiting too
-   * when a worktree its commands made inside it stayed this time (`held`: their folders; null: not known — all).
+   * when a worktree its commands made inside it stayed this time (`held`: their folders; null: not known — all; Stage
+   * 12.9g: `left`, one whose removal failed — it waits, as the made one is tried again).
    */
-  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, held?: { end: "kept" | "wait"; paths: string[] | null }): Promise<StepEnd | "wait" | undefined> => {
+  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, held?: Held): Promise<StepEnd | "wait" | undefined> => {
     const wt = it.worktree!;
     const p = projectOf(id, it);
     if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
@@ -129,7 +132,7 @@ export function registerDeleted(d: DeletedDeps) {
     const P = b.path ?? POSIX_PATHS;
     const inside = (x: string) => (p.host ? P.within(x, wt.path) : within(realOf(x), realOf(wt.path)));
     if (held && (held.paths === null || held.paths.some(inside))) {
-      if (held.end === "wait") { log(`session ${id}: its worktree ${maskAll(wt.path)} waits: a worktree it made inside it waits; looked at again at the next finish`); return "wait"; }
+      if (held.end === "wait") { log(`session ${id}: its worktree ${maskAll(wt.path)} waits: a worktree it made inside it ${held.left ? "was not removed" : "waits"}; looked at again at the next finish`); return "wait"; }
       if (it.wt !== "kept") log(`session ${id}: its worktree ${maskAll(wt.path)} kept: a worktree it made inside it is kept`);
       return "kept";
     }
@@ -173,7 +176,8 @@ export function registerDeleted(d: DeletedDeps) {
    * one goes first. The step's end, or undefined to try again later (the SSH host not ready; (Stage 12.9e) a session's
    * meta or agent, or the scan, not read: none removed this time — any of them may work in one — logged, "wait": in
    * `waiting`; Stage 12.9f: its own meta not read too). `held`: the folders of the ones kept or waiting (null: not known),
-   * which its own worktree's step keeps or waits for when they are inside it (Stage 12.9f, D663).
+   * which its own worktree's step keeps or waits for when they are inside it (Stage 12.9f, D663); (Stage 12.9g) with a
+   * `left` end, the folders whose removal failed (its own waits for them: removed with it, they were not looked at).
    */
   const dropMade = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>): Promise<{ end: StepEnd | "wait" | undefined; held: string[] | null }> => {
     // (Stage 12.9f, D663) its own meta not read: not "done" (its records would be lost with its rows) — it waits
@@ -191,7 +195,7 @@ export function registerDeleted(d: DeletedDeps) {
     // (Stage 12.9d) any session not deleted whose folder is in it, linked or not (one a person opened there), on the same
     // host; this one and the sessions its delete took (deleted too) do not count (Stage 12.9f: src/live-folders.ts)
     const P = b.path ?? POSIX_PATHS;
-    const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [];
+    const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [], failed: string[] = [];
     let nestedOnly = true, unread: Unread[] = [];
     const held: string[] = [];
     for (const [i, rec] of recs.entries()) {
@@ -207,6 +211,7 @@ export function registerDeleted(d: DeletedDeps) {
       if (unread.length) { held.push(...recs.slice(i).map((x) => x.path)); break; }
       if (w.ids.length) { if (it.mw !== "kept") log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${w.ids.length} session(s) still work in it`); held.push(look.path); continue; }
       try {
+        failingRead("remove", id); // (Stage 12.9g: a test's removal that fails, nothing touched)
         const r = await removeWorktree(b, p.path, { path: look.path, ...(rec.made ? { made: rec.made } : {}) });
         for (const x of r.nested) if (x.branch && x.branchGone) branchGone.push(x.branch);
         if (r.branch?.gone) branchGone.push(r.branch.name);
@@ -217,6 +222,7 @@ export function registerDeleted(d: DeletedDeps) {
         if (e?.code !== "nested_worktrees") nestedOnly = false;
         log(`session ${id}: the worktree ${maskAll(look.path)} it made was not removed: ${errLine(e)}${e?.code === "nested_worktrees" ? "; left for the cleanup sheet" : ""}`);
         left.push(`${maskAll(look.path)}: ${errLine(e, 200)}`);
+        failed.push(look.path);
       }
     }
     if (done.length) await markMadeGone(h, id, done, log);
@@ -234,7 +240,7 @@ export function registerDeleted(d: DeletedDeps) {
     if (held.length) return { end: "kept", held };
     if (!left.length) return { end: "done", held };
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
-    return { end: { left: left.join("; ").slice(0, 300), tries }, held };
+    return { end: { left: left.join("; ").slice(0, 300), tries }, held: failed };
   };
   /** Its uploads: the step's end, or undefined to try again later. */
   const dropUploads = async (id: string, it: Deleted, readers: Set<string>): Promise<StepEnd | undefined> => {
@@ -298,13 +304,16 @@ export function registerDeleted(d: DeletedDeps) {
     it = (await read())[id];
     if (!it) return;
     // (Stage 12.9e) a step that waited for a read is not written: looked at again (`waiting`; after a restart: dueOf's)
-    let waited = false, held: { end: "kept" | "wait"; paths: string[] | null } | undefined;
+    let waited = false, held: Held | undefined;
     if (!stepEnded(it.mw)) {
       const r = await dropMade(id, it, folders);
       if (r.end === "wait") waited = true;
       else if (r.end) await write(id, (x) => { x.mw = r.end as StepEnd; });
       // (Stage 12.9f, D663) one kept or waiting inside its own worktree keeps that one (or it waits) this time too
       if (r.end === "kept" || r.end === "wait" || r.end === undefined) held = { end: r.end === "kept" ? "kept" : "wait", paths: r.held };
+      // (Stage 12.9g) one whose removal failed inside it: its own waits this time (not left to removeWorktree's look at
+      // what is inside — a failed forced removal may have left what it would not see)
+      else if (typeof r.end === "object" && "left" in r.end && r.held?.length) held = { end: "wait", paths: r.held, left: true };
     }
     if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
       const r = await dropWorktree(id, it, folders, held);

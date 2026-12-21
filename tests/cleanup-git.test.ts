@@ -46,10 +46,12 @@ const branches = (root: string) => hostGit(root, ["branch", "--format=%(refname:
 
 describe("GET / POST /api/cleanup/git, a local project and an SSH remote project (the fake ssh)", () => {
   const home = join(tmp, "home");
+  // (Stage 12.9g) the sheet's reads this file's lines fail while it is there (src/live-folders.ts failingReads)
+  const READ_FAIL = join(tmp, "live-read-fail");
   let srv: Srv, c: Client, f: FakeSsh, hostId = "";
   beforeAll(async () => {
     f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.93\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n` });
-    srv = await startServer({ home, env: sshEnv(f) });
+    srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_LIVE_READ_FAIL: READ_FAIL } });
     c = client(srv.base);
     expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
     const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -242,6 +244,17 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     g = await look();
     expect([rowOf(g, made).group, rowOf(g, made).owner.state, rowOf(g, made).remove]).toEqual(["agent", "trash", "confirm"]);
+    // (Stage 12.9g, D663) the trash's record or the owner's meta not read: its owner not known — in_use, a forced
+    // removal refused (before: the trash not read read as deleted for good, confirm; its meta not read, outside)
+    for (const line of ["sheet trash", `sheet ${lead}`]) {
+      writeFileSync(READ_FAIL, `${line}\n`);
+      const u = await look();
+      expect([line, rowOf(u, made).remove, rowOf(u, hand).remove]).toEqual([line, "in_use", "in_use"]);
+      const no = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, made).key, head: rowOf(g, made).head }], force: true });
+      expect([line, no.status, no.j.done, no.j.stayed]).toEqual([line, 200, [], [{ key: rowOf(g, made).key, why: "in_use" }]]);
+    }
+    rmSync(READ_FAIL);
+    expect(existsSync(made)).toBe(true);
     const r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, made).key, head: rowOf(g, made).head }], force: true });
     expect([r.status, r.j.done.length, r.j.stayed]).toEqual([200, 1, []]);
     expect([existsSync(made), branches(root).includes("agent/made"), branches(root).includes("by-hand")]).toEqual([false, false, true]);

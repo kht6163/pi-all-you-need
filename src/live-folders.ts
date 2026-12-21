@@ -32,7 +32,9 @@ export type LiveFolders = { rows: LiveFolder[]; unread: Unread[] };
 
 /**
  * (Stage 12.9e) A test's failing reads: PIAYN_LIVE_READ_FAIL names a file whose lines (`meta <id>`, `agent <id>`, `scan`;
- * Stage 12.9f: `own <id>`, the finished session's own meta, src/features/deleted.ts dropMade) make that read throw while
+ * Stage 12.9f: `own <id>`, the finished session's own meta, src/features/deleted.ts dropMade; Stage 12.9g: `sheet <id>`
+ * and `sheet trash`, the cleanup sheet's reads of a meta and of the trash, src/features/cleanup.ts gitHome; `remove <id>`,
+ * the removals of the worktrees that session made, before git is run, dropMade) make that read throw while
  * the file is there. Read on a stub server only (stubEnv).
  */
 const failingReads = (): Set<string> => {

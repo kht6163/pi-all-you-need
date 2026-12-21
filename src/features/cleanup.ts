@@ -27,7 +27,7 @@
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
-import { liveFolders, workersIn } from "../live-folders.ts";
+import { failingRead, liveFolders, workersIn } from "../live-folders.ts";
 import type { PathFlavor } from "../path-flavor.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
@@ -190,7 +190,10 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (await sessionOccupied(conv)) throw refuse(WorktreeError, "session_busy", "the session is working", { status: 409 });
     await deleteWhole(conv, id);
   };
+  /** A session's meta for what is only shown (a read that failed: undefined); a removal's check reads with metaRead. */
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+  /** (Stage 12.9g) A session's meta for a removal's check: a read that failed throws (not known is not gone). */
+  const metaRead = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context);
   /** (Stage 11.2d) Every session left without its parent, the most recently used first, at most CLEANUP_MAX: one scan. */
   const orphans = async () => {
     const found: { id: string; m: any; o: Orphan }[] = [];
@@ -229,9 +232,10 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   /** (Stage 11.2d) One orphan of a run: in the trash, `by` its parent; throws why it stays. */
   const takeOrphan = async (id: string): Promise<void> => {
     const conv = await getSession(agent, id);
-    const m = conv ? await metaOf(conv.id) : undefined;
+    // (Stage 12.9g) a meta not read (its parent's too) throws: it stays (failed), not taken for an orphan
+    const m = conv ? await metaRead(conv.id) : undefined;
     if (!conv || !m?.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    const o = orphanOf(m, m.parent && NUM_ID.test(String(m.parent.sessionId)) ? await metaOf(m.parent.sessionId) : undefined);
+    const o = orphanOf(m, m.parent && NUM_ID.test(String(m.parent.sessionId)) ? await metaRead(m.parent.sessionId) : undefined);
     if (!o) throw Object.assign(new Error("not an orphan"), { stays: "not_orphan" });
     if (await sessionOccupied(conv)) throw Object.assign(new Error("the session is working"), { stays: "busy" });
     await deleteWhole(conv, id, { by: o.parent });
@@ -242,11 +246,24 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
    * ended); `owner` of a session id not among them (a piayn folder's or branch's number). (Stage 12.9f, D663) `inUse`:
    * any session not deleted of any project on its host works in that folder, or one was not read (fail closed) —
    * src/live-folders.ts, the trash's finish's check; its scan once for the request (a look, a removal's look).
+   * (Stage 12.9g, D663) A session's meta or the trash's record this look could not read: an owner not known (it may be
+   * in the trash, or own a row as another group) — every worktree in_use for this request (fail closed), not one a
+   * forced removal may take (before: read as gone — an owner deleted, `confirm`). Test reads that fail: PIAYN_LIVE_READ_FAIL's
+   * `sheet <id>` and `sheet trash` lines.
    */
   const gitHome = async (pid: string, P?: PathFlavor): Promise<GitHome> => {
     const host = projects.get(pid)?.host || undefined;
     const live = await liveFolders(agent, projects);
-    const items: Record<string, any> = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
+    let unread = "";
+    const sheetRead = async <T,>(what: string, read: () => Promise<T>): Promise<T | undefined> => {
+      try { failingRead("sheet", what); return await read(); } catch (e: any) {
+        if (!unread) log(`cleanup of project ${pid}'s worktrees: ${what === "trash" ? "the trash" : `session ${what}'s meta`} not read (${errLine(e, 200)}): every worktree in use this time`);
+        unread ||= what;
+        return undefined;
+      }
+    };
+    const metaOf = (id: unknown) => sheetRead(String(id), () => metaRead(id));
+    const items: Record<string, any> = ((await sheetRead("trash", () => agent.harness.snapshot(DeletedDoc, context))) as any)?.items ?? {};
     const now = Date.now();
     const sessions: GitSession[] = [];
     const wtOf = (w: any) => (w && typeof w.path === "string" && typeof w.branch === "string" && !w.shared ? { path: w.path, branch: w.branch, ...(typeof w.made === "string" ? { made: w.made } : {}) } : undefined);
@@ -278,7 +295,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       const state = !m.deletedAt ? "live" : items[id] && trashState(items[id], now) === "trash" ? "trash" : "deleted";
       return { id, title: maskAll(m.title || "") || "(untitled)", state };
     };
-    const inUse = (path: string) => { const w = workersIn(live, path, { ...(host ? { host } : {}), ...(P ? { P } : {}) }); return w.ids.length > 0 || w.unread.length > 0; };
+    const inUse = (path: string) => { if (unread) return true; const w = workersIn(live, path, { ...(host ? { host } : {}), ...(P ? { P } : {}) }); return w.ids.length > 0 || w.unread.length > 0; };
     return { sessions, owner, inUse };
   };
   /**
@@ -385,7 +402,9 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
           if (!p) { stayed.push({ projectId, id, why: "no_such_project" }); continue; }
           const hb = p.host ? quietBackend?.(p) : undefined;
           if (p.host && !hb?.tmp) { stayed.push({ projectId, id, why: "offline" }); continue; }
-          const m = await metaOf(id);
+          // (Stage 12.9g) its meta not read: not known whether it is live — it stays (failed)
+          let m: any;
+          try { m = await metaRead(id); } catch (e: any) { log(`cleanup of sessions' temporary folders: session ${id}'s meta not read (${errLine(e, 200)})`); stayed.push({ projectId, id, why: "failed" }); continue; }
           if (m?.createdAt && !m.deletedAt && !live) { stayed.push({ projectId, id, why: "live" }); continue; }
           const r = hb?.tmp ? await hb.tmp.remove(id).catch(() => ({ left: "failed" })) : await removeSessionTmp(p.path, id);
           if (r === "done") done.push({ projectId, id }); else stayed.push({ projectId, id, why: "failed" });

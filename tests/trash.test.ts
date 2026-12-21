@@ -349,6 +349,29 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect(branches().split("\n").filter((x) => x.endsWith(`/${k}`) || x.endsWith(`-${k}`))).toEqual([]);
   }, 90000);
 
+  // (Stage 12.9g, D663) a worktree it made inside its own whose removal failed (tried again) keeps its own waiting:
+  // before, its own went on to its removal the same time — removeWorktree's look at what is inside (Stage 11.9p)
+  // refused it (the inner one's changes) and that ended its step (left for the cleanup sheet), so when the inner one
+  // went later its own stayed for good (with a clean inner one: taken along by its own). Its removal working, both go.
+  test("its own worktree waits while one it made inside it was not removed; both go when it can be", async () => {
+    const k = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
+    const outer = wtPath(k), inner = join(outer, "in");
+    const run = async (cmd: string) => { expect((await c.post(`/api/sessions/${k}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, k); };
+    await run("git status"); // (the repository's first look: a baseline)
+    await run(`git worktree add -q -b made/in-${k} ${inner}`);
+    await waitLog(s, `session ${k} made worktree in`);
+    writeFileSync(join(inner, "new.txt"), "not committed\n");
+    writeFileSync(READ_FAIL, `remove ${k}\n`);
+    expect((await c.post(`/api/sessions/${k}/delete`, {})).status).toBe(200);
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200);
+    await waitLog(s, new RegExp(`session ${k}: the worktree \\S+ it made was not removed: no remove read`));
+    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits: a worktree it made inside it was not removed`));
+    expect([existsSync(join(outer, "a.txt")), existsSync(join(inner, "new.txt")), (await item(k))?.state]).toEqual([true, true, "purging"]);
+    rmSync(READ_FAIL);
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200);
+    await poll("both gone", () => !existsSync(inner) && !existsSync(outer), { ms: 15_000 });
+  }, 60000);
+
   test("a restart keeps the trash; a delete cut short after its tombstone goes on, and it can be restored", async () => {
     const d = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     await s.stop();
