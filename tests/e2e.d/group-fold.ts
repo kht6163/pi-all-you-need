@@ -74,4 +74,27 @@ export default [
       await page.eval(`document.getElementById("log").style.overflowAnchor = ""`);
     },
   },
+  {
+    // (Stage 12.9m, D665) a group's line in words, no step count; a long mix of tools ends in "…" on a phone, its
+    // failed badge and running icon still in the row
+    name: "group line (Stage 12.9m): many tools' words fit a phone's row, the badge and the running icon kept",
+    timeout: 20_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
+      await viewport(page, { width: 390, height: 800, deviceScaleFactor: 2, mobile: true });
+      try {
+        await page.eval(`(() => { const names = ["bash", "todo", "team", "subagent", "lsp_rename", "session_history", "web_search", "tool_search", "mcp__x__a_very_long_tool_name"];
+          const items = [{ type: "user", text: "go", entryId: 1 }, ...names.map((name, i) => ({ type: "tool", id: "m" + i, name, args: {}, status: i === 0 ? "error" : i === names.length - 1 ? "running" : "done", output: "", entryId: 10 + i }))];
+          __piayn.render({ ...__piayn.lastState, items, busy: false, live: null }); })()`);
+        await page.until(`!!document.querySelector("#col > .tool-group .tool-group-head .st")`, "the group with its running icon");
+        const r = await page.eval<any>(`(() => { const h = document.querySelector("#col > .tool-group .tool-group-head"), x = h.querySelector(".tool-group-text"), col = document.getElementById("col").getBoundingClientRect();
+          const inside = (n) => { const b = n.getBoundingClientRect(); return b.width > 0 && b.right <= col.right + 0.5 && b.left >= col.left - 0.5; };
+          return { text: x.textContent, cut: x.scrollWidth > x.clientWidth, head: inside(h) && h.scrollWidth <= h.clientWidth, badge: inside(h.querySelector(".badge.st-fail")), icon: inside(h.querySelector(".st")), tm: !!h.querySelector(".tm"), page: document.documentElement.scrollWidth <= innerWidth }; })()`);
+        expect(r).toEqual({ text: await page.eval<string>(`PiaynI18n.t("toolGroup.w.bash") + " 1 · " + PiaynI18n.t("toolGroup.w.todo") + " 1 · " + PiaynI18n.t("toolGroup.w.team") + " 1 · " + PiaynI18n.t("toolGroup.w.subagent") + " 1 · " + PiaynI18n.t("toolGroup.w.lsp_rename") + " 1 · " + PiaynI18n.t("toolGroup.w.session_history") + " 1 · " + PiaynI18n.t("toolGroup.w.web_search") + " 1 · " + PiaynI18n.t("toolGroup.w.tool_search") + " 1 · mcp__x__a_very_long_tool_name 1"`),
+          cut: true, head: true, badge: true, icon: true, tm: false, page: true });
+      } finally { await viewport(page, null); }
+    },
+  },
 ] satisfies E2EStep[];

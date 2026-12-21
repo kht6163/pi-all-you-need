@@ -2118,8 +2118,9 @@ setting for this.
 
 **Tool lines**: each tool call in the log is named by the tool the model called (`bash`, `read`, `edit`, `write`,
 `codemode`, `subagent`, an MCP tool by its server's tool name), in every UI language; two or more calls in a row fold
-under one line of names and counts in the order first called (`bash 2 · codemode 1 · write 1 · subagent 1`; read,
-edit and write count a path once). Thinking shows as `Thinking…` while it streams and `Thinking · 2s` after. The
+under one line in the UI language: one built-in tool alone as a sentence (`Ran 4 commands`, `Read 3 files`), several
+as a word and count each in the order first called (`Command 2 · Script 1 · Write 1 · Subagent 1`; an extension's or
+MCP tool by its name; read, edit and write count a path once). Thinking shows as `Thinking…` while it streams and `Thinking · 2s` after. The
 state words (running, failed, stopped) follow the UI language.
 
 ### Attachments

@@ -15,7 +15,8 @@ const I18N = (globalThis as any).PiaynI18n;
 const tool = (id: string, name: string, args: any = {}, status = "done") => ({ type: "tool", id, name, args, status, output: "" });
 
 describe("groupSummary", () => {
-  // (Stage 12.1t, D620) the tools' own names and counts, " · " between, in every language (no sentence, no capital)
+  // (Stage 12.9m, D665) built-in tools in words: one alone a sentence, several a short word and count each, " · "
+  // between; other tools (an extension's, an MCP tool) by name (D620 before: names in every language)
   test("first-seen order, files once per path, commands per call", () => {
     const calls = [
       tool("1", "read", { path: "a.ts" }), tool("2", "read", { path: "b.ts" }), tool("3", "read", { path: "a.ts" }),
@@ -23,19 +24,28 @@ describe("groupSummary", () => {
       tool("7", "edit", { path: "c.ts" }), tool("8", "bash", { command: "bun test" }),
     ];
     const s = withLocale("en", () => UI.groupSummary(calls));
-    expect(s).toEqual({ text: "read 2 · bash 3 · edit 2", tools: 8, failed: 0, interrupted: 0, running: 0 });
-    expect(withLocale("en", () => UI.groupSummary([tool("1", "write", { path: "x" }), tool("2", "codemode", { code: "1" })])).text).toBe("write 1 · codemode 1");
-    // the user's scene (2026-12-14), in Korean: names, not translated verbs
+    expect(s).toEqual({ text: "Read 2 · Command 3 · Edit 2", tools: 8, failed: 0, interrupted: 0, running: 0 });
+    expect(withLocale("ko", () => UI.groupSummary(calls).text)).toBe("읽기 2 · 명령 3 · 고치기 2");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", "write", { path: "x" }), tool("2", "codemode", { code: "1" })])).text).toBe("Write 1 · Script 1");
     const scene = [tool("1", "bash", { command: "ls" }), tool("2", "codemode", { code: "1" }), { type: "thinking", text: "hm" }, tool("3", "bash", { command: "pwd" }), tool("4", "write", { path: "x" }), tool("5", "subagent", { name: "w1" })];
-    expect(withLocale("ko", () => UI.groupSummary(scene).text)).toBe("bash 2 · codemode 1 · write 1 · subagent 1");
+    expect(withLocale("ko", () => UI.groupSummary(scene).text)).toBe("명령 2 · 스크립트 1 · 쓰기 1 · 서브에이전트 1");
+    // the user's scenes (2026-12-21): bash ×4 a sentence (no "bash 4"); bash, todo, team once each
+    const bash = (n: number) => Array.from({ length: n }, (_, i) => tool(`b${i}`, "bash", { command: "ls" }));
+    expect(["ko", "en"].flatMap((l) => [1, 4].map((n) => withLocale(l, () => UI.groupSummary(bash(n)).text))))
+      .toEqual(["명령 1개 실행", "명령 4개 실행", "Ran 1 command", "Ran 4 commands"]);
+    const mixed = [tool("1", "bash"), tool("2", "todo"), tool("3", "team")];
+    expect(["ko", "en"].map((l) => withLocale(l, () => UI.groupSummary(mixed).text))).toEqual(["명령 1 · 할 일 1 · 팀 1", "Command 1 · Todo 1 · Team 1"]);
+    // files: distinct paths, a sentence alone
+    const reads = [tool("1", "read", { path: "a" }), tool("2", "read", { path: "b" }), tool("3", "read", { path: "a" }), tool("4", "read", { path: "c" })];
+    expect(["ko", "en"].map((l) => withLocale(l, () => UI.groupSummary(reads).text))).toEqual(["파일 3개 읽음", "Read 3 files"]);
   });
 
   test("other tools by name per call (never capitalized), thinking ignored, a call without a path counted once", () => {
     const s = withLocale("en", () => UI.groupSummary([tool("1", "grep"), { type: "thinking", text: "hm" }, tool("2", "grep"), tool("3", "read")]));
-    expect(s.text).toBe("grep 2 · read 1");
+    expect(s.text).toBe("Search 2 · Read 1");
     expect(withLocale("en", () => UI.groupSummary([tool("1", "myTool"), tool("2", "myTool")])).text).toBe("myTool 2");
-    expect(withLocale("ko", () => UI.groupSummary([tool("1", "grep"), tool("2", "read", { path: "a" })])).text).toBe("grep 1 · read 1");
-    expect(withLocale("en", () => UI.groupSummary([tool("1", "read"), tool("2", "read")])).text).toBe("read 2");
+    expect(withLocale("ko", () => UI.groupSummary([tool("1", "myTool"), tool("2", "read", { path: "a" })])).text).toBe("myTool 1 · 읽기 1");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", "read"), tool("2", "read")])).text).toBe("Read 2 files");
   });
 
   test("an MCP call (item.mcp, Stage 3.7i) by the server's own tool name, as its card; grouped by its exposed name (Stage 3.7k)", () => {
@@ -44,7 +54,9 @@ describe("groupSummary", () => {
     const pw = { server: "playwright", transport: "stdio", tool: "browser_take_screenshot" };
     expect(withLocale("en", () => UI.groupSummary([mcp("1", shot, pw), mcp("2", shot, pw)])).text).toBe("browser_take_screenshot 2");
     // a running member first (no item.mcp yet): still one part, named once the result says the tool
-    expect(withLocale("en", () => UI.groupSummary([tool("1", shot, {}, "running"), mcp("2", shot, pw), tool("3", "read", { path: "a" })])).text).toBe("browser_take_screenshot 2 · read 1");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", shot, {}, "running"), mcp("2", shot, pw), tool("3", "read", { path: "a" })])).text).toBe("browser_take_screenshot 2 · Read 1");
+    // an MCP tool named as a built-in stays its name (not "Ran 2 commands")
+    expect(withLocale("en", () => UI.groupSummary([mcp("1", "mcp__x__bash", { server: "x", tool: "bash" }), mcp("2", "mcp__x__bash", { server: "x", tool: "bash" })])).text).toBe("bash 2");
     // two servers' tools of one name stay two parts (the key is the exposed name); a control character is shown, not run
     const other = { server: "other", transport: "http", tool: "browser_take_screenshot" };
     expect(withLocale("en", () => UI.groupSummary([mcp("1", shot, pw), mcp("2", "mcp__other__browser_take_screenshot", other)])).text).toBe("browser_take_screenshot 1 · browser_take_screenshot 1");
@@ -60,9 +72,13 @@ describe("groupSummary", () => {
     expect(UI.groupSummary(undefined).tools).toBe(0);
   });
 
-  test("every language: the same line", () => {
-    const calls = [tool("1", "read", { path: "a" }), tool("2", "edit", { path: "a" }), tool("3", "edit", { path: "b" }), tool("4", "bash")];
-    for (const l of I18N_LOCALES) expect([l, withLocale(l, () => UI.groupSummary(calls).text)]).toEqual([l, "read 1 · edit 2 · bash 1"]);
+  test("every language: each built-in tool's sentence and word (keys made at run time), never the key", () => {
+    const names = ["bash", "read", "edit", "write", "grep", "find", "ls", "todo", "team", "subagent", "lsp", "lsp_rename", "codemode", "web_fetch", "web_search", "background", "session_history", "ask", "tool_search"];
+    for (const l of I18N_LOCALES) for (const n of names) {
+      const one = withLocale(l, () => UI.groupSummary([tool("1", n, { path: "a" }), tool("2", n, { path: "b" })]).text);
+      const two = withLocale(l, () => UI.groupSummary([tool("1", n, { path: "a" }), tool("2", "myTool")]).text);
+      expect([l, n, one.includes("toolGroup") || one === `${n} 2`, /2/.test(one), two.includes("toolGroup") || two.startsWith(`${n} `), two.endsWith(" 1 · myTool 1")]).toEqual([l, n, false, true, false, true]);
+    }
   });
 });
 

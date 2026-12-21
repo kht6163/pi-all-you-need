@@ -857,6 +857,44 @@
     "toolGroup.failed": "{count} 个失败", // SHORT
     "toolGroup.interrupted": "{count} 个已中断", // SHORT
     "toolGroup.earlier": "{count, plural, other {显示前面的 # 个步骤}}",
+    "toolGroup.n.bash": "{count, plural, other {运行了 # 个命令}}",
+    "toolGroup.w.bash": "命令",
+    "toolGroup.n.read": "{count, plural, other {读取了 # 个文件}}",
+    "toolGroup.w.read": "读取",
+    "toolGroup.n.edit": "{count, plural, other {编辑了 # 个文件}}",
+    "toolGroup.w.edit": "编辑",
+    "toolGroup.n.write": "{count, plural, other {写入了 # 个文件}}",
+    "toolGroup.w.write": "写入",
+    "toolGroup.n.grep": "{count, plural, other {搜索 # 次}}",
+    "toolGroup.w.grep": "搜索",
+    "toolGroup.n.find": "{count, plural, other {查找文件 # 次}}",
+    "toolGroup.w.find": "查找文件",
+    "toolGroup.n.ls": "{count, plural, other {查看了 # 个文件夹}}",
+    "toolGroup.w.ls": "文件夹",
+    "toolGroup.n.todo": "{count, plural, other {更新待办 # 次}}",
+    "toolGroup.w.todo": "待办",
+    "toolGroup.n.team": "{count, plural, other {团队操作 # 次}}",
+    "toolGroup.w.team": "团队",
+    "toolGroup.n.subagent": "{count, plural, other {运行子代理 # 次}}",
+    "toolGroup.w.subagent": "子代理",
+    "toolGroup.n.lsp": "{count, plural, other {代码查询 # 次}}",
+    "toolGroup.w.lsp": "代码查询",
+    "toolGroup.n.lsp_rename": "{count, plural, other {重命名 # 次}}",
+    "toolGroup.w.lsp_rename": "重命名",
+    "toolGroup.n.codemode": "{count, plural, other {运行了 # 个脚本}}",
+    "toolGroup.w.codemode": "脚本",
+    "toolGroup.n.web_fetch": "{count, plural, other {读取了 # 个网页}}",
+    "toolGroup.w.web_fetch": "网页",
+    "toolGroup.n.web_search": "{count, plural, other {网页搜索 # 次}}",
+    "toolGroup.w.web_search": "网页搜索",
+    "toolGroup.n.background": "{count, plural, other {后台操作 # 次}}",
+    "toolGroup.w.background": "后台",
+    "toolGroup.n.session_history": "{count, plural, other {搜索记录 # 次}}",
+    "toolGroup.w.session_history": "记录",
+    "toolGroup.n.ask": "{count, plural, other {提问 # 次}}",
+    "toolGroup.w.ask": "提问",
+    "toolGroup.n.tool_search": "{count, plural, other {工具搜索 # 次}}",
+    "toolGroup.w.tool_search": "工具搜索",
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 
@@ -4866,7 +4904,6 @@
     // ---- trace
     // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "运行中", // SHORT
-    "trace.steps": "{count, plural, other {# 步}}", // SHORT
 
     // ---- trash
     "trash.title": "回收站",

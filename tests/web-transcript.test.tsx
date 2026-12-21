@@ -538,14 +538,14 @@ describe("a tool-call group as a Trace (Stage 9.9d, D467)", () => {
     const r = render(createElement(KeyedRows, { container: col, rows: rowsOf([["g:t:m0", group]]), views: itemView }), { container: document.createElement("div") });
     const g = col.firstElementChild as HTMLElement;
     const head = g.querySelector(".tool-group-head") as HTMLButtonElement;
-    const tt = W.I18N.t;
-    expect([g.className, [...head.children].map((c) => [...c.classList].join(".")), head.querySelector(".tm")!.textContent, (g.querySelector(".tool-group-body") as HTMLElement).hidden])
-      .toEqual(["tool-group", ["i.chev", "tool-group-text", "tm"], tt("trace.steps", { count: 3 }), true]);
+    // (Stage 12.9m, D665) no step count at the end: the line says it
+    expect([g.className, [...head.children].map((c) => [...c.classList].join(".")), head.textContent, head.title, (g.querySelector(".tool-group-body") as HTMLElement).hidden])
+      .toEqual(["tool-group", ["i.chev", "tool-group-text"], "Read 1 · Command 2", "Read 1 · Command 2", true]);
     act(() => { head.click(); });
     expect([g.className, [...g.querySelectorAll(".tool-group-body > details.tool.tr")].length, g.querySelector(".tool-group-body .verb")!.textContent]).toEqual(["tool-group open", 3, "read"]);
-    // (Stage 12.1t, D620) Korean too: the line is the tools' names and counts, each step its tool's name
+    // Korean: the open line follows the language (D665 words), each step still its tool's name (D620)
     await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
-    expect([g.querySelector(".tool-group-text")!.textContent, [...g.querySelectorAll(".tool-group-body .verb")].map((v) => v.textContent)]).toEqual(["read 1 · bash 2", ["read", "bash", "bash"]]);
+    expect([g.querySelector(".tool-group-text")!.textContent, head.title, [...g.querySelectorAll(".tool-group-body .verb")].map((v) => v.textContent)]).toEqual(["읽기 1 · 명령 2", "읽기 1 · 명령 2", ["read", "bash", "bash"]]);
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     // one guide line: 1px inset, no border on the body
     expect([cssValues(null, ".tool-group-body", "box-shadow"), cssValues(null, ".tool-group-body", "border-left"), cssValues(null, ".tool-group-body", "border-left-width")]).toEqual([["inset 1px 0 0 var(--border)"], [], []]);

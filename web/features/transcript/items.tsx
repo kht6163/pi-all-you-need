@@ -502,13 +502,12 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
     (sm2 ?? (ref.current?.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true });
   };
   return <div ref={cb} className={`tool-group${open ? " open" : ""}`} data-key={rowKey} data-live={item.live ? "1" : ""}>
-    {/* (Stage 9.9d, D467) folded: one sentence and its step count; open: the steps under one 1px guide line */}
+    {/* (Stage 9.9d, D467) folded: one line (Stage 12.9m, D665: in words, no step count); open: the steps under one 1px guide line */}
     <button type="button" className="tool-group-head" aria-expanded={open} title={sm.text} onClick={() => setGroupChoice(rowKey, !open)}>
       <Icon name="chevron" cls="chev" /><span className="tool-group-text">{sm.text}</span>
       {sm.failed ? <span className="badge st-fail">{t("toolGroup.failed", { count: sm.failed })}</span> : null}
       {sm.interrupted ? <span className="badge st-q">{t("toolGroup.interrupted", { count: sm.interrupted })}</span> : null}
       {item.live ? <Icon name="loader" cls="st" /> : null}
-      <span className="tm">{t("trace.steps", { count: sm.tools })}</span>
     </button>
     <button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>{cut.hidden ? t("toolGroup.earlier", { count: cut.hidden }) : ""}</button>
     <div className="tool-group-body" ref={body} hidden={!open}>

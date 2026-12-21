@@ -859,6 +859,44 @@
     "toolGroup.failed": "{count} failed", // SHORT
     "toolGroup.interrupted": "{count} interrupted", // SHORT
     "toolGroup.earlier": "{count, plural, one {Show # earlier step} other {Show # earlier steps}}",
+    "toolGroup.n.bash": "{count, plural, one {Ran # command} other {Ran # commands}}",
+    "toolGroup.w.bash": "Command",
+    "toolGroup.n.read": "{count, plural, one {Read # file} other {Read # files}}",
+    "toolGroup.w.read": "Read",
+    "toolGroup.n.edit": "{count, plural, one {Edited # file} other {Edited # files}}",
+    "toolGroup.w.edit": "Edit",
+    "toolGroup.n.write": "{count, plural, one {Wrote # file} other {Wrote # files}}",
+    "toolGroup.w.write": "Write",
+    "toolGroup.n.grep": "{count, plural, one {Searched # time} other {Searched # times}}",
+    "toolGroup.w.grep": "Search",
+    "toolGroup.n.find": "{count, plural, one {Found files # time} other {Found files # times}}",
+    "toolGroup.w.find": "Find",
+    "toolGroup.n.ls": "{count, plural, one {Listed # folder} other {Listed # folders}}",
+    "toolGroup.w.ls": "List",
+    "toolGroup.n.todo": "{count, plural, one {Updated the todo list # time} other {Updated the todo list # times}}",
+    "toolGroup.w.todo": "Todo",
+    "toolGroup.n.team": "{count, plural, one {# team action} other {# team actions}}",
+    "toolGroup.w.team": "Team",
+    "toolGroup.n.subagent": "{count, plural, one {Ran # subagent} other {Ran # subagents}}",
+    "toolGroup.w.subagent": "Subagent",
+    "toolGroup.n.lsp": "{count, plural, one {# code lookup} other {# code lookups}}",
+    "toolGroup.w.lsp": "Lookup",
+    "toolGroup.n.lsp_rename": "{count, plural, one {# rename} other {# renames}}",
+    "toolGroup.w.lsp_rename": "Rename",
+    "toolGroup.n.codemode": "{count, plural, one {Ran # script} other {Ran # scripts}}",
+    "toolGroup.w.codemode": "Script",
+    "toolGroup.n.web_fetch": "{count, plural, one {Read # web page} other {Read # web pages}}",
+    "toolGroup.w.web_fetch": "Web page",
+    "toolGroup.n.web_search": "{count, plural, one {# web search} other {# web searches}}",
+    "toolGroup.w.web_search": "Web search",
+    "toolGroup.n.background": "{count, plural, one {# background task action} other {# background task actions}}",
+    "toolGroup.w.background": "Background",
+    "toolGroup.n.session_history": "{count, plural, one {Searched history # time} other {Searched history # times}}",
+    "toolGroup.w.session_history": "History",
+    "toolGroup.n.ask": "{count, plural, one {Asked # question} other {Asked # questions}}",
+    "toolGroup.w.ask": "Question",
+    "toolGroup.n.tool_search": "{count, plural, one {# tool search} other {# tool searches}}",
+    "toolGroup.w.tool_search": "Tool search",
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 
@@ -4870,7 +4908,6 @@
     // ---- trace
     // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "running", // SHORT
-    "trace.steps": "{count, plural, one {# step} other {# steps}}", // SHORT
 
     // ---- trash
     "trash.title": "Trash",

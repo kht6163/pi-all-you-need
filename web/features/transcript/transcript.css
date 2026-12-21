@@ -110,7 +110,6 @@
 .tool-group-head .st{ color:var(--fg-subtle); width:14px; height:14px; flex:none; }
 .tool-group[data-live="1"] .tool-group-head .st{ color:var(--fg); animation:spin 1s linear infinite; }
 .tool-group-head > .chev{ width:14px; height:14px; flex:none; }
-.tool-group-head > .tm{ margin-left:auto; flex:none; color:var(--fg-subtle); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
 .tool-group-text{ min-width:0; flex:0 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tool-group.open > .tool-group-head .chev{ transform:rotate(90deg); }
 .tool-group-body{ display:flex; flex-direction:column; gap:2px; margin:2px 0 0 7px; padding-left:15px; box-shadow:inset 1px 0 0 var(--border); min-width:0; }

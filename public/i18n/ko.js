@@ -879,6 +879,44 @@
     "toolGroup.failed": "{count}개 실패", // SHORT
     "toolGroup.interrupted": "{count}개 중단됨", // SHORT
     "toolGroup.earlier": "{count, plural, other {이전 단계 #개 보기}}",
+    "toolGroup.n.bash": "{count, plural, other {명령 #개 실행}}",
+    "toolGroup.w.bash": "명령",
+    "toolGroup.n.read": "{count, plural, other {파일 #개 읽음}}",
+    "toolGroup.w.read": "읽기",
+    "toolGroup.n.edit": "{count, plural, other {파일 #개 고침}}",
+    "toolGroup.w.edit": "고치기",
+    "toolGroup.n.write": "{count, plural, other {파일 #개 씀}}",
+    "toolGroup.w.write": "쓰기",
+    "toolGroup.n.grep": "{count, plural, other {#번 검색}}",
+    "toolGroup.w.grep": "검색",
+    "toolGroup.n.find": "{count, plural, other {파일 찾기 #번}}",
+    "toolGroup.w.find": "파일 찾기",
+    "toolGroup.n.ls": "{count, plural, other {폴더 #개 봄}}",
+    "toolGroup.w.ls": "폴더",
+    "toolGroup.n.todo": "{count, plural, other {할 일 #번 갱신}}",
+    "toolGroup.w.todo": "할 일",
+    "toolGroup.n.team": "{count, plural, other {팀 작업 #번}}",
+    "toolGroup.w.team": "팀",
+    "toolGroup.n.subagent": "{count, plural, other {서브에이전트 #번 실행}}",
+    "toolGroup.w.subagent": "서브에이전트",
+    "toolGroup.n.lsp": "{count, plural, other {코드 조회 #번}}",
+    "toolGroup.w.lsp": "코드 조회",
+    "toolGroup.n.lsp_rename": "{count, plural, other {이름 바꾸기 #번}}",
+    "toolGroup.w.lsp_rename": "이름 바꾸기",
+    "toolGroup.n.codemode": "{count, plural, other {스크립트 #개 실행}}",
+    "toolGroup.w.codemode": "스크립트",
+    "toolGroup.n.web_fetch": "{count, plural, other {웹 페이지 #개 읽음}}",
+    "toolGroup.w.web_fetch": "웹 페이지",
+    "toolGroup.n.web_search": "{count, plural, other {웹 검색 #번}}",
+    "toolGroup.w.web_search": "웹 검색",
+    "toolGroup.n.background": "{count, plural, other {백그라운드 작업 #번}}",
+    "toolGroup.w.background": "백그라운드",
+    "toolGroup.n.session_history": "{count, plural, other {기록 찾기 #번}}",
+    "toolGroup.w.session_history": "기록",
+    "toolGroup.n.ask": "{count, plural, other {질문 #번}}",
+    "toolGroup.w.ask": "질문",
+    "toolGroup.n.tool_search": "{count, plural, other {도구 찾기 #번}}",
+    "toolGroup.w.tool_search": "도구 찾기",
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 
@@ -4893,7 +4931,6 @@
     // ---- trace
     // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "진행 중", // SHORT
-    "trace.steps": "{count, plural, other {#단계}}", // SHORT
 
     // ---- trash
     "trash.title": "휴지통",

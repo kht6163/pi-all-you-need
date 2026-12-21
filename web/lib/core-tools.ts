@@ -336,9 +336,19 @@ const GROUP_BY: Record<string, string> = { read: "path", edit: "path", write: "p
 /** Between a group's parts (Stage 12.1t, D620: the same in every language). */
 const GROUP_SEP = " · ";
 /**
- * A group's calls in one line, in the order the model first called each tool: the tools' own names and counts,
- * "bash 2 · codemode 1 · write 1 · subagent 1" in every language (Stage 12.1t, D620; a sentence of translated verbs
- * before). read / edit / write count a path once (reading a.ts twice is 1), any other tool per call. Also how many
+ * (Stage 12.9m, D665) The built-in tools a group's line says in words: one tool alone is a sentence of its own
+ * (toolGroup.n.<tool>, "Ran 4 commands"), with others its short word and count (toolGroup.w.<tool>, "Command 1 ·
+ * Todo 1"). Any other tool (an extension's, an MCP tool) by its name and count.
+ */
+const GROUP_WORDS = new Set([
+  "bash", "read", "edit", "write", "grep", "find", "ls", "todo", "team", "subagent", "lsp", "lsp_rename", "codemode",
+  "web_fetch", "web_search", "background", "session_history", "ask", "tool_search",
+]);
+/**
+ * A group's calls in one line, in the order the model first called each tool: one built-in tool alone as a sentence
+ * ("Ran 4 commands"), else each tool's short word (built-in) or own name (others, an MCP tool as its card names it)
+ * and count, "Command 2 · Script 1 · myTool 1" (Stage 12.9m, D665; names in every language before, D620, and a
+ * sentence of translated verbs before that). read / edit / write count a path once (reading a.ts twice is 1), any other tool per call. Also how many
  * calls failed (error), were interrupted (a stopped turn: a warning on the cards, not a failure) and still run
  * (pending, running). Only tool items count; the line carries no arguments, only counts and tool names.
  */
@@ -358,12 +368,15 @@ export function groupSummary(members: any) {
     const mcp = !by && it.mcp && typeof api.mcpToolBadge === "function" ? api.mcpToolBadge(it) : null;
     const shown = mcp && mcp.tool ? mcp.tool : null;
     let p = parts.get(name);
-    if (!p) parts.set(name, (p = { name: shown || name, things: new Set(), calls: 0 }));
+    if (!p) parts.set(name, (p = { key: name, name: shown || name, things: new Set(), calls: 0 }));
     else if (shown && p.name === name) p.name = shown; // a running member came first (no item.mcp yet)
     const thing = by && it.args ? it.args[by] : undefined;
     if (typeof thing === "string" && thing) p.things.add(thing); else p.calls++;
   }
-  const text = [...parts.values()].map((p) => `${p.name} ${p.things.size + p.calls}`).join(GROUP_SEP);
+  const said = (p: any) => GROUP_WORDS.has(p.key) && p.name === p.key; // (an MCP tool is never a built-in's name)
+  const all = [...parts.values()], one = all.length === 1 && said(all[0]) ? all[0] : null;
+  const text = one ? t(`toolGroup.n.${one.key}`, { count: one.things.size + one.calls })
+    : all.map((p) => `${said(p) ? t(`toolGroup.w.${p.key}`) : p.name} ${p.things.size + p.calls}`).join(GROUP_SEP);
   return { text, tools, failed, interrupted, running };
 }
 /** Fewest tool calls in a row that fold under a group's line (one card is already one line). */

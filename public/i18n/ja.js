@@ -856,6 +856,44 @@
     "toolGroup.failed": "{count} 件失敗", // SHORT
     "toolGroup.interrupted": "{count} 件中断", // SHORT
     "toolGroup.earlier": "{count, plural, other {前のステップ # 件を表示}}",
+    "toolGroup.n.bash": "{count, plural, other {コマンドを # 件実行}}",
+    "toolGroup.w.bash": "コマンド",
+    "toolGroup.n.read": "{count, plural, other {ファイルを # 件読んだ}}",
+    "toolGroup.w.read": "読む",
+    "toolGroup.n.edit": "{count, plural, other {ファイルを # 件編集}}",
+    "toolGroup.w.edit": "編集",
+    "toolGroup.n.write": "{count, plural, other {ファイルを # 件書いた}}",
+    "toolGroup.w.write": "書く",
+    "toolGroup.n.grep": "{count, plural, other {# 回検索}}",
+    "toolGroup.w.grep": "検索",
+    "toolGroup.n.find": "{count, plural, other {ファイル探し # 回}}",
+    "toolGroup.w.find": "ファイル探し",
+    "toolGroup.n.ls": "{count, plural, other {フォルダを # 件表示}}",
+    "toolGroup.w.ls": "フォルダ",
+    "toolGroup.n.todo": "{count, plural, other {ToDo を # 回更新}}",
+    "toolGroup.w.todo": "ToDo",
+    "toolGroup.n.team": "{count, plural, other {チーム操作 # 回}}",
+    "toolGroup.w.team": "チーム",
+    "toolGroup.n.subagent": "{count, plural, other {サブエージェントを # 回実行}}",
+    "toolGroup.w.subagent": "サブエージェント",
+    "toolGroup.n.lsp": "{count, plural, other {コード参照 # 回}}",
+    "toolGroup.w.lsp": "コード参照",
+    "toolGroup.n.lsp_rename": "{count, plural, other {名前の変更 # 回}}",
+    "toolGroup.w.lsp_rename": "名前の変更",
+    "toolGroup.n.codemode": "{count, plural, other {スクリプトを # 件実行}}",
+    "toolGroup.w.codemode": "スクリプト",
+    "toolGroup.n.web_fetch": "{count, plural, other {Web ページを # 件読んだ}}",
+    "toolGroup.w.web_fetch": "Web ページ",
+    "toolGroup.n.web_search": "{count, plural, other {Web 検索 # 回}}",
+    "toolGroup.w.web_search": "Web 検索",
+    "toolGroup.n.background": "{count, plural, other {バックグラウンド操作 # 回}}",
+    "toolGroup.w.background": "バックグラウンド",
+    "toolGroup.n.session_history": "{count, plural, other {履歴検索 # 回}}",
+    "toolGroup.w.session_history": "履歴",
+    "toolGroup.n.ask": "{count, plural, other {質問 # 回}}",
+    "toolGroup.w.ask": "質問",
+    "toolGroup.n.tool_search": "{count, plural, other {ツール検索 # 回}}",
+    "toolGroup.w.tool_search": "ツール検索",
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 
@@ -4865,7 +4903,6 @@
     // ---- trace
     // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
     "trace.running": "実行中", // SHORT
-    "trace.steps": "{count, plural, other {# ステップ}}", // SHORT
 
     // ---- trash
     "trash.title": "ゴミ箱",
