@@ -49,7 +49,8 @@
   .mm-opt{ min-height:44px; }
   .mm-star{ width:44px; }
 }
-/* (Stage 12.9k) a phone's row: the chip's words at 13 px (the desktop's size; --fs-md is 14 there), its insides tighter */
+/* (Stage 12.9k, 12.9n) a phone's row: the chip's words at 13 px (the desktop's size; --fs-md is 14 there), its insides
+   tighter: 2 px on the left (the + beside it is a 44 px box), none on the right (the chevron's own box) */
 @media (max-width: 599px){
-  .model-chip{ gap:2px; padding:0 2px 0 var(--s-1); font-size:13px; }
+  .model-chip{ gap:2px; padding:0 0 0 2px; font-size:13px; }
 }

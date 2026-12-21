@@ -6,7 +6,7 @@
 // page's model state) and tests/web-commands.test.tsx "\"/thinking <level>\": …" (the popup drawn from them).
 // Stage 12.9k: on a phone (360, 390, 412 px, touch) the row's five tools (+, the chip, Plan, the gauge, Send or Stop) stay
 // inside it, 44 px tall, no words under 13 px, and "Claude Opus 5.5 xhigh" shows whole from 390 px (the chip had a 44vw cap);
-// at 1280 px the row as before.
+// at 1280 px the row as before. (Stage 12.9n) measured beside a two-digit gauge (a big stub message: "21%"), 8 px to spare.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
@@ -20,6 +20,10 @@ const ROW = `(() => {
   return { items: items.map((n) => { const b = n.getBoundingClientRect(); return [n.id || n.className, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }),
     out: items.filter((n) => { const b = n.getBoundingClientRect(); return b.left < rb.left - 0.5 || b.right > rb.right + 0.5; }).map((n) => n.id),
     name: name.clientWidth, cut: name.scrollWidth > name.clientWidth, short: name.scrollWidth - name.clientWidth,
+    // (Stage 12.9n) the name's room: the row's free space (after the empty push, before the gauge), or minus what it is short
+    spare: name.scrollWidth > name.clientWidth ? name.clientWidth - name.scrollWidth
+      : document.getElementById("composer-meter").getBoundingClientRect().left - row.querySelector(".row-push").getBoundingClientRect().right - parseFloat(getComputedStyle(row).columnGap),
+    pct: document.querySelector("#composer-meter .meter-pct").textContent,
     fonts: [...new Set([name, document.getElementById("model-chip-think"), document.getElementById("plan-chip")].filter(Boolean).map((n) => parseFloat(getComputedStyle(n).fontSize)))],
     over: document.scrollingElement.scrollWidth - innerWidth };
 })()`;
@@ -68,7 +72,7 @@ export default [
         __piayn.sessionInfo = { ...__piayn.sessionInfo, model: { provider: "anthropic", modelId: "claude-opus-5-5" }, thinkingLevel: "xhigh", modelSet: true, pinned: false }, __piayn.renderChip())`;
       const shows = () => page.until(`(${set}, document.getElementById("model-chip-text").textContent === "Claude Opus 5.5" && document.getElementById("model-chip-think").textContent === "xhigh")`, "the chip: Claude Opus 5.5 xhigh");
       try {
-        await submit(page, "hello");
+        await submit(page, `STUB_BIG:${"lorem ipsum ".repeat(12000)}`);
         await page.until(`!__piayn.busy && document.getElementById("composer-meter")?.hidden === false`, "answered, the row's gauge");
         // the desktop row as before: the chip's cap 300 px (min(300px, 44vw) at 1280 px), 13 px words, 8 px between the tools
         await viewport(page, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -85,8 +89,10 @@ export default [
             const m = await page.eval<any>(ROW);
             // nothing leaves the row, the page never scrolls sideways; no text under 13 px, every tool 44 px tall
             expect([width, busy, m.items.map((x: any[]) => x[0]).length, m.out, m.over, Math.min(...m.fonts) >= 13, m.items.every((x: any[]) => x[4] >= 44)]).toEqual([width, busy, 5, [], 0, true, true]);
-            // the name uncut at 390 px and wider (360: an ellipsis may show)
-            if (width >= 390) expect([width, busy, m.cut]).toEqual([width, busy, false]);
+            // the name uncut at 390 px and wider, with 8 px to spare beside a two-digit gauge (Stage 12.9n: a phone's own font
+            // may be wider than headless Chrome's); 360: an ellipsis may show
+            expect([width, busy, /^\d\d%$/.test(m.pct)]).toEqual([width, busy, true]);
+            if (width >= 390) expect([width, busy, m.cut, m.spare >= 8 ? "8+" : m.spare]).toEqual([width, busy, false, "8+"]);
           }
         }
       } finally {
