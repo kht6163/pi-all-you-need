@@ -26,7 +26,11 @@ async function legend(page: Parameters<E2EStep["run"]>[0]["page"]) {
   const HELP = `${MAP}.querySelector(".amap-sum-help")`, POP = `${MAP}.querySelector(".amap-legend")`;
   await page.eval(`${HELP}.click()`);
   await page.until(`${POP} && ${POP}.contains(document.activeElement)`, "the legend open, the focus in it");
-  expect(await page.eval<unknown[]>(`(() => { const p = ${POP}.getBoundingClientRect(), m = ${MAP}.getBoundingClientRect(); return [${POP}.querySelectorAll(".amap-lg-w").length, p.left >= m.left - 1 && p.right <= m.right + 1 && p.right <= innerWidth, ${HELP}.getAttribute("aria-expanded"), document.documentElement.scrollWidth <= innerWidth]; })()`)).toEqual([8, true, "true", true]);
+  // (Stage 12.9o) ? in the pane's head right after List | Graph, every control of the head inside it (a phone's too);
+  // the popover inside the pane and the screen, its bottom too
+  expect(await page.eval<unknown[]>(`(() => { const p = ${POP}.getBoundingClientRect(), m = ${MAP}.getBoundingClientRect(), h = ${MAP}.querySelector(".amap-head"), hr = h.getBoundingClientRect();
+    return [${POP}.querySelectorAll(".amap-lg-w").length, p.left >= m.left - 1 && p.right <= m.right + 1 && p.right <= innerWidth && p.bottom <= innerHeight, ${HELP}.getAttribute("aria-expanded"), document.documentElement.scrollWidth <= innerWidth,
+      ${HELP}.parentElement === h && ${HELP}.previousElementSibling.classList.contains("amap-seg"), h.scrollWidth <= h.clientWidth + 1 && [...h.children].every((c) => c.getBoundingClientRect().right <= hr.right + 1 && c.getBoundingClientRect().left >= hr.left - 1)]; })()`)).toEqual([8, true, "true", true, true, true]);
   await page.key("Escape", "Escape", 27);
   await page.until(`!${POP} && document.activeElement === ${HELP} && ${SHOWN}`, "the legend closed by Esc, the focus on ?, the pane still there");
 }
@@ -175,9 +179,17 @@ export default [
         // (Stage 12.9j) w3's owner chip (to hand to ci-wait, not started): the whole sentence shown on a desktop, its title
         // and name the same; the List view's cards 640 px at most too (the graph's BOX.max)
         const CHIP = `${CARD("todo/w3")}.querySelector(".amap-tl > .amap-by--plan")`;
+        // (Stage 12.9o) no aria-label on the span (a screen reader may skip it): its title; what a screen reader reads of it
+        // (Chrome's accessibility tree: the text nodes not ignored) the one sentence
         const chipSeen = `[${CHIP}.innerText.trim(), ${CHIP}.title, ${CHIP}.getAttribute("aria-label")]`;
+        const axText = async (): Promise<string> => {
+          const { result } = await page.send("Runtime.evaluate", { expression: CHIP });
+          const { nodes } = await page.send("Accessibility.queryAXTree", { objectId: result.objectId, role: "StaticText" });
+          const all = nodes as { ignored: boolean; role?: { value: string }; name?: { value: string } }[];
+          return all.filter((n) => !n.ignored && n.role?.value === "StaticText").map((n) => n.name?.value ?? "").join("");
+        };
         const [shown, title, named] = await page.eval<string[]>(chipSeen);
-        expect([shown === title, named === title, title.includes("ci-wait"), title.length > "ci-wait".length]).toEqual([true, true, true, true]);
+        expect<unknown[]>([shown === title, named, title.includes("ci-wait"), title.length > "ci-wait".length, await axText()]).toEqual([true, null, true, true, title]);
         await page.eval(`[...${MAP}.querySelectorAll(".amap-seg-b")][0].click()`);
         await page.until(`localStorage.getItem("piayn.agmap.view") === "list" && ${CARD("todo/w3")}`, "the List view");
         expect(await page.eval<string>(`getComputedStyle(${CARD("todo/w3")}).maxWidth`)).toBe("640px");
@@ -191,9 +203,13 @@ export default [
         expect(await page.eval<unknown[]>(FLAT)).toEqual(["0px", "0px", "rgba(0, 0, 0, 0)", true, 0, false, true, 13.5]);
         // (Stage 12.9j) the phone: the owner chip shows its icon and the name only ("To hand to …" cut it to "To hand to ···"),
         // the sentence its title and name; dashed still (not handed yet)
-        const [pShown, pTitle] = await page.eval<string[]>(chipSeen);
+        // (Stage 12.9o: the sentence is in innerText too, off the screen — what shows is what is wider than 1 px)
+        const [pShown, pTitle] = await page.eval<string[]>(`[[...${CHIP}.querySelectorAll(".amap-byw, .amap-byo")].filter((e) => e.getBoundingClientRect().width > 1).map((e) => e.innerText.trim()).join(""), ${CHIP}.title]`);
         expect([pShown, pTitle === title, await page.eval<unknown[]>(`[${CHIP}.querySelector("svg")?.getBoundingClientRect().width > 0, getComputedStyle(${CHIP}).borderTopStyle, ${CHIP}.querySelector(".amap-byn").scrollWidth <= ${CHIP}.querySelector(".amap-byn").clientWidth + 1]`)])
           .toEqual(["ci-wait", true, [true, "dashed", true]]);
+        // (Stage 12.9o) a screen reader: the sentence (off the screen, not display:none), not the name (aria-hidden)
+        expect([await axText(), await page.eval<unknown[]>(`[getComputedStyle(${CHIP}.querySelector(".amap-byw")).display !== "none", ${CHIP}.querySelector(".amap-byw").getBoundingClientRect().width <= 1, ${CHIP}.querySelector(".amap-byo").getAttribute("aria-hidden")]`)])
+          .toEqual([title, [true, true, "true"]]);
       } finally {
         await viewport(page, null);
       }

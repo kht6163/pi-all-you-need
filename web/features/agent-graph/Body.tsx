@@ -57,6 +57,8 @@
 // (Stage 12.9j, D664 supplement) a job's head names its owners only folded; the summary has no working chip at 0 (?
 // stays) and, for a plan of no jobs, no ✓ chip or bar (its To-do band's head says done of total); a phone's card shows a
 // not-yet-handed owner's icon and name only.
+// (Stage 12.9o, D664 supplement) a Tasks or Chain head says its word only (no state pill, no count); ? is in the head
+// beside List | Graph (no chip: no summary line); a phone's not-handed chip reads its sentence to a screen reader.
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -257,8 +259,9 @@ function todoFacts(t: T, c: TodoCard, plan: TodoCard[], prog: Record<string, Map
     : child ? <span className="amap-by"><Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi" /><span className="amap-byn">{o.name}</span></span>
     // (Stage 12.9j) not handed yet: the sentence ("To hand to x") on a desktop; a phone's card shows the icon and the name
     // only (CSS, max-width 899 px — the sentence cut the name off at the title line's 45%); the sentence its title and name
-    : <span className="amap-by amap-by--plan" title={t("todo.byPlanned", { name: o.name })} aria-label={t("todo.byPlanned", { name: o.name })}>
-      <Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi amap-by-pi" /><span className="amap-byn"><span className="amap-byw">{t("todo.byPlanned", { name: o.name })}</span><span className="amap-byo">{o.name}</span></span>
+    // (Stage 12.9o) a screen reader reads the sentence alone (a phone hides it off the screen, not display:none; the name aria-hidden); no aria-label on a span
+    : <span className="amap-by amap-by--plan" title={t("todo.byPlanned", { name: o.name })}>
+      <Icon name={o.kind === "team" ? "users" : "sparkle"} cls="amap-bi amap-by-pi" /><span className="amap-byn"><span className="amap-byw">{t("todo.byPlanned", { name: o.name })}</span><span className="amap-byo" aria-hidden="true">{o.name}</span></span>
     </span>;
   const fb = fbs[`todo:${n.id}`];
   const label = [`${n.id}, ${n.title}`, time ? `${word} ${time}` : word, o.kind !== "me" ? t("ag.aOwner", { name: rn ? `${o.name} · ${rn.id}` : o.name }) : "",
@@ -542,16 +545,18 @@ function Summary({ keys, done, total, onGo, checks, answers, doneChip }: { keys:
   const said = (c: MapCat) => c === "done" ? t("ag.sum.done", { done, total }) : c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
   const shown = (c: MapCat) => c === "done" ? `${done}/${total}` : c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
   const [first, setFirst] = useState(() => read(LEGEND_KEY) !== "1");
+  // (Stage 12.9o) ? is in the pane's head: no chip, no summary line (the first-use line still shows, at its place)
+  const cats = MAP_CATS.filter((c) => (c === "done" ? doneChip : keys[c].length));
+  if (!cats.length && !first) return null;
   return (
     <div className="amap-sum-w">
-      <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
-        {MAP_CATS.filter((c) => (c === "done" ? doneChip : keys[c].length)).map((c) => (
+      {cats.length ? <div className="amap-sum" role="group" aria-label={t("ag.sumLabel")}>
+        {cats.map((c) => (
           <button key={c} type="button" className={`amap-sum-b amap-sum-b--${c}${keys[c].length ? "" : " amap-sum-b--zero"}`} data-cat={c} disabled={!keys[c].length} aria-label={said(c)} title={said(c)} onClick={() => onGo(c)}>
             <Mark w={CAT_MARK[c]} />{shown(c)}
           </button>
         ))}
-        <Legend />
-      </div>
+      </div> : null}
       {doneChip && total && done > 0 ? <progress className="amap-bar" max={total} value={done} aria-label={t("ag.sum.done", { done, total })} /> : null}
       {first ? (
         <div className="amap-first" role="note" aria-label={t("ag.lg.title")}>
@@ -575,7 +580,8 @@ const LEGEND: [string, string, string][] = [
 const LEGEND_KEY = "piayn.agmap.legend";
 
 /**
- * (Stage 12.4d, D635) ? at the summary's end: what the icons mean (a non-modal popover). Opened: the focus in it; Esc
+ * (Stage 12.4d, D635) ? (Stage 12.9o: in the pane's head beside List | Graph, was at the summary's end; not in the
+ * detail, which draws no head of the map): what the icons mean (a non-modal popover under the head, at its right). Opened: the focus in it; Esc
  * (heard before the pane's, which would close the pane) closes it and gives the focus back to ?; a press outside or
  * the focus leaving closes it.
  */
@@ -1002,7 +1008,6 @@ export function AgBody() {
         <section className={`amap-g amap-chain amap-g--${ch.state}`} data-chain={ch.ids[0]} key={ch.ids[0]}>
           {ch.state !== "done" && (groups > 1 || fold) ? (
             <div className="amap-g-h">
-              <Pill w={ch.state} word={t(JOB_WORD[ch.state])} />
               <span className="amap-g-t">{t("ag.chain")}</span>
               {fold ? tog(fk, <><span className="amap-end-ok" aria-hidden="true">✓</span>{t("ag.doneN", { count: ch.head.length })}</>, " amap-g-more") : null}
             </div>
@@ -1021,11 +1026,10 @@ export function AgBody() {
       <>
         {g.tasks.length ? (
           <section className={`amap-g amap-tasks amap-g--${tasksState}`} data-group="tasks">
+            {/* (Stage 12.9o, D664 supplement) its word and hint only: no state pill, no count (its rows and the job's head say them) */}
             <div className="amap-g-h">
-              <Pill w={tasksState} word={t(JOB_WORD[tasksState])} />
               <span className="amap-g-t">{t("ag.tasks")}</span>
               <span className="amap-g-hint">{t("ag.tasksHint")}</span>
-              <span className="amap-g-n">{g.tasks.length}</span>
             </div>
             <ul className="amap-rows" aria-label={t("ag.tasks")}>{g.tasks.map(row)}</ul>
           </section>
@@ -1089,6 +1093,7 @@ export function AgBody() {
           <button type="button" className={graph ? "amap-seg-b" : "amap-seg-b amap-seg-b--on"} aria-pressed={!graph} onClick={() => pick("list")}>{t("ag.viewList")}</button>
           <button type="button" className={graph ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={graph} onClick={() => pick("graph")}>{t("ag.viewGraph")}</button>
         </div>
+        <Legend />
         {away && follow ? <button type="button" className="chip-btn amap-follow" onClick={() => { setAway(false); go(follow); }}>{t("ag.follow")}</button> : null}
         <button className="icon-btn amap-x" type="button" aria-label={t("ag.close")} title={t("ag.close")} onClick={() => closeAgentMap(true)}><Icon name="x" /></button>
       </div>
