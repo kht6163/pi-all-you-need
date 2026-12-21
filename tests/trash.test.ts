@@ -2,7 +2,7 @@
 // TRASH_DAYS with its worktree folder and uploads; "delete for good" (or its time up) finishes it — worktree folder
 // gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
@@ -109,7 +109,9 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
   const start = async (env: Record<string, string> = {}) => { s = await startServer({ home, env: { ...SERVER_ENV, ...env } }); c = client(s.base); };
   afterAll(async () => { await s?.stop(); });
 
-  test("setup: a repository, a worktree session with an upload", async () => {
+  // (Stage 12.9d) the repository, the server, its project and a worktree session with an upload, before any test: each
+  // test that needs only these runs alone (-t); the delete → restore → for good tests of `b` stay in their order
+  beforeAll(async () => {
     mkdirSync(R, { recursive: true });
     hostGit(R, ["init", "-q"]);
     writeFileSync(join(R, "a.txt"), "one\n");

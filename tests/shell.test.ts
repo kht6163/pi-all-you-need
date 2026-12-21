@@ -8,7 +8,7 @@
 // session's folder, the running state on /state and the SSE stream, and after a restart: the cards still there, in the
 // history, the export, find in session and a fork. Run: bun test tests/shell.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gate } from "./helpers/gate.ts";
 import * as A from "../src/agent.ts";
@@ -20,6 +20,7 @@ import { MAX_SHELL_COMMAND, runOutput, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, She
 import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { storedMeta } from "./helpers/stored-doc.ts";
 import { client, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -371,12 +372,13 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
     expect((await c.post(`/api/sessions/${wid}/shell`, { command: "pwd; cat a.txt" })).status).toBe(202);
     const st = await until("the card", () => state(wid), (x: any) => shells(x).length === 1 && !x.shell);
     expect(shells(st)[0]).toMatchObject({ status: "done", code: 0, output: `${join(R, ".piayn", "worktrees", wid)}\none\n` });
-    // (Stage 12.9a, D662) a worktree its command makes is recorded on the session (the log line after the meta's commit;
-    // its fields: tests/unit-worktree-track.test.ts); the session's own (piayn's) is not
+    // (Stage 12.9a, D662) a worktree its command makes is recorded on the session's meta (Stage 12.9d: read from the
+    // server's database; the fields' rules: tests/unit-worktree-track.test.ts); the session's own (piayn's) is not
     expect((await c.post(`/api/sessions/${wid}/shell`, { command: `git worktree add -q -b feat/sh ${join(tmp, "sh-made")}` })).status).toBe(202);
     await until("its card", () => state(wid), (x: any) => shells(x).length === 2 && !x.shell);
-    await waitLog(s, `session ${wid} made worktree sh-made with its branch (shell)`);
-    expect(s.log()).not.toContain(`made worktree ${wid} `);
+    const made = await poll("its record", () => storedMeta(home, wid)?.madeWorktrees, { ok: (l: any) => l?.length > 0, ms: 10_000 });
+    expect(made).toEqual([expect.objectContaining({ path: realpathSync(join(tmp, "sh-made")), branch: "feat/sh", made: "feat/sh", how: "shell" })]);
+    expect(made[0].gone).toBeUndefined();
   }, 40000);
 
   test("(5.0v) a retry with the same requestId runs the command once: while it runs (202 repeat), once it ended (200 repeat); bad ids refused", async () => {

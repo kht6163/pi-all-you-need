@@ -16,6 +16,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
+import { storedMeta } from "./helpers/stored-doc.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
@@ -202,6 +203,13 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     await runTools(c, sa, `STUB_BASH:git worktree add -q ${saWt}`);
     g = await poll("the subagent's worktree", async () => { const x = await look(); return rowOf(x, saWt)?.group === "agent" ? x : undefined; }, { ms: 20_000 });
     expect(rowOf(g, saWt).owner.id).toBe(sa);
+    // (Stage 12.9d) the record is on the subagent's own meta (read from the server's database), not on the lead's
+    expect([storedMeta(home, sa)?.madeWorktrees?.map((x: any) => x.path), storedMeta(home, lead)?.madeWorktrees?.length]).toEqual([[realpathSync(saWt)], 1]);
+    // (Stage 12.9d) its live owner's clean one: a removal takes it for real
+    expect([rowOf(g, saWt).owner.state, rowOf(g, saWt).remove]).toEqual(["live", "clean"]);
+    const gone = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, saWt).key, head: rowOf(g, saWt).head }] });
+    expect([gone.status, gone.j.done, gone.j.stayed]).toEqual([200, [{ key: rowOf(g, saWt).key }], []]);
+    expect(existsSync(saWt)).toBe(false);
     const count = async (id: string) => (await c.get(`/api/cleanup/session-worktrees?id=${id}`)).j;
     expect(await count(lead)).toEqual({ own: 0, made: 1, children: { own: 0, made: 1 }, members: [] });
     expect(await count(sa)).toEqual({ own: 0, made: 1, children: { own: 0, made: 0 }, members: [] });

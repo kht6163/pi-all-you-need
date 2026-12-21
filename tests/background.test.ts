@@ -7,7 +7,7 @@
 // list and counts, a deleted session's task killed, and a restart marking a running task lost.
 // Run: bun test tests/background.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "../src/agent.ts";
 import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, QuietWatch, type BgRecord, type BgTimers } from "../src/background.ts";
@@ -16,6 +16,7 @@ import * as BGS from "../src/background.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
+import { storedMeta } from "./helpers/stored-doc.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -559,7 +560,9 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     const id = await newSession(c, { projectId: pr.project?.id ?? pr.id });
     const tid = idOf(await call({ action: "start", command: `git worktree add -q -b feat/bg ${join(tmp, "bg-made")}` }, id));
     await waitLog(s, `background task ${tid} exited with code 0`);
-    await waitLog(s, `session ${id} made worktree bg-made with its branch (background)`);
+    // (Stage 12.9d) its record on the session's meta, read from the server's database
+    const made = await poll("its record", () => storedMeta(home, id)?.madeWorktrees, { ok: (l: any) => l?.length > 0, ms: 10_000 });
+    expect(made).toEqual([expect.objectContaining({ path: realpathSync(join(tmp, "bg-made")), branch: "feat/bg", made: "feat/bg", how: "background" })]);
   }, 40000);
 
   test("a deleted session's task is killed", async () => {
