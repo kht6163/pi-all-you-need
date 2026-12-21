@@ -138,6 +138,20 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       const [l1, c1, h1] = nums(a), [l2, c2, h2] = nums(b), d = ((h2 - h1 + 540) % 360) - 180;
       return `oklch(${l1 * p + l2 * (1 - p)} ${c1 * p + c2 * (1 - p)} ${(h1 + d * (1 - p) + 360) % 360})`;
     };
+    // (Stage 12.9i) color-mix(in oklab, a p, b): a and b mixed straight (an achromatic colour adds no hue), as oklch()
+    const mixLab = (a: string, p: number, b: string) => {
+      const lab = (v: string) => { const [l, c, h] = nums(v), r = (h * Math.PI) / 180; return [l, c * Math.cos(r), c * Math.sin(r)]; };
+      const [l1, a1, b1] = lab(a), [l2, a2, b2] = lab(b), A = a1 * p + a2 * (1 - p), B = b1 * p + b2 * (1 - p);
+      return `oklch(${l1 * p + l2 * (1 - p)} ${Math.hypot(A, B)} ${((Math.atan2(B, A) * 180) / Math.PI + 360) % 360})`;
+    };
+    // (Stage 12.9i) what agent-graph.css says: a card at work's ground (its colour space, --live's share) and the pills'
+    // tint on it by theme (--amap-tint-hot; none: --amap-tint)
+    const AG = noComments(text.get(join(WEB, "features/agent-graph/agent-graph.css")) ?? "");
+    const hotCss = AG.match(/\.amap-n--doing,[^{]*\{[^}]*background:color-mix\(in (oklab|oklch), var\(--live\) (\d+)%, var\(--amap-card\)\)/);
+    const nowCss = AG.match(/\.amap-now\{[^}]*background:color-mix\(in (oklab|oklch), var\(--live\) (\d+)%, var\(--surface\)\)/);
+    const tintOf = (sel: RegExp, name: string) => Number(AG.match(new RegExp(`${sel.source}\\{[^}]*${name}:(\\d+)%`))?.[1] ?? NaN);
+    expect([hotCss?.[2], nowCss?.[2]]).toEqual(["9", "7"]);
+    const mixHot = hotCss![1] === "oklab" ? mixLab : mix, mixNow = nowCss![1] === "oklab" ? mixLab : mix;
     for (const [theme, vars] of [["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()) }], ["light", Object.fromEntries(LIGHT())]] as const) {
       const v = new Map(Object.entries(vars));
       const c = (x: string) => parse(raw(`var(${x})`, v), v);
@@ -150,9 +164,17 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
         check(`pill ${x}`, ratio(c(x), tint(x, a, card)), 4.5);
         check(`summary chip ${x}`, ratio(c(x), tint(x, a, pane)), 4.5);
       }
-      const live = parse(mix(raw("var(--live)", v), 0.09, raw(`var(${cardTok})`, v)), v);
-      check("the working-now box's head", ratio(c("--live"), parse(mix(raw("var(--live)", v), 0.07, raw("var(--surface)", v)), v)), 4.5);
+      const liveMix = mixHot(raw("var(--live)", v), 0.09, raw(`var(${cardTok})`, v)), live = parse(liveMix, v);
+      const nowMix = mixNow(raw("var(--live)", v), 0.07, raw("var(--surface)", v));
+      check("the working-now box's head", ratio(c("--live"), parse(nowMix, v)), 4.5);
       for (const x of ["--fg", "--fg-muted", "--live"]) check(`${x} on a card at work`, ratio(c(x), live), 4.5);
+      // (Stage 12.9i) a card at work's pill: its time (--live) on its tint over that card's ground (light was 4.48);
+      // the ground and the working-now box's keep --live's hue (in oklch white's hue 0 came in: light pink 350.5, dark 90.9)
+      const paneSel = theme === "dark" ? /:root\[data-theme=dark\] \.amap-pane/ : /\n\.amap-pane/;
+      const hotTint = (tintOf(paneSel, "--amap-tint-hot") || tintOf(paneSel, "--amap-tint")) / 100;
+      check(`pill --live on its ${hotTint * 100}% tint over a card at work`, ratio(c("--live"), tint("--live", hotTint, live)), 4.5);
+      const hue = (x: string) => nums(x)[2]!, liveHue = hue(raw("var(--live)", v)), off = (h: number) => Math.abs(((h - liveHue + 540) % 360) - 180);
+      for (const [what, x] of [["a card at work", liveMix], ["the working-now box", nowMix]] as const) if (off(hue(x)) > 15) rows.push(`${theme} ${what}'s ground: hue ${hue(x).toFixed(1)}, --live's ${liveHue}`);
       for (const x of ["--fg", "--fg-muted"]) check(`${x} on a card`, ratio(c(x), card), 4.5);
       for (const x of ["--live", "--success", "--attn", "--danger", "--ink-8"]) check(`stripe ${x}`, ratio(c(x), pane), 3);
       check("edge --fg-subtle", ratio(c("--fg-subtle"), pane), 3);

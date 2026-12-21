@@ -9,10 +9,11 @@
 .amap-pane:not([hidden]){ display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; background:var(--bg); overflow:hidden; }
 .amap-pane:focus{ outline:none; }
 /* (Stage 12.2a, D621) a card's ground and a pill's tint: light, white cards and a 12% tint; dark, --surface-2 and 17%
-   (each pill's words >= 4.5:1 on it, tests/web-tokens.test.ts) */
-.amap-pane{ --amap-card:var(--surface); --amap-tint:12%; }
-:root[data-theme=dark] .amap-pane{ --amap-card:var(--surface-2); --amap-tint:17%; }
-@media (prefers-color-scheme: dark){ :root:not([data-theme=light]) .amap-pane{ --amap-card:var(--surface-2); --amap-tint:17%; } }
+   (each pill's words >= 4.5:1 on it, tests/web-tokens.test.ts). (Stage 12.9i) a pill on a card at work: light 10% (its
+   time 4.48 -> 4.63:1 on that card's ground), dark 17% (4.60) */
+.amap-pane{ --amap-card:var(--surface); --amap-tint:12%; --amap-tint-hot:10%; }
+:root[data-theme=dark] .amap-pane{ --amap-card:var(--surface-2); --amap-tint:17%; --amap-tint-hot:17%; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme=light]) .amap-pane{ --amap-card:var(--surface-2); --amap-tint:17%; --amap-tint-hot:17%; } }
 @media (min-width: 900px){
   #app.amap-on{ grid-template-columns:var(--sb-w) minmax(0,1fr) var(--amap-col, 488px); }
   #app.amap-on.side-collapsed{ grid-template-columns:minmax(0,1fr) var(--amap-col, 488px); }
@@ -53,7 +54,7 @@
 .amap-bar::-webkit-progress-bar{ background:var(--surface-2); border-radius:3px; }
 .amap-bar::-webkit-progress-value{ background:var(--success); border-radius:3px; }
 .amap-bar::-moz-progress-bar{ background:var(--success); border-radius:3px; }
-.amap-now{ margin:0 0 var(--s-4); border:1px solid color-mix(in oklch, var(--live) 45%, transparent); border-radius:12px; background:color-mix(in oklch, var(--live) 7%, var(--surface)); }
+.amap-now{ margin:0 0 var(--s-4); border:1px solid color-mix(in oklch, var(--live) 45%, transparent); border-radius:12px; background:color-mix(in oklab, var(--live) 7%, var(--surface)); }
 .amap-now-h{ margin:0; padding:8px 12px 2px; font-size:12px; font-weight:700; color:var(--live); }
 .amap-now-l{ list-style:none; margin:0; padding:0; }
 .amap-now-l > li + li{ border-top:1px solid var(--border); }
@@ -209,8 +210,10 @@
 
 /* the states (the allowed words): the stripe and the pill by colour (--live at work, --success done, --attn to check
    or blocked, --danger failed, grey waiting), the word and the mark always (never the colour alone). At work: the
-   border and a tint of --live; waiting its turn: --live dashed (a dashed border only there); done is not dimmed */
-.amap-n--doing, .amap-n--delegated, .amap-n--running, .amap-n--working{ --st:var(--live); --stt:var(--live); border-color:color-mix(in oklch, var(--live) 60%, transparent); background:color-mix(in oklch, var(--live) 9%, var(--amap-card)); }
+   border and a tint of --live; waiting its turn: --live dashed (a dashed border only there); done is not dimmed.
+   (Stage 12.9i) the ground (and the working-now box's) mixed in oklab: in oklch white's hue 0 came into the mix (light
+   hue 350.5, pink; dark 90.9, warm) — oklab mixes a and b straight, an achromatic colour adds no hue (about 255 / 248) */
+.amap-n--doing, .amap-n--delegated, .amap-n--running, .amap-n--working{ --st:var(--live); --stt:var(--live); --amap-tint:var(--amap-tint-hot); border-color:color-mix(in oklch, var(--live) 60%, transparent); background:color-mix(in oklab, var(--live) 9%, var(--amap-card)); }
 .amap-n--queued-turn{ --st:var(--live); --stt:var(--live); border-style:dashed; border-color:color-mix(in oklch, var(--live) 70%, transparent); }
 .amap-n--queued{ --stt:var(--live); }
 .amap-n--done, .amap-n--completed, .amap-n--idle{ --st:var(--success); --stt:var(--success); }
