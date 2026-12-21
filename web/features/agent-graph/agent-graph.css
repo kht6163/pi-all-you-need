@@ -262,8 +262,8 @@
   .amap-row--bare .amap-row-t{ order:0; flex:1 1 0; }  /* (Stage 12.9h: no chip, no time — the title beside the mark) */
   .amap-g-h{ flex-wrap:wrap; }
   /* (Stage 12.9j) not handed yet: the icon and the name, no "To hand to" (it cut the name off; the sentence the chip's title and name; dashed still) */
-  /* (Stage 12.9o) the sentence off the screen, a screen reader's (as .amap-said); the name aria-hidden */
-  .amap-n .amap-by--plan .amap-byw{ position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+  /* (Stage 12.9q) the sentence not drawn: the chip is aria-hidden since 12.9p (the card's name says it), no screen reader's copy to keep */
+  .amap-n .amap-by--plan .amap-byw{ display:none; }
   .amap-n .amap-by--plan .amap-byo{ display:inline; }
   .amap-n .amap-by--plan .amap-by-pi{ display:block; }
 }

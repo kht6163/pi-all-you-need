@@ -248,8 +248,9 @@ export default [
         expect([pShown, pTitle === title, await page.eval<unknown[]>(`[${CHIP}.querySelector("svg")?.getBoundingClientRect().width > 0, getComputedStyle(${CHIP}).borderTopStyle, ${CHIP}.querySelector(".amap-byn").scrollWidth <= ${CHIP}.querySelector(".amap-byn").clientWidth + 1]`)])
           .toEqual(["ci-wait", true, [true, "dashed", true]]);
         // (Stage 12.9p; 12.9o: the chip's sentence) a screen reader: the card's name says the sentence, the chip nothing
-        expect([await axText(), (await cardName()).includes(title), await page.eval<unknown[]>(`[${CHIP}.querySelector(".amap-byw").getBoundingClientRect().width <= 1, ${CHIP}.getAttribute("aria-hidden")]`)])
-          .toEqual(["", true, [true, "true"]]);
+        // (Stage 12.9q: the sentence not drawn at all, display none — was off the screen for a screen reader)
+        expect([await axText(), (await cardName()).includes(title), await page.eval<unknown[]>(`[getComputedStyle(${CHIP}.querySelector(".amap-byw")).display, ${CHIP}.getAttribute("aria-hidden")]`)])
+          .toEqual(["", true, ["none", "true"]]);
         // (Stage 12.9p) Show in chat at the head's right end on a phone as on a desktop (unfolded, then folded: its owners
         // in the head), the head and the page no wider
         const goGaps = async () => (await page.eval<[number, boolean][]>(GO_GAPS)).map(([gap, fits]) => [Math.abs(gap) <= 1, fits]);

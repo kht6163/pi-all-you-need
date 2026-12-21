@@ -263,8 +263,18 @@ describe("the agent map pane", () => {
     const wf1 = { ...s.workflows[0], nodes: [{ id: "c", state: "completed", wave: 1, dependsOn: [] }, ...s.workflows[0].nodes] };
     await setState({ workflows: [wf1], subagents: [s.subagents[2]] });
     await waitFor(() => expect(band("todo")).toBeNull());
-    expect([[...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat), $("#amap-map .amap-sum-w > progress"), band("run:wf1")!.querySelector(".amap-band-h .amap-bs")!.textContent!.includes(tt("wf.done", { done: 1, total: 3 }))])
-      .toEqual([["working", "failed"], null, true]);
+    // (Stage 12.9q) nor a working or failed chip: the head says "running" and its failed count (no chip left: no summary
+    // line); the head says each thing once — no "wave 1/2" (the level heads say it), no "1 running" ("running" says it)
+    const runHead = () => band("run:wf1")!.querySelector(".amap-band-h .amap-bs")!.textContent;
+    expect([[...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat), $("#amap-map .amap-sum"), $("#amap-map .amap-sum-w > progress"), runHead()])
+      .toEqual([[], null, null, `${tt("wf.status.running")} · ${tt("wf.done", { done: 1, total: 3 })}, ${tt("wf.failed", { count: 1 })}`]);
+    // an agent at work: its chip (no run head says it)
+    await setState({ workflows: [wf1], subagents: [s.subagents[2], { ...s.subagents[1], status: "working" }] });
+    await waitFor(() => expect([...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat)).toEqual(["working"]));
+    // a run that failed (ended: opened for it): its state says it, no failed count after it
+    await setState({ workflows: [{ ...wf1, status: "failed" }], subagents: [s.subagents[2]] });
+    await act(async () => { openAgentMap({ run: "wf1" }); });
+    await waitFor(() => expect(runHead()).toBe(`${tt("wf.status.failed")} · ${tt("wf.done", { done: 1, total: 3 })}`));
     await setState({});
     expect([$("#amap-map .amap-empty")!.textContent, document.querySelectorAll("#amap-map [data-band]").length]).toEqual([tt("ag.empty"), 0]);
     await act(async () => { closeAgentMap(); });

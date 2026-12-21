@@ -1570,7 +1570,9 @@ the sentences follow the language (the state words show only in a card's detail 
 the state — the To-do band's numbers, a job's head, a dot; a Tasks or Chain head says its word only).
 Above them a summary line (none when no chip shows) counts the cards by state (an icon and a number a chip, only for a state some card is in —
 working, waiting their turn, needs a check, blocked, failed — no done count and no bar: each job's head, the To-do band's
-head of a plan with no jobs and each run's head say done of total); a chip goes to its first card, again to the next; `?` in the map's head beside List / Graph
+head of a plan with no jobs and each run's head say done of total; in a plan of workflow runs only, no working or failed
+chip for the runs' steps either: each run's head says its state, done of total and how many failed, once each — not
+the wave, which the level heads say); a chip goes to its first card, again to the next; `?` in the map's head beside List / Graph
 shows what each icon means, Esc closes it, and the first time a line at the top says the same until **Got it**, kept in
 this browser as `piayn.agmap.legend`) and a Working now box lists what works now
 with the tool it runs, and what waits its turn behind another step handed to the same agent (an estimate: the one

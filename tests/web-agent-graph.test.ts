@@ -148,8 +148,8 @@ describe("the bands", () => {
     const sum = mapSummary(m, mapProgress(s));
     // the run under t7 (a running, b pending), wf3 (y queued), the agents (loose working but stalled, alice working)
     expect(sum).toEqual({ keys: {
-      working: ["todo/t7", "todo/t2", "todo/t10", "wf1/a", "agent/31"], queued: ["todo/t4", "wf3/y"], check: ["agent/12"], blocked: ["todo/t8"], failed: [], done: ["todo/t1", "todo/t3"],
-    } }); // (Stage 12.9p: no done of total — the heads say it)
+      working: ["todo/t7", "todo/t2", "todo/t10", "wf1/a", "agent/31"], queued: ["todo/t4", "wf3/y"], check: ["agent/12"], blocked: ["todo/t8"], failed: [],
+    } }); // (Stage 12.9p: no done of total — the heads say it; 12.9q: no done group)
     expect(mapNow(m).map((r) => [r.key, r.turn, r.who ?? "", r.first ?? ""])).toEqual([
       ["todo/t7", false, "auth", ""], ["todo/t2", false, "", ""], ["todo/t10", false, "test-runner", ""], ["wf1/a", false, "auth", ""], ["agent/12", false, "loose", ""], ["agent/31", false, "alice", ""],
       ["todo/t4", true, "test-runner", "t10"], ["wf3/y", true, "other", ""],
@@ -332,9 +332,15 @@ describe("the jobs", () => {
     const s = jobsState();
     // (Stage 12.3k, D628) the summary line and the overview's popover: the open jobs' cards (j3 ended: its own line); all ended: every card
     const m = agentMap(s), sum = mapSummary(m);
-    expect([mapOpenTodo(m).map((c) => c.node.id).join(","), sum.keys.done]).toEqual(["u1,w1,w2,w3,s1,s2", ["todo/w1"]]);
+    // (Stage 12.9q) no done group (no chip counts it since 12.9p); a plan with jobs: the run's node at work still counted
+    expect([mapOpenTodo(m).map((c) => c.node.id).join(","), "done" in sum.keys, sum.keys.working, sum.keys.blocked]).toEqual(["u1,w1,w2,w3,s1,s2", false, ["todo/w2", "todo/s1", "wf1/a"], ["todo/s2"]]);
     const ended = { progress: { source: "todo", nodes: [node("a", "done", { job: "j1" }), node("b", "done", { job: "j2" })] } }, em = agentMap(ended);
-    expect([mapSummary(em).keys.done, mapOpenTodo(em).length]).toEqual([["todo/a", "todo/b"], 2]);
+    expect([Object.values(mapSummary(em).keys).flat(), mapOpenTodo(em).length]).toEqual([[], 2]);
+    // (Stage 12.9q) a plan of runs only: its nodes at work or failed not counted (each run's head says them), the
+    // queued and held ones and the agents counted as before
+    const runs = { workflows: [{ id: "wf1", name: "impl", status: "running", waves: { total: 2, current: 1 }, nodes: [{ id: "a", state: "running", wave: 1, dependsOn: [] }, { id: "b", state: "failed", wave: 1, dependsOn: [] }, { id: "c", state: "queued", wave: 2, dependsOn: ["a"] }, { id: "d", state: "held", wave: 2, dependsOn: ["a"] }] }],
+      subagents: [{ name: "x", id: "9", status: "working" }] };
+    expect(mapSummary(agentMap(runs)).keys).toEqual({ working: ["agent/9"], queued: ["wf1/c"], check: [], blocked: ["wf1/d"], failed: [] });
   });
   test("a job's graph: its nodes only, no edge to another job's node (an after across jobs is left out)", () => {
     const s = jobsState(), js = mapJobs(s, agentMap(s))!;

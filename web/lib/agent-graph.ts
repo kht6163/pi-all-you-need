@@ -223,9 +223,11 @@ export function mapFeedback(state: any): Record<string, MapFeedback> {
 }
 
 // ---- the summary (Stage 12.2a, D621; design 12.2 §3.2)
-/** A summary chip's group of states. */
+/** A card word's group of states (done: the ended ones, which no summary chip counts — Stage 12.9p). */
 export type MapCat = "working" | "queued" | "check" | "blocked" | "failed" | "done";
-export const MAP_CATS: readonly MapCat[] = ["working", "queued", "check", "blocked", "failed", "done"];
+/** A summary chip's group (Stage 12.9q: done is none — no chip has counted it since 12.9p). */
+export type SumCat = Exclude<MapCat, "done">;
+export const MAP_CATS: readonly SumCat[] = ["working", "queued", "check", "blocked", "failed"];
 const CAT: Record<string, MapCat> = {
   doing: "working", delegated: "working", running: "working", working: "working",
   "queued-turn": "queued", queued: "queued", reported: "check", stalled: "check",
@@ -248,15 +250,18 @@ export function mapOpenTodo(m: AgentMap): TodoCard[] {
 /**
  * The summary line: each group's card keys (a to-do card's todo/<id>, a run node's <run>/<node>, an agent's agent/<id>;
  * the ended runs not counted). (Stage 12.9p) no done of total: the heads say it (the job's, the To-do band's, the run's).
+ * (Stage 12.9q) a plan of runs only (no to-do card): a run node at work or failed not counted — its run's band head says
+ * it (its state, "running" or "failed", and its failed count); with to-do cards the line counts them all as before.
  */
-export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<MapCat, string[]> } {
-  const keys = Object.fromEntries(MAP_CATS.map((c) => [c, [] as string[]])) as Record<MapCat, string[]>;
-  const add = (word: string, k: string) => { const c = mapCat(word); if (c) keys[c].push(k); };
+export function mapSummary(m: AgentMap, prog: Record<string, MapProgress> = {}): { keys: Record<SumCat, string[]> } {
+  const keys = Object.fromEntries(MAP_CATS.map((c) => [c, [] as string[]])) as Record<SumCat, string[]>;
+  const add = (word: string, k: string, skip: MapCat[] = []) => { const c = mapCat(word); if (c && c !== "done" && !skip.includes(c)) keys[c].push(k); };
   // (Stage 12.3k, D628) the line counts the open jobs' cards (each ended job has its own line below)
   const todo = mapOpenTodo(m);
   for (const c of todo) add(cardWord(c), `todo/${c.node.id}`);
   const runs = workRuns(m);
-  for (const r of runs) for (const n of r.nodes) add(n.state, `${r.id}/${n.id}`);
+  const said: MapCat[] = m.todo.length ? [] : ["working", "failed"];
+  for (const r of runs) for (const n of r.nodes) add(n.state, `${r.id}/${n.id}`, said);
   for (const c of m.agents) add(prog[c.id]?.stalled ? "stalled" : c.status, `agent/${c.id}`);
   return { keys };
 }

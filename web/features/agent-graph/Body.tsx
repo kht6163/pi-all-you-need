@@ -67,8 +67,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentNowText, subagentGroupCounts, subagentGroupText, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
-import { wfHead, wfNodeLine } from "../../lib/workflows.ts";
-import { MAP_CATS, agState, agentMap, cardWord, flowText, groupsOrder, groupState, jobOfKey, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoGroups, todoRels, todoWaits, BOX_CHAIN, GRAPH_WIDTH, type AgentMap, type Box as LayBox, type MapCat, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type TodoCard, type TodoChain } from "../../lib/agent-graph.ts";
+import { wfCounts, wfHead, wfNodeLine } from "../../lib/workflows.ts";
+import { MAP_CATS, agState, agentMap, cardWord, flowText, groupsOrder, groupState, jobOfKey, layoutGraph, mapCat, mapFeedback, mapFollow, mapJobs, mapNow, mapProgress, mapSummary, todoGroups, todoRels, todoWaits, BOX_CHAIN, GRAPH_WIDTH, type AgentMap, type Box as LayBox, type MapChild, type MapFeedback, type MapJob, type MapJobState, type MapProgress, type MapRun, type NowRow, type SumCat, type TodoCard, type TodoChain } from "../../lib/agent-graph.ts";
 import { fmtClock } from "../../lib/core-sessions.ts";
 import { jumpToEntry } from "./jump.ts";
 import { wf } from "../workflows/store.ts";
@@ -544,16 +544,18 @@ export function cardKeyOf(work: string): string {
 /**
  * (Stage 12.9p, D664 supplement; was Stage 12.9h's ✓ chip for two open jobs or more, D621's bar) no ✓ chip, no bar: the
  * summary does not say again what a head says — each job's head its done of total (and its bar), a plan of no jobs its
- * To-do band's head, each run its band's head (wfHead). (Stage 12.9j) working: only when some (D621 had it always).
+ * To-do band's head, each run its band's head (runWords). (Stage 12.9j) working: only when some (D621 had it always).
+ * (Stage 12.9q) a plan of runs only: no working or failed chip for its runs' nodes either (lib mapSummary) — each run's
+ * head says its state and its failed count.
  */
-function Summary({ keys, onGo, checks, answers }: { keys: Record<MapCat, string[]>; onGo: (cat: MapCat) => void; checks: number; answers: number }) {
+function Summary({ keys, onGo, checks, answers }: { keys: Record<SumCat, string[]>; onGo: (cat: SumCat) => void; checks: number; answers: number }) {
   const t = useT();
   // (Stage 12.4d, D635) a chip: its state's icon and its number; its sentence (ag.sum.*) its name and its title
-  const said = (c: MapCat) => c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
-  const shown = (c: MapCat) => c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
+  const said = (c: SumCat) => c === "check" ? [checks ? t("ag.sum.check", { count: checks }) : "", answers ? t("ag.sum.fbAnswers", { count: answers }) : ""].filter(Boolean).join(" · ") : t(`ag.sum.${c}`, { count: keys[c].length });
+  const shown = (c: SumCat) => c === "check" ? [checks ? String(checks) : "", answers ? `💬 ${answers}` : ""].filter(Boolean).join(" · ") : String(keys[c].length);
   const [first, setFirst] = useState(() => read(LEGEND_KEY) !== "1");
   // (Stage 12.9o) ? is in the pane's head: no chip, no summary line (the first-use line still shows, at its place)
-  const cats = MAP_CATS.filter((c) => c !== "done" && keys[c].length);
+  const cats = MAP_CATS.filter((c) => keys[c].length);
   if (!cats.length && !first) return null;
   return (
     <div className="amap-sum-w">
@@ -575,7 +577,7 @@ function Summary({ keys, onGo, checks, answers }: { keys: Record<MapCat, string[
 }
 
 /** (Stage 12.4d, D635) A summary group's mark. */
-const CAT_MARK: Record<MapCat, string> = { working: "doing", queued: "queued", check: "reported", blocked: "blocked", failed: "failed", done: "done" };
+const CAT_MARK: Record<SumCat, string> = { working: "doing", queued: "queued", check: "reported", blocked: "blocked", failed: "failed" };
 /** (Stage 12.4d, D635) The legend's states: a state of the mark, its word's key, its line's key. */
 const LEGEND: [string, string, string][] = [
   ["doing", "ag.lg.working", "ag.lg.d.working"], ["queued-turn", "ag.turn", "ag.lg.d.queued"], ["waiting", "todo.live.waiting", "ag.lg.d.waiting"],
@@ -904,7 +906,7 @@ export function AgBody() {
   // the fold opens, the focus goes there once it shows)
   const turn = useRef<{ cat: string; i: number }>({ cat: "", i: -1 });
   useLayoutEffect(() => { const k = pending.current, el = k ? card(k) : undefined; if (el) { pending.current = ""; goFocus(el); } });
-  const goCat = (cat: MapCat) => {
+  const goCat = (cat: SumCat) => {
     const want = catKeys[cat];
     const shownKs = cards().map((x) => x.dataset.f!).filter((k) => want.includes(k));
     const ks = [...shownKs, ...want.filter((k) => !shownKs.includes(k) && foldPath(k).length)];
@@ -961,12 +963,20 @@ export function AgBody() {
   }, [words]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
+  // (Stage 12.9q, D664 supplement) a run band's head in the map: its state and its done of total, its failed count when
+  // its state is not "failed" — not wfHead's "wave a/b" (the level heads say the waves) nor "n running" ("running"
+  // says it); wfHead itself (the workflow card's head, the workflows list's) unchanged
+  const runWords = (r: MapRun) => {
+    const c = wfCounts(r), failed = c.failed + c.stopped;
+    const n = t("wf.done", { done: c.completed, total: c.total }) + (failed && r.status !== "failed" ? `, ${t("wf.failed", { count: failed })}` : "");
+    return `${t(`wf.status.${r.status}`)} · ${n}`;
+  };
   const runBand = (r: MapRun, key: string, head: ReactNode, dflt: boolean, sub?: boolean) => {
     const f = !(want === r.id) && folded(key, dflt);
     const title = t("wf.card", { name: r.name || r.id });
     return (
       <div className="amap-run" data-run={r.id} key={key}>
-        <Band id={key} title={head} words={`${t(`wf.status.${r.status}`)} · ${wfHead(r)}`} folded={f} onFold={() => fold(key, dflt)} sub={sub}>
+        <Band id={key} title={head} words={runWords(r)} folded={f} onFold={() => fold(key, dflt)} sub={sub}>
           <Cards graph={graph} g={{
             key, label: title, nodes: r.nodes.map((n) => ({ id: n.id, deps: n.dependsOn })), colHead: (i) => t("ag.wave", { n: i }),
             hot: new Set(r.nodes.filter((n) => n.state === "running").map((n) => n.id)),
