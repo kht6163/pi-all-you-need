@@ -199,7 +199,7 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/
         expect([l, k, x.includes("5"), k.endsWith("Made") ? x.includes("4") : true, /정리 시트|cleanup sheet/i.test(x)]).toEqual([l, k, true, true, false]);
       }
     });
-    withLocale("ko", () => expect(tt("cleanup.deleteWorktreesMade", { count: 5, made: 4 })).toBe("워크트리 5개(에이전트가 만든 4개)는 휴지통 기간이 끝나면 지워져요. 커밋 안 한 변경도 함께 지워져요(그 브랜치에만 있는 커밋이 있는 브랜치는 남아요). 지금 지우려면 휴지통에서 영구 삭제하세요."));
+    withLocale("ko", () => expect(tt("cleanup.deleteWorktreesMade", { count: 5, made: 4 })).toBe("워크트리 5개(에이전트가 만든 4개)는 휴지통 기간이 끝나면 지워져요(그 안에서 일하는 세션이 있으면 그때까지 남아요). 커밋 안 한 변경도 함께 지워지고, 그 브랜치에만 있는 커밋이 있는 브랜치는 남아요. 지금 지우려면 휴지통에서 영구 삭제하세요."));
   });
   test("a project's look: GET /api/cleanup/worktrees?project=, its lines drawn again when it answers; given to the vanilla page by name", async () => {
     let done!: (v: unknown) => void;
@@ -562,6 +562,7 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
         WT("a1", { path: "/home/u/wt-a", group: "agent", owner: LIVE, branch: "agent/a" }),
         WT("a2", { path: "/home/u/wt-b", group: "agent", owner: LIVE, branch: "agent/b", loss: { ...L0, changes: 1 }, remove: "manual", why: "changes" }),
         WT("a3", { path: "/home/u/wt-c", group: "agent", owner: TRASH, branch: "agent/c", loss: { ...L0, changes: 2 }, remove: "confirm" }),
+        WT("a4", { path: "/home/u/wt-d", group: "agent", owner: { id: "5", title: "Gone", state: "deleted" }, branch: "agent/d", loss: { ...L0, inner: 1, changes: 1 }, remove: "confirm", left: true }),
         WT("o1", { path: ".pi/wt/beta", group: "outside", branch: "beta" }),
       ],
       branches: [{ name: "agent/a", tip: H("f"), unique: null, last: null, why: "no_worktree", owner: LIVE, agent: true, remove: "checked_out", where: "/home/u/wt-a" }],
@@ -569,13 +570,14 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
     setApi(async (path) => { if (path === "/api/cleanup/git?project=p") return AG; throw new Error("HTTP 404"); });
     page.project = "p";
     await act(async () => openCleanup("git"));
-    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(5));
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(6));
     expect(text("#cu-body .cu-ghead-text")).toEqual([tt("cleanup.gitAgent"), tt("cleanup.gitOutside"), tt("cleanup.gitBranches")]);
-    expect(["a1", "a2", "a3", "o1"].map((k) => box(k)?.checked ?? null)).toEqual([true, null, false, true]);
-    expect(["a1", "a2", "a3", "o1"].map((k) => row(k).querySelector(".cu-gsub")!.textContent)).toEqual([
+    expect(["a1", "a2", "a3", "a4", "o1"].map((k) => box(k)?.checked ?? null)).toEqual([true, null, false, false, true]);
+    expect(["a1", "a2", "a3", "a4", "o1"].map((k) => row(k).querySelector(".cu-gsub")!.textContent)).toEqual([
       tt("cleanup.gitAgentBy", { title: "Lead" }),
       `${tt("cleanup.gitAgentBy", { title: "Lead" })} · ${tt("cleanup.gitManualChanges")}`,
       tt("cleanup.gitAgentTrash", { title: "Old" }),
+      `${tt("cleanup.gitAgentDeleted", { title: "Gone" })} · ${tt("cleanup.gitAgentLeft")}`, // (its finish left it: a dirty one inside)
       tt("cleanup.gitOutsideNote"),
     ]);
     expect(row("agent/a").querySelector(".cu-gsub")!.textContent).toBe(`${tt("cleanup.gitBranchHeld", { path: "/home/u/wt-a" })} · ${tt("cleanup.gitAgentBy", { title: "Lead" })}`);

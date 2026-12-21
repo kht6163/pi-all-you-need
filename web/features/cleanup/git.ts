@@ -10,7 +10,7 @@ export type GitLoss = { changes: number; env: number; unknown: boolean; inner: n
 export type WtRow = {
   key: string; path: string; group: "nested" | "piayn" | "agent" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
   loss: GitLoss | null; bytes: number | null; locked: { reason?: string } | null;
-  remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string;
+  remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string; left?: true;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
@@ -101,8 +101,8 @@ function agentOwner(o: GitOwner | undefined): Word {
 /** The second line's words: an agent's worktree's owner first (Stage 12.9c), then wtSub's (unless that is the owner). */
 export function wtSubs(r: WtRow): Word[] {
   if (r.group !== "agent") return [wtSub(r)];
-  const w = wtSub(r);
-  return r.remove === "manual" || r.remove === "in_use" ? [agentOwner(r.owner), w] : [w];
+  const w = wtSub(r), left: Word[] = r.left ? [["cleanup.gitAgentLeft"]] : []; // (its owner's finish left it: Stage 12.9b's mw.left)
+  return r.remove === "manual" || r.remove === "in_use" ? [agentOwner(r.owner), ...left, w] : [w, ...left];
 }
 /** The second line: why it cannot be ticked, or whose it is. */
 export function wtSub(r: WtRow): Word {

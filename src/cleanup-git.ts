@@ -31,13 +31,12 @@
 //   `made` branch is a branch row with its owner (`agent`). One that is not recorded stays outside piayn.
 // Paths, branch names and subjects are the repository's text: masked. A path inside the root is shown relative to it.
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { maskAll, maskClip } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { projectKeyOs, sameKey, withinKey } from "./platform/path-key.ts";
 import { git } from "./project-runner.ts";
 import { WORKTREES_DIR } from "./worktree-gone.ts";
-import { gitdirFolder, markOf } from "./worktree-track.ts";
+import { lookRecorded } from "./worktree-track.ts";
 import { branchVerdict, listWorktrees, lookNested, removeChecked, type RemoveErrorCode, type WtBackend, type WtEntry } from "./worktree-life.ts";
 import { folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "./worktree-loss.ts";
 
@@ -50,9 +49,9 @@ export type GitOwner = { id: string; title?: string; state: GitOwnerState };
  * A session of this home in the project: `holds` — its worktree is still its own (a live session's; a deleted one's
  * while it is in the trash or its finish has not ended); `cwd`: a live one's folder.
  */
-export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; cwd?: string; made?: readonly GitMade[] };
+export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; cwd?: string; made?: readonly GitMade[]; left?: true };
 /** (Stage 12.9c) A worktree the session made itself, as its record says (src/worktree-track.ts MadeWorktree, not gone). */
-export type GitMade = { common: string; admin: string; at: number; mark: string; made?: string };
+export type GitMade = { path: string; common: string; admin: string; at: number; mark: string; branch?: string; made?: string; how: "bash" | "background" | "shell" };
 /** The made records a look reads at most (each: two small files). */
 export const MADE_LOOK_MAX = 200;
 export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined> };
@@ -62,6 +61,8 @@ export type WtRow = {
   key: string; path: string; group: "nested" | "piayn" | "agent" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
   loss: GitLoss | null; bytes: number | null; locked: { reason?: string } | null;
   remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string;
+  /** (Stage 12.9c) an agent's worktree its owner's finish left (a worktree inside it with something to lose: Deleted.mw left) */
+  left?: true;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
@@ -93,24 +94,18 @@ function pathsOf(r: WtBackend, root: string) {
   return { P, same, inside, shown };
 }
 
-/** A small file's text where the repository is (this computer, or an SSH host's file helper), or undefined. */
-async function readSmall(r: WtBackend, path: string): Promise<string | undefined> {
-  if (r.kind === "local") return readFile(path, "utf8").then((s) => s.slice(0, 4096), () => undefined);
-  const x: any = await r.fs?.call("readTextFile", [path]).catch(() => undefined);
-  return x?.ok && typeof x.value === "string" ? x.value.slice(0, 4096) : undefined;
-}
 /**
- * (Stage 12.9c) The sessions' made records by the folder each names now: its admin folder's gitdir, kept only while the
- * folder's logs/HEAD gives the record's mark (above). At most MADE_LOOK_MAX records, the newest first.
+ * (Stage 12.9c) The sessions' made records by the folder each names now (src/worktree-track.ts lookRecorded, as the
+ * finish reads them: the admin folder's gitdir, the same fingerprint). At most MADE_LOOK_MAX records, the newest first.
  */
 async function madeByPath(r: WtBackend, home: GitHome): Promise<{ path: string; s: GitSession; m: GitMade }[]> {
-  const P = r.path ?? POSIX_PATHS;
+  const remote = r.kind !== "local";
+  if (remote && !r.fs) return [];
+  const b = { fs: r.fs as NonNullable<WtBackend["fs"]>, path: r.path ?? POSIX_PATHS }; // (this computer's: read with node:fs, fs unused)
   const all = home.sessions.flatMap((s) => (s.made ?? []).map((m) => ({ s, m }))).sort((a, b) => b.m.at - a.m.at).slice(0, MADE_LOOK_MAX);
   const found = await Promise.all(all.map(async ({ s, m }) => {
-    const admin = P.join(m.common, "worktrees", m.admin);
-    const [gitdir, logs] = await Promise.all([readSmall(r, P.join(admin, "gitdir")), readSmall(r, P.join(admin, "logs", "HEAD"))]);
-    const path = gitdirFolder(gitdir, P);
-    return path && markOf(logs, m.at) === m.mark ? { path, s, m } : undefined;
+    const x = await lookRecorded(b, remote, m);
+    return "path" in x ? { path: x.path, s, m } : undefined;
   }));
   return found.filter((x): x is NonNullable<typeof x> => !!x);
 }
@@ -161,7 +156,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
     if (sameOwner?.holds) continue; // (a session's own: the session list's, or its finish's)
     const branch = e.branch?.replace(/^refs\/heads\//, "");
     const container = home.sessions.filter((s) => s.worktree && inside(e.path, s.worktree.path)).sort((a, b) => b.worktree!.path.length - a.worktree!.path.length)[0];
-    let group: WtRow["group"], owner: GitOwner | undefined, settle: string | undefined;
+    let group: WtRow["group"], owner: GitOwner | undefined, settle: string | undefined, left: true | undefined;
     if (container) { group = "nested"; owner = ownerOf(container); settle = branch; }
     else if (same(P.dirname(e.path), piaynDir)) {
       group = "piayn";
@@ -170,13 +165,13 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
       settle = branch?.startsWith("piayn/") ? branch : sameOwner?.worktree?.made === branch ? branch : undefined;
     } else {
       const rec = made.find((x) => same(x.path, e.path));
-      if (rec) { group = "agent"; owner = ownerOf(rec.s); settle = rec.m.made && rec.m.made === branch ? branch : undefined; }
+      if (rec) { group = "agent"; owner = ownerOf(rec.s); settle = rec.m.made && rec.m.made === branch ? branch : undefined; left = rec.s.left; }
       else group = "outside";
     }
     rows.push({
       key: rowKey(e.path), path: shown(e.path), group, ...(owner ? { owner } : {}), ...(branch ? { branch: maskAll(branch) } : {}),
       ...(e.head ? { head: e.head } : {}), ...(e.detached ? { detached: true as const } : {}),
-      loss: null, bytes: null, locked: e.locked ? { ...(e.locked.reason ? { reason: maskClip(e.locked.reason, 200) } : {}) } : null,
+      ...(left ? { left } : {}), loss: null, bytes: null, locked: e.locked ? { ...(e.locked.reason ? { reason: maskClip(e.locked.reason, 200) } : {}) } : null,
       remove: "manual", why: "unknown", abs: e.path, ...(settle ? { settle } : {}),
     });
   }

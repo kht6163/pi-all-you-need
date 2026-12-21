@@ -96,6 +96,10 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
     const d = await start(lead, "in-made", { cwd: ".wt/my" });
     const team = (await c.get(`/api/sessions/${lead}/team`)).j.members as any[];
     expect(team.map((m) => [m.id, m.inWorktree])).toEqual([[a, true], [b, false], [d, false]]);
+    // (Stage 12.9c) the delete confirmation's count (web/features/cleanup/lines.ts cleanupMadeLine): the lead's made lx;
+    // of the members' only `in-lead`'s (inWorktree above: none of its own) — b's `my` is not taken along
+    const n = (await c.get(`/api/cleanup/session-worktrees?id=${lead}`)).j;
+    expect([n.own, n.made, n.children, [...n.members].sort((x: any, y: any) => Number(x.id) - Number(y.id))]).toEqual([0, 1, { own: 0, made: 0 }, [{ id: a, own: 0, made: 0 }, { id: b, own: 0, made: 1 }, { id: d, own: 0, made: 0 }]]);
     // the maker for good: its worktree stays while `in-made` works there
     expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${b}/purge`, {})).status).toBe(200);

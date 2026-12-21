@@ -86,7 +86,7 @@ export function orphanOf(m: any, pm: any): Orphan | undefined {
 export function madeRecords(m: any): GitMade[] {
   const l = Array.isArray(m?.madeWorktrees) ? m.madeWorktrees : [];
   return l.filter((x: any) => x && !x.gone && typeof x.common === "string" && typeof x.admin === "string" && typeof x.mark === "string")
-    .map((x: any) => ({ common: x.common, admin: x.admin, at: Number(x.at) || 0, mark: x.mark, ...(typeof x.made === "string" ? { made: x.made } : {}) }));
+    .map((x: any) => ({ path: String(x.path ?? ""), common: x.common, admin: x.admin, at: Number(x.at) || 0, mark: x.mark, how: x.how, ...(typeof x.branch === "string" ? { branch: x.branch } : {}), ...(typeof x.made === "string" ? { made: x.made } : {}) }));
 }
 
 const KEY = /^[0-9a-f]{16}$/, TIP = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -256,7 +256,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (m.deletedAt) {
           const it = items[id], w = wtOf(it?.worktree ?? m.worktree);
           const inTrash = !!it && trashState(it, now) === "trash";
-          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m) });
+          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m), ...(it?.mw && typeof it.mw === "object" && "left" in it.mw ? { left: true as const } : {}) });
           continue;
         }
         const w = wtOf(m.worktree);
