@@ -38,8 +38,10 @@
 // own small graph, no level heads, its links in words on each card; the most urgent first; its done head folded at its
 // head's right), then "✓ Done n" (the done tasks, the chains all done) and "Dropped n" folded lines. The folds are this
 // pane's state only (never kept). The detail's ↑ ↓, the keys and a summary chip follow that order (a card behind a fold:
-// the fold opens). The list view: the same groups. The map's structure words are English in every language (D632);
-// the state words (the pills, the summary chips) stay translated.
+// the fold opens). The list view: the same groups. The map's structure words are English in every language (D632) —
+// (Stage 12.9r, D666) but those shown on a line with translated words (a job head's steps, last <clock>, Show in chat;
+// the detail's Work handed, Quote in feedback, Feedback on, Send feedback; Me) follow the language; the groups' and
+// bands' names, Work map and List | Graph stay English. The state words (the pills, the summary chips) stay translated.
 // (Stage 12.4d, D635; mock .wt/notes/12.4/mocks/amap-pills ②) The states as icons: a pill (a card's head, a task's row,
 // a Tasks or Chain box's head, a job's head), a summary chip, the plan's numbers, the filter's Active, a working-now row
 // show a state's icon (one shape a state: Mark) and the time or the number, the translated word off the screen (a
