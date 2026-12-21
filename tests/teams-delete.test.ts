@@ -103,7 +103,7 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
     // the maker for good: its worktree stays while `in-made` works there
     expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${b}/purge`, {})).status).toBe(200);
-    await waitLog(srv, `session ${b}: the worktree ${my} it made kept: 1 linked session(s) still work in it`);
+    await waitLog(srv, `session ${b}: the worktree ${my} it made kept: 1 session(s) still work in it`);
     expect(existsSync(my)).toBe(true);
     // the lead: `in-lead` goes with it (in the trash, by the lead), `in-made` stays
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);

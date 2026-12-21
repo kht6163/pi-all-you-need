@@ -40,6 +40,9 @@ import { AUTO_COMPACT_MAX, BACKUP_DAYS, currentNextSeq, databaseStats, purgeStat
 import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
 import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
+import { realpathSync } from "node:fs";
+import { within } from "../fs-browse.ts";
+import { POSIX_PATHS } from "../path-flavor.ts";
 import type { Uploads } from "../upload.ts";
 import { ORPHAN_MIN_AGE_MS, removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
@@ -51,6 +54,8 @@ const ID = /^[1-9]\d{0,15}$/;
 const FORK_WALK = 64;
 const HOUR = 60 * 60 * 1000;
 const LIST_MAX = 500;
+/** A folder of this computer by its real path (symlinks resolved: macOS's /var is /private/var); itself when it cannot be read. */
+const realOf = (p: string): string => { try { return realpathSync.native(p); } catch { return p; } };
 
 export type DeletedDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -103,6 +108,34 @@ export function registerDeleted(d: DeletedDeps) {
     return out;
   };
 
+  /**
+   * (Stage 12.9d, D662) Every session not deleted, with the folders it works in (its own worktree's, its cwd) and its
+   * project's host (undefined: this computer; null: its project not known — compared with any). This computer's folders
+   * by their real path (a symlink resolved). One scan of every conversation: a meta and an agent read each.
+   */
+  const liveFolders = async (): Promise<{ id: string; host: string | undefined | null; paths: string[] }[]> => {
+    const out: { id: string; host: string | undefined | null; paths: string[] }[] = [];
+    let cursor: any;
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
+      for (const c of page.items as any[]) {
+        const m: any = await h.snapshot(SessionMeta, c.id, context).catch(() => undefined);
+        if (!m?.createdAt || m.deletedAt) continue;
+        const conv = await h.conversation(c.id, context).catch(() => undefined);
+        const cwd = conv ? (await conv.agent(context).catch(() => undefined))?.cwd : undefined;
+        const paths = [m.worktree?.path, cwd].filter((x): x is string => typeof x === "string" && x.length > 0);
+        if (!paths.length) continue;
+        let host: string | undefined | null;
+        try { host = d.projects.resolveFor({ conversationId: c.id, projectId: d.agent.projectOf(m) || null } as any).host || undefined; } catch { host = null; }
+        out.push({ id: String(c.id), host, paths: host ? paths : paths.map(realOf) });
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    return out;
+  };
+
   const projectOf = (id: string, it: Deleted): Project | undefined => {
     try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
   };
@@ -147,11 +180,11 @@ export function registerDeleted(d: DeletedDeps) {
    * uncommitted changes go; inner ones with something to lose keep it all, for the cleanup sheet) and its branch with it
    * when its window made it (`made`, P1: D601's rule — no commit of its own, not checked out) — one it only checked out
    * is not looked at. Left alone (its record marked gone): one that is not the recorded one any more (its admin folder
-   * gone, another fingerprint: lookRecorded). Kept (looked at again, as its own worktree's sharers): one a live linked
-   * session of its, or of its parent's (a sibling member), still works in. Before its own worktree: one made inside that
+   * gone, another fingerprint: lookRecorded). Kept (looked at again, as its own worktree's sharers): one a session not
+   * deleted still works in (Stage 12.9d: any session on the same host, linked or not — liveFolders). Before its own worktree: one made inside that
    * one goes first. The step's end, or undefined to try again later (the SSH host not ready).
    */
-  const dropMade = async (id: string, it: Deleted): Promise<StepEnd | undefined> => {
+  const dropMade = async (id: string, it: Deleted, folders: () => Promise<Awaited<ReturnType<typeof liveFolders>>>): Promise<StepEnd | undefined> => {
     const meta: any = await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
     const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
     if (!recs.length) return "done";
@@ -159,11 +192,16 @@ export function registerDeleted(d: DeletedDeps) {
     if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
-    const parent = typeof meta?.parent?.sessionId === "string" || typeof meta?.parent?.sessionId === "number" ? String(meta.parent.sessionId) : undefined;
-    const owners = [id, ...(parent && parent !== id ? [parent] : [])];
+    // (Stage 12.9d) any session not deleted whose folder is in it, linked or not (one a person opened there), on the same
+    // host; this one and the sessions its delete took (deleted too) do not count
+    const P = b.path ?? POSIX_PATHS;
     const sharers = async (path: string) => {
+      const at = p.host ? path : realOf(path);
       let n = 0;
-      for (const o of owners) n += (await worktreeSharers(d.agent, o, path).catch(() => [])).filter((c: any) => String(c?.id) !== id).length;
+      for (const f of await folders()) {
+        if (f.id === id || (f.host !== null && f.host !== (p.host || undefined))) continue;
+        if (f.paths.some((x) => (p.host ? P.within(x, at) : within(x, at)))) n++;
+      }
       return n;
     };
     const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [];
@@ -176,7 +214,7 @@ export function registerDeleted(d: DeletedDeps) {
         continue;
       }
       const n = await sharers(look.path);
-      if (n) { if (it.mw !== "kept") log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${n} linked session(s) still work in it`); kept++; continue; }
+      if (n) { if (it.mw !== "kept") log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${n} session(s) still work in it`); kept++; continue; }
       try {
         const r = await removeWorktree(b, p.path, { path: look.path, ...(rec.made ? { made: rec.made } : {}) });
         for (const x of r.nested) if (x.branch && x.branchGone) branchGone.push(x.branch);
@@ -259,7 +297,7 @@ export function registerDeleted(d: DeletedDeps) {
   });
 
   /** Finishes one (inside serial). */
-  const finishOne = async (id: string, readers: () => Promise<Set<string>>): Promise<void> => {
+  const finishOne = async (id: string, readers: () => Promise<Set<string>>, folders: () => Promise<Awaited<ReturnType<typeof liveFolders>>>): Promise<void> => {
     let it = (await read())[id];
     if (!it) return;
     if (it.final === undefined) {
@@ -276,7 +314,7 @@ export function registerDeleted(d: DeletedDeps) {
     it = (await read())[id];
     if (!it) return;
     if (!stepEnded(it.mw)) {
-      const r = await dropMade(id, it);
+      const r = await dropMade(id, it, folders);
       if (r) await write(id, (x) => { x.mw = r; });
     }
     if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
@@ -298,10 +336,14 @@ export function registerDeleted(d: DeletedDeps) {
   const finishMany = async (ids: string[]): Promise<void> => {
     let cache: Set<string> | undefined;
     const readers = async () => (cache ??= await forkReaders(await read(), Date.now()));
-    for (const id of ids) await finishOne(id, readers);
+    // (Stage 12.9d) the sessions' folders: scanned once for `ids`, once for the look again, only when a made one is looked at
+    let seen: Awaited<ReturnType<typeof liveFolders>> | undefined;
+    const folders = async () => (seen ??= await liveFolders());
+    for (const id of ids) await finishOne(id, readers, folders);
     cache = undefined;
+    seen = undefined;
     for (const [id, it] of Object.entries(await read())) {
-      if (it.final !== undefined && (it.wt === "kept" || it.mw === "kept" || it.up === "kept")) await finishOne(id, readers);
+      if (it.final !== undefined && (it.wt === "kept" || it.mw === "kept" || it.up === "kept")) await finishOne(id, readers, folders);
     }
     await planRows(readers);
   };

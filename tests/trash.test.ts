@@ -3,7 +3,7 @@
 // gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
@@ -220,7 +220,10 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await run(`git worktree add -q ${W("old")} old`);
     await run(`git worktree add -q -b made/again ${W("again")}`);
     await run(`git worktree add -q -b made/gone ${W("gone")}`);
-    for (const n of ["clean", "work", "old", "again", "gone"]) await waitLog(s, `session ${m} made worktree ${n}`);
+    // (Stage 12.9d) one made through a symlinked folder, where a session it has no link with is opened later
+    symlinkSync(join(R, ".wt-made"), join(R, ".wt-link"));
+    await run(`git worktree add -q -b made/used ${join(R, ".wt-link", "used")}`);
+    for (const n of ["clean", "work", "old", "again", "gone", "used"]) await waitLog(s, `session ${m} made worktree ${n}`);
     writeFileSync(join(W("clean"), "a.txt"), "changed\n");
     writeFileSync(join(W("clean"), "new.txt"), "not committed\n");
     // a restore before the finish: nothing went
@@ -235,8 +238,15 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     hostGit(R, ["worktree", "remove", W("gone")]);
     mkdirSync(W("gone"));
     writeFileSync(join(W("gone"), "keep.txt"), "someone's\n");
+    // (Stage 12.9d) a session no link ties to m works in `used`: a person added that folder as a project and opened one
+    const up = await c.post("/api/projects", { path: W("used") });
+    expect(up.status).toBe(201);
+    const upid = up.j.project?.id ?? up.j.id;
+    expect((await c.post("/api/sessions", { projectId: upid })).status).toBe(201);
     expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${m}/purge`, {})).status).toBe(200);
+    expect(existsSync(W("used"))).toBe(true);
+    await waitLog(s, `it made kept: 1 session(s) still work in it`);
     expect(["clean", "work", "old"].map((n) => existsSync(W(n)))).toEqual([false, false, false]);
     expect([existsSync(W("again")), existsSync(join(W("gone"), "keep.txt"))]).toEqual([true, true]);
     const left = branches().split("\n");
@@ -246,6 +256,10 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await waitLog(s, "(branch made/work kept: 1 commit(s) only there)");
     await waitLog(s, "it made left alone: another worktree is there now");
     await waitLog(s, "it made left alone: git has no such worktree any more");
+    // that session gone (its project deleted with it, finished at once): the next finish's look again removes `used`
+    expect((await c.post(`/api/projects/${upid}/remove`, { sessions: "delete" })).status).toBe(200);
+    await poll("the kept worktree gone", () => !existsSync(W("used")), { ms: 15_000 });
+    expect(branches().split("\n")).not.toContain("made/used");
     hostGit(R, ["worktree", "remove", "--force", W("again")]);
   }, 90000);
 
