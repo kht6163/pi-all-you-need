@@ -48,7 +48,7 @@ export type Deleted = {
   /** (Stage 11.9t, D601) what became of the branches when its worktree went: deleted (no commit of their own), kept and why */
   br?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
   /** (Stage 12.9b, D662) the worktrees its own commands made (meta.madeWorktrees): all gone or left alone (done),
-   *  one a live linked session still works in (kept: looked at again), or what stayed and why */
+   *  one a session not deleted still works in (kept: looked at again; Stage 12.9f: not finished), or what stayed and why */
   mw?: StepEnd;
   /** (Stage 12.9b) what became of those worktrees' branches (`made` ones only; as `br`) */
   mbr?: { gone?: string[]; kept?: { name: string; why: string; unique?: number }[] };
@@ -89,8 +89,12 @@ export function dueOf(items: Record<string, Deleted>, now: number): string[] {
   }
   return out;
 }
-/** Every finishing step ended (kept counts: what keeps it is looked at again on its own). */
-export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || it.wt === "kept" || stepEnded(it.wt)) && (it.mw === undefined || it.mw === "kept" || stepEnded(it.mw)) && (it.up === "kept" || stepEnded(it.up, 1));
+/**
+ * Every finishing step ended (the uploads' kept counts: what keeps them is looked at again on its own). (Stage 12.9f,
+ * D663) A worktree kept (its own, one it made) does not: its rows (and the meta's records of the worktrees it made) stay,
+ * and dueOf gives it again at every finish (a start, each hour) until it goes — not lost from view at the next start.
+ */
+export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || stepEnded(it.wt)) && (it.mw === undefined || stepEnded(it.mw)) && (it.up === "kept" || stepEnded(it.up, 1));
 
 /**
  * A test server's halt in the middle of a delete (PIAYN_DELETE_HALT=<point>, read only with PIAYN_STUB): the process

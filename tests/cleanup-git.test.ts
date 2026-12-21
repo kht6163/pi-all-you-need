@@ -192,6 +192,22 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
       [made, "agent", lead, "live", "clean"],
       [hand, "outside", null, null, "clean"],
     ]);
+    // (Stage 12.9f, D663) a session of another project working in one (a person added the folder as a project): in_use,
+    // its removal refused — the agent's and one outside piayn alike (before: this project's sessions only, both clean);
+    // that project gone with its sessions, clean again
+    const opened: string[] = [];
+    for (const dir of [made, hand]) {
+      const q = String((await c.post("/api/projects", { path: dir })).j.id);
+      expect((await c.post("/api/sessions", { projectId: q })).status).toBe(201);
+      opened.push(q);
+    }
+    g = await look();
+    expect([rowOf(g, made).remove, rowOf(g, hand).remove]).toEqual(["in_use", "in_use"]);
+    const busy = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, hand).key, head: rowOf(g, hand).head }] });
+    expect([busy.status, busy.j.done, busy.j.stayed]).toEqual([200, [], [{ key: rowOf(g, hand).key, why: "in_use" }]]);
+    for (const q of opened) expect((await c.post(`/api/projects/${q}/remove`, { sessions: "delete" })).status).toBe(200);
+    g = await look();
+    expect([rowOf(g, made).remove, rowOf(g, hand).remove, existsSync(hand)]).toEqual(["clean", "clean", true]);
     const br = (x: any, n: string) => x.branches.find((b: any) => b.name === n);
     expect([br(g, "agent/made")?.owner?.id, br(g, "agent/made")?.agent, br(g, "agent/made")?.remove, br(g, "by-hand")]).toEqual([lead, true, "checked_out", undefined]);
     // a subagent's own: in the group too, its owner the subagent; the lead's delete counts it

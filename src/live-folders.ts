@@ -1,0 +1,102 @@
+/**
+ * (Stage 12.9d–12.9f, D662·D663) The sessions that work in a folder: one check for all who remove a worktree — the
+ * trash's finish (its own piayn worktree and the ones its commands made, src/features/deleted.ts) and the cleanup sheet's
+ * `in_use` (src/features/cleanup.ts gitHome → src/cleanup-git.ts). Any session not deleted, of any project, linked or
+ * not (one a person opened in that folder), on the same host.
+ *
+ * liveFolders scans every conversation once (a meta and an agent read each); the caller keeps the result for its request
+ * (a finish's round, a sheet's look). It never throws: a read that threw is in `unread`, and workersIn gives those back
+ * so the caller removes nothing it cannot see is free (fail closed). Not a failure: a meta not there (its `initial`,
+ * createdAt 0 — a session being made, src/session-meta.ts createSession, or one whose make failed: forever so), a deleted
+ * one, a conversation not there.
+ *
+ * Paths: this computer's by their real path (symlinks resolved: macOS's /var is /private/var); an SSH host's as text
+ * (its path flavor's `within`: a symlink there is not resolved), only against the sessions of projects on that host.
+ */
+import { readFileSync, realpathSync } from "node:fs";
+import { context, SessionMeta, type Agent } from "./agent.ts";
+import { within } from "./fs-browse.ts";
+import { errLine } from "./mask.ts";
+import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
+import type { ProjectStore } from "./projects.ts";
+import { stubEnv } from "./stub-env.ts";
+
+/** A folder of this computer by its real path (symlinks resolved); itself when it cannot be read. */
+export const realOf = (p: string): string => { try { return realpathSync.native(p); } catch { return p; } };
+
+/** A session not deleted, the folders it works in (its own worktree's, its cwd) and its project's host (undefined: this computer; null: not known — compared with any). */
+export type LiveFolder = { id: string; host: string | undefined | null; paths: string[] };
+/** A read liveFolders could not do: a session's meta or agent (its cwd), or the scan of them all (id ""). */
+export type Unread = { id: string; what: "meta" | "agent" | "scan"; why: string };
+export type LiveFolders = { rows: LiveFolder[]; unread: Unread[] };
+
+/**
+ * (Stage 12.9e) A test's failing reads: PIAYN_LIVE_READ_FAIL names a file whose lines (`meta <id>`, `agent <id>`, `scan`;
+ * Stage 12.9f: `own <id>`, the finished session's own meta, src/features/deleted.ts dropMade) make that read throw while
+ * the file is there. Read on a stub server only (stubEnv).
+ */
+const failingReads = (): Set<string> => {
+  const f = stubEnv("PIAYN_LIVE_READ_FAIL");
+  if (!f) return new Set();
+  try { return new Set(readFileSync(f, "utf8").split("\n").map((x) => x.trim()).filter(Boolean)); } catch { return new Set(); }
+};
+/** Throws when a test asked that read to fail (failingReads). */
+export const failingRead = (what: string, id: unknown): void => {
+  if (failingReads().has(`${what} ${id}`)) throw new Error(`no ${what} read (PIAYN_LIVE_READ_FAIL)`);
+};
+
+/** Every session not deleted with its folders (above). */
+export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "resolveFor">): Promise<LiveFolders> {
+  const h = agent.harness;
+  const rows: LiveFolder[] = [], unread: Unread[] = [];
+  const fail = failingReads();
+  const test = (what: string, id: unknown) => { if (fail.has(id === undefined ? what : `${what} ${id}`)) throw new Error(`no ${what} read (PIAYN_LIVE_READ_FAIL)`); };
+  let cursor: any;
+  try {
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      test("scan", undefined);
+      const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
+      for (const c of page.items as any[]) {
+        let m: any, cwd: unknown;
+        try { test("meta", c.id); m = await h.snapshot(SessionMeta, c.id, context); } catch (e: any) { unread.push({ id: String(c.id), what: "meta", why: errLine(e, 200) }); continue; }
+        if (!m?.createdAt || m.deletedAt) continue;
+        try {
+          test("agent", c.id);
+          const conv = await h.conversation(c.id, context);
+          cwd = conv ? (await conv.agent(context))?.cwd : undefined;
+        } catch (e: any) { unread.push({ id: String(c.id), what: "agent", why: errLine(e, 200) }); continue; }
+        const paths = [m.worktree?.path, cwd].filter((x): x is string => typeof x === "string" && x.length > 0);
+        if (!paths.length) continue;
+        let host: string | undefined | null;
+        try { host = projects.resolveFor({ conversationId: c.id, projectId: agent.projectOf(m) || null } as any).host || undefined; } catch { host = null; }
+        rows.push({ id: String(c.id), host, paths: host ? paths : paths.map(realOf) });
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+  } catch (e: any) { unread.push({ id: "", what: "scan", why: errLine(e, 200) }); }
+  return { rows, unread };
+}
+
+/**
+ * The sessions that work in `path` (a folder of `host`'s — undefined: this computer): their ids (one whose folder is it
+ * or inside it), and the reads that failed (fail closed: any of them may). `except`: sessions not counted (the one being
+ * finished; its own failed reads are not the others').
+ */
+export function workersIn(f: LiveFolders, path: string, o: { host?: string; P?: PathFlavor; except?: string } = {}): { ids: string[]; unread: Unread[] } {
+  const P = o.P ?? POSIX_PATHS;
+  const at = o.host ? path : realOf(path);
+  const ids: string[] = [];
+  for (const r of f.rows) {
+    if (r.id === o.except || (r.host !== null && r.host !== (o.host || undefined))) continue;
+    if (r.paths.some((x) => (o.host ? P.within(x, at) : within(x, at)))) ids.push(r.id);
+  }
+  return { ids, unread: f.unread.filter((x) => x.id !== o.except) };
+}
+
+/** The log's words for reads that failed. */
+export const unreadText = (unread: readonly Unread[]): string => {
+  const what = unread.map((x) => (x.what === "scan" ? `the sessions not scanned (${x.why})` : `session ${x.id}'s ${x.what} not read (${x.why})`));
+  return `${what.slice(0, 5).join("; ")}${what.length > 5 ? `; ${what.length - 5} more` : ""}`;
+};

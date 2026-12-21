@@ -27,6 +27,8 @@
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
+import { liveFolders, workersIn } from "../live-folders.ts";
+import type { PathFlavor } from "../path-flavor.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
 import { hiddenLink, linkKind } from "../links.ts";
@@ -237,9 +239,13 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   /**
    * (Stage 11.9v) This home's sessions of project `pid` for the git look: every live one (its worktree, its folder) and
    * every deleted one whose meta is still there (its trash item's worktree: held while restorable or its finish has not
-   * ended); `owner` of a session id not among them (a piayn folder's or branch's number).
+   * ended); `owner` of a session id not among them (a piayn folder's or branch's number). (Stage 12.9f, D663) `inUse`:
+   * any session not deleted of any project on its host works in that folder, or one was not read (fail closed) —
+   * src/live-folders.ts, the trash's finish's check; its scan once for the request (a look, a removal's look).
    */
-  const gitHome = async (pid: string): Promise<GitHome> => {
+  const gitHome = async (pid: string, P?: PathFlavor): Promise<GitHome> => {
+    const host = projects.get(pid)?.host || undefined;
+    const live = await liveFolders(agent, projects);
     const items: Record<string, any> = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
     const now = Date.now();
     const sessions: GitSession[] = [];
@@ -261,9 +267,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
           continue;
         }
         const w = wtOf(m.worktree);
-        const conv = await getSession(agent, id);
-        const cwd = conv ? (await conv.agent(context).catch(() => undefined))?.cwd : undefined;
-        sessions.push({ id, title, state: "live", ...(w ? { worktree: w } : {}), holds: !!w, ...(typeof cwd === "string" ? { cwd } : {}), ...madeOf(m) });
+        sessions.push({ id, title, state: "live", ...(w ? { worktree: w } : {}), holds: !!w, ...madeOf(m) });
       }
       if (!page.next) break;
       cursor = page.next;
@@ -274,7 +278,8 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       const state = !m.deletedAt ? "live" : items[id] && trashState(items[id], now) === "trash" ? "trash" : "deleted";
       return { id, title: maskAll(m.title || "") || "(untitled)", state };
     };
-    return { sessions, owner };
+    const inUse = (path: string) => { const w = workersIn(live, path, { ...(host ? { host } : {}), ...(P ? { P } : {}) }); return w.ids.length > 0 || w.unread.length > 0; };
+    return { sessions, owner, inUse };
   };
   /**
    * (Stage 12.9c, D662) How many worktrees a session's delete takes along at its trash's end: its own (piayn's, not one
@@ -404,7 +409,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (req.method === "GET") {
           const pid = url.searchParams.get("project") ?? "";
           const { p, b } = gitProject(pid);
-          const look = await lookGit(b, p.path, await gitHome(pid), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
+          const look = await lookGit(b, p.path, await gitHome(pid, b.path), { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL });
           return json(200, { project: pid, ms: Date.now() - t0, worktrees: look.worktrees, records: look.records, branches: look.branches, unknown: look.unknown, more: look.more });
         }
         if (req.method !== "POST") return json(405, { error: "method not allowed" });
@@ -413,7 +418,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         const pick = gitPick(body);
         if (!pick) return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {project, worktrees?: [{key, head}], branches?: [{name, tip}], prune?: true, force?: true} (at most ${GIT_ITEMS_MAX} of each, something to do)`, { status: 400 }), "none"));
         const { p, b } = gitProject(body.project);
-        const home = await gitHome(body.project);
+        const home = await gitHome(body.project, b.path);
         const { madeGone, ...out } = await withRepoGate(b, p.path, () => actGit(b, p.path, home, pick, { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL, slowMs: WORKTREE_REMOVE_MS }));
         // (Stage 12.9e) an agent's worktree removed here: its record gone on its owner's meta (in the trash too), as a finish marks it
         for (const [sid, recs] of Map.groupBy(madeGone, (x) => x.id)) await markMadeGone(agent.harness, sid, recs.map((x) => x.m), log);

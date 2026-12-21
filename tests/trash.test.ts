@@ -3,7 +3,7 @@
 // gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
@@ -13,6 +13,7 @@ import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { storedMeta } from "./helpers/stored-doc.ts";
 
 const tmp = tmpHome("piayn-trash-");
 const testHome = join(tmp, "fake-home");
@@ -33,8 +34,10 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     expect([trashState(begun, 2_000), dueOf({ 6: begun }, 2_000), finished(begun)]).toEqual(["purging", ["6"], false]);
     const done: Deleted = { ...begun, wt: "done", up: "kept" };
     expect([dueOf({ 7: done }, 2_000), finished(done), finished({ ...done, up: { left: "not plain" } })]).toEqual([[], true, true]);
-    // (Stage 12.9b) the made worktrees' step as the worktree's: kept and ended count, a left one to try again does not
-    expect([finished({ ...done, mw: "kept" }), finished({ ...done, mw: { left: "x", tries: 3 } }), finished({ ...done, mw: { left: "x", tries: 1 } })]).toEqual([true, true, false]);
+    // (Stage 12.9b) the made worktrees' step as the worktree's: ended counts, a left one to try again does not; (Stage
+    // 12.9f, D663) a kept worktree (one it made, its own) does not either: its rows and records stay, due again
+    expect([finished({ ...done, mw: "kept" }), finished({ ...done, mw: { left: "x", tries: 3 } }), finished({ ...done, mw: { left: "x", tries: 1 } })]).toEqual([false, true, false]);
+    expect([finished({ ...done, wt: "kept" }), dueOf({ 8: { ...done, mw: "kept" } }, 2_000)]).toEqual([false, ["8"]]);
     expect(trashState({ ...it, old: true }, 1_000)).toBe("purging");
   });
 });
@@ -286,6 +289,64 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await poll("the kept worktree gone", () => !existsSync(W("used")), { ms: 15_000 });
     expect(branches().split("\n")).not.toContain("made/used");
     hostGit(R, ["worktree", "remove", "--force", W("again")]);
+  }, 90000);
+
+  // (Stage 12.9f, D663) its own piayn worktree stays while any session works in it — one of another project with no link
+  // to it (a person added the folder as a project), as a worktree it made does (before: its linked sessions only) — and
+  // while a worktree it made inside it stays (kept or waiting), so that one is not taken with it; both wait while a
+  // session, or its own meta, cannot be read (fail closed). Kept, it is not finished: its rows and its meta's records stay
+  // over a restart (before: purged at the next start, the record lost). Those sessions gone, the next look again removes.
+  test("its own worktree stays while a session works in it (any, linked or not) or one it made inside it stays; waits while a read fails; kept keeps its records over a restart", async () => {
+    const k = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
+    const outer = wtPath(k), inner = join(outer, "in");
+    const run = async (cmd: string) => { expect((await c.post(`/api/sessions/${k}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, k); };
+    await run("git status"); // (the repository's first look: a baseline)
+    await run(`git worktree add -q -b made/in-${k} ${inner}`);
+    await waitLog(s, `session ${k} made worktree in`);
+    const open = async (dir: string) => {
+      const p = await c.post("/api/projects", { path: dir });
+      expect(p.status).toBe(201);
+      const q = String(p.j.project?.id ?? p.j.id), r = await c.post("/api/sessions", { projectId: q });
+      expect(r.status).toBe(201);
+      return { q, id: String(r.j.id) };
+    };
+    const U = await open(outer), V = await open(inner);
+    const both = () => [existsSync(outer), existsSync(inner)];
+    const purge = async () => expect((await c.post("/api/trash/purge", {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${k}/delete`, {})).status).toBe(200);
+    await purge();
+    await waitLog(s, `session ${k}: the worktree ${realpathSync(inner)} it made kept: 1 session(s) still work in it`);
+    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ kept: a worktree it made inside it is kept`));
+    expect(both()).toEqual([true, true]);
+    // a restart: its rows and its record stay (not in the start's purge), looked at again
+    await s.stop();
+    await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
+    expect(await item(k)).toMatchObject({ state: "purging" });
+    expect(storedMeta(home, k)?.madeWorktrees?.map((x: any) => [x.path, x.gone])).toEqual([[realpathSync(inner), undefined]]);
+    expect(both()).toEqual([true, true]);
+    // its own meta not read: the worktrees it made wait (not "done": the record would go), its own waits with them
+    writeFileSync(READ_FAIL, `own ${k}\n`);
+    await purge();
+    await waitLog(s, `session ${k}: the worktrees it made wait: its meta not read (no own read (PIAYN_LIVE_READ_FAIL)); looked at again at the next finish`);
+    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits: a worktree it made inside it waits`));
+    expect(both()).toEqual([true, true]);
+    // V gone: the inner one goes; U (another project, no link) still works in its own: it stays
+    rmSync(READ_FAIL);
+    expect((await c.post(`/api/projects/${V.q}/remove`, { sessions: "delete" })).status).toBe(200);
+    await poll("the inner worktree gone", () => !existsSync(inner), { ms: 15_000 });
+    await purge();
+    expect(both()).toEqual([true, false]);
+    expect(storedMeta(home, k)?.madeWorktrees?.map((x: any) => typeof x.gone)).toEqual(["number"]);
+    // U not read: its own waits
+    writeFileSync(READ_FAIL, `agent ${U.id}\n`);
+    await purge();
+    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits, not removed: session ${U.id}'s agent not read`));
+    expect(existsSync(outer)).toBe(true);
+    rmSync(READ_FAIL);
+    // U gone: the look again removes it and its empty branch
+    expect((await c.post(`/api/projects/${U.q}/remove`, { sessions: "delete" })).status).toBe(200);
+    await poll("its own worktree gone", () => !existsSync(outer), { ms: 15_000 });
+    expect(branches().split("\n").filter((x) => x.endsWith(`/${k}`) || x.endsWith(`-${k}`))).toEqual([]);
   }, 90000);
 
   test("a restart keeps the trash; a delete cut short after its tombstone goes on, and it can be restored", async () => {

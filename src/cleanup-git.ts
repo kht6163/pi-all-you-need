@@ -10,7 +10,8 @@
 //   worktree's inside it, any depth (design-fix §4.4): `clean` when nothing at all is lost and none is locked; with a loss
 //   `confirm` (the person may remove it forced after seeing the numbers) only for a deleted session's (nested, piayn),
 //   else `manual` (outside piayn, an unknown owner, a live session's: MKW (1) — "in a terminal"); a locked one, one not
-//   known (null, or the budget ran out) `manual`; a live session's folder inside it `in_use`. Records without a folder:
+//   known (null, or the budget ran out) `manual`; a session's folder inside it `in_use` (Stage 12.9f, D663: any live
+//   session on the project's host, of any project, or one not read: GitHome.inUse). Records without a folder:
 //   counted (prune's), a locked one listed with the terminal line that unlocks it (piayn never unlocks), a live
 //   session's own (its banner's). Branches: refs/heads/piayn/* and this home's sessions' `made` ones (another prefix),
 //   unless a live session's own worktree has it checked out; each with branchVerdict (one rev-list against every other
@@ -49,14 +50,18 @@ export type GitOwnerState = "live" | "trash" | "deleted";
 export type GitOwner = { id: string; title?: string; state: GitOwnerState };
 /**
  * A session of this home in the project: `holds` — its worktree is still its own (a live session's; a deleted one's
- * while it is in the trash or its finish has not ended); `cwd`: a live one's folder.
+ * while it is in the trash or its finish has not ended).
  */
-export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; cwd?: string; made?: readonly GitMade[]; left?: true };
+export type GitSession = { id: string; title: string; state: GitOwnerState; worktree?: { path: string; branch: string; made?: string }; holds: boolean; made?: readonly GitMade[]; left?: true };
 /** (Stage 12.9c) A worktree the session made itself, as its record says (src/worktree-track.ts MadeWorktree, not gone). */
 export type GitMade = { path: string; common: string; admin: string; at: number; mark: string; branch?: string; made?: string; how: "bash" | "background" | "shell" };
 /** The made records a look reads at most (each: two small files). */
 export const MADE_LOOK_MAX = 200;
-export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined> };
+/**
+ * `inUse`: (Stage 12.9f, D663) whether a session works in that folder — any session not deleted, of any project, on
+ * this project's host, or one not read (fail closed): src/live-folders.ts workersIn, as the trash's finish asks.
+ */
+export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined>; inUse: (path: string) => boolean };
 
 export type GitLoss = { changes: number; env: number; unknown: boolean; inner: number; locked: number };
 export type WtRow = {
@@ -191,7 +196,7 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
   shownRows.forEach((x, i) => {
     const l = looked[i];
     if (l) { x.loss = l.loss; x.bytes = l.bytes; }
-    const inUse = home.sessions.some((s) => s.state === "live" && s.cwd && (same(s.cwd, x.abs) || inside(s.cwd, x.abs)));
+    const inUse = home.inUse(x.abs);
     const forceable = x.group !== "outside" && !!x.owner && x.owner.state !== "live";
     delete x.why;
     if (inUse) x.remove = "in_use";
