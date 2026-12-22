@@ -965,12 +965,13 @@ export function AgBody() {
   }, [words]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  // (Stage 12.9q, D664 supplement) a run band's head in the map: its state and its done of total, its failed count when
-  // its state is not "failed" — not wfHead's "wave a/b" (the level heads say the waves) nor "n running" ("running"
-  // says it); wfHead itself (the workflow card's head, the workflows list's) unchanged
+  // (Stage 12.9q, D664 supplement) a run band's head in the map: its state and its done of total, its failed count —
+  // (Stage 12.9s) left out only when the state "failed" says it (one failed or stopped node) — not wfHead's "wave a/b"
+  // (the level heads say the waves) nor "n running" ("running" says it); wfHead itself (the workflow card's head, the
+  // workflows list's) unchanged
   const runWords = (r: MapRun) => {
     const c = wfCounts(r), failed = c.failed + c.stopped;
-    const n = t("wf.done", { done: c.completed, total: c.total }) + (failed && r.status !== "failed" ? `, ${t("wf.failed", { count: failed })}` : "");
+    const n = t("wf.done", { done: c.completed, total: c.total }) + (failed > (r.status === "failed" ? 1 : 0) ? `, ${t("wf.failed", { count: failed })}` : "");
     return `${t(`wf.status.${r.status}`)} · ${n}`;
   };
   const runBand = (r: MapRun, key: string, head: ReactNode, dflt: boolean, sub?: boolean) => {

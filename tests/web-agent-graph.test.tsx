@@ -279,10 +279,17 @@ describe("the agent map pane", () => {
     // an agent at work: its chip (no run head says it)
     await setState({ workflows: [wf1], subagents: [s.subagents[2], { ...s.subagents[1], status: "working" }] });
     await waitFor(() => expect([...document.querySelectorAll<HTMLElement>("#amap-map .amap-sum-b")].map((b) => b.dataset.cat)).toEqual(["working"]));
-    // a run that failed (ended: opened for it): its state says it, no failed count after it
+    // a run that failed (ended: opened for it): its state says its one failed node, no failed count after it
     await setState({ workflows: [{ ...wf1, status: "failed" }], subagents: [s.subagents[2]] });
     await act(async () => { openAgentMap({ run: "wf1" }); });
     await waitFor(() => expect(runHead()).toBe(`${tt("wf.status.failed")} · ${tt("wf.done", { done: 1, total: 3 })}`));
+    // (Stage 12.9s) two failed or stopped nodes: the state word does not say how many — the count stays
+    const failedHead = `${tt("wf.status.failed")} · ${tt("wf.done", { done: 1, total: 4 })}, ${tt("wf.failed", { count: 2 })}`;
+    const more = (state: string) => ({ ...wf1, status: "failed", nodes: [...wf1.nodes, { id: "d", state, wave: 2, dependsOn: ["a"] }] });
+    await setState({ workflows: [more("failed")], subagents: [s.subagents[2]] });
+    await waitFor(() => expect(runHead()).toBe(failedHead));
+    await setState({ workflows: [more("stopped")], subagents: [s.subagents[2]] });
+    await waitFor(() => expect(runHead()).toBe(failedHead));
     await setState({});
     expect([$("#amap-map .amap-empty")!.textContent, document.querySelectorAll("#amap-map [data-band]").length]).toEqual([tt("ag.empty"), 0]);
     await act(async () => { closeAgentMap(); });
