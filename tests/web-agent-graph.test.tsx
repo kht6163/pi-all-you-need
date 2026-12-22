@@ -92,6 +92,28 @@ describe("the agent map pane", () => {
     // English as it was
     expect(["en", "ja", "ko", "zh-CN"].map((l) => [l, L[l]["ag.jobSteps"], L[l]["wf.done"].includes(L[l]["ag.jobSteps"]), L[l]["ag.wave"].includes(L[l]["ag.jobSteps"])]))
       .toEqual([["en", "steps", false, false], ["ja", "完了", true, false], ["ko", "완료", true, false], ["zh-CN", "完成", true, false]]);
+    // (Stage 12.9u, D667 supplement) the detail's timeline head is not one letter off the To-do band (ko 한 일 / 할 일,
+    // ja やったこと / やること); the split button's first half says when: after the tool call (ag.f.atPause under it)
+    const TL = { ja: ["進行記録", "ツール呼び出しの後で"], ko: ["진행 기록", "도구 호출 뒤에"], "zh-CN": ["进展记录", "工具调用之后"] } as Record<string, string[]>;
+    expect(Object.keys(TL).map((l) => [l, L[l]["ag.d.timeline"], L[l]["ag.f.pause"], L[l]["ag.d.timeline"].includes(L[l]["ag.todo"]) || L[l]["ag.todo"].includes(L[l]["ag.d.timeline"])]))
+      .toEqual(Object.keys(TL).map((l) => [l, ...TL[l], false]));
+    // (Stage 12.9u) one word for one idea in the map's own keys (the record .wt/notes/12.9/amap-fix6.md has the table):
+    // a job (the shared todo.job* word), one piece of work (Tasks, Chain), handed (the shared todo.live.delegated word) and
+    // working (ag.sum.working's word); a job, a piece of work and the To-do are three different words
+    const W8 = {
+      ja: { job: "作業", item: "タスク", handed: "委任", working: "作業中" }, ko: { job: "작업", item: "일", handed: "맡", working: "일하는" },
+      "zh-CN": { job: "任务", item: "工作", handed: "委派", working: "工作中" },
+    } as Record<string, Record<string, string>>;
+    const ITEM = ["ag.tasks", "ag.chain", "ag.tasksHint", "ag.lg.d.queued", "ag.lg.d.waiting", "ag.f.atAfter", "ag.f.after", "ag.d.asked"];
+    const words = (l: string) => {
+      const w = W8[l], has = (keys: string[], s: string) => keys.filter((k) => !L[l][k].includes(s));
+      return [l, has(["ag.jobEnded", "ag.jobNotShown", "todo.jobOpen"], w.job), has(ITEM, w.item), ITEM.filter((k) => L[l][k].includes(w.job)),
+        has(["ag.aOwner", "ag.d.askedAt", "ag.d.asked", "ag.lg.d.working", "todo.live.delegated"], w.handed),
+        has(["ag.follow", "ag.nowTitle", "ag.sum.working", "ag.lg.working", "ag.lg.d.working"], w.working),
+        ["ag.todo", "ag.tasks", "ag.chain"].filter((k) => L[l][k].includes(w.job)), ["ag.tasks", "ag.chain", "ag.jobEnded"].filter((k) => L[l][k].includes(L[l]["ag.todo"]))];
+    };
+    expect(Object.keys(W8).map(words)).toEqual(Object.keys(W8).map((l) => [l, [], [], [], [], [], [], []]));
+    expect(["ag.follow", "ag.nowTitle", "ag.lg.d.working"].map((k) => L.ko[k].includes("작업") || (k !== "ag.follow" && !L.ko[k].includes("일하는 중")))).toEqual([false, false, false]);
     expect([btn.getAttribute("aria-label"), btn.querySelector(".amap-btn-t")?.textContent, !!btn.querySelector("svg.i")]).toEqual(["Work map", "Work map", true]);
     // open steps: it opens by itself, the focus stays where it was; the column on #app, the edge a separator
     const s = mapState();
