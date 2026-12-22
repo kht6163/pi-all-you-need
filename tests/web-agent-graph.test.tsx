@@ -81,14 +81,17 @@ describe("the agent map pane", () => {
     const L = (globalThis as any).PiaynLocales;
     expect(Object.keys(L).sort().map((l) => [l, L[l]["ag.title"], L[l]["ag.map"], L[l]["todo.openMap"], ["ag.switch", "ag.resize", "ag.mapChanged", "ag.openTitle"].filter((k) => !L[l][k].includes("Work map"))]))
       .toEqual(["en", "ja", "ko", "zh-CN"].map((l) => [l, "Work map", "Work map", "Work map", []]));
-    // (Stage 12.9r, D666; D632 had every structure word English) ja, ko, zh-CN: the words shown on a line with translated
-    // ones are translated (no English word left in them); the groups' and bands' names, the views, the head's and the
-    // detail's own-line words stay as in English (the record .wt/notes/12.9/amap-fix4.md has the table)
-    const MIXED = ["ag.jobGo", "ag.jobLast", "ag.jobSteps", "ag.d.asked", "ag.d.quote", "ag.f.label", "ag.f.send", "ag.f.sendRedo", "todo.byMe"];
-    const KEPT = ["ag.viewList", "ag.viewGraph", "ag.follow", "ag.agents", "ag.ended", "ag.todo", "ag.tasks", "ag.chain", "ag.doneN", "ag.droppedN", "ag.nowTitle", "ag.jobEnded",
-      "ag.d.decisions", "ag.d.timeline", "ag.d.changes", "ag.d.feedback", "ag.f.pause", "ag.f.after", "ag.f.redo", "ag.f.opinion", "ag.f.toMain", "ag.f.view"];
-    expect(["ja", "ko", "zh-CN"].map((l) => [l, MIXED.filter((k) => /[A-Za-z]/.test(L[l][k].replace(/\{\w+\}/g, ""))), KEPT.filter((k) => L[l][k] !== L.en[k])]))
-      .toEqual(["ja", "ko", "zh-CN"].map((l) => [l, [], []]));
+    // (Stage 12.9t, D667; D632 had every structure word English, D666 the words on a line with translated ones) ja, ko,
+    // zh-CN: every word in the map is translated — only its name "Work map" stays English (the record
+    // .wt/notes/12.9/amap-fix5.md has the table); the words the map shows outside ag.* too
+    const SHOWN = ["todo.byMe", "todo.byPlanned", "todo.check", "todo.done", "todo.handed", "todo.openMap", "wf.card", "wf.done", "wf.failed", "wf.retry", "sb.stalled", "sb.stalledTitle"];
+    const english = (l: string) => Object.keys(L[l]).filter((k) => (k.startsWith("ag.") || k.startsWith("todo.live.") || k.startsWith("wf.state.") || k.startsWith("wf.status.") || SHOWN.includes(k))
+      && /[A-Za-z]/.test(L[l][k].replace(/\{\w+\}/g, "").replaceAll("Work map", "")));
+    expect(["ja", "ko", "zh-CN"].map((l) => [l, english(l)])).toEqual(["ja", "ko", "zh-CN"].map((l) => [l, []]));
+    // (Stage 12.9t) a job head's "n/m done": the run head's word (wf.done), not the waves' (ag.wave: a run's level heads);
+    // English as it was
+    expect(["en", "ja", "ko", "zh-CN"].map((l) => [l, L[l]["ag.jobSteps"], L[l]["wf.done"].includes(L[l]["ag.jobSteps"]), L[l]["ag.wave"].includes(L[l]["ag.jobSteps"])]))
+      .toEqual([["en", "steps", false, false], ["ja", "完了", true, false], ["ko", "완료", true, false], ["zh-CN", "完成", true, false]]);
     expect([btn.getAttribute("aria-label"), btn.querySelector(".amap-btn-t")?.textContent, !!btn.querySelector("svg.i")]).toEqual(["Work map", "Work map", true]);
     // open steps: it opens by itself, the focus stays where it was; the column on #app, the edge a separator
     const s = mapState();
@@ -151,7 +154,8 @@ describe("the agent map pane", () => {
     expect([t4.tagName, t4.getAttribute("role"), t4.getAttribute("href"), t4.dataset.peek, t4.className]).toEqual(["DIV", "button", null, undefined, "amap-n amap-t amap-n--delegated"]);
     expect(t4.querySelector(".amap-l3")!.textContent).toBe("bash bun test · ☑ 2/4");
     // (Stage 12.4b, D632) the band by what is linked: Tasks first (t7, linked to none: a row), then the chain t1 → t2, t4
-    // (its box, its words in English in every language), its done head (t1) folded at its head's right until opened
+    // (its box; its words English here, Stage 12.9t, D667: translated in another language), its done head (t1) folded at
+    // its head's right until opened
     const todo = band("todo")!;
     expect([todo.querySelector(".amap-band-h .amap-bt")!.textContent, [...todo.querySelectorAll<HTMLElement>(".amap-g")].map((g) => g.dataset.group ?? `chain:${g.dataset.chain}`)])
       .toEqual(["To-do", ["tasks", "chain:t1"]]);
@@ -223,7 +227,8 @@ describe("the agent map pane", () => {
     // no level head lines in a chain (its edges say the order): the first card at the top
     expect([todo.querySelector(".amap-chain")!.querySelectorAll(".amap-col-h").length, y1]).toEqual([0, 0]);
     expect(todo.querySelector<HTMLElement>(".amap-cards")!.style.width).toBe(`${GRAPH_WIDTH}px`);
-    // the head's List | Graph shows at every width (the graph is no wider than its band), in English in every language
+    // the head's List | Graph shows at every width (the graph is no wider than its band) (English here; Stage 12.9t,
+    // D667: translated in another language)
     expect([...document.querySelectorAll("#amap-map .amap-seg-b")].map((b) => b.textContent)).toEqual(["List", "Graph"]);
     // (Stage 12.9h, D664) the graph view: the arrows only — no card's line of links, no "← t1"
     expect([todo.querySelectorAll(".amap-rel").length, [...todo.querySelectorAll(".amap-l3")].some((x) => x.textContent!.includes("←"))]).toEqual([0, false]);
@@ -586,15 +591,21 @@ describe("the agent map pane", () => {
     expect(j2!.querySelector('[data-f="todo/s1"]')!.className).toBe("amap-n amap-t amap-row amap-row--bare amap-n--blocked");
     // the head's words in English
     expect([j1!.querySelector(".amap-job-c small")!.textContent, j1!.querySelector(".amap-job-go")!.textContent, j1!.querySelector(".amap-job-w")!.textContent]).toEqual(["steps", "Show in chat ↗", tt("ag.jobLast", { time: fmtClock(300) })]);
-    // (Stage 12.9r, D666; was English in every language, D632) on a Korean screen the words on a line with translated
-    // ones (the clock) are Korean: steps, last, Show in chat; the group's name (Ended jobs) stays English
+    // (Stage 12.9t, D667; Stage 12.9r, D666: only the words on a line with translated ones; D632: English in every
+    // language) on a Korean screen every word of the map is Korean: n/m done (not "steps": the run heads' waves are
+    // 단계), last, Show in chat, the Ended jobs line — no English word but the people's (ids, titles, names)
     const was = W.I18N.locale();
     try {
       await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
       await waitFor(() => expect(jobs()[1]!.querySelector(".amap-job-go")!.textContent).toBe("대화에서 보기 ↗"));
       const k1 = jobs()[1]!;
-      expect([k1.querySelector(".amap-job-c small")!.textContent, k1.querySelector(".amap-job-w")!.textContent, $("#amap-map .amap-jl-t")!.textContent])
-        .toEqual(["단계", `마지막 ${fmtClock(300)}`, "Ended jobs 1"]);
+      expect([k1.querySelector(".amap-job-c")!.textContent, k1.querySelector(".amap-job-w")!.textContent, $("#amap-map .amap-jl-t")!.textContent])
+        .toEqual(["1/2 완료", `마지막 ${fmtClock(300)}`, "끝난 작업 1"]);
+      const pane = $("#amap-map")!, people = /\b(Work map|Scroll|Tool names|helper|title [a-z]\d|[a-z]\d)\b/g, texts: string[] = [];
+      // (the live region's last sentence left out: said before, in English)
+      for (let w = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT), n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement!.closest("[aria-live]")) texts.push(n.nodeValue!);
+      for (const e of pane.querySelectorAll("[title], [aria-label]")) texts.push(e.getAttribute("title") || "", e.getAttribute("aria-label") || "");
+      expect(texts.filter((s) => /[A-Za-z]/.test(s.replace(people, "")))).toEqual([]);
     } finally {
       await act(async () => { W.I18N.setLocale(was, { persist: false }); });
     }

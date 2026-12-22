@@ -115,8 +115,8 @@ describe("a Work map card's detail", () => {
     expect(texts(".amap-d-l1 > span:not(.amap-st)")).toEqual(["t4", tt("ag.wave", { n: 2 })]);
     // (Stage 12.4b, D633) mine: no session to view (a card with one opens its preview instead of a detail)
     expect([texts(".amap-d-who > span"), $("#amap-map .amap-d-acts")]).toEqual([["Me", tt("ag.d.askedAt", { time: texts(".amap-d-s[data-part=asked] .amap-d-n")[0] })], null]);
-    // the heads and buttons (English here; Stage 12.9r, D666: another language translates those on a line with translated
-    // words — Work handed beside its clock, Feedback on, Send feedback — the others stay English, D632). The box is a lazy chunk (Detail.tsx FeedbackBox): its
+    // the heads and buttons (English here; Stage 12.9t, D667: another language translates them all — only the name Work
+    // map stays English; D666 had only those on a line with translated words, D632 none). The box is a lazy chunk (Detail.tsx FeedbackBox): its
     // own sign to wait for — the feedback list above it comes with the fake api's answer, before the chunk may have
     // drawn (Stage 12.7f: CI run 49997177249 asserted the box's label when only the list was there)
     await waitFor(() => expect(part("feedback-box")).not.toBeNull());

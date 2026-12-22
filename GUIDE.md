@@ -1564,11 +1564,11 @@ band's width (640 px at most). In the list view, where there are no arrows, a ch
 for (open ones first, done ones with ✓, `+n` when they do not fit) and what waits for it.
 Done and dropped steps are folded: a chain's done first steps behind `✓ Done n ▸` at its head's right, the done tasks
 and the chains all done behind one `✓ Done n ▸` line under the band, the dropped ones (and their links) behind
-`Dropped n ▸`. They open on a click and fold again when the map opens again. The names of the map's groups and bands
-(Chain, Tasks, Done, Dropped, To-do, Working now, Ended jobs, Other agents, Ended workflows, …), Work map and List / Graph
-are English in every language; a structure word shown on one line with translated words follows the language (a job
-head's steps, last and its time, Show in chat; the detail's Work handed beside its time, Quote in feedback, the feedback
-box's label and Send; Me); the state words and the sentences follow the language (the state words show only in a card's detail and the legend; elsewhere icons say
+`Dropped n ▸`. They open on a click and fold again when the map opens again. Every word in the map follows the
+language — the groups' and bands' names (Chain, Tasks, Done, Dropped, To-do, Working now, Ended jobs, Other agents,
+Ended workflows, …), List / Graph, the detail's and the feedback box's heads and buttons; only the name Work map is
+English in every language (in English a job's head says `1/3 steps`; in Korean, Japanese and Chinese it says done, as
+a run's head does, not the word of a run's waves); the state words and the sentences follow the language (the state words show only in a card's detail and the legend; elsewhere icons say
 the state — the To-do band's numbers, a job's head, a dot; a Tasks or Chain head says its word only).
 Above them a summary line (none when no chip shows) counts the cards by state (an icon and a number a chip, only for a state some card is in —
 working, waiting their turn, needs a check, blocked, failed — no done count and no bar: each job's head, the To-do band's

@@ -88,7 +88,7 @@ export default [
         // (Stage 12.4b, D632) the band by what is linked: Tasks (t3, linked to none) above the chain t1 → t2, whose done
         // head (t1) is folded at its head's right until opened
         const GROUP = (sel: string) => `document.querySelector('#amap-map [data-band="todo"] ${sel}')`;
-        expect(await page.eval<unknown[]>(`[${GROUP("[data-group=tasks]")}.getBoundingClientRect().bottom <= ${GROUP("[data-chain=t1]")}.getBoundingClientRect().top, !!${CARD("todo/t1")}, ${GROUP(".amap-g-more")}.textContent]`)).toEqual([true, false, "▸✓Done 1"]);
+        expect(await page.eval<unknown[]>(`[${GROUP("[data-group=tasks]")}.getBoundingClientRect().bottom <= ${GROUP("[data-chain=t1]")}.getBoundingClientRect().top, !!${CARD("todo/t1")}, ${GROUP(".amap-g-more")}.textContent]`)).toEqual([true, false, "▸✓완료 1"]); // (Stage 12.9t, D667: Korean here)
         // (Stage 12.9h, D664) between two groups a 1 px line; (Stage 12.9j) a row's title as big as a card's, the group's
         // head and the summary's chips 13.5 px
         const px = (sel: string, p = "fontSize") => `getComputedStyle(${sel})["${p}"]`;
@@ -140,16 +140,21 @@ export default [
         await page.eval(`${SW("map")}.click()`);
         await page.until(`${SHOWN} && ${layers(1)}`, "the map screen once more");
         await viewport(page, null, { until: `${SHOWN} && ${layers(0)} && document.getElementById("amap-sw").getClientRects().length === 0`, what: "the pane beside the conversation again" });
-        // the language: the band's title follows
+        // the language: the map's words follow — (Stage 12.9t, D667; was English in every language, D632) the band, the
+        // groups, the view buttons
+        const WORDS = `[document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent, ...[...document.querySelectorAll("#amap-map .amap-g-t, #amap-map .amap-seg-b")].map((n) => n.textContent)]`;
         const was = await page.eval<string>(`PiaynI18n.locale()`);
         try {
           await page.eval(`PiaynI18n.setLocale("en")`);
           await page.until(`document.documentElement.lang === "en" && document.querySelector('#amap-map [data-band="todo"] .amap-bt')?.textContent === "To-do"`, "the map in English");
+          expect(await page.eval<string[]>(WORDS)).toEqual(["To-do", "List", "Graph", "Tasks", "Chain"]);
+          await page.eval(`PiaynI18n.setLocale("ko")`);
+          await page.until(`document.documentElement.lang === "ko" && document.querySelector('#amap-map [data-band="todo"] .amap-bt')?.textContent === "할 일"`, "the map in Korean");
+          expect(await page.eval<string[]>(WORDS)).toEqual(["할 일", "목록", "그래프", "개별 일", "이어진 일"]);
         } finally {
           await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
+          await page.until(`document.documentElement.lang === ${JSON.stringify(was)}`, "the language as it was");
         }
-        // (Stage 12.4b) the map's structure words in English in every language: the band, the groups, the view buttons
-        expect(await page.eval<string[]>(`[document.querySelector('#amap-map [data-band="todo"] .amap-bt').textContent, ...[...document.querySelectorAll("#amap-map .amap-g-t, #amap-map .amap-seg-b")].map((n) => n.textContent)]`)).toEqual(["To-do", "List", "Graph", "Tasks", "Chain"]);
         await page.eval(`${MAP}.focus()`);
         await page.key("Escape", "Escape", 27);
         await page.until(`${MAP}.hidden && ${layers(0)} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "false"`, "the map closed");
@@ -184,7 +189,7 @@ export default [
         await page.until(`${SHOWN} && document.getElementById("amap-btn").getAttribute("aria-pressed") === "true" && ${JOBS}.length === 1 && ${CARD("todo/w3")}`, "the pane opened by itself with the open job's band");
         const ENDED = `${MAP}.querySelector(".amap-ended-b")`;
         expect(await page.eval<unknown[]>(`[${JOBS}.length, ${MAP}.querySelectorAll(".amap-jf, .amap-jf-b").length, ${JOBS}[0].querySelectorAll("path.amap-e").length, ${ENDED}.getAttribute("aria-expanded"), ${ENDED}.querySelector(".amap-jl-t").textContent]`))
-          .toEqual([1, 0, 1, "false", "Ended jobs 1"]); // (Stage 12.4b: w1, the chain's done head, folded)
+          .toEqual([1, 0, 1, "false", "끝난 작업 1"]); // (Stage 12.4b: w1, the chain's done head, folded; Stage 12.9t, D667: Korean here)
         await page.until(`${Y("todo/w3")} > ${Y("todo/w2")} && ${FITS}`, "the job's graph top to bottom, inside the pane");
         // (Stage 12.9h, D664) flat: the chain no box; its cards the job's inner width (one card a level; 640 at most); no
         // line of links (the arrows say it); w3 (waiting, mine, no time): its mark in its title line, no first line
