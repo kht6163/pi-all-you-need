@@ -489,9 +489,12 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
     // (Stage 12.9z) its receiver's short name — the chip's owner, a workflow's node by its id —, and whether it has started:
     // a child not started (none of that name), a workflow not run, its node pending (src/features/feedback.ts find refuses them)
     const unstarted = (f.o.kind === "subagent" || f.o.kind === "team") ? !f.child : f.o.kind === "workflow" ? !f.run || (!!f.rn && PENDING.has(f.rn.state)) : false;
+    // (Stage 13.0a) handed to a whole workflow, no node named: the server refuses it whatever the run does (feedback_workflow_run)
+    const by = c.node.by as { workflow?: string; node?: string } | undefined;
+    const whole = f.o.kind === "workflow" && !!by && typeof by.workflow === "string" && by.node === undefined;
     return {
       k, work: `todo:${c.node.id}`, id: c.node.id, title: c.node.title, w: f.w, word: f.word, time: f.time, chip: f.chip, waits: f.waits, level: drawn.level[c.node.id] ?? 0, order,
-      ...(f.o.kind === "me" ? {} : { who: f.rn ? f.rn.id : f.o.name, ...(unstarted ? { unstarted } : {}) }),
+      ...(f.o.kind === "me" ? {} : { who: f.rn ? f.rn.id : f.o.name, ...(unstarted ? { unstarted } : {}), ...(whole ? { whole } : {}) }),
       ...(f.sid ? { sid: f.sid, peekName: f.peekName, peekKind: f.o.kind } : {}), p: f.p, fb: f.fb, mine: f.o.kind === "me", ...(reo[c.node.id] ? { reopened: reo[c.node.id] } : {}),
       ...(f.rn?.model ? { model: f.rn.model.slice(f.rn.model.lastIndexOf("/") + 1) } : {}), ...(f.rn?.toolset ? { toolset: f.rn.toolset } : {}), ...childMeta(state, f.child?.id),
       ...(f.rn && f.run && f.rn.retryable && (f.rn.state === "failed" || f.rn.state === "stopped") ? { retry: { run: f.run, node: f.rn.id } } : {}),

@@ -47,8 +47,9 @@ export type DetailTarget = {
   order: string[];
   sid?: string; peekName?: string; peekKind?: string; p?: MapProgress; fb?: MapFeedback; mine: boolean; reopened?: number;
   /** (Stage 12.9z) who gets its feedback, by a short name (the owner's, a workflow node's id; none: mine); `unstarted`: that
-   * owner has not started (no session yet, a workflow node pending) — the server refuses it, the main agent may take it */
-  who?: string; unstarted?: boolean;
+   * owner has not started (no session yet, a workflow node pending) — the server refuses it, the main agent may take it;
+   * (Stage 13.0a) `whole`: handed to a whole workflow, no node named (refused too: feedback_workflow_run) */
+  who?: string; unstarted?: boolean; whole?: boolean;
   model?: string; toolset?: string; retry?: { run: MapRun; node: string };
 };
 

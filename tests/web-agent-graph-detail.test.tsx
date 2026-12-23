@@ -260,16 +260,16 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     expect([peekStore.getState().open, peekStore.getState().id, peekStore.getState().card, D(), $("#peek-form"), document.activeElement?.id, a.got])
       .toEqual([true, "11", "todo/t4", null, null, "amap-f-text", []]);
     expect([$(".amap-f-l")!.textContent, $(".amap-f-line")!.textContent, texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), ($(".amap-f-tell input") as HTMLInputElement).checked, ($(".amap-f-send") as HTMLButtonElement).disabled, texts(".amap-f-note"), $(".amap-f-warn")])
-      .toEqual([tt("ag.f.label", { id: "t4" }), "runner gets it after its current tool call", [tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], true, true, [tt("ag.f.readOnly")], null]);
+      .toEqual([tt("ag.f.label", { id: "t4" }), "To runner · after its current tool call", [tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], true, true, [tt("ag.f.readOnly")], null]);
     // When its work ends, the main agent not told
     await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
     await act(async () => { W.fireEvent.click($(".amap-f-tell input")!); });
     await type("  shorter please  ");
-    expect([$(".amap-f-line")!.textContent, ($(".amap-f-send") as HTMLButtonElement).disabled]).toEqual(["runner gets it when its current work ends", false]);
+    expect([$(".amap-f-line")!.textContent, ($(".amap-f-send") as HTMLButtonElement).disabled]).toEqual(["To runner · when its current work ends", false]);
     await submit();
     await waitFor(() => expect(box().value).toBe(""));
     expect(a.posts.map(([p, b]) => [p, { ...b, requestId: typeof b.requestId }])).toEqual([["/api/sessions/5/feedback", { key: "todo:t4", text: "shorter please", when: "after", tellParent: false, requestId: "string" }]]);
-    expect($("#amap-map .amap-said")!.textContent).toBe("Feedback sent — runner gets it when its current work ends");
+    expect($("#amap-map .amap-said")!.textContent).toBe("Feedback sent — To runner · when its current work ends");
     // a refusal: its words (role alert), the words kept; Send it to the main agent: the same words, to "main", a new request id
     answer = (b) => (b.to === "main" ? { ...SENT, target: { kind: "me", sessionId: "5" }, toMain: true } : refusal("feedback_target_gone", { name: "runner" }));
     await type("one more");
@@ -280,6 +280,8 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await waitFor(() => expect($(".amap-f-err")).toBeNull());
     const [, two] = a.posts[1]!, [, three] = a.posts[2]!;
     expect([two.to, three.to, three.text, three.requestId !== two.requestId, box().value, $("#amap-map .amap-said")!.textContent]).toEqual([undefined, "main", "one more", true, "", tt("ag.f.saidMain")]);
+    // (Stage 13.0a) the refusal's way's body: the box's at-once way to the main agent sends this shape too
+    expect({ ...three, requestId: typeof three.requestId }).toEqual({ key: "todo:t4", text: "one more", when: "after", tellParent: false, to: "main", requestId: "string" });
     // a refusal with no other way: no button; a workflow node's state in words
     answer = () => refusal("feedback_too_long", { max: 4000 });
     await type("x");
@@ -300,7 +302,7 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await setState(w);
     await settle(() => card("wf1/a").click());
     await waitFor(() => expect($("#peek .amap-f")).not.toBeNull());
-    expect([peekStore.getState().id, $("#peek .amap-f-line")!.textContent]).toEqual(["12", "a gets it after its current tool call"]);
+    expect([peekStore.getState().id, $("#peek .amap-f-line")!.textContent]).toEqual(["12", "To a · after its current tool call"]);
     await act(async () => { peekClose(true); });
     await act(async () => { closeAgentMap(); });
   });
@@ -311,19 +313,19 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     s.progress.nodes[0] = node("t1", "done", { note: "scanned" });
     s.workflows = [{ id: "wf1", name: "auth", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "a", state: "failed", wave: 1, dependsOn: [], retryable: true }] }];
     const empty = { ...first, asked: undefined, decisions: [], timeline: [], earlier: 0, changes: { files: [], filesTotal: 0, commits: [] } };
-    const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] }, "/api/sessions/5/work/todo%3At2": empty, "/api/sessions/5/feedback?key=todo%3At2": { items: [] }, "/api/sessions/5/work/todo%3At5": empty, "/api/sessions/5/feedback?key=todo%3At5": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
+    const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] }, "/api/sessions/5/work/todo%3At2": empty, "/api/sessions/5/feedback?key=todo%3At2": { items: [] }, "/api/sessions/5/work/todo%3At5": empty, "/api/sessions/5/feedback?key=todo%3At5": { items: [] }, "/api/sessions/5/work/todo%3At6": empty, "/api/sessions/5/feedback?key=todo%3At6": { items: [] }, "/api/sessions/5/work/todo%3At7": empty, "/api/sessions/5/feedback?key=todo%3At7": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
     await open(s);
     // (Stage 12.4b) t1 done: its chain's done head, folded until opened
     await act(async () => { $("#amap-map .amap-g-more")!.click(); });
     await settle(() => card("todo/t1").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
     expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-warn")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent])
-      .toEqual([[tt("ag.f.redo"), tt("ag.f.opinion")], [tt("ag.f.redo")], tt("ag.f.redoWarn"), null, tt("ag.f.sendRedo"), "The main agent redoes it: the node reopens, in the same session"]);
+      .toEqual([[tt("ag.f.redo"), tt("ag.f.opinion")], [tt("ag.f.redo")], tt("ag.f.redoWarn"), null, tt("ag.f.sendRedo"), "To the main agent · the node reopens and is redone in the same session"]);
     await type("redo it with the track");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(1));
     await act(async () => { $(".amap-f-seg [data-v=opinion]")!.click(); });
-    expect([$(".amap-f-warn"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent]).toEqual([null, tt("ag.f.send"), "The main agent gets your opinion only; the state stays"]);
+    expect([$(".amap-f-warn"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent]).toEqual([null, tt("ag.f.send"), "To the main agent · your opinion only; the state stays"]);
     await type("fine as it is");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(2));
@@ -333,10 +335,10 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await settle(() => card("wf1/a").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
     expect([$(".amap-f-seg"), $(".amap-f-warn")!.textContent, ($(".amap-f-tell input") as HTMLInputElement).checked, $(".amap-f-l")!.textContent, $(".amap-f-line")!.textContent])
-      .toEqual([null, tt("ag.f.redoWarn"), true, tt("ag.f.label", { id: "a" }), "a redoes it: the node reopens, in the same session"]);
+      .toEqual([null, tt("ag.f.redoWarn"), true, tt("ag.f.label", { id: "a" }), "To a · the node reopens and is redone in the same session"]);
     // (Stage 12.9z) the node reopens (the server reopens it, src/features/feedback.ts), then its owner redoes it
     await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
-    expect($(".amap-f-line")!.textContent).toBe("노드가 다시 열리고 a이(가) 같은 세션에서 다시 해요");
+    expect($(".amap-f-line")!.textContent).toBe("받는 이 a · 노드가 다시 열리고 같은 세션에서 다시 해요");
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     await type("again, smaller");
     await submit();
@@ -348,17 +350,17 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
     await settle(() => card("todo/t2").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
-    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "The main agent gets it now, in a new turn"]);
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "To the main agent · now, in a new turn"]);
     // (Stage 12.9y) the line names who gets it, one sentence: my own step's is the main agent (its split follows the main
     // agent's work, not the node's), handed work's its owner's name, a node with no session yet its agent
     await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
-    expect($(".amap-f-line")!.textContent).toBe("메인 에이전트가 바로 새 턴으로 받아요");
+    expect($(".amap-f-line")!.textContent).toBe("받는 이 메인 에이전트 · 바로 새 턴으로 받아요");
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     await act(async () => { stores().session.setState({ busy: true }); });
-    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-line")!.textContent]).toEqual([[tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], "The main agent gets it after its current tool call"]);
+    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-line")!.textContent]).toEqual([[tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], "To the main agent · after its current tool call"]);
     await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
     await act(async () => { stores().session.setState({ busy: false }); });
-    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "The main agent gets it now, in a new turn"]);
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "To the main agent · now, in a new turn"]);
     // at work again: After the tool call first again (the earlier spell's choice not kept)
     await act(async () => { stores().session.setState({ busy: true }); });
     expect(texts(".amap-f-seg button[aria-pressed=true]")).toEqual([tt("ag.f.pause")]);
@@ -374,14 +376,46 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await setState({ ...s, progress: { ...s.progress, nodes: [...s.progress.nodes, node("t5", "open", { by: { subagent: "ci-wait" } })] } });
     await settle(() => card("todo/t5").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
-    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "ci-wait has not started, so it cannot get it yet — you can send it to the main agent"]);
-    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
-    expect($(".amap-f-line")!.textContent).toBe("ci-wait이(가) 아직 시작하지 않아 받지 못해요 — 메인 에이전트에게 보낼 수 있어요");
+    // (Stage 13.0a) the server refuses it surely: the main agent at once — the line says so ("To the main agent · ci-wait
+    // has not started yet"), Send it to the main agent the one button, no split, no Tell the main agent
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent, texts(".amap-f button")])
+      .toEqual([null, "To the main agent · ci-wait has not started yet", null, tt("ag.f.toMain"), [tt("ag.f.toMain")]]);
+    // every language the same shape: the receiver, then why or when — no particle after a name (ko 이(가))
+    const lines: string[] = [];
+    for (const l of ["ko", "ja", "zh-CN"]) { await act(async () => { await W.I18N.setLocale(l, { persist: false }); }); lines.push($(".amap-f-line")!.textContent!); }
+    expect(lines).toEqual(["받는 이 메인 에이전트 · ci-wait 아직 시작 전", "宛先 メインエージェント · ci-wait まだ開始前", "接收方 主代理 · ci-wait 尚未开始"]);
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     await type("start with the lint");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(5));
-    expect(a.posts[4]![1]).toMatchObject({ key: "todo:t5", text: "start with the lint", when: "pause", tellParent: true });
+    // the refusal's way's body (to: "main", the box's when and tellParent), at once
+    expect([{ ...a.posts[4]![1], requestId: typeof a.posts[4]![1].requestId }, $("#amap-map .amap-said")!.textContent])
+      .toEqual([{ key: "todo:t5", text: "start with the lint", when: "pause", tellParent: true, to: "main", requestId: "string" }, tt("ag.f.saidMain")]);
+    // (Stage 13.0a) (a) a step handed to a whole workflow, no node (the server: feedback_workflow_run, its run at work or
+    // not) and (b) one handed to a workflow node still queued — delegated, no session (feedback_node_not_started): no
+    // split under a line that says it cannot get it; the main agent at once
+    await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
+    const s2 = { ...s, progress: { ...s.progress, nodes: [...s.progress.nodes, node("t6", "doing", { by: { workflow: "deploy" } }), node("t7", "doing", { by: { workflow: "auth", node: "q" } })] },
+      workflows: [{ ...s.workflows[0], nodes: [...s.workflows[0].nodes, { id: "q", state: "queued", wave: 1, dependsOn: [] }] }, { id: "wf2", name: "deploy", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "b", state: "running", wave: 1, dependsOn: [], sessionId: "14" }] }] };
+    await setState(s2);
+    const seen: unknown[] = [];
+    for (const k of ["t6", "t7"]) {
+      const handed = card(`todo/${k}`).className.includes("amap-n--delegated");
+      await settle(() => card(`todo/${k}`).click());
+      await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+      seen.push([k, handed, $(".amap-f-seg"), $(".amap-f-line")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent]);
+      await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
+    }
+    expect(seen).toEqual([["t6", true, null, "To the main agent · handed to the whole workflow deploy", null, tt("ag.f.toMain")], ["t7", true, null, "To the main agent · q has not started yet", null, tt("ag.f.toMain")]]);
+    await settle(() => card("todo/t6").click());
+    await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
+    expect($(".amap-f-line")!.textContent).toBe("받는 이 메인 에이전트 · 워크플로 deploy 전체에 맡김");
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
+    await type("deploy later");
+    await submit();
+    await waitFor(() => expect(a.posts.length).toBe(6));
+    expect({ ...a.posts[5]![1], requestId: typeof a.posts[5]![1].requestId }).toEqual({ key: "todo:t6", text: "deploy later", when: "pause", tellParent: true, to: "main", requestId: "string" });
     await act(async () => { closeAgentMap(); });
   });
 

@@ -16,6 +16,12 @@
 // (err.<code>; a workflow node's state named), and when another way exists — a node not started, held, cancelled,
 // used by the nodes after it, an owner not started or deleted, a step handed to a whole run — "Send it to the main
 // agent" (the same feedback with to: "main", this session's agent told what it is about).
+// (Stage 13.0a) The line is "To <who> · <when>" (ag.f.line: no particle after the name, every language alike). Where the
+// server surely refuses it — an owner not started (no child of that name, a workflow not run or its node pending), a step
+// handed to a whole workflow (src/features/feedback.ts find: feedback_no_owner, feedback_target_gone,
+// feedback_node_not_started, feedback_workflow_run) — the box offers the main agent at once: "To the main agent · <why>",
+// Send it to the main agent its one button (the body the refusal's way sends), no split, no Tell the main agent, no Redo.
+// The refusal's way stays for what the page cannot know.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
 import type { ApiError } from "../../core/globals.ts";
@@ -38,13 +44,15 @@ export const TO_MAIN = new Set(["feedback_no_owner", "feedback_target_gone", "fe
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /** What the box says and sends for a card: who gets it, at work or not, ended, whether Opinion only may be chosen. */
-export function boxFacts(target: Pick<DetailTarget, "work" | "w" | "mine" | "who" | "unstarted" | "peekKind">, sessionBusy: boolean) {
+export function boxFacts(target: Pick<DetailTarget, "work" | "w" | "mine" | "who" | "unstarted" | "whole" | "peekKind">, sessionBusy: boolean) {
   const wfNode = target.work.startsWith("wf:") || target.peekKind === "workflow";
   const agent = target.work.startsWith("agent:");
   const ended = !agent && ENDED.has(target.w);
   const atWork = target.mine ? sessionBusy : AT_WORK.has(target.w);
   // (Stage 12.9z) the receiver's short name, the detail's and the preview's alike (Body.tsx detailOf: not the preview's title)
-  return { ended, atWork, opinion: ended && !wfNode && target.w !== "dropped", name: target.mine ? "" : target.who || "", unstarted: !ended && !target.mine && !!target.unstarted };
+  const unstarted = !ended && !target.mine && !!target.unstarted, whole = !target.mine && !!target.whole;
+  // (Stage 13.0a) `toMain`: the server refuses it surely — only the main agent can take it
+  return { ended, atWork, opinion: ended && !wfNode && target.w !== "dropped", name: target.mine ? "" : target.who || "", unstarted, whole, toMain: unstarted || whole };
 }
 
 export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; parent: string; onSent: () => void }) {
@@ -74,13 +82,16 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
     if (el) { el.focus({ preventScroll: true }); el.scrollIntoView?.({ block: "nearest" }); }
   }, [quote, key]);
 
-  const who = target.mine ? t("ag.f.whoMain") : f.name ? t("ag.f.who", { name: f.name }) : t("ag.f.whoOwner");
-  const at = t(f.ended ? (redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.unstarted ? "ag.f.atUnstarted" : f.atWork ? (whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : "ag.f.atNow", { who });
+  const name = f.name || target.id || target.title;
+  const who = target.mine || f.toMain ? t("ag.f.main") : name;
+  const why = f.whole ? t("ag.f.atWhole", { name }) : f.unstarted ? t("ag.f.atUnstarted", { name })
+    : t(f.ended ? (redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? (whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : "ag.f.atNow");
+  const at = t("ag.f.line", { who, at: why });
   const send = async (main: boolean) => {
     const words = text.trim();
     if (!words || sending || !parent) return;
-    // (Stage 12.9w) the split's choice only while it shows (not ended, at work)
-    const when = !f.ended && f.atWork ? whenAtWork : "pause";
+    // (Stage 12.9w) the split's choice only while it shows (not ended, at work, not the main agent's at once)
+    const when = !f.ended && f.atWork && !f.toMain ? whenAtWork : "pause";
     const body: Record<string, unknown> = { key, text: words, when, ...(target.mine ? {} : { tellParent: tell }), ...(f.ended && !main ? { redo: redo || !f.opinion } : {}), ...(main ? { to: "main" } : {}) };
     const slot = `feedback:${parent}`;
     body.requestId = sendIdFor(storage(), slot, sendFingerprint(["feedback", key, words, when, body.redo ?? null, body.tellParent ?? null, main]), () => page.uuid() ?? crypto.randomUUID());
@@ -102,14 +113,14 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
   };
   const label = t("ag.f.label", { id: target.id || target.title });
   return (
-    <form className="amap-f" data-part="feedback-box" onSubmit={(e) => { e.preventDefault(); void send(false); }}>
+    <form className="amap-f" data-part="feedback-box" onSubmit={(e) => { e.preventDefault(); void send(f.toMain); }}>
       <label className="amap-f-l" htmlFor="amap-f-text">{label}</label>
       <textarea id="amap-f-text" className="amap-f-t" ref={box} rows={3} maxLength={FEEDBACK_MAX} value={text} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(false); } }} />
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(f.toMain); } }} />
       <p className="amap-f-line">{at}</p>
       {target.toolset === "read-only" ? <p className="amap-f-note">{t("ag.f.readOnly")}</p> : null}
       {target.fb?.open ? <p className="amap-f-note">{t("ag.f.waiting")}</p> : null}
-      {f.ended ? (
+      {f.toMain ? null : f.ended ? (
         <>
           {f.opinion ? (
             <div className="amap-seg amap-f-seg" role="group" aria-label={t("ag.f.endedLabel")}>
@@ -126,8 +137,8 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
         </div>
       ) : null}
       <div className="amap-f-row">
-        {target.mine ? null : <label className="amap-f-tell"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />{t("ag.f.tell")}</label>}
-        <button type="submit" className="btn btn-primary amap-f-send" disabled={sending || !text.trim()}>{t(f.ended && (redo || !f.opinion) ? "ag.f.sendRedo" : "ag.f.send")}</button>
+        {target.mine || f.toMain ? null : <label className="amap-f-tell"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />{t("ag.f.tell")}</label>}
+        <button type="submit" className={f.toMain ? "btn btn-primary amap-f-send amap-f-send--main" : "btn btn-primary amap-f-send"} disabled={sending || !text.trim()}>{t(f.toMain ? "ag.f.toMain" : f.ended && (redo || !f.opinion) ? "ag.f.sendRedo" : "ag.f.send")}</button>
       </div>
       {err ? (
         <div className="amap-f-err" role="alert">
