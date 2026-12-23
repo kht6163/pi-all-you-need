@@ -38,10 +38,13 @@ export type SessionEnv = {
 
 type Item = { type?: string; queued?: boolean; mode?: string; live?: boolean; status?: string };
 
-/** Whether the log already shows progress (a streaming answer, a running tool): the working row then says "Working…". */
+/** Whether the log already shows progress (a streaming answer, a running tool): the working row then says "Working…".
+ * (Stage 13.0e) A round's calls run one at a time, the others pending below the running one: those are looked past. */
 export function progressShown(items: readonly Item[]): boolean {
-  const last = items[items.length - 1];
-  return !!last && ((last.type === "assistant" && !!last.live) || (last.type === "tool" && last.status === "running"));
+  let i = items.length - 1;
+  while (i >= 0 && items[i]!.type === "tool" && items[i]!.status === "pending") i--;
+  const last = items[i];
+  return !!last && ((last.type === "assistant" && !!last.live && i === items.length - 1) || (last.type === "tool" && last.status === "running"));
 }
 
 export function createSession(store: StoreApi<SessionState>, env: SessionEnv) {

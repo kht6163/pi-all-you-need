@@ -124,6 +124,10 @@ describe("take (app.js render's data part)", () => {
 
   test("progressShown: a streaming answer or a running tool last", () => {
     expect([progressShown([]), progressShown([{ type: "assistant", live: true }]), progressShown([{ type: "tool", status: "running" }]), progressShown([{ type: "tool", status: "done" }]), progressShown([{ type: "assistant" }])]).toEqual([false, true, true, false, false]);
+    // (Stage 13.0e) of a round's calls one runs, the others wait below it: still a running tool; none running yet, or the
+    // running one before another answer: not
+    const tool = (status: string) => ({ type: "tool", status });
+    expect([[tool("running"), tool("pending")], [tool("done"), tool("running"), tool("pending"), tool("pending")], [tool("done"), tool("pending")], [tool("running"), { type: "assistant" }, tool("pending")]].map(progressShown)).toEqual([true, true, false, false]);
   });
 });
 
