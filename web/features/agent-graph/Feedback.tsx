@@ -2,7 +2,9 @@
 // of its detail (Detail.tsx), a lazy chunk of its own. "Feedback on <id>": the words (FEEDBACK_MAX), one sentence saying
 // who gets them and when ("<name> gets it after its current tool call" — at work; "… now, in a new turn" — at rest; Stage
 // 12.9y: my own step's receiver is named the main agent — its at work is the session's, not the node's —, handed
-// work's its owner's name, a node with no session yet "its agent"), at work only
+// work's its owner's name, a node with no session yet "its agent"; Stage 12.9z: the name a short one, the detail's and the
+// preview's alike — the owner's, a workflow node's id —, and an owner not started yet says it cannot get it, the main
+// agent can: the server refuses it, Send it to the main agent shows), at work only
 // [At the next pause | When its work ends] (when "pause": a steer, "after": a followUp; Stage 12.9w: at rest no split —
 // it said a pause under a line saying at once — and "pause" sent, the server's default), "Tell the main agent too"
 // (handed work only; on by default, a person's decision 2026-12-14 — its answer goes to this session's agent too), and
@@ -36,12 +38,13 @@ export const TO_MAIN = new Set(["feedback_no_owner", "feedback_target_gone", "fe
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /** What the box says and sends for a card: who gets it, at work or not, ended, whether Opinion only may be chosen. */
-export function boxFacts(target: Pick<DetailTarget, "work" | "w" | "mine" | "peekName" | "peekKind" | "title" | "id">, sessionBusy: boolean) {
+export function boxFacts(target: Pick<DetailTarget, "work" | "w" | "mine" | "who" | "unstarted" | "peekKind">, sessionBusy: boolean) {
   const wfNode = target.work.startsWith("wf:") || target.peekKind === "workflow";
   const agent = target.work.startsWith("agent:");
   const ended = !agent && ENDED.has(target.w);
   const atWork = target.mine ? sessionBusy : AT_WORK.has(target.w);
-  return { ended, atWork, opinion: ended && !wfNode && target.w !== "dropped", name: target.mine ? "" : target.peekName || (agent ? target.title : "") };
+  // (Stage 12.9z) the receiver's short name, the detail's and the preview's alike (Body.tsx detailOf: not the preview's title)
+  return { ended, atWork, opinion: ended && !wfNode && target.w !== "dropped", name: target.mine ? "" : target.who || "", unstarted: !ended && !target.mine && !!target.unstarted };
 }
 
 export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; parent: string; onSent: () => void }) {
@@ -72,7 +75,7 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
   }, [quote, key]);
 
   const who = target.mine ? t("ag.f.whoMain") : f.name ? t("ag.f.who", { name: f.name }) : t("ag.f.whoOwner");
-  const at = t(f.ended ? (redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? (whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : "ag.f.atNow", { who });
+  const at = t(f.ended ? (redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.unstarted ? "ag.f.atUnstarted" : f.atWork ? (whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : "ag.f.atNow", { who });
   const send = async (main: boolean) => {
     const words = text.trim();
     if (!words || sending || !parent) return;

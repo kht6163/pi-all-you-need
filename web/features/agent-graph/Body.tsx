@@ -473,6 +473,8 @@ function childMeta(state: any, id: string | undefined): { model?: string; toolse
   return { ...(model ? { model } : {}), ...(toolset ? { toolset } : {}) };
 }
 
+/** A workflow node's states before it starts (src/workflows.ts send: feedback_node_not_started). */
+const PENDING = new Set(["pending", "queued"]);
 /** (Stage 12.2f) The detail's facts of card `k` (its data-f key) in the map; undefined: no such card now. */
 function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress>, fbs: Record<string, MapFeedback>, now: number, state: any, reo: Record<string, number>, jobs: MapJob[] | null): DetailTarget | undefined {
   if (k.startsWith("todo/")) {
@@ -484,8 +486,12 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
     // (Stage 12.4b, D632) its band's cards in the order drawn (its groups, every fold open), its level in its chain
     const drawn = groupsOrder(band);
     const order = drawn.ids.map((id) => `todo/${id}`);
+    // (Stage 12.9z) its receiver's short name — the chip's owner, a workflow's node by its id —, and whether it has started:
+    // a child not started (none of that name), a workflow not run, its node pending (src/features/feedback.ts find refuses them)
+    const unstarted = (f.o.kind === "subagent" || f.o.kind === "team") ? !f.child : f.o.kind === "workflow" ? !f.run || (!!f.rn && PENDING.has(f.rn.state)) : false;
     return {
       k, work: `todo:${c.node.id}`, id: c.node.id, title: c.node.title, w: f.w, word: f.word, time: f.time, chip: f.chip, waits: f.waits, level: drawn.level[c.node.id] ?? 0, order,
+      ...(f.o.kind === "me" ? {} : { who: f.rn ? f.rn.id : f.o.name, ...(unstarted ? { unstarted } : {}) }),
       ...(f.sid ? { sid: f.sid, peekName: f.peekName, peekKind: f.o.kind } : {}), p: f.p, fb: f.fb, mine: f.o.kind === "me", ...(reo[c.node.id] ? { reopened: reo[c.node.id] } : {}),
       ...(f.rn?.model ? { model: f.rn.model.slice(f.rn.model.lastIndexOf("/") + 1) } : {}), ...(f.rn?.toolset ? { toolset: f.rn.toolset } : {}), ...childMeta(state, f.child?.id),
       ...(f.rn && f.run && f.rn.retryable && (f.rn.state === "failed" || f.rn.state === "stopped") ? { retry: { run: f.run, node: f.rn.id } } : {}),
@@ -497,7 +503,7 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
     const f = agentFacts(t, c, prog, fbs, now);
     return {
       k, work: `agent:${c.kind}:${c.id}`, id: "", title: c.name, w: f.w, word: f.word, time: f.time, chip: f.chip, waits: [], level: 0, order: m.agents.map((x) => `agent/${x.id}`),
-      sid: c.id, peekName: c.name, peekKind: c.kind, p: f.p, fb: f.fb, mine: false, ...childMeta(state, c.id),
+      sid: c.id, peekName: c.name, peekKind: c.kind, who: c.name, p: f.p, fb: f.fb, mine: false, ...childMeta(state, c.id),
     };
   }
   for (const r of [...Object.values(m.under), ...m.live, ...m.ended]) {
@@ -508,7 +514,7 @@ function detailOf(t: T, k: string, m: AgentMap, prog: Record<string, MapProgress
     return {
       k, work: `wf:${r.id}:${n.id}`, id: n.id, title: t("wf.card", { name: r.name || r.id }), w: n.state, word: f.word, time: f.time,
       chip: <span className="amap-by"><Icon name="activity" cls="amap-bi" /><span className="amap-byn">{t("wf.card", { name: r.name || r.id })}</span></span>,
-      waits: n.dependsOn, level: n.wave || 0, order: bandOrder(nodes, (id) => `${r.id}/${id}`),
+      waits: n.dependsOn, level: n.wave || 0, order: bandOrder(nodes, (id) => `${r.id}/${id}`), who: n.id, ...(PENDING.has(n.state) ? { unstarted: true } : {}),
       ...(n.sessionId ? { sid: n.sessionId, peekName: `${r.name || r.id} · ${n.id}`, peekKind: "workflow" } : {}), p: f.p, fb: f.fb, mine: false,
       ...(f.model ? { model: f.model } : {}), ...(n.toolset ? { toolset: n.toolset } : {}),
       ...(n.retryable && (n.state === "failed" || n.state === "stopped") ? { retry: { run: r, node: n.id } } : {}),

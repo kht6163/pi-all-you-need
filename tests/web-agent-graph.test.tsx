@@ -122,15 +122,21 @@ describe("the agent map pane", () => {
     const KO_RUN = ["ag.follow", "ag.sum.working", "ag.lg.working", "ag.lg.d.working", "ag.nowTitle", "board.working", "board.agents.working", "branch.busy",
       "err.sessions_busy", "live.working", "cleanup.stayed", "cleanup.orphansBusy", "cleanup.orphanBusy", "cleanup.tmpBusy", "composer.busySteer",
       "composer.busyFollowUp", "composer.busyInterrupt", "queue.groupLabel", "pip.working", "err.project_busy", "err.push_busy", "rn.open", "rn.openCount",
-      "rn.sub", "rn.busy", "rn.linked", "rn.linkedNote", "rn.workingOn", "rn.tabAtWork", "sched.lead", "sessions.working", "sessions.linked",
+      "rn.sub", "rn.busy", "rn.linked", "rn.linkedNote", "rn.tabAtWork", "sched.lead", "sessions.working", "sessions.linked",
       "sessions.line.team", "settings.general.lede", "keys.sendOther", "keys.stop", "sa.status.working", "sa.count.working", "sa.ovCounts", "sa.segActive",
       "sa.noneActive", "lp.working", "lp.agentsAria", "sb.atWork", "sb.tileLabel", "sb.working", "team.deleteBusy", "team.status.working", "status.working",
-      "drain.sessions", "err.session_busy"];
-    const OLD = /작업 ?중|일하는 (중|곳)/;
+      "drain.sessions", "err.session_busy",
+      // (Stage 12.9z) the ones 12.9x's search missed: the settings' busy hints beside queue.groupLabel, a tool's state, …
+      "settings.busyHint", "general.busyModeHint", "settings.foldActivityHint", "pip.suggest.follow", "trace.running", "delete.confirmBusy", "trash.lost"];
+    const OLD = /작업 ?중|일하는 (중|곳|동안|세션들)|작업하는 중|진행 중인 작업/;
+    // (Stage 12.9z) not a state word: a message is not run (rn.workingOn); the shortcut's sentence breaks after its condition;
+    // a to-do's progress keeps 진행 (todo.live.doing, todo.jobsRun)
+    expect([L.ko["rn.workingOn"], L.ko["keys.sendOther"].startsWith("실행 중에 반대 방식으로 보내기"), L.ko["trace.running"], L.ko["todo.live.doing"], L.ko["todo.jobsRun"]])
+      .toEqual(["처리 중인 메시지", true, "실행 중", "진행", "작업 {count}개 진행 중"]);
     expect([KO_RUN.filter((k) => L.ko[k].split("실행 중").length !== 2 || OLD.test(L.ko[k])), Object.keys(L.ko).filter((k) => OLD.test(L.ko[k]) && !(k in KO_KEEP)),
       Object.keys(KO_KEEP).filter((k) => !L.ko[k].includes(KO_KEEP[k]!)), ["ag.jobEnded", "ag.jobNotShown", "todo.jobOpen", "bg.title"].filter((k) => !L.ko[k].includes("작업")),
-      ["en", "ja", "zh-CN"].map((l) => [L[l]["status.working"], L[l]["sa.status.working"], L[l]["ag.sum.working"]])])
-      .toEqual([[], [], [], [], [["Working", "Working", "Working {count}"], ["作業中", "作業中", "実行中 {count}"], ["运行中", "工作中", "运行中 {count}"]]]);
+      ["en", "ja", "zh-CN"].map((l) => [L[l]["status.working"], L[l]["sa.status.working"], L[l]["ag.sum.working"], L[l]["trace.running"]])])
+      .toEqual([[], [], [], [], [["Working", "Working", "Working {count}", "running"], ["作業中", "作業中", "実行中 {count}", "実行中"], ["运行中", "工作中", "运行中 {count}", "运行中"]]]);
     // (Stage 12.9v) the shared words too (a person's decision: the workflow card's state words change with them; the
     // background tasks' name bg.title and en.js stay): a workflow's running is ko 실행 중, ja 実行中, zh-CN 运行中 — not the
     // job word (ko 작업, ja 作業) nor zh-CN's piece of work (工作); ja·zh-CN's map working keys say the same word (W8 above)

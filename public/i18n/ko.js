@@ -226,8 +226,9 @@
     "ag.f.atPause": "{who} 지금 도구 호출 뒤 받아요",
     "ag.f.atAfter": "{who} 지금 일이 끝난 뒤 받아요",
     "ag.f.atNow": "{who} 바로 새 턴으로 받아요",
-    "ag.f.atRedo": "{who} 노드를 다시 열고 같은 세션에서 다시 해요",
+    "ag.f.atRedo": "노드가 다시 열리고 {who} 같은 세션에서 다시 해요",
     "ag.f.atOpinion": "{who} 의견만 받아요 — 상태는 그대로예요",
+    "ag.f.atUnstarted": "{who} 아직 시작하지 않아 받지 못해요 — 메인 에이전트에게 보낼 수 있어요",
     "ag.f.pause": "도구 호출 뒤에",
     "ag.f.after": "일이 끝나면",
     "ag.f.whenLabel": "전달 시점",
@@ -848,7 +849,7 @@
     "settings.thinkingShow": "보이기", // SHORT
     "settings.thinkingHide": "숨기기", // SHORT
     "settings.foldActivity": "활동 접어 두기",
-    "settings.foldActivityHint": "생각과 도구 호출은 직접 열 때까지 한 줄로 접혀 있어요. 에이전트가 작업하는 중에도 마찬가지예요.",
+    "settings.foldActivityHint": "생각과 도구 호출은 직접 열 때까지 한 줄로 접혀 있어요. 에이전트가 실행 중일 때도 마찬가지예요.",
     "code.copyFailed": "복사 실패", // SHORT
     "code.fold": "접기", // SHORT
     "code.expand": "{count, plural, other {전체 #줄 보기}}",
@@ -2829,7 +2830,7 @@
     "pip.welcome": "PiP가 세션들을 돌봐요: 세션을 읽고, 새로 시작하고, 메시지를 보내고, 지켜보다가 끝나면 알려 줘요. 평소 말로 부탁하거나 세션을 #번호로 불러 주세요.",
     "pip.suggest.status": "내 세션들은 지금 뭘 하고 있나요?",
     "pip.suggest.start": "내 프로젝트에서 실패하는 테스트를 고치는 세션을 시작해 주세요",
-    "pip.suggest.follow": "일하는 세션들이 끝나면 알려 주세요",
+    "pip.suggest.follow": "실행 중인 세션들이 끝나면 알려 주세요",
     "pip.steps": "{count}단계",
     "pip.stepsFailed": "{count}개 실패",
     "pip.tool.sessions": "세션 목록",
@@ -3679,7 +3680,7 @@
     "rn.stop": "중지",
     "rn.stopTitle": "{title}의 실행 중지",
     "rn.stopFailed": "중지하지 못했어요: {error}",
-    "rn.workingOn": "실행 중인 메시지",
+    "rn.workingOn": "처리 중인 메시지",
     "rn.scheduled": "예약 메시지",
     "rn.once": "한 번",
     "rn.schedMore": "예약 {count}개 더",
@@ -3913,7 +3914,7 @@
     "archive.undo": "실행 취소", // SHORT
     "delete.title": "세션을 삭제할까요?",
     "delete.confirm": "\"{title}\" 세션을 삭제할까요? 휴지통으로 가서 7일 동안 복원할 수 있고(설정 > 프로젝트 > 휴지통), 그 뒤 영구 삭제돼요.",
-    "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 진행 중인 작업은 중지돼요. 휴지통으로 가서 7일 동안 복원할 수 있고(설정 > 프로젝트 > 휴지통), 그 뒤 영구 삭제돼요.",
+    "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 실행 중인 작업은 중지돼요. 휴지통으로 가서 7일 동안 복원할 수 있고(설정 > 프로젝트 > 휴지통), 그 뒤 영구 삭제돼요.",
     "delete.failed": "삭제하지 못했어요: {error}",
     "session.deleted": "이 세션은 삭제되었어요.",
 
@@ -3961,8 +3962,8 @@
     "theme.light": "라이트", // SHORT
     "theme.dark": "다크", // SHORT
     "theme.system": "시스템", // SHORT
-    "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
-    "general.busyModeHint": "에이전트가 일하는 동안 보낸 메시지를 언제 전달할지 정해요: 지금 반영(지금 단계 뒤) 또는 끝나고(작업이 끝난 뒤). 대기 중인 메시지는 입력창의 칩에서 하나씩 바꿀 수 있고, Alt+Enter는 반대로 보내요.",
+    "settings.busyHint": "에이전트가 실행 중일 때 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "general.busyModeHint": "에이전트가 실행 중일 때 보낸 메시지를 언제 전달할지 정해요: 지금 반영(지금 단계 뒤) 또는 끝나고(작업이 끝난 뒤). 대기 중인 메시지는 입력창의 칩에서 하나씩 바꿀 수 있고, Alt+Enter는 반대로 보내요.",
     "settings.restart": "서버 다시 시작",
     "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요. .env나 serve 옵션을 바꾼 것은 들어가지 않아요. 그럴 때는 piayn을 멈추고(Ctrl+C) 다시 실행하세요.",
     "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. 서비스 관리자(Linux는 systemd, macOS는 launchd)가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull; bun install은 필요하면 알아서 실행돼요)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요. 바뀐 .env도 다시 읽어요. serve 옵션은 서비스의 것이라 piayn service install로 바꿔요.",
@@ -4034,7 +4035,7 @@
     "keys.find": "세션에서 찾기",
     "keys.send": "보내기",
     "keys.newline": "줄 바꾸기",
-    "keys.sendOther": "실행 중 반대 방식으로 보내기: 기본이 지금 반영이면 끝나고, 끝나고면 지금 반영으로",
+    "keys.sendOther": "실행 중에 반대 방식으로 보내기: 기본이 지금 반영이면 끝나고, 끝나고면 지금 반영으로",
     "keys.commands": "명령 (입력창 맨 앞에서)",
     "keys.mention": "파일이나 폴더 언급",
     "keys.history": "빈 입력창에서: 전에 보낸 메시지",
@@ -4930,13 +4931,13 @@
 
     // ---- trace
     // (Stage 9.9d, D467) a Trace row's result, a group's step count (the verb is the tool's own name, Stage 12.1t D620)
-    "trace.running": "진행 중", // SHORT
+    "trace.running": "실행 중", // SHORT
 
     // ---- trash
     "trash.title": "휴지통",
     "trash.close": "닫기",
     "trash.lead": "지운 세션은 {days, plural, other {#일}} 동안 여기 있어요. 복원하면 기록·워크트리 폴더·올린 파일이 돌아와요. 그 뒤에는(또는 영구 삭제하면) 워크트리 폴더(브랜치는 남아요)와 올린 파일이 지워지고, 기록은 다음 서버 시작 때 데이터베이스에서 지워져요.",
-    "trash.lost": "복원해도 삭제할 때 멈춘 것은 돌아오지 않아요: 진행 중인 작업과 대기 메시지, 예약, 백그라운드 작업, PR 감시, 웹훅, 세션 사용 한도.",
+    "trash.lost": "복원해도 삭제할 때 멈춘 것은 돌아오지 않아요: 실행 중인 작업과 대기 메시지, 예약, 백그라운드 작업, PR 감시, 웹훅, 세션 사용 한도.",
     "trash.loading": "휴지통을 살펴보는 중…",
     "trash.loadFailed": "휴지통을 볼 수 없어요: {error}",
     "trash.none": "휴지통이 비어 있어요.",

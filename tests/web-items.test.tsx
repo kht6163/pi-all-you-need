@@ -234,7 +234,8 @@ describe("folding cards", () => {
     // Korean: the same names (no 고침 / 실행); the state word still translated
     await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
     expect([e, b, r, w].map((n) => n!.querySelector(".verb")!.textContent)).toEqual(["edit", "bash", "bash", "web_search"]);
-    expect(r!.querySelector("summary > span.r")!.textContent).toBe("진행 중");
+    // (Stage 12.9z) ko's one word for running, a tool's too (the verb is the tool's name, so no "실행 … 실행 중")
+    expect(r!.querySelector("summary > span.r")!.textContent).toBe("실행 중");
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     // no card: the row has no frame, face or radius of its own; a failure is its word, not a red frame
     for (const p of ["border", "border-width", "border-style", "background", "background-color", "border-radius", "box-shadow"]) expect([p, cssValues(null, ".tool", p)]).toEqual([p, []]);

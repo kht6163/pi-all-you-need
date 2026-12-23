@@ -206,6 +206,7 @@
     "ag.f.atNow": "{who} gets it now, in a new turn",
     "ag.f.atRedo": "{who} redoes it: the node reopens, in the same session",
     "ag.f.atOpinion": "{who} gets your opinion only; the state stays",
+    "ag.f.atUnstarted": "{who} has not started, so it cannot get it yet — you can send it to the main agent",
     "ag.f.pause": "At the next pause",
     "ag.f.after": "When its work ends",
     "ag.f.whenLabel": "When it arrives",
