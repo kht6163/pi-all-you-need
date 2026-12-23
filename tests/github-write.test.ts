@@ -24,6 +24,7 @@ import { githubRunners, prWatchOptions } from "../src/features/pr-watch.ts";
 import { flat } from "../src/memory.ts";
 import { createPrLookup, PrWatchRefused } from "../src/pr-lookup.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ghwrite-");
@@ -327,6 +328,7 @@ describe("checkCommentBody (what a comment may say)", () => {
   });
 
   test("hidden characters (no state between calls), hidden markup, images, secrets, mentions (user decision 2: refused everywhere, e-mail addresses are not mentions)", () => {
+    maskingOn();
     // stateless: a refusal never makes the next call skip its scan (memory.ts's INVISIBLE is global; this one is not)
     expect([code(`${"a".repeat(3000)}​.`), code("‮evil"), code("‮evil")]).toEqual(['prc_hidden {"cp":"U+200B"}', 'prc_hidden {"cp":"U+202E"}', 'prc_hidden {"cp":"U+202E"}']);
     expect([code("a\tb\nc"), code("tag\u{E0041}"), code("blankㅤ"), code("vs️"), code("pua"), code("cn͸"), code("nul\0"), code("lone \ud800")])

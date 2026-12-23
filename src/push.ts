@@ -43,7 +43,7 @@ import type { BranchFolder } from "./features/branches.ts";
 import { ghArgs, GhError, parseRemote, refHost, said, sameRepo, type Gh } from "./github.ts";
 import { dropRefsInput, gitHostArgs, HEX40, isPushBranch, MIRROR_CONFIG, mirrorState, ownFolder, PUSH_MIRROR_MAX, PushError, quarantinePack, type GitHost, type GitResult } from "./git-host.ts";
 import { writeFileAtomic } from "./home.ts";
-import { checkSecrets, maskAll, maskExec, maskSecrets } from "./mask.ts";
+import { checkSecrets, maskAll, maskExec, maskingOn, maskSecrets } from "./mask.ts";
 import { git as projectGit, type RunResult } from "./project-runner.ts";
 import { LEGACY_DEFAULT_ID, PROJECT_ID } from "./projects.ts";
 import { RollingWindow } from "./rate.ts";
@@ -80,6 +80,8 @@ export const CI_REFUSED = /^\.github(?:$|\/(?:workflows|actions)(?:$|\/))/;
 export const CI_WARNED = /^(?:\.github(?:\/|$)|\.husky(?:\/|$)|\.devcontainer(?:\/|$)|\.gitmodules$|\.vscode\/tasks\.json$)/; // (no `.`: a path may hold a line break)
 /** A GitHub token's shape (review P6: refused even when it is not a known one). */
 export const GITHUB_TOKEN_SHAPE = /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])/;
+/** A GitHub token's shape in `text` while masking is on (Stage 13.0g, src/mask-switch.ts; off: never). */
+export const githubTokenIn = (text: string): boolean => maskingOn() && GITHUB_TOKEN_SHAPE.test(text);
 const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1\n");
 /** A .gitattributes line asking for Git LFS. */
 export const LFS_ATTR = /filter\s*=\s*lfs\b/;
@@ -653,7 +655,7 @@ export function createPush(d: PushDeps): Push {
       if (attrs.has(id) && LFS_ATTR.test(text)) { refusal ??= refuse(PushError, "push_lfs", "the commits use Git LFS: push them from a terminal with git-lfs", { status: 409, params: { where: [where(id)] } }); return; }
       const c = checkSecrets(text);
       if (c === "unscannable") { refusal ??= refuse(PushError, "push_unscannable", "an object could not be scanned for secrets", { status: 422, params: where(id) }); return; }
-      if (c === "secret" || GITHUB_TOKEN_SHAPE.test(text)) { if (secrets.length < 20) secrets.push(where(id)); return; }
+      if (c === "secret" || githubTokenIn(text)) { if (secrets.length < 20) secrets.push(where(id)); return; }
       if (await secretLike(text)) { if (warnings.filter((w) => w.kind === "secret_like").length < 20) warnings.push({ kind: "secret_like", ...where(id) }); }
     };
     const consume = async (chunk: Uint8Array): Promise<boolean> => {
@@ -924,6 +926,7 @@ export function createPush(d: PushDeps): Push {
 
 /** A pattern-shaped secret (sk-…, ghp_…, a JWT, a bearer header, a URL password): a warning to acknowledge. */
 async function secretLike(text: string): Promise<boolean> {
+  if (!maskingOn()) return false; // (Stage 13.0g) the checks follow the switch "secret-masking"
   // in windows (maskSecrets is linear but a 10 MiB blob in one go blocks the server for seconds), overlapping by more
   // than any pattern's match
   const W = 1024 * 1024, OVER = 8192;

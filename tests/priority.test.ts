@@ -12,6 +12,7 @@ import { FAILURE_TEXT, lastRunFailure, linkedAtWork, linkParent } from "../src/f
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { callCount, names as codeNames } from "./helpers/ast-names.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
@@ -23,6 +24,7 @@ require("./helpers/i18n.ts");
 
 describe("pure parts", () => {
   test("lastRunFailure (4.7l: pi.live.runFailure): why (masked, cut); not a stop, a reset, nothing to answer, a resent limit, a run going", () => {
+    maskingOn();
     const rf = (reason: string, detail?: string, run?: object) => ({ ...(run ? { run } : {}), runFailure: { taskId: 1, inputs: [], reason, ...(detail !== undefined ? { detail } : {}) } });
     expect(lastRunFailure(rf("model_error", "500 boom\nagain"))).toBe("500 boom again");
     expect(lastRunFailure(rf("model_error"))).toBe("the model failed");

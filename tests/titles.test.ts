@@ -18,6 +18,7 @@ import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { loadLib, missingKeys } from "./helpers/source.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -166,6 +167,7 @@ describe("the title request in the agent", () => {
   }, 60000);
 
   test("a reply that is no title, or cut off: the first title stays; a secret in the reply is masked", async () => {
+    maskingOn();
     for (const [name, word] of [["prose", "STUB_TITLE_PROSE"], ["cut", "STUB_TITLE_CUT"]]) {
       await withAgent(name, async (agent, c, o) => {
         const text = `${LONG} ${word}`;
@@ -255,7 +257,8 @@ describe("over HTTP", () => {
   const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: s!.base, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
   test("the setting: GET /api/models, POST /api/settings/titles; then a first answer brings `event: title`", async () => {
-    s = await startServer({ home, env: SERVER_ENV });
+    maskingOn();
+    s = await startServer({ home: maskingOn(home), env: SERVER_ENV });
     expect((await call("/api/models")).j.autoTitles).toBe(false);
     for (const [body, status] of [[{}, 400], [{ on: "yes" }, 400], ["null", 400]] as const) expect((await post("/api/settings/titles", body)).status).toBe(status);
     expect((await call("/api/settings/titles")).status).toBe(405);

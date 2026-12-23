@@ -16,6 +16,7 @@ import { ProjectRunners } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { copyRepo, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-commit-");
@@ -170,6 +171,7 @@ describe("a commit of the checked paths", () => {
   }, 30_000);
 
   test("refusals: a filter (LFS), a known secret / a token shape, a secret-like warning to acknowledge, a nested repository, bad requests", async () => {
+    maskingOn();
     const R = repo("refuse");
     writeFileSync(join(R, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
     hostGit(R, ["add", ".gitattributes"]); hostGit(R, ["commit", "-qm", "attrs"]);
@@ -398,6 +400,7 @@ describe("the security review's fixes (SR1, Stage 9.9e-fix)", () => {
 
 describe("the message, the author, the notes (unit)", () => {
   test("checkMessage: line ends, trailing blanks, empty, too long, control characters, a secret", () => {
+    maskingOn();
     expect(checkMessage("\n\nSubject  \r\n\r\nbody line \t\n\n\n")).toEqual({ message: "Subject\n\nbody line\n", subject: "Subject" });
     const code = (m: unknown) => { try { checkMessage(m); return "ok"; } catch (e: any) { return `${e.status} ${e.code}`; } };
     expect(code("")).toBe("400 commit_message_empty");

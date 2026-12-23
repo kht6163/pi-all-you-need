@@ -20,6 +20,7 @@ import { SubagentsDoc } from "../src/subagents.ts";
 import { TeamDoc } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { piaynCli, startServer, type Srv } from "./helpers/server.ts";
 
@@ -43,6 +44,7 @@ const one = (name: string, args: unknown, text: string, o: Parameters<typeof res
 
 describe("pure parts", () => {
   test("clipText: masked whole, one line, cut with … and never through a surrogate pair", () => {
+    maskingOn();
     expect(clipText(`a\n  b ${SECRET}`)).toBe("a b [REDACTED]");
     const long = clipText("x".repeat(RUNNING_TEXT + 50));
     expect([long.length, long.endsWith("…")]).toEqual([RUNNING_TEXT, true]);
@@ -57,6 +59,7 @@ describe("pure parts", () => {
     expect([...scheduledSessions(undefined)]).toEqual([]);
   });
   test("promptOf: the newest user message (typed, with attachments, a schedule's or PiP's without the prefix), masked; a goal check's passed over", () => {
+    maskingOn();
     expect(promptOf([other(5), user(4, `fix it ${SECRET}`, 77), user(3, "older")])).toEqual({ text: "fix it [REDACTED]", at: 77 });
     expect(promptOf([user(6, [{ type: "text", text: "the goal check says" }]), user(5, "typed")])!.text).toBe("typed");
     expect(promptOf([user(7, [{ type: "text", text: "[scheduled] [via PiP] check the build" }, { type: "image" }], 0, "piayn.user")])).toEqual({ text: "check the build" });
@@ -110,6 +113,7 @@ describe("(Stage 10.8i, D536) the steps: stepsOf over a page of entries", () => 
   });
 
   test("secrets: the target masked before it is cut (80 characters); no output text in a step", () => {
+    maskingOn();
     const plain = `plainsecret${TAG}0123456789`;
     registerSecret(plain);
     const cmd = `curl -H 'Authorization: Bearer abcdefgh.ijklmnop.qrstuvwx' 'https://u:pw1234567@x.example/?token=zzz' ${SECRET} ${plain}`;
@@ -184,6 +188,7 @@ describe("the reader (a fake harness)", () => {
   });
 
   test("who is listed and in what order; what each row says; masked; schedules soonest first", async () => {
+    maskingOn();
     const b = await reader().board();
     expect(b.sessions.map((s) => s.id)).toEqual(["9", "1", "2", "4", "8", "3"]);
     const by = Object.fromEntries(b.sessions.map((s) => [s.id, s]));
@@ -230,6 +235,7 @@ describe("the reader (a fake harness)", () => {
   });
 
   test("(10.8i, D536) a busy row's steps from the page its message is read from (no read more); a linked row's working children's newest step by name, three at most", async () => {
+    maskingOn();
     const was = entries["1"]!;
     entries["1"] = [res(15, "b1", "bash", " 3 pass\n"), asst(14, [["b1", "bash", { command: `bun test ${SECRET}` }]]), ...was];
     const rec = (sessionId: string) => ({ sessionId, reported: [], spawnedAt: 1, askedAt: 5 });
@@ -273,6 +279,7 @@ describe("the reader (a fake harness)", () => {
   });
 
   test("the last message: read once while the newest entry stays; found again past a long run; gone once the session stops", async () => {
+    maskingOn();
     const r = reader({ sessions: 2 });
     reads = 0;
     expect((await r.board()).sessions[1].prompt!.text).toBe("do the thing [REDACTED]");
@@ -318,6 +325,7 @@ describe("over HTTP (token mode)", () => {
   });
 
   test("a busy session with its message and folder, an idle one with its schedule; Stop and cancel take them off", async () => {
+    await maskingOn(s, { authorization: `Bearer ${token}` });
     const mk = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
     const idle = await mk(), busy = await mk();
     const sch = await c.post(`/api/sessions/${idle}/schedules`, { when: `every 2h check the build ${SECRET}`, zone: "America/New_York" });

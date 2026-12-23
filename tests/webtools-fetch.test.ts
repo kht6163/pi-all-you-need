@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { networkInterfaces } from "node:os";
 import { cleanEnv } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { registerSecret } from "../src/mask.ts";
 import { webNet, netAllows } from "../src/webtools/limits.ts";
 import { checkWebUrl, plainTextUrl, webGet, WebFailure } from "../src/webtools/net.ts";
@@ -71,6 +72,7 @@ const deps = (more: object = {}) => ({ net: () => webNet(env()), cache: new WebC
 
 describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
   test("an HTML page: fenced Markdown with its head, masked, the fence unbreakable; the request's headers; the card's details", async () => {
+    maskingOn();
     const r = await webFetch({ url: at("/page") }, deps());
     expect(r.isError).toBeUndefined();
     expect(r.text).toStartWith(`<web-page url="${at("/page")}" status="200" type="text/html" via="http" chars="0-`);

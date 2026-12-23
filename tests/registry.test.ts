@@ -14,6 +14,7 @@ import { buildRegistry, DIRECTORY_CACHE_MS, directoryCacheMs, isSignInRefusal, m
 import { createStubProviders } from "../src/stub-models.ts";
 import { registerCredentialSecrets } from "../src/credentials.ts";
 import { cleanEnv } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -50,6 +51,7 @@ describe("buildRegistry", () => {
   });
 
   test("an env key from the auth context shows as source env and is registered for masking", async () => {
+    maskingOn();
     const key = rnd("gsk_env"), project = rnd("my-gcp-project-config");
     const m = buildRegistry({ store: new InMemoryCredentialStore(), authContext: fakeCtx({ GROQ_API_KEY: key, GOOGLE_CLOUD_PROJECT: project }) });
     expect(containsKnownSecret(key)).toBe(false);
@@ -62,6 +64,7 @@ describe("buildRegistry", () => {
   });
 
   test("api-key login goes through the file store, validated; a key with whitespace is refused (bad_answer)", async () => {
+    maskingOn();
     const store = new FileCredentialStore(join(tmp(), "credentials.json"));
     const m = buildRegistry({ store, authContext: fakeCtx() });
     const key = rnd("gsk_login");
@@ -88,6 +91,7 @@ describe("stream hook (choke point 3)", () => {
   }
 
   test("registers the request apiKey, secret-looking header values (with and without scheme) and secret-named env values", async () => {
+    maskingOn();
     const { p, seen } = recorder();
     const w = wrapProvider(p as any);
     const apiKey = rnd("reqkey"), hdr = rnd("hdrtok"), envSecret = rnd("envtok"), plain = rnd("acct");
@@ -98,6 +102,7 @@ describe("stream hook (choke point 3)", () => {
   });
 
   test("through the registry: an explicit request apiKey reaches the hook (never the store) and is registered", async () => {
+    maskingOn();
     const { p, seen } = recorder();
     const m = buildRegistry({ store: new InMemoryCredentialStore(), authContext: fakeCtx(), extraProviders: [p as any] });
     const apiKey = rnd("override");
@@ -289,6 +294,7 @@ describe("ProviderDirectory", () => {
 
 describe("secret-named config values and refusal classification", () => {
   test("*_TOKEN_FILE / *_KEY_PATH values are paths, never registered; real token values still are", async () => {
+    maskingOn();
     const webId = `/var/run/secrets/${rnd("eks")}/token`, fed = `/etc/${rnd("fed")}/identity token`, keyPath = `/opt/${rnd("kp")}/key.pem`;
     const tok = rnd("sesstok"), reqTok = rnd("reqtok"), credTok = rnd("credtok");
     const ctx = maskingAuthContext(fakeCtx({ AWS_WEB_IDENTITY_TOKEN_FILE: webId, AWS_SESSION_TOKEN: tok, SOME_KEY_PATH: keyPath }));

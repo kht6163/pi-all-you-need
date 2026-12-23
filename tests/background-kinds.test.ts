@@ -14,6 +14,7 @@ import * as BGS from "../src/background.ts";
 import * as FBG from "../src/features/background.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { testRunner } from "./helpers/runner.ts";
 
@@ -55,6 +56,7 @@ describe("kinds of background task: units", () => {
   });
 
   test("BgOutput's observe gets the masked text as it goes into the log", () => {
+    maskingOn();
     const seen: string[] = [];
     const log = new BGS.OutputLog(join(tmp, "obs1"), "bgo1", 1 << 20);
     const out = new BGS.BgOutput(log, { push: () => {}, fail: (e) => { throw e; }, observe: (t: string) => seen.push(t) } as any);
@@ -80,6 +82,7 @@ describe("kinds of background task: units", () => {
   });
 
   test("a message of several splits at a kind's head line too; the card carries a kind and its detail", () => {
+    maskingOn();
     const text = "[background] Task bga1 exited with code 0 after 0s.\nx\n\n[background] Antigravity run bgb2 exited with code 0 after 1s.\ny";
     expect(text.split(BGS.BG_NEXT_PART)).toEqual(["[background] Task bga1 exited with code 0 after 0s.\nx", "[background] Antigravity run bgb2 exited with code 0 after 1s.\ny"]);
     const a = { task: "bga1", command: "echo a", status: "exited", code: 0, ms: 10, output: "a" };
@@ -150,6 +153,7 @@ describe("kinds of background task: on a project runner", () => {
   }, 20000);
 
   test("a bash command's record keeps its keys (no kind, no key); startArgv: its argv, env and folder, the kind's observer line by line (masked), the same key starts nothing new, readLines", async () => {
+    maskingOn();
     const t = make("one");
     tasks.push(t);
     const plain = await t.start("7", "echo plain", false);

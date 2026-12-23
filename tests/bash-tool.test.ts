@@ -14,6 +14,7 @@ import { BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC, bashTimeout, createSafe
 import { CODEMODE_TIMEOUT_MS, DEFAULT_CODE_MODE } from "../src/codemode.ts";
 import { registerSecret, setTokenHashSource } from "../src/mask.ts";
 import { utf8Length, windowCut } from "../src/ssh/remote-run.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 describe("bash timeout (Stage 3.9w2)", () => {
   test("the model's timeout when positive, else the default; never over the cap", () => {
@@ -172,6 +173,7 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
   const across = (v: string, over: number) => `${"x".repeat(30_000)}${v}${"y".repeat(LIMITS.maxBytes + 1 + over - v.length)}`;
 
   test("a known value across the byte cut: no part of its end is in the model's output (before: its last characters were)", async () => {
+    maskingOn();
     const raw = across(KNOWN, 10);
     expect(raw.length - windowCut(raw, LIMITS.maxBytes, LIMITS.maxLines)).toBe(LIMITS.maxBytes + 1); // the cut is inside it
     const { res, kept } = await run(windowed([raw]));
@@ -181,6 +183,7 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
   });
 
   test("a login token across the byte cut: the base64url run the window starts with goes (up to 42 characters)", async () => {
+    maskingOn();
     const token = `${"Tk9".repeat(14)}A`; // 43 characters ending in one a token may end in
     setTokenHashSource(() => new Uint8Array(createHash("sha256").update(token).digest()));
     try {
@@ -191,6 +194,7 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
   });
 
   test("a value with line breaks across the line cut: none of its lines (before: its last lines were)", async () => {
+    maskingOn();
     const pemLines = PEM.split("\n").length;
     const raw = `${Array.from({ length: 600 }, (_, i) => `row ${i}`).join("\n")}\n${PEM}\n${Array.from({ length: LIMITS.maxLines - 2 }, (_, i) => `after ${i}`).join("\n")}\n`;
     const cut = windowCut(raw, LIMITS.maxBytes, LIMITS.maxLines);
@@ -200,6 +204,7 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
   });
 
   test("(review) a skip with no text after it: the next text's start is judged as the window's start", async () => {
+    maskingOn();
     const { res } = await run([["x".repeat(100)], ["", { bytes: 30_000, newlines: 0, endsWithNewline: false }], [`${KNOWN.slice(6)} ${"y".repeat(100)}`]]);
     expect([parts(res.structuredOutput.output, KNOWN), res.structuredOutput.output]).toEqual([[], ` ${"y".repeat(100)}`]);
   });

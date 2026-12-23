@@ -17,6 +17,7 @@ import { archifyCall, finalizeOutput } from "../src/archify-tool.ts";
 import { maskClip, registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -42,6 +43,7 @@ describe("finalizeOutput (a finalize without a receipt)", () => {
   const MAX = 1024 * 1024;
   const old = (r: { stdout: string; stderr: string; truncated: boolean }) => maskClip(r.stdout + (r.stderr ? `\n${r.stderr}` : ""), 4000, { exec: true, end: true, ...(r.truncated ? { cut: "end" as const } : {}) });
   test("a cut stdout's end before stderr: the known value's start there goes (before: shown); else the old output", () => {
+    maskingOn();
     registerSecret(KNOWN, "archify test value");
     const r = { stdout: `${"o".repeat(MAX - 12)} ${KNOWN.slice(0, 11)}`, stderr: "finalize: failed\n", truncated: true };
     expect(old(r).includes(KNOWN.slice(0, 11))).toBe(true);

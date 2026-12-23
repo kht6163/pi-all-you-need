@@ -12,6 +12,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
@@ -53,6 +54,7 @@ describe("server: images on tool cards and toolResultImage", () => {
   });
 
   test("toolResultImage: the n-th image part, sniffed; refused when not this conversation's tool result, out of range, not an image, SVG, bad base64, too big, or holding a secret", async () => {
+    maskingOn();
     const leak = Buffer.concat([PNG, Buffer.from(SECRET)]);
     const conv = fakeConv([
       call(1, "c1", "a.png"),

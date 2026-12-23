@@ -18,6 +18,7 @@ import { registerSecret } from "../src/mask.ts";
 import { agyEnv, fakeAgyDir, fakeAgyRuns } from "./helpers/agy.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, stateOf, stubTools, waitReply, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -118,6 +119,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 60_000);
 
   test("refused before any card: a secret in the task, a folder outside the session's", async () => {
+    await maskingOn(s);
     // (a value piayn knows never reaches the tool: the harness blocks the call; agyTextRefusal checks it again)
     expect(await call({ action: "start", task: "Use the key @STUB_SECRET@ to deploy." }, { secret: true })).toContain("secret value");
     expect(await call({ action: "start", task: "Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789." })).toContain("a GitHub token");
@@ -128,6 +130,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
 
   let first = "", conversation = "";
   test("a run's card waits (asking); allowed: agy runs with the approved argv in the folder; its end message; output; list", async () => {
+    await maskingOn(s);
     const st = await call({ action: "start", task: "Look at the notes and report.", folder: "sub" }, { parks: true });
     const card = st.agyAsks[0];
     expect(card).toMatchObject({ action: "start", task: "Look at the notes and report.", folder: "sub", mode: "plan", sandbox: true, model: "gemini-4-flash" });
@@ -167,6 +170,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 60_000);
 
   test("(Stage 9.5m) the run view: the session's runs, a run's steps (fresh, then only what changed, the newest few), 404, 400", async () => {
+    await maskingOn(s);
     const runs = (await c.get(`/api/sessions/${sid}/antigravity`)).j.runs;
     expect(runs[0]).toMatchObject({ id: first, status: "exited", outcome: "exited with code 0", folder: "sub", mode: "plan", conversation, taskChars: 29 });
     const v = (await c.get(`/api/sessions/${sid}/antigravity/${first}/steps`)).j;
@@ -188,6 +192,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 30_000);
 
   test("declined on its card; a message in the chat instead", async () => {
+    await maskingOn(s);
     let st = await call({ action: "start", task: "Another look." }, { parks: true });
     expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: st.agyAsks[0].id, allow: false })).j).toEqual({ ok: true });
     st = await until("declined", () => state(), (x: any) => !x.busy && toolItems(x).at(-1)?.status === "done" && !x.agyAsks);
@@ -199,6 +204,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 60_000);
 
   test("resume: the same conversation (--conversation); stop: SIGINT, then it ends interrupted", async () => {
+    await maskingOn(s);
     expect((await c.post("/api/antigravity/settings", { approveEachRun: false })).j.approval).toBe("changed");
     await approve();
     const out = await call({ action: "resume", id: first, task: "Now write the summary. [fake:slow]" });
@@ -219,6 +225,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 60_000);
 
   test("agy runs in another permission mode than the approved one: stopped at once, the agent told", async () => {
+    await maskingOn(s);
     const out = await call({ action: "start", task: "Look. [fake:mode auto] [fake:slow]" });
     const rid = runId(out);
     const end = await endMessage(rid);
@@ -230,6 +237,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 60_000);
 
   test("a restart cuts a run off: at the next start it goes on in the same conversation, one message, no card", async () => {
+    await maskingOn(s);
     const out = await call({ action: "start", task: "A long job. [fake:slow]" });
     const rid = runId(out);
     await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);
@@ -254,6 +262,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
   }, 90_000);
 
   test("the fourth restart resume in a row is left to the agent: no run, the message says how to resume", async () => {
+    await maskingOn(s);
     const out = await call({ action: "start", task: "Another long job. [fake:slow]" });
     const rid = runId(out);
     await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);

@@ -15,6 +15,7 @@ import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, tool, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -115,6 +116,7 @@ describe("the pure parts", () => {
   });
 
   test("(Stage 11.0b) an old document's slot wait is read as no reason: op status says only how long it is queued, the view has no waitsFor; the other lines are as they were", () => {
+    maskingOn();
     const now = 20_000;
     const at = (n: Partial<WorkflowNode>): WorkflowNode => ({ wave: 1, attempt: 1, state: "queued", ...n }) as WorkflowNode;
     const old = at({ waitsFor: "slot" as any, queuedAt: 15_000 });

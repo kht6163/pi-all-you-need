@@ -31,6 +31,7 @@ import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUS
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { addRemote, branchOf, copyRepo, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { refuse } from "../src/refusal.ts";
 
@@ -279,6 +280,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   }, 60000);
 
   test("what the push carries: secrets refused, secret-like a warning, too large to scan, CI files, config files, LFS, a deployment-like name", async () => {
+    maskingOn();
     const sc = scenario("carry");
     const known = `piayn-known-secret-${TAG}-value`;
     registerSecret(known, "push test");

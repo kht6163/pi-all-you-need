@@ -29,6 +29,7 @@ import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, FORWARDS_PER_HOST, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { waitLog } from "./helpers/server.ts";
 import { fakeSsh, procArgs, procRunning, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
@@ -502,6 +503,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
   });
 
   test("a ProxyJump chain rebuilt as ProxyCommands (every hop with the fixed options); a failing hop fails the master; more than 4 hops or a hop it cannot rebuild: config_error with why (Stage 6.6u)", async () => {
+    maskingOn();
     const f = fakeSsh(tmp, { config: "Host target\n  HostName 192.0.2.30\n  ProxyJump j1,j2\nHost j1\n  HostName 192.0.2.31\nHost j2\n  HostName 192.0.2.32\nHost far\n  ProxyJump a,b,c,d,e\n" });
     const b = rig({}, { f });
     const r1 = await b.t.resolve({ dest: "target" });

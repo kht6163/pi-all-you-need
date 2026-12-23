@@ -8,6 +8,7 @@ import { maskAll } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
@@ -227,6 +228,7 @@ describe("Stage 2.2 provider", () => {
   });
 
   test("resolveKey: $VAR works; the stored-key reference reads the key file, only for its own address; plaintext / other refs refused", async () => {
+    maskingOn();
     const { resolveKey, STORED_KEY_REF } = await import("../src/models.ts");
     const kp = join(tmp, "s22-key");
     process.env.S22_KEY = "env-value-0123456789abcdef";
@@ -418,9 +420,10 @@ describe("Stage 2.2 provider", () => {
   }, 30000);
 
   test("server: starts without models.json, provider routes, save, model change and new address apply without restart, key never leaks", async () => {
+    maskingOn();
     const h = join(tmp, "s22-srv");
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "" } });
+    const s = await startServer({ home: maskingOn(h), host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "" } });
     const bodies: string[] = [];
     const call = async (path: string, init: RequestInit = {}) => { const r = await fetch(`${s.base}${path}`, init); const t = await r.text(); bodies.push(t); let j: any = {}; try { j = JSON.parse(t); } catch {} return { status: r.status, j }; };
     const O = { origin: s.base }, OJ = { ...O, ...J };

@@ -26,6 +26,7 @@ import { registerSecret } from "../src/mask.ts";
 import { imageHeaderSize } from "../src/read-images.ts";
 import { MODEL_IMAGE_MAX_B64 } from "../src/upload.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { fakeMcpServer, type FakeTool } from "./fixtures/fake-mcp.ts";
 
 cleanEnv();
@@ -172,6 +173,7 @@ describe("tool results' images, fitted before they are stored (D491)", () => {
   }, 60_000);
 
   test("fit-images is selected before piayn: piayn's masking sees its note (a processor's error naming a known secret)", async () => {
+    maskingOn();
     const c: any = await session(failing);
     const names = (await c.agent(ctx)).extensions.map((e: any) => e.name);
     expect(names.indexOf("fit-images")).toBeGreaterThan(-1);

@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { launchHash } from "../src/mcp/config.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, sseEvents, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { approveForTest, FAKE_MCP, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -59,6 +60,7 @@ describe("auth off", () => {
   });
 
   test("create, edit (rev, immutable), the secret rules, delete (secrets and files go)", async () => {
+    await maskingOn(srv);
     const s = await create(fake("alpha", {}, { env: [{ name: "API_KEY", secret: true, value: SECRET }, { name: "LOG", secret: false, value: "1" }] }));
     expect([s.enabled, s.approval.state, s.status.config, s.secrets.env, s.env, s.rev]).toEqual([false, "needed", "disabled", [{ name: "API_KEY", set: true, short: false }], [{ name: "LOG", value: "1" }], 1]);
     expect(diskServer(s.id).stdio.resolved.command).toBeString();

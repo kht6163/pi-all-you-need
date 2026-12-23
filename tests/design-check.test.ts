@@ -16,6 +16,7 @@ import { CHECK_TEXT_MAX, checkText, PAGE_CHARS, PAGE_ITEMS, PAGE_TEXT_NOTE } fro
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
 import { client, newSession, runTools, sseState } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -141,6 +142,7 @@ describe("the checker (src/design/check.ts)", () => {
   });
 
   test("a tab's result: only the sizes asked for, typed, cut and masked; anything else refused", () => {
+    maskingOn();
     registerSecret(SECRET);
     for (const bad of [
       {}, { viewports: "x" }, { viewports: [1] }, { viewports: [vp("100x100")] }, { viewports: [vp("390x844"), vp("390x844")] },
@@ -267,6 +269,7 @@ describe("the routes, a fake tab on the session's stream", () => {
   }, 60_000);
 
   test("a tab on the stream: claims (a second 409), frames the page, sends its result (checked, masked); the check passes or fails on it", async () => {
+    await maskingOn(s);
     const tab = await sseState(s.base, sid);
     try {
       const run = c.post(`/api/sessions/${sid}/design/h-good/check`, { viewports: ["phone", "desktop"] });

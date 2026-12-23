@@ -17,6 +17,7 @@ import ts from "typescript";
 import { callsIn, fileNode, fnNode, namesIn } from "./helpers/fn-ast.ts";
 import { callSites, keysOf, lit, nodesIn, propOf, shape, type Site } from "./helpers/ts-calls.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -53,6 +54,7 @@ describe("beforeTool: texts, log lines and the order of the checks", () => {
   });
 
   test("plan mode: the block text and log line (top level and nested); the secret refusal and the cap come first; off: runs", async () => {
+    maskingOn();
     expect((await A.setPlanMode(c, true, agent)).changed).toBe(true);
     const args = { path: "new.txt", content: "x" };
     // top level: the whole block text and the whole log line
@@ -106,6 +108,7 @@ text(r.join(" | "));`);
 
   // Stage 3.4v: meta.toolset "read-only" (a subagent spawned so; set here directly) — the read_only guard (33)
   test("read-only: its block text and log line (top level and nested); plan mode's guard comes first; reads pass; without it: runs", async () => {
+    maskingOn();
     const setToolset = (v: "read-only" | undefined) => c.commit(async (tx: any) => { const m = await tx.doc(A.SessionMeta, c.id); if (v) m.toolset = v; else delete m.toolset; }, ctx);
     await setToolset("read-only");
     try {

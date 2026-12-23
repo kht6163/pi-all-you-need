@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { COMMAND_FILE_MAX, commandRows, createCommandSources, EXPANDED_MAX, expandCommand, ExpansionTooLarge, fillTemplate, formatSkills, parseArguments, parseFrontmatter, skillMessage } from "../src/prompts.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -208,6 +209,7 @@ describe("discovery", () => {
   });
 
   test("secrets in a file are masked; a changed file is read again (mtime / size cache)", () => {
+    maskingOn();
     const home = fresh(), root = join(fresh(), "proj"), f = join(root, ".pi", "prompts", "k.md");
     put(f, "use key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA now");
     const src = createCommandSources(home);
@@ -265,6 +267,7 @@ describe("templates and skills over HTTP", () => {
   }, 40000);
 
   test("GET /commands: templates (global first) then skills as skill:<name>, masked; 404 for no session", async () => {
+    await maskingOn(s);
     const r = await c.get(`/api/sessions/${sid}/commands`);
     expect(r.status).toBe(200);
     expect(r.j.commands).toEqual([
@@ -344,6 +347,7 @@ describe("templates and skills over HTTP", () => {
   }, 40000);
 
   test("GET /api/projects/:id/commands: the project root's list (before a session exists), masked; 404 / 405", async () => {
+    await maskingOn(s);
     const pid = (await c.get("/api/projects")).j.projects.find((x: any) => x.path === realpathSync(P) || x.path === P).id;
     const r = await c.get(`/api/projects/${pid}/commands`);
     expect(r.status).toBe(200);

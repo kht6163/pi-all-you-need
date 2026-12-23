@@ -10,6 +10,7 @@ import { compileWorkflow } from "../src/workflow-graph.ts";
 import { checklistOf, progressCall, progressRow, progressState, runningProgress, shownList, todoAllDone, toolNodes } from "../src/progress.ts";
 import { todoCount, todoJobs, todoLive, todoNow, todoOrder, todoOwner, todoRanks, type TodoJob, type TodoNode, type TodoWho } from "../src/shared/todo.ts";
 import { applyTodoCall, reopenTodo, TODO_SECTION, TODO_SECTION_CHILD, todoCardJobs, todoCardOf, todoKey, todoList, todoPlanOf, todoReopen, todoReply, todoSection, type TodoCall } from "../src/todo.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 const T0 = 1000, T1 = 2000;
@@ -21,6 +22,7 @@ describe("applyTodoCall", () => {
   const plan = nodes(apply(undefined, { set: [{ id: "a", title: "read" }, { id: "b", title: "fix", after: ["a"] }, { id: "c", title: "test", after: ["b"], by: { subagent: "runner" } }] }, T0));
 
   test("set (every node open unless given, an owner's since), marks, drop, by, note, in the order the call writes them", () => {
+    maskingOn();
     const born: TodoNode["history"] = [{ at: T0, state: "open" }];
     expect(plan).toEqual([
       { id: "a", title: "read", state: "open", history: born },
@@ -235,6 +237,7 @@ describe("what happened to a node (Stage 12.2b, D622): history, former notes, de
   });
 
   test("decision {id: text}: one line, masked and cut, with its time, the newest 8; the same line again not added; in the key; never in the answers", () => {
+    maskingOn();
     let n = nodes(apply(plan, { decision: { a: `use the cache\nnot ${SECRET}` } }, T1));
     expect(n[0]!.decisions).toEqual([{ at: T1, text: "use the cache not [REDACTED]" }]);
     expect(todoKey(n)).not.toBe(todoKey(plan)); // (a call that only decides is stored)
@@ -347,6 +350,7 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
   const two = call(applyTodoCall(undefined, { set: [{ id: "m1", title: "find the MCP fault", job: "MCP blocked" }, { id: "m2", title: "fix it", job: " mcp BLOCKED ", after: ["m1"] }, { id: "s1", title: "follow the end", job: "Scroll follow" }] }, T0, "41"));
 
   test("a node's job is a name: the server gives ids, the same name (blanks, case) is one job, the entry that opened it; the answer says so", () => {
+    maskingOn();
     expect(two.jobs).toEqual([{ id: "j1", name: "MCP blocked", at: T0, from: "41" }, { id: "j2", name: "Scroll follow", at: T0, from: "41" }]);
     expect(ids(planOf(two))).toEqual(["m1:j1:open", "m2:j1:open", "s1:j2:open"]);
     expect(two.touched).toEqual([{ id: "j1", name: "MCP blocked", new: true }, { id: "j2", name: "Scroll follow", new: true }]);
@@ -442,6 +446,7 @@ describe("jobs (Stage 12.3a, D625): one per user request", () => {
   });
 
   test("the session state and the card: jobs (the unnamed group first), a node's job; none for a plan without jobs; the list by job", () => {
+    maskingOn();
     const p = call(applyTodoCall(planOf(two), { add: [{ id: "u", title: "tidy", state: "doing" }], done: ["s1"], blocked: ["m2"] }, T1));
     const st = progressState(shownList({ todo: todoPlanOf(p.nodes!, T1, p.jobs) })).progress!;
     expect(st.jobs).toEqual([

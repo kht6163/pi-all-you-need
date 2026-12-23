@@ -399,6 +399,8 @@ export type McpHostView = { id: string; name: string; dest: string; os: string |
  */
 export type McpListResponse = {
   enabled: boolean;
+  /** (Stage 13.0g) The switch "secret-masking": off, the cards' maskPatterns does nothing (the page hides it). */
+  masking: boolean;
   auth: "off" | "token";
   fileProblem?: "unreadable" | "newer";
   configChanged?: { at: number };

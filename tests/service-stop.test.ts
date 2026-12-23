@@ -64,8 +64,8 @@ describe("a running command when the server stops", () => {
       const st = await pollState(c, id, (x) => !x.busy && (x.items ?? []).find((i: any) => i.type === "tool" && i.status !== "running" && i.status !== "pending"), { ms: 20_000, what: "the call's end" });
       person = [st.status, String(st.output).includes(RESTART_NOTE), String(st.output).includes("not stopped by a person")];
     });
-    // (Stage 11.2b, D566) with the note for the agent: a restart, not a person, cut it off; check, then run it again if safe
-    expect(r).toEqual({ status: "interrupted", output: `${RESTART_NOTE}\n<harness>\n[error] Tool bash was interrupted and may have partially run\n</harness>` });
+    // (Stage 11.2b, D566) with the note for the agent: a restart, not a person, cut it off; check, then run it again if safe; (Stage 13.0g) what it had printed too: with masking off no output is held back
+    expect(r).toEqual({ status: "interrupted", output: `started\n${RESTART_NOTE}\n<harness>\n[error] Tool bash was interrupted and may have partially run\n</harness>` });
     expect(person).toEqual(["aborted", false, false]);
   }, 90_000);
 

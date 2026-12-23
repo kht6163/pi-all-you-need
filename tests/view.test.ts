@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -75,6 +76,7 @@ describe("GET /view and /raw", () => {
   }, 40000);
 
   test("text: the file, its absolute path, a relative display, the extension as lang; masked", async () => {
+    await maskingOn(s);
     let r = await view("src/app.ts");
     expect([r.status, r.j]).toEqual([200, { kind: "text", path: join(P, "src/app.ts"), display: "src/app.ts", size: 20, lang: "ts", text: "export const x = 1;\n", download: true }]);
     r = await view(join(P, "README.md")); // absolute, inside the root
@@ -88,6 +90,7 @@ describe("GET /view and /raw", () => {
   });
 
   test("dir: dirs first, names only, symlinks marked, parent; the session's folder for an empty path", async () => {
+    await maskingOn(s);
     let r = await view("");
     expect([r.status, r.j.kind, r.j.path, r.j.display, r.j.parent, r.j.truncated]).toEqual([200, "dir", P, ".", null, false]);
     expect(r.j.entries[0]).toEqual({ name: "src", dir: true, link: false });
@@ -160,6 +163,7 @@ describe("GET /view and /raw", () => {
   });
 
   test("raw: a sniffed image with its type; not an image, svg, a secret, outside, cross-site -> refused", async () => {
+    await maskingOn(s);
     const r = await raw("pic.png");
     expect([r.status, r.type, Buffer.from(r.buf).equals(PNG)]).toEqual([200, "image/png", true]);
     for (const p of ["fake.png", "logo.svg", "src/app.ts", "src", "leak.png", "nope.png"]) expect([p, (await raw(p)).status]).toEqual([p, 404]);
@@ -170,6 +174,7 @@ describe("GET /view and /raw", () => {
   });
 
   test("html (Stage 3.8o): an .html/.htm file's masked text as a sandboxed, network-less document; preview flag in /view; others refused", async () => {
+    await maskingOn(s);
     // made here, after the folder listings above are checked
     mkdirSync(join(P, "web"), { recursive: true });
     writeFileSync(join(P, "web", "page.html"), `<!doctype html><p>key=${SECRET}</p><script>1</script>`);
@@ -204,6 +209,7 @@ describe("GET /view and /raw", () => {
   });
 
   test("download (Stage 5.0p, D269): the bytes as they are, both name forms, 1 MiB steps and past the helper's 10 MiB, a secret unmasked; refusals; at most two at once", async () => {
+    await maskingOn(s);
     mkdirSync(join(P, "dl"), { recursive: true });
     const rnd = (n: number) => { const b = Buffer.alloc(n); for (let i = 0; i + 4 <= n; i += 4093) b.writeUInt32LE((i * 2654435761) >>> 0, i); b[n - 1] = 0xa5; return b; };
     const zip = Buffer.concat([Buffer.from("PK\x03\x04"), rnd(70_000)]);
@@ -266,6 +272,7 @@ describe("GET /view and /raw", () => {
   // (Stage 11.9k, D594; src/api-gzip.ts, the rest in tests/static-gzip.test.ts) a JSON GET of 1 KB or more is gzipped for
   // the page's own request; another site's (Sec-Fetch-Site), one without gzip in Accept-Encoding, a small one: as it is
   test("gzip: a file's /view for the page's own request, the same JSON unzipped; not for another site's, without Accept-Encoding, or small", async () => {
+    await maskingOn(s);
     mkdirSync(join(P, "gz"), { recursive: true });
     writeFileSync(join(P, "gz", "long.ts"), Array.from({ length: 400 }, (_, i) => `export const line${i} = "${SECRET}";\n`).join(""));
     const url = `${s.base}/api/sessions/${sid}/view?path=gz/long.ts`;

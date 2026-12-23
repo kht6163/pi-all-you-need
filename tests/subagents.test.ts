@@ -19,6 +19,7 @@ import { gate, HOLD_HEAD } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
@@ -107,6 +108,7 @@ describe("the pure parts", () => {
   });
 
   test("(4.9i) a child's list line: what it does, its last activity and the stalled mark, what waits in its queue", () => {
+    maskingOn();
     const rec = { sessionId: "12", reported: [], spawnedAt: 1 };
     const TOKEN = `ghp_${"b".repeat(36)}`; // (a shape the display masks: this process registers no secret)
     const o = { parentId: "3", at: 100 * 60_000 };
@@ -534,6 +536,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a child's answer is masked in the report", async () => {
+    await maskingOn(srv);
     const parent = await newSession(c);
     await spawn(parent, "leaky", "STUB_SECRET");
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);

@@ -206,8 +206,13 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
         </div>
         {/* the switches (saved at once: an edit of only that field) */}
         <div className="smc-dcol">
-          <span className="field-label">{t("mcp.mask")}</span>
-          <UiSeg uiKey={`mask:${s.id}`} label={t("mcp.mask")} choices={on(true)} value={!!s.maskPatterns} onPick={(v) => save("maskPatterns", v)} disabled={busy} />
+          {/* (Stage 13.0g) only while Settings > Extensions "secret-masking" is on: off, nothing is masked */}
+          {st.data?.masking ? (
+            <>
+              <span className="field-label">{t("mcp.mask")}</span>
+              <UiSeg uiKey={`mask:${s.id}`} label={t("mcp.mask")} choices={on(true)} value={!!s.maskPatterns} onPick={(v) => save("maskPatterns", v)} disabled={busy} />
+            </>
+          ) : null}
           <span className="field-label">{t("mcp.instructions")}</span>
           <UiSeg uiKey={`instr:${s.id}`} label={t("mcp.instructions")} choices={on(true)} value={!!s.instructions} onPick={(v) => save("instructions", v)} disabled={busy} />
           <span className="field-label">{t("mcp.protocol")}</span>
@@ -367,9 +372,11 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
         </>
       ) : null}
       <div className="smc-grid">
-        <Field label={t("mcp.mask")}>
-          <UiSeg uiKey="e:mask" label={t("mcp.mask")} choices={on(true)} value={!!d.maskPatterns} onPick={(v) => ch(() => { d.maskPatterns = v; })} disabled={busy} />
-        </Field>
+        {st.data?.masking ? (
+          <Field label={t("mcp.mask")}>
+            <UiSeg uiKey="e:mask" label={t("mcp.mask")} choices={on(true)} value={!!d.maskPatterns} onPick={(v) => ch(() => { d.maskPatterns = v; })} disabled={busy} />
+          </Field>
+        ) : null}
         <Field label={t("mcp.instructions")} hint={t("mcp.instructionsHint")}>
           <UiSeg uiKey="e:instr" label={t("mcp.instructions")} choices={on(true)} value={!!d.instructions} onPick={(v) => ch(() => { d.instructions = v; })} disabled={busy} />
         </Field>

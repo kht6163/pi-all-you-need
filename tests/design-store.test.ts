@@ -14,6 +14,7 @@ import { DesignError, designStore, readInside, sha256Of } from "../src/design/st
 import { registerSecret } from "../src/mask.ts";
 import { HTML_PREVIEW_HEADERS } from "../src/view.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-design-store-");
@@ -57,6 +58,7 @@ describe("design store", () => {
   });
 
   test("bad names and ids, too big, a known secret: refused, nothing written", async () => {
+    maskingOn();
     const { store, dataDir } = fresh({ versionBytes: 1000 });
     expect(await code(store.addVersion("1", { source: "html", name: "Bad Name", origin: "pi", html: "x" }))).toBe("400 bad_design_name");
     expect(await code(store.addVersion("1", { source: "html", name: "a..b", origin: "pi", html: "x" }))).toBe("400 bad_design_name");

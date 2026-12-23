@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { CONTEXT_FILE_MAX, CONTEXT_TOTAL_MAX, createContextFiles, formatContextFiles, loadContextFiles, readCapped } from "../src/context-files.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const tmp = tmpHome("piayn-ctx-");
 let n = 0;
@@ -155,6 +156,7 @@ describe("loadContextFiles", () => {
   });
 
   test("a known secret across the cut is masked, not shown in part", () => {
+    maskingOn();
     const root = project();
     const secret = "ctx-straddling-secret-ABCDEFGH0123456789";
     registerSecret(secret);
@@ -165,6 +167,7 @@ describe("loadContextFiles", () => {
   });
 
   test("secret values are masked (known values and key-like patterns)", () => {
+    maskingOn();
     const root = project();
     const secret = "ctx-known-secret-value-0123456789";
     registerSecret(secret);
@@ -185,6 +188,7 @@ describe("formatContextFiles / createContextFiles", () => {
   });
 
   test("cached: the same string while no file changed; a change (mtime/size), a new higher-precedence file, a removal, or a newly known secret redo it", () => {
+    maskingOn();
     const root = project();
     const get = createContextFiles();
     expect(get(root, root)).toBeUndefined();

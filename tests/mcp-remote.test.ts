@@ -29,6 +29,7 @@ import { refreshOwnAddresses } from "../src/addresses.ts";
 import { registerListen } from "../src/bind.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { approveForTest, fakeMcpHttp, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -456,6 +457,7 @@ describe("caps and deadlines", () => {
   });
 
   test("an error answer: cut at 64 KiB, masked detail of 300 characters for a public server, none for the others", async () => {
+    maskingOn();
     const secret = `remote-secret-${TAG}-abcdefgh`;
     registerSecret(secret, "test");
     let pulled = 0;

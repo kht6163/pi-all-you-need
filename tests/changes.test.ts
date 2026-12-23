@@ -17,6 +17,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { pollState } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -176,6 +177,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
   }, 60000);
 
   test.skipIf(!hasGit)("in git: status, counts, byPi, diffs (masked), revert restored / deleted with a note the agent sees", async () => {
+    await maskingOn(s);
     const G = join(tmp, "gitproj");
     mkdirSync(join(G, "src"), { recursive: true });
     writeFileSync(join(G, "tracked.md"), "line one\nline two\n");

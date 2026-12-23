@@ -6,7 +6,7 @@
  *
  * Routes (all JSON; refusals {error, code, params?} with MCP_ERRORS's status; every answer goes through maskDeep and
  * carries no secret value, URL path or query, pid or resolved path but the approve spec's and the runtimes'):
- * - GET  /api/mcp[?project=<pid> | ?host=<hostId>] -> {enabled, auth, fileProblem?, configChanged?, limits, rev, boot,
+ * - GET  /api/mcp[?project=<pid> | ?host=<hostId>] -> {enabled, masking, auth, fileProblem?, configChanged?, limits, rev, boot,
  *        runtimes, runtimeSet?, servers: McpView[], effective?, ssh, hosts?} (Stage 10.7a, D531: runtimeSet = the runtime
  *        paths set in Settings and how many approved servers hold each); (a project's view: the global servers, (wave 7.6) its SSH
  *        host's when it is a remote project, and that project's, each with `effective`; a host's view: the global
@@ -41,7 +41,7 @@
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
-import { errLine, maskDeep } from "../mask.ts";
+import { errLine, maskDeep, maskingOn } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalRuntimes, approvalSpec, buildServer, canonicalJson, effectiveServers, isApproved, launchHash, McpRefused,
   resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
@@ -656,7 +656,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
             : doc.servers;
           const on = sshOn();
           const res: McpListResponse = {
-            enabled: enabled(), auth,
+            enabled: enabled(), masking: maskingOn(), auth,
             ...(store.problem ? { fileProblem: store.problem } : {}),
             ...(store.configChanged ? { configChanged: { ...store.configChanged } } : {}),
             limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(), ...runtimeSet(),

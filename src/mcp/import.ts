@@ -377,7 +377,7 @@ export function previewOf(c: ImportCandidate): ImportPreview {
   // an argument that holds a secret (a blocking issue) is not shown either: the values of the text's secret entries and
   // anything that looks like a key are cut out of the display
   const values = [...c.env.filter((e) => e.secret && e.value).map((e) => e.value!), ...c.headers.map((h) => h.value ?? ""), c.bearer ?? ""].filter((v) => v.length >= 4);
-  const display = (l: LaunchSpec) => maskAll(values.reduce((d, v) => d.split(v).join("[REDACTED]"), launchDisplay(l)));
+  const display = (l: LaunchSpec) => maskSecrets(maskAll(values.reduce((d, v) => d.split(v).join("[REDACTED]"), launchDisplay(l)))).text; // (whatever the masking switch says)
   return {
     name: c.name, transport: c.transport,
     ...(c.launch ? { launch: { kind: c.launch.kind, display: display(c.launch), package: c.launch.kind === "npm" || c.launch.kind === "pypi" ? c.launch.package : null, version: c.launch.kind === "npm" || c.launch.kind === "pypi" ? c.launch.version || null : null, image: c.launch.kind === "docker" ? c.launch.image : null } } : {}),

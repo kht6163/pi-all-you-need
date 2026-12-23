@@ -9,6 +9,7 @@ import { BUILTIN_TOOLS, callLabel, CHARS_PER_TOKEN, contextBreakdown, IMAGE_CHAR
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -112,6 +113,7 @@ describe("contextBreakdown", () => {
   });
 
   test("the tool outputs past the first few are one row; the largest list is capped; labels are masked and short", () => {
+    maskingOn();
     const names = Array.from({ length: RESULT_TOOLS_MAX + 3 }, (_, i) => `t${i}`);
     const b = contextBreakdown(view([
       [1, [answer(names.map((n, i) => call(`c${i}`, n, { path: `/p/${n}` })))]],

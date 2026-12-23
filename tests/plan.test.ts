@@ -14,6 +14,7 @@ import { pollState, sseState, stateOf } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -311,6 +312,7 @@ describe("plan mode over HTTP", () => {
   // nothing), the goal set before the approval goes (so the run it starts is checked), a send that fails takes it back
   // (only that one) and puts back the goal it replaced
   test("approve with a goal: refusals change nothing; a failed send takes it back; set before the approval goes, checked after the answer", async () => {
+    await maskingOn(s);
     const r0 = await post("/api/sessions", { projectId: pid });
     expect(r0.status).toBe(201);
     const id = String(r0.j.id);

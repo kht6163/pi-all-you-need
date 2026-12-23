@@ -16,6 +16,7 @@ import { loadLib } from "./helpers/source.ts";
 import { callsIn, fileNode, fnNode } from "./helpers/fn-ast.ts";
 import ts from "typescript";
 import { fakeDoc } from "./helpers/fakedom.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { viewState } from "../src/durable-views.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
@@ -43,6 +44,7 @@ const J = { "content-type": "application/json" };
 // so there is no pathological-input test for this stage.
 describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   test("summarize: queued items carry id + mode, image parts never reach state, long queued text is masked then cut", async () => {
+    maskingOn();
     const { summarize } = await import("../src/agent.ts");
     const s = summarize({ entries: [], docs: { "pi.inbox": { items: [
       { id: 7, mode: "followUp", content: "hi" },
@@ -247,9 +249,10 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   }, 60000);
 
   test("server: rename (masked), archive, delete (SSE `event: gone`, 404 everywhere), validation, Origin/Content-Type", async () => {
+    maskingOn();
     const secret = "stub-session-title-secret-8812";
     const h = join(tmp, "s21-srv");
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: secret } });
+    const s = await startServer({ home: maskingOn(h), host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: secret } });
     try {
       const B = s.base, O = { origin: B }, OJ = { ...O, ...J };
       const post = (path: string, body?: unknown, headers: Record<string, string> = OJ) => fetch(`${B}${path}`, { method: "POST", headers, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });

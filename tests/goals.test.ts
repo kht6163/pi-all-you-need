@@ -16,6 +16,7 @@ import { sseState, stateOf } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -27,6 +28,7 @@ registerSecret(SECRET, "test");
 
 describe("goals.ts", () => {
   test("goalCommand: trimmed; empty, too long, NUL, a known secret refused", () => {
+    maskingOn();
     expect(goalCommand("  bun test \n")).toBe("bun test");
     const code = (raw: unknown) => { try { goalCommand(raw); return "ok"; } catch (e) { return e instanceof GoalRefused ? `${e.status} ${e.code}` : String(e); } };
     expect([code(""), code("  "), code(5), code(undefined), code("a\0b"), code("x".repeat(MAX_GOAL_COMMAND + 1)), code(`curl -H ${SECRET} x`)])
@@ -35,6 +37,7 @@ describe("goals.ts", () => {
   });
 
   test("checkTail: secrets masked before the cut, at most TAIL_CHARS, a cut base64url run dropped", () => {
+    maskingOn();
     expect(checkTail(`fail ${SECRET}\n`)).toBe("fail [REDACTED]");
     const long = `${"A".repeat(10)}${"z".repeat(TAIL_CHARS + 5)}\nend`;
     const t = checkTail(long);
@@ -45,6 +48,7 @@ describe("goals.ts", () => {
   });
 
   test("the message to the agent reads back as a check note; goalField masks the command", () => {
+    maskingOn();
     const msg = goalContinue({ command: "bun test", passed: false, code: 1, tail: "1 fail\nexpected 2" }, 2, 5);
     expect(msg.startsWith(GOAL_PREFIX)).toBe(true);
     expect(msg).toContain("still fails (exit code 1, check 2 of 5)");
@@ -99,6 +103,7 @@ describe("the goal hook in the agent", () => {
   }
 
   test("fail, fail, pass: two messages to the agent, then met and cleared; the next answer runs no check", async () => {
+    maskingOn();
     await withAgent("met", (n) => n < 3 ? { code: 1, output: `run ${n} failed ${SECRET}` } : { code: 0, output: "ok" }, async (agent, c, calls, changed) => {
       const set = await A.setGoal(c, "bun test", agent);
       expect([set.goal?.command, set.goal?.tries, set.goal?.max, set.row.goal]).toEqual(["bun test", 0, MAX_CHECKS, true]);
@@ -134,6 +139,7 @@ describe("the goal hook in the agent", () => {
   }, 60000);
 
   test("the editor's display-masked command: sent back unchanged keeps the stored one; an edit keeping [REDACTED] is refused", async () => {
+    maskingOn();
     await withAgent("masked", () => ({ code: 0, output: "" }), async (agent, c) => {
       const raw = goalCommand("curl -fsH 'Authorization: Bearer abcdefghijklmnop1234' http://localhost/health");
       await A.setGoal(c, raw, agent);
@@ -410,6 +416,7 @@ describe("goals over HTTP (the check in the project's folder, on this computer)"
   }, 40000);
 
   test("set: /state, the list row and the open stream follow; bad bodies refused", async () => {
+    await maskingOn(s);
     const sse = await sseState(s.base, sid), seen = sse.states;
     expect("goal" in seen[seen.length - 1]).toBe(false);
     let r = await post(`/api/sessions/${sid}/goal`, { command: "  exit 1  " });
@@ -435,6 +442,7 @@ describe("goals over HTTP (the check in the project's folder, on this computer)"
   }, 60000);
 
   test("the check runs in the project's folder: fails once (its output masked), then passes", async () => {
+    await maskingOn(s);
     writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
     expect((await post(`/api/sessions/${sid}/goal`, { command: "cat secret.txt; test -f ok || { touch ok; echo missing ok; exit 3; }" })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);

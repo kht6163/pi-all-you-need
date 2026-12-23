@@ -10,8 +10,17 @@
 // - maskAll (display: UI/SSE view, logs, titles): exact values + vendor patterns (SECRET_PATTERNS) + Bearer/Basic
 //   credentials and secrets in URLs (userinfo password, token/key query parameters). No name-based guessing: text
 //   like `credentials: "same-origin"` or `password = value` is shown as is.
+// (Stage 13.0g, D669) All of it is behind one switch, Settings > Extensions "secret-masking", off by default
+// (src/mask-switch.ts registers it, src/server.ts follows it; setMasking below). Off, this module's functions change no text, hold no
+// stream back, drop nothing at a cut and find no secret (so nothing is refused for one); they still cut to their
+// lengths (maskClip, errLine, maskAll's 1 MiB; no surrogate pair split). maskSecrets, the shapes alone, does not read
+// the switch: the checks of what is saved in a settings file use it (src/mcp/config.ts, src/mcp/import.ts,
+// src/models-config.ts); a display or a refusal that follows the switch uses maskShapes or asks maskingOn().
 // Display level only. "(?<=\\[nrt])": also match right after a JSON/C escape such as "\n" (where \b fails), e.g. a
 // file's content shown inside a JSON-encoded tool call.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 /** A continuous [A-Za-z0-9]{20,} run that contains both a letter and a digit (random key material, not words). */
 const randomRun = (m: string) => (m.match(/[A-Za-z0-9]{20,}/g) ?? []).some((r) => /\d/.test(r) && /[A-Za-z]/.test(r));
 /** Key-like: such a run, or (base64url payloads whose runs are split by - / _) 40+ characters mixing upper, lower and digits. */
@@ -82,7 +91,31 @@ export function maskSecrets(text: string): { text: string; count: number } {
     return { text: out, count };
 }
 
-const known = new Set<string>();
+/** Whether masking is on (setMasking). */
+let on = false;
+/** Every value registered since the start, whatever the switch says: turned on, all of them are masked at once. */
+const registered = new Set<string>();
+/** The values in effect: `registered` while masking is on, else none. */
+const NONE: Set<string> = new Set();
+let known: ReadonlySet<string> = NONE;
+/** Turns masking on or off for this process (the "secret-masking" switch; src/server.ts at the start and as it changes). */
+export function setMasking(v: boolean): void {
+    on = v;
+    known = v ? registered : NONE;
+}
+/** The switch's id (src/mask-switch.ts registers it). */
+export const MASKING_EXTENSION = "secret-masking";
+/**
+ * The saved choice, read before the server has its settings (the start's first log lines, the dependency install's
+ * output; no module of the settings loaded): true only when data/extensions.json turns the switch on (src/features/extensions.ts extensionSettings).
+ */
+export function savedMasking(dataDir: string): boolean {
+    try { return JSON.parse(readFileSync(join(dataDir, "extensions.json"), "utf8"))?.on?.[MASKING_EXTENSION] === true; } catch { return false; }
+}
+/** Whether masking is on. */
+export const maskingOn = (): boolean => on;
+/** maskSecrets' text while masking is on, else the text as it is. */
+export const maskShapes = (text: string): string => (on ? maskSecrets(text).text : text);
 /** Shorter values are not masked or refused (too many accidental matches in ordinary text); startup warns instead. */
 export const MIN_SECRET_LENGTH = 16;
 const shortLabels: string[] = [];
@@ -93,11 +126,13 @@ const shortLabels: string[] = [];
 export function registerSecret(value: string | undefined, label = "a secret value"): boolean {
     if (!value) return false;
     if (value.length < MIN_SECRET_LENGTH) { if (!shortLabels.includes(label)) shortLabels.push(label); return false; }
-    known.add(value);
+    registered.add(value);
     return true;
 }
-/** How many exact values are known (it only grows): a cache of masked text (context-files.ts) is redone when it changed. */
-export function knownSecretCount(): number { return known.size; }
+/** How many exact values are known (it only grows; -1 with masking off): a cache of masked text (context-files.ts) is redone when it changed. */
+export function knownSecretCount(): number { return on ? known.size : -1; }
+/** Whether a key is too short to be masked while masking is on (the page's warning after one is saved). */
+export const tooShortToMask = (v: string): boolean => on && v.length < MIN_SECRET_LENGTH;
 /** Labels (never values) of registered secrets that were too short to be masked; cleared when read. */
 export function takeShortSecretWarnings(): string[] {
     return shortLabels.splice(0);
@@ -105,6 +140,7 @@ export function takeShortSecretWarnings(): string[] {
 
 /** True if any string anywhere inside a JSON-like value contains an exact registered secret (no JSON escaping issues). */
 export function containsKnownSecretDeep(value: unknown): boolean {
+    if (!on) return false;
     if (typeof value === "string") return containsKnownSecret(value);
     if (Array.isArray(value)) return value.some((v) => containsKnownSecretDeep(v));
     if (value && typeof value === "object" && !(value instanceof Uint8Array)) return Object.values(value).some((v) => containsKnownSecretDeep(v));
@@ -173,7 +209,7 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
 export type TokenScan = { found: Array<[number, number]>; unscannedFrom: number };
 /** Sliding sha256 window over every base64url run of 43+ characters, bounded by TOKEN_SCAN_BUDGET hashes (setTokenScanBudget). */
 export function scanLoginTokens(text: string): TokenScan {
-    if (text.length < TOKEN_LENGTH) return { found: [], unscannedFrom: -1 }; // before touching the hash source
+    if (!on || text.length < TOKEN_LENGTH) return { found: [], unscannedFrom: -1 }; // before touching the hash source
     let h: Uint8Array | undefined;
     try { h = tokenHash?.(); } catch { h = undefined; }
     if (!h) return { found: [], unscannedFrom: -1 };
@@ -241,6 +277,7 @@ const exactValues = () => {
 const hasExact = (text: string): boolean => exactValues().groups.some((g) => (g.any ? g.any.test(text) : g.vals.some((v) => text.includes(v))));
 
 const maskKnown = (text: string) => {
+    if (!on) return text;
     let out = text;
     for (const g of exactValues().groups) {
         if (g.all) out = out.replace(g.all, "[REDACTED]");
@@ -248,7 +285,7 @@ const maskKnown = (text: string) => {
     }
     if (!tokenHash || out.length < TOKEN_LENGTH) return out;
     const { found, unscannedFrom } = scanLoginTokens(out);
-    for (const [a, b] of found) known.add(out.slice(a, b)); // memory only: from now on an exact known value
+    for (const [a, b] of found) registered.add(out.slice(a, b)); // memory only: from now on an exact known value
     let tail = "";
     let ranges = found;
     if (unscannedFrom >= 0) {
@@ -310,9 +347,9 @@ export const DISPLAY_MAX_CHARS = 1024 * 1024;
 export function maskAll(text: string): string {
     if (text.length > DISPLAY_MAX_CHARS) {
         const cut = safeSplit(text, DISPLAY_MAX_CHARS);
-        return `${maskSecrets(maskKnown(text.slice(0, cut))).text}\n[... ${text.length - cut} more characters not shown]`;
+        return `${maskShapes(maskKnown(text.slice(0, cut)))}\n[... ${text.length - cut} more characters not shown]`;
     }
-    return maskSecrets(maskKnown(text)).text;
+    return maskShapes(maskKnown(text));
 }
 
 /**
@@ -321,7 +358,7 @@ export function maskAll(text: string): string {
  */
 export function maskAllClipped(text: string): { text: string; truncated: boolean } {
     if (text.length <= DISPLAY_MAX_CHARS) return { text: maskAll(text), truncated: false };
-    return { text: maskSecrets(maskKnown(text.slice(0, safeSplit(text, DISPLAY_MAX_CHARS)))).text, truncated: true };
+    return { text: maskShapes(maskKnown(text.slice(0, safeSplit(text, DISPLAY_MAX_CHARS)))), truncated: true };
 }
 
 /**
@@ -338,9 +375,11 @@ export function maskHead(text: string, max: number): string {
 
 /**
  * A cut point at or before `cut` that splits neither a base64url run (a possible token) nor an occurrence of a known
- * secret (which may contain `.`, `/`, `+`, … and so not be inside one run). Repeats until both hold.
+ * secret (which may contain `.`, `/`, `+`, … and so not be inside one run). Repeats until both hold. Masking off: only no
+ * surrogate pair split.
  */
 function safeSplit(text: string, cut: number): number {
+    if (!on) return headAt(text, cut);
     for (let prev = -1; cut !== prev && cut > 0;) {
         prev = cut;
         while (cut > 0 && IS_B64[text.charCodeAt(cut - 1)] && IS_B64[text.charCodeAt(cut)]) cut--;
@@ -367,6 +406,7 @@ export function maskCutTail(text: string): string {
  * replaced), as agent.ts passes it.
  */
 export function cutTail(text: string): { text: string; removed: string } {
+    if (!on) return { text, removed: "" };
     let i = text.length;
     while (i > 0 && IS_B64[text.charCodeAt(i - 1)]) i--;
     let from = text.length;
@@ -389,6 +429,7 @@ export function cutTail(text: string): { text: string; removed: string } {
  * whichever reaches further.
  */
 export function cutHead(text: string): { text: string; removed: string } {
+    if (!on) return { text, removed: "" };
     const first = /^\s*\S*/.exec(text)![0];
     let to = first.length;
     const word = first.trim();
@@ -521,6 +562,7 @@ export function lineCut(text: string, side: LineSide): string {
  * marks', drops the first word whole).
  */
 export function rawCutStart(text: string): number {
+    if (!on) return 0;
     let run = 0;
     while (run < TOKEN_LENGTH - 1 && run < text.length && IS_B64[text.charCodeAt(run)]) run++;
     return Math.max(knownEndAt(text), run);
@@ -532,6 +574,7 @@ export function rawCutStart(text: string): number {
  * pattern, visible), or a tail equal to the start of a known secret, whichever reaches further. Exec-masked text.
  */
 function cutLastWord(text: string): { text: string; removed: string } {
+    if (!on) return { text, removed: "" };
     let to = /\S*$/.exec(text)![0].length;
     for (const sec of known) {
         const k = knownPrefixAt(text, sec, to);
@@ -742,10 +785,11 @@ export const maskDeep: <T>(value: T) => T = deep(maskAll);
 /** Deep execution-level masking. */
 export const maskExecDeep: <T>(value: T) => T = deep(maskExec);
 
-/** What masking a string depends on besides the string: the known secrets (the set only grows) and the login token's hash. */
+/** What masking a string depends on besides the string: the switch, the known secrets (the set only grows) and the login token's hash. */
 export function maskEpoch(): string {
     let h: Uint8Array | undefined;
     try { h = tokenHash?.(); } catch { h = undefined; }
+    if (!on) return "off";
     return `${known.size}:${h ? Buffer.from(h).toString("hex") : ""}`;
 }
 /** Shortest string a MaskMemo keeps (shorter ones are masked again: cheaper than the lookup). */
@@ -763,7 +807,7 @@ export type MaskMemo = { deep<T>(value: T): T; readonly size: number };
 export function createMaskMemo(): MaskMemo {
     let cur = new Map<string, string>(), prev = new Map<string, string>(), epoch = "";
     const one = (s: string) => {
-        if (s.length < MASK_MEMO_MIN) return maskAll(s);
+        if (!on || s.length < MASK_MEMO_MIN) return maskAll(s); // (off: a length check)
         let m = cur.get(s);
         if (m !== undefined) return m;
         m = prev.get(s);
@@ -843,8 +887,9 @@ export class StreamingPrefix {
      * `text` not read) only when nothing is ahead and the lengths agree.
      */
     get(text: string, added?: string): string {
+        if (!on) { this.given = undefined; return text; } // (the text not read; turned on meanwhile: the next text starts over)
         const len = this.off + this.tail.length, ahead = this.ahead;
-        if (this.given === undefined) { this.take(text); this.ahead = text.length === 0 ? 0 : undefined; }
+        if (this.given === undefined) { this.rel = 0; this.out = ""; this.take(text); this.ahead = text.length === 0 ? 0 : undefined; }
         else if (added !== undefined && ahead !== undefined) {
             const told = len - ahead + added.length; // the text's length through this delta
             if (ahead === 0 && text.length === told) this.append(added);
@@ -965,7 +1010,7 @@ function safeCutAt(text: string, off: number, floor: number): number {
 /** Most a stream holds without whitespace before StreamMasker.forcedFlush releases all but a safe tail. */
 export const STREAM_HOLD_MAX = 64 * 1024;
 /**
- * Masks streamed chunks: holds back the unsafe tail (see safeCut) until more text arrives or flush() is called. With no
+ * Masks streamed chunks (masking off: each goes out as it comes): holds back the unsafe tail (see safeCut) until more text arrives or flush() is called. With no
  * whitespace for STREAM_HOLD_MAX characters a safe part is released anyway (forcedFlush), so memory stays at most
  * STREAM_HOLD_MAX plus one chunk (`held`) and output keeps flowing. O(n) over a stream: a chunk without whitespace
  * while nothing held has any is only appended (no rescans of the held text).
@@ -978,6 +1023,7 @@ export class StreamMasker {
     get held(): number { return this.pending.length; }
     push(chunk: string) {
         this.pending += chunk;
+        if (!on) { this.flush(); return; }
         if (!this.hasWs) for (let i = 0; i < chunk.length; i++) if (isWsCode(chunk.charCodeAt(i))) { this.hasWs = true; break; }
         if (!this.hasWs && this.pending.length <= STREAM_HOLD_MAX) return; // safeCut would find no cut point
         const cut = this.hasWs ? safeCut(this.pending) : 0;
@@ -1019,6 +1065,7 @@ export class StreamMasker {
  * before it never ends in a secret's prefix and the rest never starts with a secret's end.
  */
 export function forcedCut(p: string): number {
+    if (!on) return p.length - (isHigh(p.charCodeAt(p.length - 1)) ? 1 : 0);
     const hold = Math.max(TOKEN_LENGTH - 1, longestKnownSecret() - 1);
     let cut = p.length - hold;
     let runStart = p.length;

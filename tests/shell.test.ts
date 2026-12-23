@@ -25,6 +25,7 @@ import { client, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-shell-");
@@ -33,6 +34,7 @@ registerSecret(SECRET, "test");
 
 describe("src/shell.ts", () => {
   test("shellCommand: trimmed; empty, not a string, NUL, too long, a known secret refused", () => {
+    maskingOn();
     expect(shellCommand("  git status \n")).toBe("git status");
     const code = (raw: unknown) => { try { shellCommand(raw); return "ok"; } catch (e) { return e instanceof ShellRefused ? `${e.status} ${e.code}` : String(e); } };
     expect([code(""), code(" \n"), code(5), code(undefined), code("a\0b"), code("x".repeat(MAX_SHELL_COMMAND + 1)), code(`curl -H ${SECRET} x`)])
@@ -41,6 +43,7 @@ describe("src/shell.ts", () => {
   });
 
   test("shellOutput masks; a kept end starts at its first whole line; tailLines keeps whole lines", () => {
+    maskingOn();
     expect(shellOutput(`a ${SECRET} b\n`, false)).toBe("a [REDACTED] b\n");
     // the end run() kept may start inside a secret: that first part line goes
     expect(shellOutput(`${SECRET.slice(9)}\nnext\n`, true)).toBe("next\n");
@@ -61,6 +64,7 @@ describe("src/shell.ts", () => {
   // characters as the longest known value has, fewer than a login token's end (42) when the known values are short (this
   // file's are, run alone: 7 of the token's characters showed).
   test("(Stage 5.9r) a kept end's start: past a known value's end holding line breaks; without a line break, a token's end", () => {
+    maskingOn();
     const { createHash, randomBytes } = require("node:crypto");
     const M = require("../src/mask.ts");
     let tok = "";
@@ -85,6 +89,7 @@ describe("src/shell.ts", () => {
   // Stage 6.2j (D345): PowerShell on an SSH host keeps stderr apart from stdout; run() keeps each stream's end, so a cut
   // stderr's start was in the middle of the joined text, where shellOutput did not look: a known value's end showed
   test("(Stage 6.2j) runOutput: each cut stream's start is judged (a cut stderr after stdout); one stream as shellOutput", () => {
+    maskingOn();
     const pad = (s: string, bytes: number) => `${s}${"e".repeat(Math.max(0, bytes - Buffer.byteLength(s)))}`;
     const stderr = pad(`${SECRET.slice(9)} first line\nerror: the next line\n`, SHELL_MAX_BYTES);
     const r = { stdout: "ok\n", stderr, truncated: true };
@@ -102,6 +107,7 @@ describe("src/shell.ts", () => {
   });
 
   test("terminal escapes are stripped (colors, titles, links), also one inside a secret before masking", () => {
+    maskingOn();
     expect(stripAnsi("\x1b[01;34mdir\x1b[0m a\x1b]0;title\x07b \x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\ c\x1bM.")).toBe("dir ab link c.");
     expect(shellOutput(`\x1b[32mok\x1b[0m ${SECRET.slice(0, 10)}\x1b[1m${SECRET.slice(10)}\n`, false)).toBe("ok [REDACTED]\n");
   });
@@ -131,6 +137,7 @@ describe("src/shell.ts", () => {
   });
 
   test("the entry view: a shell item (masked by summarize); display-only without a model message", () => {
+    maskingOn();
     const st = summarize({ entries: [
       { id: 1, kind: "piayn.shell", data: { command: "ls", context: false, status: "done", code: 0, ms: 5, output: `x ${SECRET}`, at: 1_760_000_000_000 } },
       { id: 2, kind: "piayn.shell", data: { command: 7 } },
@@ -239,6 +246,7 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   }, 40000);
 
   test("masking: the output, the stream state, the log; a secret in the command refused", async () => {
+    await maskingOn(s);
     writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
     const it = await run("cat secret.txt");
     expect(it.output).toBe("token [REDACTED]\n");
@@ -266,6 +274,7 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   }, 20000);
 
   test("the byte cap: the end kept; the state clipped, the whole kept output on GET /shell/<entryId>", async () => {
+    await maskingOn(s);
     const it = await run("head -c 200000 /dev/zero | tr '\\0' 'a'; echo; seq 1 3000; echo END");
     expect([it.status, it.code, it.truncated, it.clipped]).toEqual(["done", 0, true, true]);
     expect(it.output.length).toBe(8000);
@@ -402,8 +411,9 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   }, 40000);
 
   test("after a restart: the cards, the history, the export, find in session, a fork", async () => {
+    maskingOn();
     await s.stop();
-    s = await startServer({ home, env: SERVER_ENV });
+    s = await startServer({ home: maskingOn(home), env: SERVER_ENV });
     c = client(s.base);
     const st = await state();
     const cards = shells(st);

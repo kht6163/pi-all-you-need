@@ -8,6 +8,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -32,6 +33,7 @@ describe("summarize: entryId and at on items", () => {
   });
 
   test("masking leaves the numbers alone; the texts are still masked", () => {
+    maskingOn();
     const sec = "stamp-known-secret-55667788";
     registerSecret(sec);
     const s: any = summarize({ entries: [{ id: 1, kind: "pi.user", model: [{ role: "user", content: `k=${sec}`, timestamp: T0 }] }], docs: {} });

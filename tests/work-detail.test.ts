@@ -18,6 +18,7 @@ import { TeamDoc } from "../src/teams.ts";
 import { callFact, commitOf, parseWorkKey, testCounts, WORK_KEY_SUB, WORK_TIMELINE, type WorkDetail } from "../src/work-detail.ts";
 import { WorkflowDefsDoc, WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-work-detail-");
@@ -25,6 +26,7 @@ const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 
 describe("what a call says (src/work-detail.ts)", () => {
   test("keys, test counts, commits, edits", () => {
+    maskingOn();
     expect([parseWorkKey("todo:do-it"), parseWorkKey("wf:wf3:fix-a"), parseWorkKey("agent:subagent:12"), parseWorkKey("agent%3Ateam%3A7")]).toEqual([{ todo: "do-it" }, { wf: "wf3", node: "fix-a" }, { agent: "subagent", sessionId: "12" }, { agent: "team", sessionId: "7" }]);
     expect(["todo:Bad", "wf:wf1", "agent:me:1", "agent:subagent:01", "todo:a/b", "x:y"].filter((s) => WORK_KEY_SUB.test(s))).toEqual([]);
     expect([
@@ -119,6 +121,7 @@ describe("the route over a parent's documents (in-process agent)", () => {
   afterAll(async () => { await agent?.harness.close(A.context).catch(() => {}); });
 
   test("a subagent's node: what it was asked, its timeline, changes and decisions, masked; the cursor gives only what is new", async () => {
+    maskingOn();
     const { status, body } = await get(parent, "todo:kid");
     const d = body as WorkDetail;
     expect([status, d.key, d.owner, d.sessionId, d.state]).toEqual([200, "todo:kid", { subagent: "worker" }, String(worker.id), "doing"]);
@@ -166,6 +169,7 @@ describe("the route over a parent's documents (in-process agent)", () => {
   });
 
   test("a workflow node: its brief (masked, whole), its session's work, its answer as output; by the plan's node and by wf key", async () => {
+    maskingOn();
     for (const key of ["todo:flow", "wf:wf1:n1"]) {
       const d = (await get(parent, key)).body as WorkDetail;
       expect([d.sessionId, d.asked, d.changes.files, d.decisions.filter((x) => x.kind !== "decision")]).toEqual([String(nodeS.id), { text: "write out.md with [REDACTED]", at: 2050 }, [{ path: "out.md", added: 2, removed: 0 }], [{ kind: "output", text: "the node's answer", at: 2200 }]]);

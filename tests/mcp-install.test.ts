@@ -22,6 +22,7 @@ import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { approveForTest, fakeBin, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -165,6 +166,7 @@ describe("pure parts", () => {
   });
 
   test("(Stage 5.3b) runHost: a long output line without a newline goes out cut where no known secret straddles (the old 8192-character pieces showed a secret's end at the next one's start)", async () => {
+    maskingOn();
     const S = `install.split.${TAG}.zz9q`; // (dots: not a base64url run, no pattern: only the exact value masks it)
     registerSecret(S, "install split secret");
     const head = `${"x".repeat(8980)} ${S.slice(0, 10)}`, rest = `${S.slice(10)} tail\n`;
@@ -202,6 +204,7 @@ describe("pure parts", () => {
   }, 30_000);
 
   test("(Stage 5.6q, D297) runHost: a line's 2000-character cut leaves a marker out whole (it showed \"[REDA [...]\")", async () => {
+    maskingOn();
     const script = `console.log(${JSON.stringify(`${"y".repeat(1995)} `)} + process.env.S + " more")`;
     const root = join(tmp, "cut2000");
     const lines: string[] = [];
@@ -212,6 +215,7 @@ describe("pure parts", () => {
   }, 30_000);
 
   test("(Stage 5.6q) runHost: the part after a forced cut starts at a cut: its first word is marked (a Bearer credential whose scheme the part before kept showed)", async () => {
+    maskingOn();
     // (Stage 6.6m) the forced cut keeps max(42, the longest known value - 1) characters back and moves to the start of
     // a base64url run that long at the end (mask.ts forcedCut): the credential is longer than that, whatever the files
     // before this one in the same bun registered (a serial `bun test` ran a long enough one before it, 60 characters do:
@@ -234,6 +238,7 @@ describe("pure parts", () => {
   }, 30_000);
 
   test("(Stage 6.2h, D345) runHost: the lines of a known value with line breaks show none of it (before: each line as it was)", async () => {
+    maskingOn();
     const ML = "Q62i instBEGIN\nIn5In5In5In5\nQ62i instEND"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
     expect(ML.length).toBeLessThanOrEqual(42);
     registerSecret(ML, "install test value with line breaks");
@@ -368,6 +373,7 @@ describe("npm", () => {
   });
 
   test("one install at a time (409 mcp_installing, a call too), the pseudo-instance; a failure: masked, the folder removed, install_failed; delete cancels a job and removes the folder", async () => {
+    maskingOn();
     writeFileSync(join(t.cacheDir, "fake-npm.slow"), "4000");
     const a = t.add(npm("delta")), b = t.add(npm("epsilon"));
     try {
@@ -499,6 +505,7 @@ describe("docker", () => {
     ({ name, stdio: { launch: { kind: "docker", image, tag: "1", flags, args: ["--name", name] }, env: [{ name: "API_TOKEN", secret: true, value: SECRET }] } });
 
   test("pull, then the repo digest pinned; the run: -i --rm --pull=never, piayn's name and label, no -t, -e by name; a close removes the container; a local build is refused (pullable from a registry only); a failed pull is masked", async () => {
+    maskingOn();
     const tag = homeTagOf(t.root);
     const s = t.add(dock("dk", "mcp/fake", ["-it", "-e", "API_TOKEN", "--rm"]));
     expect([(await t.install(s.id)).state, t.m.logTail(s.id).install]).toEqual(["installed", expect.any(String)]);

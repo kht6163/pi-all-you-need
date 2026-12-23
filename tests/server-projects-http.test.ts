@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, write
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, sh, tool, waitReply } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -197,6 +198,7 @@ describe("projects over HTTP", () => {
   }, 120000);
 
   test("the project's AGENTS.md is in the system prompt (project_context, masked); a project without one has none", async () => {
+    await maskingOn(s);
     writeFileSync(join(A, "AGENTS.md"), `Project A rules: run make check.\nkey sk-ant-api03-${"K".repeat(40)}\n`);
     try {
       await c.post(`/api/sessions/${sa}/messages`, { text: "STUB_CONTEXT" });

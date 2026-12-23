@@ -54,7 +54,8 @@ import { createSystemFiles, SYSTEM_FILES_EXTENSION } from "./system-files.ts"; /
 import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { toolCallArgs } from "./transcript.ts"; // a cut tool card's whole arguments (RV6 #2)
-import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import "./mask-switch.ts"; // the switch "secret-masking" (Stage 13.0g, D669)
+import { errLine, maskAll, maskDeep, MASKING_EXTENSION, maskingOn, registerSecret, MIN_SECRET_LENGTH, savedMasking, setMasking, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
 import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
@@ -282,6 +283,7 @@ export async function serve(opts: ServeOptions) {
   }
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
+  setMasking(savedMasking(paths.data)); // (Stage 13.0g, D669) the switch "secret-masking", before the first line is logged
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
   const { lock, early } = opts.started;
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
@@ -508,9 +510,12 @@ export async function serve(opts: ServeOptions) {
   // any run resumes, and as they change; their secret values registered for masking (never logged; a file that will not
   // do is left unread, the server runs on). Stage 6.4u: and gh's tokens (hosts.yml's, and what gh keeps in the keyring:
   // `gh auth token` through the gh runners' checks); the start waits for gh's first answers at most GH_START_WAIT_MS
-  const hostKeys = createHostKeys({ piDir: piAgentDir(process.env), piLabel: piAgentLabel(process.env), log: (l) => log(l), ghConfigDir: ghRunners.checks.configDir, ghToken: createGhTokenReader({ checks: ghRunners.checks }), env: process.env });
+  // (Stage 13.0g, D669) only while the switch "secret-masking" is on: off, none of them is opened and gh is not asked;
+  // turned on later, they are read then (the choice's listener, below), and turned off, no more
+  const readHostKeys = () => createHostKeys({ piDir: piAgentDir(process.env), piLabel: piAgentLabel(process.env), log: (l) => log(l), ghConfigDir: ghRunners.checks.configDir, ghToken: createGhTokenReader({ checks: ghRunners.checks }), env: process.env });
   clock.mark("setup");
-  {
+  let hostKeys: ReturnType<typeof readHostKeys> | undefined = maskingOn() ? readHostKeys() : undefined;
+  if (hostKeys) {
     let waited: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([hostKeys.ready, new Promise<void>((r) => { waited = setTimeout(r, GH_START_WAIT_MS); })]);
     clearTimeout(waited);
@@ -698,7 +703,7 @@ export async function serve(opts: ServeOptions) {
     log(`providers: ${sum.configured} configured (${sum.names.join(", ") || "none"}), ${sum.needsSignIn} need sign-in`);
     void directory.sweep().catch((e: any) => log(`provider sweep failed: ${maskAll(String(e?.message ?? e))}`));
   }
-  for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
+  if (maskingOn()) for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   // (Stage 3.7m) agent.harness.resume() runs after the global routes below: registerMcpRoutes attaches the MCP store and
   // the agent's MCP tools sync every registered project then, so a run resumed after a restart has piayn-mcp:<pid> from
@@ -724,7 +729,7 @@ export async function serve(opts: ServeOptions) {
   // The sessions' SSE hub (src/session-hub.ts, Stage 9.0g, D440): one live view per watched session, shared by all its
   // SSE clients, and the `hub` state contributors' fields in its state (refreshState). billed: the spend ledger's part,
   // read late (the ledger is declared below).
-  const { attach, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs } = createSessionHub({
+  const { attach, pushAll, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs } = createSessionHub({
     agent,
     billed: (cid) => (extensions.isEnabled(SPEND_EXTENSION) ? spend.ledger.costOf(cid) : undefined),
     deviceCache,
@@ -732,6 +737,14 @@ export async function serve(opts: ServeOptions) {
     headFresh,
     heads,
     sessionState,
+  });
+  // (Stage 13.0g, D669) the switch "secret-masking" acts at once: the masking, the keys read for it, every open session
+  extensions.onChange((v) => {
+    if (v.id !== MASKING_EXTENSION || v.on === maskingOn()) return;
+    setMasking(v.on);
+    if (v.on) hostKeys = readHostKeys();
+    else { hostKeys?.close(); hostKeys = undefined; }
+    pushAll();
   });
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
@@ -1436,7 +1449,7 @@ export async function serve(opts: ServeOptions) {
     drain.close();
     offAuth();
     authWatch?.close();
-    hostKeys.close();
+    hostKeys?.close();
     flows.close();
     agent.closeGoals(); // (a goal check the runners' stop kills is cut off: agent.ts GoalCheckTask)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)

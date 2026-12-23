@@ -7,6 +7,7 @@ import { CredentialsCorrupt, FileCredentialStore } from "../src/credentials.ts";
 import { containsKnownSecret } from "../src/mask.ts";
 import { credentialsPath, deviceId, deviceIdPath } from "../src/home.ts";
 import { cleanEnv } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -147,6 +148,7 @@ describe("FileCredentialStore", () => {
   });
 
   test("values are registered for masking on load and on modify (key, access, refresh, secret-named env)", async () => {
+    maskingOn();
     const { s, path } = store();
     const key = rnd("loadkey"), access = rnd("acc"), refresh = rnd("ref"), envSecret = rnd("envsec"), account = rnd("acct");
     writeFileSync(path, JSON.stringify({

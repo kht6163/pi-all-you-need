@@ -30,6 +30,7 @@ import {
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-githost-");
@@ -243,6 +244,7 @@ describe("the prefix and the environments", () => {
   });
 
   test("names: isPushBranch, the version, gitHostPath (only a git under /usr)", () => {
+    maskingOn();
     const yes = ["feat", "feat/login", "fix-1.2_x", "a".repeat(100), "release/1.0"];
     const no = ["", "a".repeat(101), "HEAD", "refs/heads/x", "heads/x", "tags/v1", "remotes/o/x", "-x", "x..y", "x.lock", "x/", "x y", "x~1", "a^", "x:y", "ü", "a@{1}", "a".repeat(40), "A".repeat(40), "b".repeat(64), "x\ny", "ghp_" + "a".repeat(36)];
     expect(yes.filter((b) => !isPushBranch(b))).toEqual([]);

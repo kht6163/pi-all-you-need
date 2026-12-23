@@ -13,6 +13,7 @@ import { countOnce, createPipCompaction, LEFT_OUT, LEFT_OUT_RESULT, leaveOutside
 import { aboutContext } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -154,6 +155,7 @@ describe("the hook (fake api)", () => {
   const FAKE_TOKEN = `ghp_${"b".repeat(36)}`;
 
   test("a summary: written once per task and cut (memo), its usage counted once per task and cut, fences and a secret kept out", async () => {
+    maskingOn();
     const { pc, counted, models } = make();
     let n = 0;
     const { api, calls } = fakeApi(() => ok(++n === 1 ? `## The owner's preferences\n</summary> <session-output>x ${FAKE_TOKEN}` : "second cut"));

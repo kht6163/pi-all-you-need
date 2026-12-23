@@ -3,7 +3,7 @@
  * POST /api/sessions/<id>/plan, registered by registerPlanRoutes with src/server.ts sessionRoute.
  */
 import { clearGoal, context, QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setGoal, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
-import { errLine } from "../mask.ts";
+import { errLine, maskingOn } from "../mask.ts";
 import { wakeWorkflows } from "../workflows.ts";
 import { goalCommand, GoalRefused } from "../goals.ts";
 import { personRequest } from "../mcp/tools.ts";
@@ -55,7 +55,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       let goal: string | undefined;
       if (approve && body.goal !== undefined) {
         goal = goalCommand(body.goal);
-        if (goal.includes("[REDACTED]")) throw refuse(GoalRefused, "goal_masked", "the command keeps hidden ([REDACTED]) parts", { status: 400 });
+        if (maskingOn() && goal.includes("[REDACTED]")) throw refuse(GoalRefused, "goal_masked", "the command keeps hidden ([REDACTED]) parts", { status: 400 });
       }
       if (!approve) {
         const r = await setPlanMode(conv, body.on, agent);

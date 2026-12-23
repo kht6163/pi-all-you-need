@@ -29,6 +29,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { stubTools } from "./helpers/http.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prcomment-");
@@ -302,6 +303,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
   }, 30_000);
 
   test("compare-and-set: a second post or a reject while one posts is prc_busy; reject; one PR every 20 s; the switch off; a secret registered since", async () => {
+    maskingOn();
     pr("o/f1", 12);
     const c = await session("o/f1");
     for (const b of ["One.", "Two.", "Three.", "Four."]) await call(c, { body: b });

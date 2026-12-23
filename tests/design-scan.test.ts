@@ -8,6 +8,7 @@ import { asType, collect, inferDraft, inferType, normColor, parseStyles, pathOf,
 import { loadSystem } from "../src/design/system.ts";
 import { createDesignTool, NOT_OPENED, scanFsOf } from "../src/design/tool.ts";
 import { registerSecret } from "../src/mask.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 /** A folder from {path: text}; `links` are listed as symlinks. */
 function memFs(files: Record<string, string>, links: string[] = []): ScanFs & { reads: string[] } {
@@ -191,6 +192,7 @@ describe("the answer", () => {
   });
 
   test("the tool's action scan: through the call's env (listDir \".\", relative paths), masked, refused where design mode is not open", async () => {
+    maskingOn();
     const SECRET = "scan-secret-value-0123456789abcdef";
     registerSecret(SECRET, "test");
     const files: Record<string, string> = { "src/a.css": `:root { --color-bg: #fff; --api: ${SECRET}; }` };

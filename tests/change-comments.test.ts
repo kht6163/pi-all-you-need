@@ -11,6 +11,7 @@ import { addComment, editComment } from "../src/change-comments.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -61,6 +62,7 @@ describe("/api/sessions/<id>/comments", () => {
   }, 30_000);
 
   test("checks: 400 bad_comment for a bad path, side, line, quote or text; 409 comment_masked; the answers masked", async () => {
+    await maskingOn(s);
     const id = await newSession(c);
     const bad = [
       { path: "" }, { path: "/etc/passwd" }, { path: "a/../b" }, { path: "../b" }, { path: "a/.." }, { path: ".piayn/x" }, { path: "a/.piayn/x" },

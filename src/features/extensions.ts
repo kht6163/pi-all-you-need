@@ -40,6 +40,7 @@
  *   web-search 56 (src/webtools/search-tool.ts, Stage 12.4h, D637; default off: the owner turns it on with SearXNG saved).
  *   ask 57 (src/ask.ts, Stage 4.1d; on by default).
  *   skills-install 59 (src/features/skills-install.ts, Stage 11.1c, D560; default off).
+ *   secret-masking 60 (src/mask-switch.ts, Stage 13.0g, D669; default off).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

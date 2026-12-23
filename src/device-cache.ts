@@ -19,6 +19,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { maskingOn } from "./mask.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** What the build covers: these files and every file under these folders, in a fixed order. */
@@ -52,9 +53,10 @@ export function serverBuild(root = ROOT): string {
  * The owner a tab's kept sessions are for: 32 hex digits. `tokenSha256`: the login token's sha256 (token mode), from
  * which nothing leads back to the token.
  */
-export function cacheOwner(auth: "off" | "token", tokenSha256: Uint8Array | undefined, home: string): string {
+export function cacheOwner(auth: "off" | "token", tokenSha256: Uint8Array | undefined, home: string, masking = false): string {
   const h = createHash("sha256").update("piayn device cache owner\0").update(auth).update("\0");
   if (auth === "token") h.update(tokenSha256 ? Buffer.from(tokenSha256).toString("hex") : "-");
+  if (masking) h.update("\0masked"); // (Stage 13.0g) what a tab kept unmasked is not shown once masking is on
   return h.update("\0").update(home).digest("hex").slice(0, 32);
 }
 
@@ -70,6 +72,6 @@ export function deviceCacheInfo(o: { auth: "off" | "token"; tokenSha256: () => U
   let build: string | undefined;
   return () => {
     build ??= serverBuild();
-    return { build, owner: cacheOwner(o.auth, o.tokenSha256(), o.home), device: o.device };
+    return { build, owner: cacheOwner(o.auth, o.tokenSha256(), o.home, maskingOn()), device: o.device };
   };
 }

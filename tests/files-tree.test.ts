@@ -17,6 +17,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, tool } from "./helpers/http.ts";
 import { callsIn, fnNode, namesIn } from "./helpers/fn-ast.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -142,6 +143,7 @@ describe("GET /tree", () => {
   };
 
   test("outside git: hidden and dependency entries hidden (all=1 marks them), folders first, lazy per folder, links listed not followed, secret names masked", async () => {
+    await maskingOn(s);
     const P = join(tmp, "plain"), OUT = join(tmp, "outside");
     for (const d of ["src/deep", "node_modules/pkg", ".cache", ".piayn/uploads/1", "my dir", "big"]) mkdirSync(join(P, d), { recursive: true });
     mkdirSync(OUT, { recursive: true });
@@ -239,6 +241,7 @@ describe("GET /tree", () => {
   }, 60000);
 
   test.skipIf(!hasGit)("marks (Stage 3.2d): GET /tree/status lists M / A / ?? / R and the folders holding a change, counts the deleted files, masks secret paths; outside git none; a stub run's new file shows", async () => {
+    await maskingOn(s);
     const M = join(tmp, "markproj");
     for (const d of ["src", "old", "keep"]) mkdirSync(join(M, d), { recursive: true });
     for (const f of ["tracked.md", "src/a.ts", "gone.txt", "old/x.txt", "keep/k.txt", "ren.txt"]) writeFileSync(join(M, f), `${f}\n`);

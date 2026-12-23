@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { FileLists, filterFiles, type FileList } from "../src/files.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -90,6 +91,7 @@ describe("GET /files", () => {
   beforeAll(async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("outside git: a walk, nearest first; hidden and dependency folders skipped, links not followed, .piayn and secrets left out", async () => {
+    await maskingOn(s);
     const P = join(tmp, "plain"), OUT = join(tmp, "outside");
     for (const d of ["src/deep", "node_modules/pkg", ".cache", ".piayn/uploads/1", "my dir"]) mkdirSync(join(P, d), { recursive: true });
     mkdirSync(OUT, { recursive: true });
@@ -119,6 +121,7 @@ describe("GET /files", () => {
   }, 60000);
 
   test.skipIf(!hasGit)("in git: tracked and new files, ignored ones left out; a worktree session lists its worktree", async () => {
+    await maskingOn(s);
     const G = join(tmp, "gitproj");
     for (const d of ["src", "build", "node_modules/dep"]) mkdirSync(join(G, d), { recursive: true });
     writeFileSync(join(G, ".gitignore"), "build/\nnode_modules/\n");

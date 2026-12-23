@@ -23,6 +23,7 @@ import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.t
 import { fakeLoginPath, fakeSsh, reText, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { gate } from "./helpers/gate.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { utf8Locale } from "../src/platform/index.ts";
 
 cleanEnv();
@@ -175,6 +176,7 @@ describe("a remote project", () => {
   }, 60_000);
 
   test("(Stage 6.2g) the bash tool's window on the host: a known value the host's raw cut split shows no part", async () => {
+    await maskingOn(srv);
     // (written here: a tool call holding a known value is refused) one long line, the value across the start of the
     // window's last 16 KiB + 1 byte (src/ssh/remote-run.ts windowCut) by 10 characters; before, its last characters
     // were the model's output's first ones (the counts: tests/bash-tool.test.ts)
@@ -608,6 +610,7 @@ describe("a remote project", () => {
   }, 60_000);
 
   test("(Stage 12.3m, D629) background tasks on the host: output (masked) and TMPDIR, the list, a person's stop ends its whole group, the limit, a dropped connection, a deleted session, a server stop and a restart", async () => {
+    await maskingOn(srv);
     const M = BG_MARK;
     const s1 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     const bg = async (s: string, args: Record<string, unknown>) => String((await runTools(c, s, `STUB_TOOL:background ${JSON.stringify(args)}`, 30_000))[0].output ?? "");

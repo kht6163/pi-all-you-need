@@ -9,6 +9,7 @@ import { registerSecret } from "../src/mask.ts";
 import { MAX_SHELL_COMMAND } from "../src/shell.ts";
 import { envOf, fullWorktreeSettings, MAX_SETUP_COMMAND, mergeWorktreeSettings, readWorktreeSettings, refShape, REMOTE_NAME, WORKTREE_DEFAULTS } from "../src/worktree-settings.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const fail = (f: () => unknown) => { try { f(); } catch (e: any) { return [e.status, e.code, e.params]; } return "no error"; };
 
@@ -42,6 +43,7 @@ describe("worktree settings (Stage 10.3a)", () => {
     for (const no of ["main", "refs/heads/", "refs/remotes/origin", "refs/heads/-x", "refs/heads/a..b", "refs/heads/a@{1}", "refs/heads/a b", "refs/heads/a:b", "refs/heads/.a", "refs/heads/a/", "refs/heads/a//b", "refs/heads/@", "refs/heads/a~1", "refs/heads/a*"]) expect([no, refShape(no)]).toEqual([no, false]);
   });
   test("(Stage 10.3s, SR3 O5, O6, O7) a remote name never starts with a dot; no prefix in piayn/ but piayn/; !cmd's length; a stored command with a secret registered since is kept (its run says why)", () => {
+    maskingOn();
     for (const ok of ["origin", "up-1", "a.b", "_x"]) expect([ok, REMOTE_NAME.test(ok)]).toEqual([ok, true]);
     for (const no of [".", "..", ".x", "a..b", "-x"]) expect([no, REMOTE_NAME.test(no)]).toEqual([no, false]);
     for (const p of ["piayn/x/", "piayn/1"]) expect([p, fail(() => mergeWorktreeSettings(undefined, { branchPrefix: p }))]).toEqual([p, [400, "bad_worktree_settings", { field: "branchPrefix" }]]);

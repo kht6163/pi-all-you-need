@@ -276,6 +276,7 @@ async function serveHere() {
   // DEPS_RETRY_MS), and a reason that says so when that does not fix them. The supervised child too: every start.
   {
     early.phase("deps");
+    { const { savedMasking, setMasking } = await import("../src/mask.ts"); setMasking(savedMasking(paths.data)); } // (Stage 13.0g: the install's output)
     const { ensureDeps } = await import("../src/deps.ts");
     const deps = await ensureDeps(repo, { dataDir: paths.data, env: process.env, execPath: process.execPath, log });
     if (!deps.ok) fail(`${deps.error}${deps.detail ? `\n${deps.detail}` : ""}`);

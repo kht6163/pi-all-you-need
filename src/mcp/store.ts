@@ -11,7 +11,7 @@ import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync,
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { errLine, MIN_SECRET_LENGTH } from "../mask.ts";
+import { errLine, tooShortToMask } from "../mask.ts";
 import {
   approvalRuntimes, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, McpRefused, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
   type SecretRow,
@@ -260,7 +260,7 @@ export class McpStore {
   /** Which secrets are stored for a server (no value): env names, header names, bearer, url, and the short ones. */
   secretsOf(id: string): { env: Record<string, { short: boolean }>; headers: Record<string, { short: boolean }>; bearer?: { short: boolean }; url: boolean } {
     const r = this.sec.servers[id] ?? {};
-    const sh = (v: string) => ({ short: v.length < MIN_SECRET_LENGTH });
+    const sh = (v: string) => ({ short: tooShortToMask(v) });
     return {
       env: Object.fromEntries(Object.entries(r.env ?? {}).map(([k, v]) => [k, sh(v)])),
       headers: Object.fromEntries(Object.entries(r.headers ?? {}).map(([k, v]) => [k, sh(v)])),

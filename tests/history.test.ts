@@ -11,6 +11,7 @@ import { MAX_ARG_SHOWN, toolCallArgs } from "../src/transcript.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer } from "./helpers/server.ts";
 import { loadLib } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
@@ -109,6 +110,7 @@ describe("historyItems", () => {
   }
 
   test("items of older entries only, oldest first, whole entries, masked and clipped; hasMore", async () => {
+    maskingOn();
     const conv = fakeConv(entries);
     const r = await A.historyItems(conv, 21, 400);
     expect(r.hasMore).toBe(false);
@@ -190,6 +192,7 @@ describe("(RV6 #2) a call's arguments: cut in the state, whole in the conversati
   const entries = [user(1, "q"), write(2, "w1", content), result(3, "w1", "ok"), call(4, "c2", "ls"), result(5, "c2", "a")];
 
   test("the state's copy is cut and marked; the conversation's entries (what the model reads) and the export are whole", () => {
+    maskingOn();
     const before = structuredClone(entries);
     const s: any = A.summarize({ entries, docs: {} });
     const [w, ls] = s.items.filter((i: any) => i.type === "tool");
@@ -201,6 +204,7 @@ describe("(RV6 #2) a call's arguments: cut in the state, whole in the conversati
   });
 
   test("toolCallArgs: the stored call's whole arguments, masked; another id, a result's entry or a bad id: undefined", async () => {
+    maskingOn();
     const conv = fakeConv(entries);
     const r: any = await toolCallArgs(conv, 2, "w1");
     expect([r.entryId, r.args.path, r.args.content.length > MAX_ARG_SHOWN, r.args.content.includes(SECRET), r.args.content.endsWith('q"\n')]).toEqual([2, "a.ts", true, false, true]);
@@ -213,11 +217,13 @@ describe("toolResultText", () => {
   const conv = fakeConv([user(1, "q"), call(2, "c1", "cat"), result(3, "c1", `first line\n${SECRET}\nlast`), call(4, "c2", "big"), result(5, "c2", big)]);
 
   test("the whole text of a tool result, masked", async () => {
+    maskingOn();
     const r: any = await A.toolResultText(conv, 3);
     expect([r.entryId, r.toolCallId, r.truncated, r.text.startsWith("first line\n"), r.text.endsWith("\nlast"), r.text.includes(SECRET)]).toEqual([3, "c1", false, true, true, false]);
   });
 
   test("cut at the display cap (1 MiB), masked, without maskAll's English note", async () => {
+    maskingOn();
     const r: any = await A.toolResultText(conv, 5);
     expect([r.text.length <= A.MAX_FULL_OUTPUT, r.text.length > A.MAX_FULL_OUTPUT - 100, r.truncated, r.text.includes(SECRET), r.text.includes("more characters")]).toEqual([true, true, true, false, false]);
   });
@@ -346,6 +352,7 @@ describe("GET /api/sessions/:id/history and /entry/:entryId", () => {
   });
 
   test("after a compaction the history holds the earlier messages, masked; the state says there are earlier ones", async () => {
+    await maskingOn(srv);
     for (const text of ["STUB_SECRET", `STUB_BIG:${"lorem ipsum ".repeat(8000)}`, `STUB_BIG:${"dolor sit amet ".repeat(7000)}`, "short one"]) {
       expect((await post(`/api/sessions/${sid}/messages`, { text })).status).toBe(202);
       await idle();

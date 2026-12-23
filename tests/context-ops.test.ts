@@ -10,6 +10,7 @@ import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-ctxops-");
@@ -44,6 +45,7 @@ describe("contextText: the shared input check", () => {
 
 describe("instructions", () => {
   test("reach the prompt as the last section, read back masked, cleared with \"\"; unchanged text writes nothing", async () => {
+    maskingOn();
     const { agent, close } = await open("instr");
     try {
       const c = await A.createSession(agent, tmp);
@@ -102,6 +104,7 @@ describe("instructions", () => {
 
 describe("new context (reset)", () => {
   test("the model no longer sees earlier messages; the handoff is its first message and shows under the note", async () => {
+    maskingOn();
     const { agent, close } = await open("reset");
     try {
       const c = await A.createSession(agent, tmp);
@@ -150,6 +153,7 @@ describe("new context (reset)", () => {
 
 describe("manual compaction", () => {
   test("nothing to compact on a short session; a long one is summarized with the focus; a second one while it runs is refused", async () => {
+    maskingOn();
     const { agent, close } = await open("compact");
     try {
       const c = await A.createSession(agent, tmp);
@@ -203,6 +207,7 @@ describe("manual compaction", () => {
 
 describe("summarize: compaction state from pi.live", () => {
   test("compacting, compactionFailure (masked, cut to 300), instructions flag", () => {
+    maskingOn();
     const base = { entries: [], docs: { "pi.live": {}, "pi.agent": {} } };
     expect(A.summarize(base)).toMatchObject({ compacting: false, instructions: false });
     expect(A.summarize(base).compactionFailure).toBeUndefined();

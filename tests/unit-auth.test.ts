@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, u
 import { join } from "node:path";
 import { maskExec } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { piaynCli, piaynCliAsync, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
@@ -198,6 +199,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   }, 60000);
 
   test("auth off: login-token scan skipped without a stored token; a token stored earlier is still masked", async () => {
+    maskingOn();
     const { Auth, createToken } = await import("../src/auth.ts");
     const { setTokenHashSource, scanExhausted, maskExec: mx } = await import("../src/mask.ts");
     const d = join(tmp, "s18-mask-dir");
@@ -218,7 +220,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     expect([r.code, token.length]).toEqual([0, 43]);
     mkdirSync(join(h, "workspace"), { recursive: true });
     writeFileSync(join(h, "workspace", "tok.txt"), `${token}\n`);
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true });
+    const s = await startServer({ home: maskingOn(h), host: "127.0.0.1", port: SRV_PORT, seedProject: true });
     try {
       const O = { origin: s.base, ...J };
       const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;

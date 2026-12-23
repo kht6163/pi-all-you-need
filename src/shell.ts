@@ -8,7 +8,7 @@
 // This file: the command check, the output's tail, the entry data and the model message (no I/O). The route, the
 // running state and the run itself: src/features/shell.ts; the entry's view: src/agent.ts.
 import { fence } from "./export.ts";
-import { checkSecrets, clipMasked, knownEndAt, longestKnownSecret, maskExec, TOKEN_LENGTH } from "./mask.ts";
+import { checkSecrets, clipMasked, knownEndAt, longestKnownSecret, maskExec, maskingOn, TOKEN_LENGTH } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 
 /** The transcript entry kind of a command's outcome (a durable contract: never renamed). */
@@ -58,11 +58,11 @@ export const stripAnsi = (text: string): string => text.replace(ANSI, "");
  * (a PEM in a secret env value; mask.ts knownEndAt). A kept end with no line break at all (minified JSON, a progress bar
  * drawn with \r) loses only as many characters as the longest known secret has, or the base64url run it starts with up
  * to the 42 characters a login token's end may hold (no hash finds a token without its start), so a split one's rest is
- * gone and the rest of the output stays.
+ * gone and the rest of the output stays. (Stage 13.0g) Masking off: the kept end as it is.
  */
 export function shellOutput(raw: string, truncated: boolean): string {
   let t = maskExec(stripAnsi(raw));
-  if (truncated) {
+  if (truncated && maskingOn()) {
     const k = knownEndAt(t), nl = t.indexOf("\n", Math.max(0, k - 1));
     const run = new RegExp(`^[A-Za-z0-9_-]{0,${TOKEN_LENGTH - 1}}`).exec(t)![0].length;
     t = nl >= 0 ? t.slice(nl + 1) : t.slice(Math.min(t.length, Math.max(longestKnownSecret(), k, run)));

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./home.ts";
 import { resolveThinking, THINKING_LEVELS_ALL } from "./registry.ts";
-import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
+import { maskAll, MIN_SECRET_LENGTH, registerSecret, tooShortToMask } from "./mask.ts";
 import { DEFAULT_CODE_MODE, isCodeMode, isToolMode, type CodeMode } from "./codemode.ts";
 import {
   buildCliproxyProvider, DEFAULT_MODEL_ID, envRefName, PROVIDER_ID, readProviderIfPresent, readStoredKey, STORED_KEY_REF,
@@ -520,7 +520,7 @@ export class ProviderStore {
       this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""}${mapped.decisions ? `, ${mapped.decisions} decisions-only left out` : ""}${changes ? `, ${changes.added} added, ${changes.removed} removed` : ""})`);
       return {
         ...changes,
-        ...(newKey && key.length < MIN_SECRET_LENGTH
+        ...(newKey && tooShortToMask(key)
           ? { warning: `the key is shorter than ${MIN_SECRET_LENGTH} characters, so it is not masked in output and logs`, warningCode: "short_key", warningParams: { min: MIN_SECRET_LENGTH } }
           : {}),
       };

@@ -10,6 +10,7 @@ import { attachmentDisposition, clipped, EXPORT_MAX_OUTPUT, exportFileName, fenc
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer } from "./helpers/server.ts";
 import { loadLib } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
@@ -41,6 +42,7 @@ describe("src/export.ts", () => {
   });
 
   test("transcriptMarkdown: users, one heading per answer, folded tool calls, notes; thinking and queued left out; masked", () => {
+    maskingOn();
     const md = transcriptMarkdown({
       title: "Fix the build",
       cwd: "/work/proj",
@@ -183,7 +185,8 @@ describe("GET /api/sessions/:id/export", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("a session with a tool call, thinking and a secret exports as masked Markdown", async () => {
-    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
+    maskingOn();
+    srv = await startServer({ home: maskingOn(join(tmp, "home")), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

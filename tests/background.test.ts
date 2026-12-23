@@ -15,6 +15,7 @@ import { maskAll, registerSecret } from "../src/mask.ts";
 import * as BGS from "../src/background.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { storedMeta } from "./helpers/stored-doc.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -28,6 +29,7 @@ registerSecret(SECRET, "test");
 
 describe("src/background.ts", () => {
   test("bgCommand: trimmed; empty, NUL, too long, a known secret refused", () => {
+    maskingOn();
     expect(bgCommand("  npm run dev \n")).toBe("npm run dev");
     const code = (raw: unknown) => { try { bgCommand(raw); return "ok"; } catch (e) { return e instanceof BgRefused ? `${e.status} ${e.code}` : String(e); } };
     expect([code(""), code(5), code("a\0b"), code("x".repeat(MAX_BG_COMMAND + 1)), code(`echo ${SECRET}`)]).toEqual(["400 bad_background", "400 bad_background", "400 bad_background", "413 text_too_long", "400 bad_background"]);
@@ -50,6 +52,7 @@ describe("src/background.ts", () => {
   });
 
   test("(6.0r, D338) bgSupervision: the running ones a line each; in detail the newest kept ones with the end of their output, fenced; at most five", () => {
+    maskingOn();
     const rec = (id: string, at: number, o: Partial<BgRecord> = {}): BgRecord => ({ id, sid: "9", command: "npm\n run dev", cwd: "/p", startedAt: at, status: "running", code: null, notify: true, readAt: 0, ...o });
     const list = [rec("bga1", 1000), rec("bgb1", 2000, { status: "exited", code: 1, endedAt: 62_000, command: `echo ${SECRET}` }), ...[3, 4, 5, 6, 7].map((n) => rec(`bgo${n}`, n * 1000, { status: "stopped", endedAt: n * 1000 + 1 }))];
     const tail = (r: BgRecord) => (r.id === "bgb1" ? "one\ntwo\nthree ``` x\nfour\n\n" : r.id === "bga1" ? "" : "done");
@@ -100,6 +103,7 @@ describe("src/background.ts", () => {
   });
 
   test("the text pipe: escapes (also one cut between chunks), CR, control characters, secrets (also split across chunks)", () => {
+    maskingOn();
     const out: string[] = [];
     const p = new BgTextPipe((t) => out.push(t));
     const enc = (s: string) => new TextEncoder().encode(s);
@@ -116,6 +120,7 @@ describe("src/background.ts", () => {
   });
 
   test("a task's output (BgOutput, a driven clock; Stage 3.9z3, D187): every write shows at once in the log, the live stream and a read, a word without a line end too; a secret inside one write is masked; a held escape goes out once quiet", () => {
+    maskingOn();
     let now = 0, seq = 0;
     const due = new Map<number, { at: number; fn: () => void }>();
     const timers: BgTimers = { set: (fn, ms) => { due.set(++seq, { at: now + ms, fn }); return seq; }, clear: (h) => { due.delete(h as number); } };
@@ -181,10 +186,12 @@ describe("src/background.ts", () => {
   });
 
   test("the entry view: a background card (masked by summarize)", () => {
+    maskingOn();
     const st = summarize({ entries: [{ id: 3, kind: "piayn.background", data: { task: "bga1", command: `echo x`, status: "runaway", code: null, ms: 1200, output: `token ${SECRET}` }, model: [{ role: "user", content: "[background] Task bga1", timestamp: 5 }] }] }, { full: true });
     expect(st.items).toEqual([{ type: "background", task: "bga1", command: "echo x", status: "runaway", code: null, ms: 1200, output: "token [REDACTED]", text: "[background] Task bga1", entryId: 3, at: 5 }]);
   });
   test("the entry view: tasks that ended together (one message, Stage 4.3a) are a card each in one group, each with its part of the text", () => {
+    maskingOn();
     const a = { task: "bga1", command: "echo a", status: "exited", code: 0, ms: 10, output: "a" }, b = { task: "bgb2", command: "echo b", status: "exited", code: 2, ms: 20, output: `b ${SECRET}` };
     const text = "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a\n\n[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b";
     const st = summarize({ entries: [{ id: 4, kind: "piayn.background", data: { tasks: [a, b, { task: 1 }] }, model: [{ role: "user", content: text, timestamp: 6 }] }] }, { full: true });
@@ -294,6 +301,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
   }, 40000);
 
   test("a running task: live output on the session's stream, read while it prints, the counts, stop (no message)", async () => {
+    await maskingOn(s);
     const id = await newSession(c, { projectId: pid });
     const events: { ev: string; data: any }[] = [];
     const ac = new AbortController();
@@ -499,6 +507,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
   // lists show its linked sessions' background tasks: the running ones a line each, a name in detail with the end of
   // what it printed (masked, fenced); another lead sees none of them, a member none of its peers'
   test("a lead reads its subagent's and its team member's background tasks with list; another lead and a member do not", async () => {
+    await maskingOn(s);
     /** A tool call through the stub model in session `id`: its result text. */
     const tool = async (id: string, name: string, args: Record<string, unknown>) => {
       await idle(id);

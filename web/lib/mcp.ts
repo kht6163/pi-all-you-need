@@ -134,7 +134,7 @@ export function mcpView(body: any) {
   const b = isObj(body) ? body : {};
   const rt = isObj(b.runtimes) ? b.runtimes : {};
   return {
-    enabled: b.enabled === true, auth: b.auth === "token" ? "token" : "off",
+    enabled: b.enabled === true, masking: b.masking === true, auth: b.auth === "token" ? "token" : "off",
     fileProblem: b.fileProblem === "unreadable" || b.fileProblem === "newer" ? b.fileProblem : null,
     configChanged: isObj(b.configChanged) && typeof b.configChanged.at === "number" ? { at: b.configChanged.at } : null,
     rev: num(b.rev), boot: str(b.boot),

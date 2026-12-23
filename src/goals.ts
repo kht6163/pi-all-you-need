@@ -9,7 +9,7 @@
  * taken over; Lancet Guard, spend limits, collaboration (by, activity) and the met / gave-up states that stay until
  * dismissed are left out (piayn clears the goal and writes a transcript note instead).
  */
-import { checkSecrets, clipMasked, maskExec } from "./mask.ts";
+import { checkSecrets, clipMasked, maskExec, maskingOn } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 
 /** How many checks a goal gets before the agent stops trying (pi-pocket's MAX_CHECKS). */
@@ -92,12 +92,16 @@ export const CUT_OFF_TAIL = "The check was cut off by a server restart and did n
 /**
  * The end of a check's output for the agent: exact known secrets masked first (then cut: a cut must never split one
  * so that it no longer matches), at most TAIL_CHARS characters. A cut start also drops the base64url run it lands in
- * (a token's end shown alone could not be recognized as one any more).
+ * (a token's end shown alone could not be recognized as one any more; not with masking off).
  */
 export function checkTail(output: string, extra = ""): string {
   let t = maskExec(output).trim();
   // (Stage 6.2n, D345: the cut leaves a marker or a surrogate pair out whole; "]" of a split [REDACTED] stayed)
-  if (t.length > TAIL_CHARS) t = clipMasked(t, TAIL_CHARS, { end: true }).replace(/^[A-Za-z0-9_-]+/, "").replace(/^\s+/, "");
+  if (t.length > TAIL_CHARS) {
+    t = clipMasked(t, TAIL_CHARS, { end: true });
+    if (maskingOn()) t = t.replace(/^[A-Za-z0-9_-]+/, "");
+    t = t.replace(/^\s+/, "");
+  }
   return `${t}${extra ? `${t ? "\n" : ""}${extra}` : ""}`;
 }
 

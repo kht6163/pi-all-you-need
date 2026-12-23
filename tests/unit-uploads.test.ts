@@ -9,6 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { testRunner } from "./helpers/runner.ts";
 import { loadLib } from "./helpers/source.ts";
 import { UPLOAD_EVIL_NAMES } from "./helpers/timing-cases.ts";
@@ -135,6 +136,7 @@ describe("Feature 3: uploads", () => {
   });
 
   test("Uploads: dedupe, forced image extension, secret / unscannable refused, symlinked dir refused, per-session cap, forMessage", async () => {
+    maskingOn();
     const { Uploads, UploadError } = await import("../src/upload.ts");
     const { setTokenHashSource } = await import("../src/mask.ts");
     const w = join(tmp, "f3-ws");
@@ -224,6 +226,7 @@ describe("Feature 3: uploads", () => {
   // Stage 6.2k (D345): the stored name's stem is cut at 80 characters and cleaned, the shown one cut at 200, then judged:
   // a known value across the cut left its start in the name (the workspace's file name and the model's note)
   test("(Stage 6.2k) a known value or a key across the name's cut, or changed by its cleaning: neither name holds a part of it", async () => {
+    maskingOn();
     const { Uploads, slugName, displayName } = await import("../src/upload.ts");
     const w = join(tmp, "f3-62k");
     mkdirSync(w, { recursive: true });
@@ -249,6 +252,7 @@ describe("Feature 3: uploads", () => {
   });
 
   test("Uploads for PiP (Stage 3.5f, D118): images only (before the secret scan), a note without paths, 4 a message, the newest `keep` kept, removeAll", async () => {
+    maskingOn();
     const { Uploads, UploadError } = await import("../src/upload.ts");
     const w = join(tmp, "f3-pip");
     mkdirSync(w, { recursive: true });
@@ -398,9 +402,10 @@ describe("Feature 3: uploads", () => {
   });
 
   test("server: upload + thumbnail routes, per-route body caps (declared and chunked), attachments in messages and state", async () => {
+    maskingOn();
     const h = join(tmp, "f3-server");
     mkdirSync(join(h, "workspace"), { recursive: true });
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: "f3-server-secret-12345678" } }); // (until Stage 6.6t a bun the sandbox could see: under /usr or linked into the workspace)
+    const s = await startServer({ home: maskingOn(h), host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: "f3-server-secret-12345678" } }); // (until Stage 6.6t a bun the sandbox could see: under /usr or linked into the workspace)
     try {
       const O = { origin: s.base, ...J };
       const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;

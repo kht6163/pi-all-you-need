@@ -268,5 +268,7 @@ export function createSessionHub(deps: SessionHubDeps) {
     for (const [id, p] of hubs) { const h = await p.catch(() => undefined); if (h) out[id] = { ...h.work }; }
     return out;
   };
-  return { attach, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs };
+  /** (Stage 13.0g) Every open session's state made and pushed again (the masking switch changed what it shows). */
+  const pushAll = () => { for (const p of hubs.values()) void p.then((h) => h.push?.(), () => {}); };
+  return { attach, pushAll, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs };
 }

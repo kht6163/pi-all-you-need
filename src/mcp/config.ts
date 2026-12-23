@@ -22,7 +22,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
+import { maskAll, maskingOn, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_ERRORS, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
@@ -597,12 +597,14 @@ function secretValue(v: unknown, field: string, maxBytes: number): string {
 const protectedPaths = (ctx: ValidateCtx) => [...ctx.projects.values(), homedir(), ctx.home].filter(Boolean);
 /** §2.5.1 (T17): a secret (or a form of it that gets registered) that is a path or a part of a protected one is refused. */
 function notSecretLike(v: string, name: string, ctx: ValidateCtx) {
+  if (!maskingOn()) return; // (Stage 13.0g) nothing is masked; a row's registration skips such a value anyway (store.ts registerRow)
   const paths = protectedPaths(ctx);
   const forms = v.length >= MIN_SECRET_LENGTH ? [v, ...derivedForms(v)] : [v];
   if (forms.some((f) => protectedLike(f, paths))) throw refuse(McpRefused, "mcp_secret_not_secret", `${name}: a path (or a part of one) cannot be a secret`, { params: { name } });
 }
 const hasPlaceholder = (s: string) => s.includes(MCP_PROJECT_PLACEHOLDER);
-const argLooksSecret = (a: string) => maskAll(a) !== a;
+/** (Stage 13.0g) A save's check, whatever the masking switch says: the shapes (maskSecrets), and known values while it is on. */
+const argLooksSecret = (a: string) => maskSecrets(a).text !== a || maskAll(a) !== a;
 
 /** Validates a launch spec as given in a request (not parsed from a line): every field of its kind. */
 export function validateLaunch(x: unknown): LaunchSpec {
@@ -990,7 +992,7 @@ export function applySecrets(server: McpServer, patch: SecretPatch, ctx: Validat
     if (url) {
       const paths = protectedPaths(ctx);
       // only the parts long enough to be registered (a short query value masks nothing)
-      if (urlSecrets(url).some((p) => p.length >= MIN_SECRET_LENGTH && [p, ...derivedForms(p)].some((d) => protectedLike(d, paths)))) {
+      if (maskingOn() && urlSecrets(url).some((p) => p.length >= MIN_SECRET_LENGTH && [p, ...derivedForms(p)].some((d) => protectedLike(d, paths)))) {
         throw refuse(McpRefused, "mcp_secret_not_secret", "url: a path (or a part of one) cannot be in the URL's query or a key-like path segment", { params: { name: "url" } });
       }
       row.url = url;

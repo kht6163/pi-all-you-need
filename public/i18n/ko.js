@@ -2057,6 +2057,10 @@
     "login.invalidToken": "토큰이 올바르지 않아요",
     "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
 
+    // ---- mask-switch
+    "ext.secret-masking.title": "비밀 값 마스킹",
+    "ext.secret-masking.desc": "아는 키와 토큰(piayn의 키, Pi의 ~/.pi/agent 파일에 든 키, gh 토큰, 로그인 토큰)과 키처럼 생긴 글을 화면·대화 기록·로그와 모델이 받는 글에서 [REDACTED]로 가리고, 키가 든 도구 호출·명령·첨부·커밋·푸시·PR을 막아요(모양만 비슷하면 커밋과 푸시 전에 물어요). 일회용 토큰을 그대로 넘겨야 하는 작업은 실패할 수 있어요. 바로 적용돼요. 끄면 값이 모델 프로바이더·대화 기록·로그에 그대로 남아요.",
+
     // ---- mcp
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)

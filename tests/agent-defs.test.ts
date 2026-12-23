@@ -14,6 +14,7 @@ import { callableDefs } from "../src/features/agent-defs.ts";
 import { agentAsk } from "../src/features/messages.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, newSession, pollState, sseEvents, stateOf, tool, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -28,6 +29,7 @@ describe("the pure parts", () => {
   // Stage 6.2l (D345): the broken file's line was cut raw at 60 inside the message (and the message raw at 200), then
   // masked by the route: a known value across the cut showed its first characters in Settings > Agents
   test("(Stage 6.2l) a broken file's error: a known value on its line is masked whole before the cut", async () => {
+    maskingOn();
     const { globalPlace } = await import("../src/agent-defs.ts");
     const { registerSecret } = await import("../src/mask.ts");
     const K = "Q62l.agentdef.Rp3Ws8Yz"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run)

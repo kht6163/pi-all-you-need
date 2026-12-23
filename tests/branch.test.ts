@@ -16,6 +16,7 @@ import { pollState, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
 import { callCount, names as codeNames } from "./helpers/ast-names.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -232,6 +233,7 @@ describe("branch in /state and the SSE state", () => {
   }, 30000);
 
   test.skipIf(!hasGit)("a repository: its branch, a host checkout, a detached commit; a worktree session; a lost .git file", async () => {
+    await maskingOn(s);
     const G = join(tmp, "repo");
     mkdirSync(G, { recursive: true });
     writeFileSync(join(G, "a.txt"), "a\n");

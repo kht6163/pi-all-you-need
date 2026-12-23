@@ -13,6 +13,7 @@ import { maskAll } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeOpenAI, type FakeOpenAI } from "./helpers/fake-openai.ts";
 import { client, waitReply } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -82,6 +83,7 @@ describe("the store", () => {
   });
 
   test("Find models: a local address is confirmed first; the key typed; a wrong key, a redirect, too large, not JSON", async () => {
+    maskingOn();
     const base = `${fake.base}/v1`;
     expect(await code(store.discover({ baseUrl: base, apiKey: KEY }))).toBe("ep_confirm_local");
     const r = await store.discover({ baseUrl: base, apiKey: KEY, allowLocal: true });

@@ -10,11 +10,14 @@ import { maskAll, maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { testRunner } from "./helpers/runner.ts";
 import { piaynCli } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
+// (Stage 13.0g, D669) the masking itself: on for the whole file (off by default; tests/mask-switch.test.ts is the switch's)
+maskingOn();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
 // probes no port (a picked one could be taken by a parallel test worker, and the refusal would turn into exit 4).
@@ -219,6 +222,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
   // and longer secrets registered mid-stream (the window must reach back further, the cut moves back).
   test("S4b (Stage 12.1m): StreamingPrefix, given the text or what it added, equals the pre-12.1m StreamingPrefix and maskedStreamingPrefix at every step", async () => {
     const M = (await import(`../src/mask.ts?eq-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts"); // a known set of its own
+    M.setMasking(true);
     const known: string[] = [];
     const add = (s: string) => { expect(M.registerSecret(s)).toBe(true); known.push(s); };
     const SECRETS = ["eq-plain-secret-0123456789", "Bearer eq-header-value-998877665544", "eq tab\tand space secret 42", " eq-leading-space-secret-77", "eq-\u{1F511}-surrogate-\u{1D11E}-secret-99", `eq-long ${"L".repeat(150)} secret`, "\teq-leading-tab-secret-88"];
@@ -302,6 +306,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     // commit appended d2 again (the text's length was the copy's plus d2's): the copy got X's first half but not its
     // rest, and released it unmasked (only X known: the hold-back is 128).
     const N = (await import(`../src/mask.ts?late-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
+    N.setMasking(true);
     const X = "sk-live-0123456789abcdefghijklmnopqrstuv";
     expect(N.registerSecret(X)).toBe(true);
     const P0 = "start ", d1 = "one ", d2 = `${"word ".repeat(30)}${X.slice(0, 20)}`, d3 = `${X.slice(20)} ${"tail ".repeat(29)}xxxx`;

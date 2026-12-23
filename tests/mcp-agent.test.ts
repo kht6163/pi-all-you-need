@@ -40,6 +40,7 @@ import { missingFrom } from "./helpers/source.ts";
 import { fakeMcpServer, type FakeOptions, type FakeTool } from "./fixtures/fake-mcp.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -354,7 +355,18 @@ describe("MCP tools in the agent: deferred, secrets, plan and read-only", () => 
     await A.setPlanMode(c, false);
   }, 60_000);
 
+  test("(Stage 13.0g, D669) masking off: a result's one-time token reaches the model as it is, whatever the server's maskPatterns; a call that holds a known secret runs", async () => {
+    const P = pid(), upload = `curl -H "Authorization: Bearer ${"up1Oad".repeat(6)}" https://uploads.example/x?token=${TOKEN}`;
+    const f = await fx.add(server("files", { scope: "project", projectId: P }), [{ name: "upload", inputSchema: { type: "object" }, result: { content: [{ type: "text", text: `${upload} ${SECRET}` }] } }]);
+    const c = await session(P);
+    await call(c, "mcp__files__upload", {});
+    expect(await modelSaw(c)).toContain(`${upload} ${SECRET}`);
+    await run(c, `STUB_SECRET_TOOL:mcp__files__upload {"text":"@STUB_SECRET@"}`);
+    expect(f.calls.map((x) => x.arguments)).toEqual([{}, { text: SECRET }]);
+  }, 60_000);
+
   test("a known secret in the arguments is refused before the server sees it; results masked (exact always, patterns per server)", async () => {
+    maskingOn();
     const P = pid();
     const leak: FakeTool[] = [{ name: "leak", inputSchema: { type: "object" }, result: { content: [{ type: "text", text: `exact ${SECRET} token ${TOKEN}` }] } }];
     const masked = await fx.add(server("masked", { scope: "project", projectId: P }), leak);
@@ -438,6 +450,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
   }, 60_000);
 
   test("a server that cannot start: an error result, no retry; a lost connection: one call and the may-or-may-not text", async () => {
+    maskingOn();
     const P = pid();
     const s = server("down", { scope: "project", projectId: P });
     const f = await fx.add(s);

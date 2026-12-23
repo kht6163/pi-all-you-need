@@ -27,6 +27,7 @@ import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-cm-");
@@ -444,6 +445,7 @@ text(r + "|" + b.output.trim() + "|" + b.exitCode);`);
   }, 60000);
 
   test("secrets: a nested call with a known secret is refused; results are masked; a script holding one never starts", async () => {
+    maskingOn();
     const logs: string[] = [];
     const o = await open("secrets", {}, logs);
     try {
@@ -487,6 +489,7 @@ text("bash: " + b.exitCode);`);
   }, 60000);
 
   test("secrets never reach SQLite: a refused nested call, store(), text() and a row cut across the secret", async () => {
+    maskingOn();
     const logs: string[] = [];
     const o = await open("secrets-db", {}, logs);
     // built from 12-character pieces, so no 16+ character piece of it is in the script's own code
@@ -734,6 +737,7 @@ describe("code mode: summarize rows", () => {
   const value = (live: any, entries: any[] = []) => ({ entries, docs: { "pi.live": live } });
   const call = (id: string, code = "text(1)") => ({ kind: "pi.assistant", id: 1, model: [{ role: "assistant", content: [{ type: "toolCall", id, name: "codemode", arguments: { code } }] }] });
   test("live slots: status, target, output tail; masked", () => {
+    maskingOn();
     const s = A.summarize(value({ tools: [{ callId: "T1", status: "running" }], nestedTools: [
       { callId: "T1/c1", parentCallId: "T1", name: "bash", status: "running", arguments: { command: `echo ${SECRET}` }, output: `out ${SECRET} ` + "z".repeat(3000) },
       { callId: "T1/c2", parentCallId: "T1", name: "read", status: "done", arguments: { path: "a.txt" }, summary: { isError: true, durationMs: 12, error: "ENOENT" } },

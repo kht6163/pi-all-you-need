@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseState } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -62,6 +63,7 @@ describe("design routes", () => {
   }, 60000);
 
   test("open path: outside the project 403, not an HTML file 404, a known secret 422, bad bodies 400; Origin required", async () => {
+    await maskingOn(s);
     await ext(true);
     const id = await newSession(c, { projectId: pid });
     expect([(await open(id, { path: join(OUT, "out.html") })).status, (await open(id, { path: "pages/link-out.html" })).j.code]).toEqual([403, "outside_project"]);
@@ -155,6 +157,7 @@ describe("design routes", () => {
     await waitLog(s, `design folder of session ${id} removed (session deleted)`);
   }, 60000);
   test("GET /design/system (Stage 4.2b, D200): null without .pi/design/tokens.json; the system of the project's folder, masked; a link out of the project is not followed", async () => {
+    await maskingOn(s);
     const id = await newSession(c, { projectId: pid });
     expect((await c.get(`/api/sessions/${id}/design/system`)).j).toEqual({ system: null });
     const dir = join(P, ".pi", "design");

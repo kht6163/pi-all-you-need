@@ -15,6 +15,7 @@ import { applyTextEdits, decodeEntities, pidTexts } from "../src/design/html-edi
 import { editsOf } from "../src/features/design.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, runTools } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -116,6 +117,7 @@ describe("POST /design/<did>/edit", () => {
   afterAll(() => s?.stop());
 
   test("an HTML design: a new version (origin edit, from) with the text changed; refusals", async () => {
+    await maskingOn(s);
     const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     expect((await send(`/api/sessions/${id}/design/open`, { path: "landing.html" })).j.version).toBe(1);
     const url = `/api/sessions/${id}/design/h-landing/edit`;

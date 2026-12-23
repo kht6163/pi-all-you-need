@@ -10,6 +10,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -38,6 +39,7 @@ describe("summarize: the live block", () => {
     expect(A.summarize(view({ compactions: [{ taskId: 9, reason: "manual", blocking: false, attempt: 1 }] }), { now: () => 7, runStartedAt: 1 }).live).toEqual({ now: 7 });
   });
   test("a provider backoff: the next attempt, masked then cut to 200; a compaction's backoff when the generation has none", () => {
+    maskingOn();
     const err = `529 overloaded ${SECRET} ${"e".repeat(400)}`;
     const s = A.summarize(view({ run: { taskId: 3, inputs: [] }, generation: { attempt: 2, retry: { at: 9000, error: err } } }), { now: () => 5000 });
     expect(s.live.retry).toMatchObject({ at: 9000, attempt: 3, what: "generation" });
@@ -61,6 +63,7 @@ describe("summarize: the live block", () => {
 
 describe("summarize: the compaction note carries its summary", () => {
   test("pi-durable's wrapping stripped, masked, capped with an ellipsis; an unwrapped text as is", () => {
+    maskingOn();
     const s = A.summarize(view({}, [{ id: 1, kind: "pi.compaction", head: 1, model: [{ role: "user", content: [{ type: "text", text: WRAP(`## Goal\nparse ${SECRET}`) }] }] }]));
     expect(s.items[0]).toMatchObject({ type: "note", code: "compaction", summary: "## Goal\nparse [REDACTED]" });
     const long = A.summarize(view({}, [{ id: 1, kind: "pi.compaction", model: [{ role: "user", content: [{ type: "text", text: WRAP("x".repeat(A.MAX_SUMMARY_SHOWN + 50)) }] }] }]));

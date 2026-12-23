@@ -12,6 +12,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { pollState } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-commit-http-");
@@ -100,6 +101,13 @@ describe("POST /commit", () => {
     expect((await get(`/api/sessions/${sid}/commit`)).j.identity).toEqual({ name: "Global Person", email: "global@example.com", from: "global" });
     writeFileSync(join(R, "notes.txt"), `token ${SECRET}\n`);
     writeFileSync(join(R, `key-${SECRET}.txt`), "x\n");
+    // (Stage 13.0g, D669) masking off: neither a known secret, a GitHub token nor a key's shape is refused or asked about
+    writeFileSync(join(R, "ghp.txt"), `ghp_${"a1B2c3D4e5F6".repeat(3)}\nsk-ant-api03-${"Zq9x".repeat(12)}\n`);
+    const two = [{ path: "ghp.txt" }, { path: "notes.txt" }];
+    const off = await post(`/api/sessions/${sid}/commit`, { action: "preview", paths: two });
+    expect([off.status, off.j.preview.warnings]).toEqual([200, []]);
+    await maskingOn(s);
+    expect((await post(`/api/sessions/${sid}/commit`, { action: "preview", paths: two })).j).toMatchObject({ code: "commit_secret", params: { paths: ["ghp.txt", "notes.txt"] } });
     const sec = await post(`/api/sessions/${sid}/commit`, { action: "preview", paths: [{ path: "notes.txt" }] });
     expect([sec.status, sec.j.code, sec.j.params]).toEqual([409, "commit_secret", { paths: ["notes.txt"] }]);
     const named = await post(`/api/sessions/${sid}/commit`, { action: "preview", paths: [{ path: `key-${SECRET}.txt` }] });

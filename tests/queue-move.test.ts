@@ -12,6 +12,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_TEXT } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -83,6 +84,7 @@ describe("POST /queue/<id>", () => {
 
 describe("POST /queue/<id> {mode: \"edit\"} (Stage 4.1g, D195)", () => {
   test("gives back the words and files and leaves the queue in one go; a message gone or a report 409; a masked one stays queued", async () => {
+    await maskingOn(s);
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const id = await newSession(c);
     expect((await c.post(`/api/sessions/${id}/uploads`, { name: "shot.png", data: PNG })).status).toBe(201);

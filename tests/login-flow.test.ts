@@ -12,6 +12,7 @@ import { maskingModels, type ModelResult, observingModels } from "../src/models.
 import { buildRegistry, ProviderDirectory, renewalFailedFor } from "../src/registry.ts";
 import { createStubProviders } from "../src/stub-models.ts";
 import { cleanEnv } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 
@@ -198,6 +199,7 @@ describe("LoginFlows", () => {
   });
 
   test("a short key finishes with the short_key warning", async () => {
+    maskingOn();
     const { flows } = setup();
     const { flowId } = flows.start("stub-key", "api_key");
     flows.answer(flowId, lastPrompt(await until(flows, flowId, (x) => !!x.pending)).promptId, "short-key");
@@ -206,6 +208,7 @@ describe("LoginFlows", () => {
   });
 
   test("stub-device shows the device code; event URLs that hold a known secret or are not https are dropped", async () => {
+    maskingOn();
     const secret = rnd("known-secret-value");
     registerSecret(secret, "test");
     const leaky = adhoc("stub-leaky", async (i) => {
@@ -232,6 +235,7 @@ describe("LoginFlows", () => {
   });
 
   test("error codes: oauth_port_in_use, login_failed with masked detail, credentials_corrupt", async () => {
+    maskingOn();
     const secret = rnd("detail-secret-0000");
     registerSecret(secret, "test");
     const busy = adhoc("stub-busy", async () => { throw new Error("listen EADDRINUSE: address already in use 127.0.0.1:1455"); });
@@ -261,6 +265,7 @@ describe("LoginFlows", () => {
 
 describe("event text cut", () => {
   test("a known secret crossing the length cut is masked, never shown in part", async () => {
+    maskingOn();
     const secret = `Zq9vLmX2pR${rnd("cut")}`;
     registerSecret(secret, "test");
     const lp = adhoc("stub-cut", async (i: any) => {

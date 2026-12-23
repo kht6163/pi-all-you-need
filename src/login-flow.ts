@@ -9,7 +9,7 @@ import type { AuthEvent, AuthPrompt, AuthType, Credential, LoginOptions, Mutable
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { LoginError } from "./credentials.ts";
 import { refuse } from "./refusal.ts";
-import { clipMasked, containsKnownSecret, errLine, maskAll, maskClip, MIN_SECRET_LENGTH } from "./mask.ts";
+import { clipMasked, containsKnownSecret, errLine, maskAll, maskClip, tooShortToMask } from "./mask.ts";
 import { HIDDEN_PROVIDERS, MAX_DEPLOYMENT_MAP, validSecretAnswer, validTextAnswer, type ProviderDirectory } from "./registry.ts";
 
 type Log = (...a: unknown[]) => void;
@@ -203,7 +203,7 @@ export class LoginFlows {
   }
 
   private async succeed(flow: Flow, cred: Credential) {
-    if (cred?.type === "api_key" && typeof cred.key === "string" && cred.key.length < MIN_SECRET_LENGTH) flow.warnings = ["short_key"];
+    if (cred?.type === "api_key" && typeof cred.key === "string" && tooShortToMask(cred.key)) flow.warnings = ["short_key"];
     const d = this.o.directory;
     if (d) {
       d.markSignedIn(flow.providerId);

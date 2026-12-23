@@ -2034,6 +2034,10 @@
     "login.invalidToken": "トークンが正しくありません",
     "login.tooMany": "試行回数が多すぎます。1分後にもう一度お試しください",
 
+    // ---- mask-switch
+    "ext.secret-masking.title": "シークレットのマスキング",
+    "ext.secret-masking.desc": "既知のキーとトークン (piayn 自身のもの、Pi の ~/.pi/agent ファイルのもの、gh のもの、ログイントークン) とキーらしい文字列を、画面、会話の記録、ログ、モデルに渡す内容で [REDACTED] に置き換え、キーを含むツール呼び出し、コマンド、添付、コミット、プッシュ、PR を止めます (形が似ているだけのものは、コミットとプッシュの前に確認します)。使い捨てトークンをそのまま渡す作業は失敗することがあります。すぐに反映されます。オフ: 値はモデルのプロバイダー、会話の記録、ログにそのまま残ります。",
+
     // ---- mcp
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)

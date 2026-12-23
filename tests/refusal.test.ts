@@ -32,6 +32,7 @@ import { UploadError } from "../src/upload.ts";
 import { ViewError } from "../src/view.ts";
 import { WebhookRefused } from "../src/webhooks.ts";
 import { WorktreeError } from "../src/worktrees.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const P = { n: 1 };
 const fields = (e: any) => ({ code: e.code, status: e.status, message: e.message, params: e.params });
@@ -86,6 +87,7 @@ describe("refusals", () => {
   });
 
   test("the bodies: all, message, none", () => {
+    maskingOn();
     const secret = `piayn-refusal-secret-${"x".repeat(24)}`;
     registerSecret(secret);
     const e = refuse(ChangesError, "c", `a ${secret}`, { status: 409, params: { why: secret } });
@@ -97,6 +99,7 @@ describe("refusals", () => {
   });
 
   test("(Stage 11.8h, D590) refuse: the code second; the status the site's, else the table's, else the class's; extra fields; refusalReply", () => {
+    maskingOn();
     class Tabled extends Refusal { static override statuses = { t_one: { status: 404 }, t_none: {} }; static override status = 409; static override mask = "none" as const; until?: Promise<void>; }
     class Bare extends Refusal {}
     const until = Promise.resolve();

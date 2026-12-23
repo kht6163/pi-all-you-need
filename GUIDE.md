@@ -254,8 +254,9 @@ refuses an argument that reaches piayn's own files).
 > **WARNING:** the agent has your account's power. It can read and change every file the server user can (your other
 > projects, `~/.ssh`, `~/.pi`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), reach every address
 > this computer can, and call piayn's own API (switch extensions on, approve an MCP server, confirm a push).
-> Confirmation dialogs keep you in the loop; they do not stop an agent that follows bad instructions. Masking hides
-> the exact values of known keys in what it reads, nothing more.
+> Confirmation dialogs keep you in the loop; they do not stop an agent that follows bad instructions. What it
+> reads goes to the model, the stored conversation and the logs as it is; the optional secret masking (off by default)
+> hides the exact values of known keys, nothing more.
 >
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can run such an agent, browse every folder the server user can read and open **any host folder as a project** (all
@@ -690,7 +691,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/mcp.json`, `mcp-secrets.json`, `mcp-state.json`, `$PIAYN_HOME/mcp/` | MCP server definitions and approval hashes (`mcp.json`, 600), write-only secrets and full URLs bound to their origin (`mcp-secrets.json`, 600), expected file SHA-256 digests (`mcp-state.json`, 600), and installed `npm` / PyPI / Docker package pins, caches and tool schemas (`$PIAYN_HOME/mcp/pkgs/`, `mcp/tools.json`, `logs/mcp/<id>.log`) |
 | `$PIAYN_HOME/data/run/` | the projects' shell scripts (`sh/<project id>`, one per project, 700) and `entry-host.sh`, the file helper bundle (`fs-helper.js`), pidfiles (`pgids/`: `host/<project id>/` for the projects' commands, `push-*`, `mcp-*`, `ssh-*` and the like for the server's own), the lifeline (`lifeline/`: its bundle, pid, the run markers and its log; see "Crash safety for processes"), `spill/` (700, the tool runtime's temp files; emptied at start), `gh/` (700, empty working directory for host `gh` and `git`), `mcp/` (700, neutral cwd and run records), `ssh/` (SSH remote projects). What the sandbox of an older version left there (`entry.sh`, `fwd.py`, `node-proxy.cjs`, `proxy/`) is no longer used or removed: delete it by hand |
 | `$PIAYN_HOME/homes/<project id>/` | until Stage 6.4, the sandbox's `HOME` of each project (mounted at `/run/piayn/home`); no tool uses it now (they get your real `HOME`), and piayn neither reads nor removes them (the cleanup card's button for them went in Stage 7.0d): delete them by hand. `homes/archify-<session id>/` and `homes/design-<session id>/` are the scratch `HOME`s of an Archify finalize and a design check (700), removed with the session |
-| `$PIAYN_HOME/logs/server.log`, `logs/service.log` | server log (masked, 600; rotated at 10 MiB, 2 old files kept: `.1`, `.2`); as a macOS launchd agent also `service.log`, the server's stdout and stderr (600, cut at 10 MiB to its last 1 MiB in `.1`). An older version's `proxy.log` (the sandbox's proxy) is left as it was |
+| `$PIAYN_HOME/logs/server.log`, `logs/service.log` | server log (masked while `secret-masking` is on, 600; rotated at 10 MiB, 2 old files kept: `.1`, `.2`); as a macOS launchd agent also `service.log`, the server's stdout and stderr (600, cut at 10 MiB to its last 1 MiB in `.1`). An older version's `proxy.log` (the sandbox's proxy) is left as it was |
 | `<project>/.piayn/worktrees/<session id>/` | a session's own git worktree (a new session of a project whose new sessions start in a new worktree, one made from the **새 워크트리 세션** sheet, a fork or resend with its worktree box: see **New sessions and worktrees** under Web UI; made on branch `piayn/<session id>`, then renamed to the project's branch prefix + the session's number or the name the sheet gave, when either is not that). Removed with "Remove worktree" or when the deleted session leaves the trash (deleted for good; its confirmation says what goes with it: uncommitted changes, env files git ignores); the branch stays. Creating one adds `/.piayn/` to the repository's `.git/info/exclude`. While one is made, a file `.claim-<folder name>` next to it reserves the folder and the branch picked (they share the name; another piayn home's session of the same id takes the next one); a make that does not end in the session (git fails, the server or an SSH host's helper is killed meanwhile) has them removed — only those, the folder only when git says it is that worktree, the branch only when it has no commits of its own and no worktree has it — then or at the next start (an SSH project's once its host is connected) |
 | `<project>/.piayn/uploads/<session id>/` | files attached in the Web UI (see "Attachments"; add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft and while a deleted session is in the trash, and go when it is deleted for good (unless a fork that is still there, or in the trash, shows them: then with that fork; a folder holding anything but plain files stays). Removing a project from the list keeps them (delete them yourself), deleting it with its sessions removes them. Uploads of the old default project stay in `workspace/uploads/<session id>/` and are still shown |
 | `<project>/.piayn/tmp/<session id>/` | a session's temporary files (Stage 12.1v): made (700) at its first command; its commands (bash, a script's bash, `!` commands, background tasks) get `TMPDIR`, `TMP` and `TEMP` = this folder (Stage 12.3g: when its path is longer than 61 characters, 57 on macOS — sockets under it would not fit — a short alias of it instead: a link `$XDG_RUNTIME_DIR/piayn-t/<hash>-<id>` or `/tmp/piayn-<uid>-t/<hash>-<id>` to this folder, in a folder only this account owns with mode 700; the files stay in the project; writes through it are allowed, a link to it opens, it goes with its folder, a dangling one at a start; no safe place for one: no TMPDIR, the server log says why), the system prompt names it, and the agent's write and edit under `/tmp`, `/var/tmp` (macOS: `/private/tmp`, `/var/folders`) outside the project are refused with "Write temporary files under $TMPDIR (…), not /tmp." (read is not). A path the conversation shows opens in the viewer (it is in the project); the Files list and search leave `.piayn/` out. Kept while the session is in the trash and through a restore, removed when it is deleted for good; a start removes, in every project, the folders of sessions neither live nor in the trash that did not change for a day. Settings > Projects > **임시 파일 살펴보기** lists and removes them (see "Cleaning up archived sessions"). A project on an SSH host (Stage 12.3g): the same on the host — the folder made there by piayn's helper, its bash commands, `!` commands and background tasks (Stage 12.3m) get TMPDIR, TMP and TEMP (the alias on the host: its `$XDG_RUNTIME_DIR` or `/tmp/piayn-<uid>-t`; 57 characters on a macOS host), write and edit under the host's `/tmp`, `/var/tmp` (macOS: `/private/tmp`, `/var/folders`) refused, removed when the session is deleted for good (a host that is not connected then: when it is next), the folders of gone sessions swept when a host is first connected after a start; a Windows host: none of this yet |
@@ -944,7 +945,29 @@ also `SameSite=Strict`.
 
 ### Secrets and masking: two levels
 
-The CLIProxyAPI key stays in the server process. Known values: the API key,
+**Masking is a switch, off by default** (Settings > Extensions > Secret masking, `secret-masking`, Stage 13.0g).
+**Wherever this guide says that something is masked, or refused for a secret in it, that holds while the switch is on.**
+
+- **Off**: text is shown, stored, logged and sent to the model as it is, keys and tokens included, so a one-time token
+  in a tool's or an MCP server's result can be used. Nothing is refused or asked about for a secret in it: tool calls,
+  scripts, `!cmd`, goals, attachments, tags, commits, pushes, pull request texts and branch names. Streams are not held
+  back. The server does not open `~/.pi/agent`, does not ask gh for its token and does not scan for the login token.
+  An MCP server's own "Mask secret-looking text in results" does nothing and is not shown. Texts are still cut to
+  their limits (1 MiB of one string in the UI and logs).
+- **On**: everything below.
+- **It applies at once, without a restart**: open sessions are shown again; an answer or a command under way follows
+  from its next piece of output, the next tool call and result on. What was stored stays as it was stored: a value
+  replaced by `[REDACTED]` does not come back when the switch is turned off, and one stored while it was off is hidden on
+  the screen after it is turned on (when it is known or has a key's shape) but stays in the database and in what the
+  model gets. MCP tool definitions kept from before follow when the server lists its tools again.
+- **After an update from a version that always masked**, conversations from then show what only the screen hid: text
+  shaped like a key (`sk-…`, `ghp_…`, a Bearer credential, a JWT, a password in an address) was stored as it was.
+- **The same either way** (not masking): no settings page or route gives a stored key back; an MCP server's plain
+  environment value or argument that looks like a secret is refused when it is saved, an import puts such a value in a
+  secret field, and a literal credential in a `models.json` header is refused; what is sent to Antigravity (`agy`) is
+  checked for the shapes of keys; fences and control characters in outside text are cleaned.
+
+With the switch on: the CLIProxyAPI key stays in the server process. Known values: the API key,
 every `$ENV`-referenced header value, registered secrets, the login token, and the secrets of Pi's own files: every
 `*.json` directly in `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`: `auth.json`'s keys and OAuth tokens, `models.json`,
 `mcp.json`, `mcp-auth.json`, an extension's file such as `cliproxyapi.json`), read when the server starts and again
@@ -1154,7 +1177,7 @@ home; the home's `bunfig.toml` still applies to it as before.
   comment, a push, a pull request or a commit, change providers and start other sessions. **Confirmation dialogs keep you in the loop; they are
   not a boundary** against an agent that follows bad instructions (a web page, a file in the repository, an MCP
   server's answer).
-- **Masking** (above) replaces the exact values of known secrets (piayn's keys and sign-ins, the secrets in Pi's
+- **Masking** (above; a switch, off by default) replaces the exact values of known secrets (piayn's keys and sign-ins, the secrets in Pi's
   `~/.pi/agent` files, gh's tokens) in everything the agent reads, so a plain `cat` of such a file does not hand them
   to the model or the transcript. It is not a boundary either: a value the agent transforms (`base64`, a cut, a
   reversed string) is not recognized.
@@ -2261,6 +2284,7 @@ with its own default and warning).
 | `web-search` | off | the `web_search` tool: the agent searches the web through your own SearXNG and gets a list of results (title, link, snippet, engines, date) to open with `web_fetch`; set SearXNG's URL on the switch's card (see [Web search with SearXNG](#web-search-with-searxng)) |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
+| `secret-masking` | off | known keys and tokens, and text shaped like one, are `[REDACTED]` on screen, in the stored conversation, in logs and in what the model gets, and a tool call, commit or push that holds one is refused (see [Secrets and masking](#secrets-and-masking-two-levels)); applies at once |
 | `skills-install` | off | skills from a public https git repository (Settings > Skills): the server runs git on this computer (fixed commands, no credentials, public addresses only, no checkout) and writes the skills you pick into `$PIAYN_HOME/skills`; with `--auth off` anyone who can reach the server can install one |
 
 ### SYSTEM.md and APPEND_SYSTEM.md

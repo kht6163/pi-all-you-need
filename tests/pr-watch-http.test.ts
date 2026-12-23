@@ -29,6 +29,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -156,6 +157,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
   }, 30_000);
 
   test("a failing check reaches the model once, fenced, as a [via PR watch] message; the state over SSE; secrets masked", async () => {
+    await maskingOn(s);
     answer("pr-11", prJson(11, { title: `Fix ${TOKEN}` }));
     const id = await mk();
     expect((await c.post(`/api/sessions/${id}/watch`, { pr: "https://github.com/o/n/pull/11" })).status).toBe(201);
@@ -189,6 +191,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
   }, 40_000);
 
   test("refusals: another repository, a closed PR, no push access, a bad body, PiP's conversation", async () => {
+    await maskingOn(s);
     const id = await mk();
     const post = (body: unknown) => c.post(`/api/sessions/${id}/watch`, body);
     expect(await post({ pr: "https://github.com/someone/else/pull/3" })).toMatchObject({ status: 400, j: { code: "prw_not_session_repo" } });
@@ -229,6 +232,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
   }, 30_000);
 
   test("Stage 6.5j (D354): projects holding gh's config folder and $PIAYN_HOME stop no gh call (D117's guard is gone: every project's agent runs as the server's user); gh's config with an http_unix_socket still does", async () => {
+    await maskingOn(s);
     const id = await mk(), other = await mk();
     expect((await c.post(`/api/sessions/${id}/watch`, {})).status).toBe(201);
     await poll("a look", async () => (await state(id)).prWatches?.[0]?.checks === "passed", { ms: 10_000 });
@@ -253,6 +257,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
   }, 30_000);
 
   test("Stage 3.4j: an Enterprise remote: watched on its host with gh's stored login only (no github.com token, no Enterprise token); a host without a login or a lookalike: 403 prw_host_signed_out, never reached", async () => {
+    maskingOn();
     const H = "ghe.example.com", FAKE_TOKEN = "ghp_entfakeentfakeentfakeentfakeent01234";
     const erepo = join(tmp, "repo-ghe");
     mkdirSync(erepo, { recursive: true });
@@ -263,7 +268,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     answer("host-ghe2.example.com", "alice\n");
     writeFileSync(join(cfg, "hosts.yml"), `${H}:\n    user: octo_acme\n`);
     // a server of its own: GH_TOKEN, GITHUB_TOKEN and GH_ENTERPRISE_TOKEN in its environment (the shared one has none)
-    const es = await startServer({ home: join(tmp, "home-ghe"), env: {
+    const es = await startServer({ home: maskingOn(join(tmp, "home-ghe")), env: {
       HOME: fakeHome, PIAYN_GH: FAKE_GH, PIAYN_PRWATCH_MS: "40", GH_CONFIG_DIR: cfg, GH_TOKEN: FAKE_TOKEN, GITHUB_TOKEN: FAKE_TOKEN, GH_ENTERPRISE_TOKEN: FAKE_TOKEN,
     } });
     try {

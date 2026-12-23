@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { ANSWER_CHARS, REPORT_HEAD, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -94,6 +95,7 @@ test("a follow of an idle session and a report carry the long answer's start and
 }, 60_000);
 
 test("a short answer has no note; a long one stays fenced (one closing tag) and masked", async () => {
+  await maskingOn(srv);
   const short = await answeredWith("short one");
   const r = String((await call("session_read", { session: short })).output);
   expect(r).toContain("Pi: stub reply: short one\n</session-output>");

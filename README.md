@@ -53,8 +53,9 @@ where they left off.
 - **Four languages.** The UI is in Korean, English, Japanese and Simplified Chinese, with light, dark and system themes.
 - **Works on phones.** A phone layout with a drawer, safe-area padding, and a web app manifest so you can add it to your
   home screen.
-- **Secrets stay masked.** Known keys (piayn's own, the ones in Pi's `~/.pi/agent` files, gh's tokens) and the login
-  token are masked before anything is stored, shown or sent to the model, and a tool call that contains one is refused.
+- **Secret masking, if you want it.** Off by default. Switch it on in **Settings > Extensions** and known keys (piayn's
+  own, the ones in Pi's `~/.pi/agent` files, gh's tokens) and the login token are masked before anything is stored,
+  shown or sent to the model, and a tool call, commit or push that contains one is refused.
 
 ## Screenshots
 
@@ -195,8 +196,9 @@ piayn runs an agent that can read, change and run things on your machine, so che
   `~/.ssh`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), send it anywhere, and call piayn's own
   API, so it can also switch extensions on, approve an MCP server or confirm a push. The confirmation dialogs keep you
   in the loop; they do not stop an agent that follows bad instructions (a web page, a file, an MCP server's answer).
-  Known keys are masked in what it reads, which hides their exact values and nothing more. To keep the agent away
-  from your own files, run piayn as a separate user.
+  What it reads goes to the model, the stored conversation and the logs as it is, keys included; the optional secret
+  masking (Settings > Extensions, off by default) hides the exact values of known keys and nothing more. To keep the
+  agent away from your own files, run piayn as a separate user.
 - The server asks GitHub once a day whether a newer piayn release is out (no credentials; switch it off in Settings >
   General > About, or `PIAYN_UPDATE_SOURCE=off`): see [Network](GUIDE.md#network). Its **Update** button runs git in
   piayn's own checkout (a fast-forward to the release tag, as `git pull` would), or for a `bun install -g` install

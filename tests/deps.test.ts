@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { checkDeps, checkPackageDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, packageDepsError, prepareRestart, runChild } from "../src/deps.ts";
 import { installKind } from "../src/install-kind.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { spawnServe } from "./helpers/server.ts";
 
@@ -155,6 +156,7 @@ describe("the install", () => {
   }, 30_000);
 
   test("detailOf: the end, masked", () => {
+    maskingOn();
     const long = `${"x".repeat(DEPS_DETAIL_MAX)}\nthe end ghp_${"a".repeat(36)}\n`;
     const d = detailOf(long);
     expect(d.length).toBeLessThanOrEqual(DEPS_DETAIL_MAX + 1);

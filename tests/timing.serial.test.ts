@@ -8,8 +8,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
+maskingOn(); // (Stage 13.0g) the masking's time: on for the whole file
 
 /**
  * (Stage 4.7v) CPU time in ms (user + system; the calling thread's since 10.6aa, below). The bounds here are on the work's own CPU time: what they
@@ -35,7 +37,11 @@ const cpuNow = typeof threadCpuUsage === "function"
 // stayed, so the second round's 1.9 and 1.6 guards masked with K=1001, the third's with K=2001 (maskAll of 10 MiB
 // prose 30 ms -> 2449 -> 4732 ms). So the guards that assume a few known values, and 5.0c that adds 1000, each
 // mask with such an instance and leave the shared one as they found it.
-const freshMask = async () => (await import(`../src/mask.ts?own-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
+const freshMask = async () => {
+  const M = (await import(`../src/mask.ts?own-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
+  M.setMasking(true); // (Stage 13.0g: the masking's time; off by default)
+  return M;
+};
 
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   // (Stage 12.1m) On two sizes, 64 KiB and 256 KiB, as F1 below (12.1f), instead of 1 MiB under 1 s: StreamingPrefix

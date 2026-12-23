@@ -23,9 +23,9 @@ import { dirname } from "node:path";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { ChangesError, conflicted, CHANGE_PATH_MAX, MAX_FILES, statusList, type ChangesTarget } from "./changes.ts";
 import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "./git-safe.ts";
-import { checkSecrets, maskExec, maskSecrets } from "./mask.ts";
+import { checkSecrets, maskExec, maskingOn, maskSecrets } from "./mask.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
-import { GITHUB_TOKEN_SHAPE } from "./push.ts";
+import { githubTokenIn } from "./push.ts";
 import { Refusal, refuse } from "./refusal.ts";
 
 /**
@@ -205,7 +205,7 @@ export function checkMessage(m: unknown): { message: string; subject: string } {
   if (lines.length > MESSAGE_LINES) throw refuse(CommitError, "commit_message_too_long", "the commit message is too long", { status: 400 });
   const message = `${lines.join("\n")}\n`;
   if (/[^\P{Cc}\t\n]/u.test(message)) throw refuse(CommitError, "commit_message_bad", "the commit message holds control characters", { status: 400 });
-  if (checkSecrets(message) !== "ok" || GITHUB_TOKEN_SHAPE.test(message)) throw refuse(CommitError, "commit_message_secret", "the commit message holds a secret", { status: 400 });
+  if (checkSecrets(message) !== "ok" || githubTokenIn(message)) throw refuse(CommitError, "commit_message_secret", "the commit message holds a secret", { status: 400 });
   return { message, subject: lines[0]! };
 }
 
@@ -241,6 +241,7 @@ const statusName = (code: string) => (code === "??" ? "??" : code.includes("R") 
 
 /** A pattern-shaped secret (sk-..., a bearer header, a JWT, ...) in `text`, read in windows (src/push.ts secretLike). */
 async function secretLike(text: string): Promise<boolean> {
+  if (!maskingOn()) return false; // (Stage 13.0g) the checks follow the switch "secret-masking"
   const W = 1024 * 1024, OVER = 8192;
   for (let i = 0; i < text.length; i += W) {
     if (maskSecrets(text.slice(i, i + W + OVER)).count > 0) return true;
@@ -318,7 +319,7 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
       const text = at < 0 ? "" : lines.slice(at).filter((x) => x.startsWith("+")).map((x) => x.slice(1)).join("\n");
       const c = checkSecrets(text);
       if (c === "unscannable") throw refuse(CommitError, "commit_too_large", "the change could not be checked for secrets here: commit it from a terminal", { status: 413 });
-      if (c === "secret" || GITHUB_TOKEN_SHAPE.test(text)) { if (secrets.length < 20) secrets.push(path); continue; }
+      if (c === "secret" || githubTokenIn(text)) { if (secrets.length < 20) secrets.push(path); continue; }
       if (warnings.filter((w) => w.kind === "secret_like").length < 20 && await secretLike(text)) warnings.push({ kind: "secret_like", path });
     }
     if (secrets.length) throw refuse(CommitError, "commit_secret", "the change holds a secret: it was not committed", { status: 409, params: { paths: secrets } });

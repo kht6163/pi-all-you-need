@@ -19,6 +19,7 @@ import { noteSubagentsChanged, onSubagentsChanged } from "../src/features/subage
 import { childNeedsYou, SubagentsDoc } from "../src/subagents.ts";
 import { WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -30,6 +31,7 @@ const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 describe("boardNow and argLine (pi.live shapes)", () => {
   const none = async () => undefined;
   test("a nested call first, then the round's running (or first pending) call with its arguments, a streamed answer, a compaction, thinking, idle", async () => {
+    maskingOn();
     expect([argLine({ command: "ls -la" }), argLine({ path: "/a/b.ts", content: "x" }), argLine({ x: 1, y: "first" }), argLine(null), argLine(["a"]), argLine({ n: 2 })]).toEqual(["ls -la", "/a/b.ts", "first", "", "", ""]);
     expect(await boardNow(undefined, none)).toBeUndefined();
     expect(await boardNow({}, none)).toBeUndefined(); // not running
@@ -122,6 +124,7 @@ describe("the board over several parents (in-process agent)", () => {
   const session = (b: any, key: string) => b.sessions.find((s: any) => s.id === ids[key]);
 
   test("parents with their children's states; deleted children, team members, sessions without subagents and an idle archived parent left out", async () => {
+    maskingOn();
     const b = await board();
     expect([b.finishedCap, b.now]).toEqual([BOARD_FINISHED, 42]);
     expect(b.sessions.map((s: any) => s.id).sort()).toEqual([ids.p1, ids.p2, ids.p4].sort());
@@ -236,6 +239,7 @@ describe("the board over several parents (in-process agent)", () => {
   });
 
   test("(5.0k, D267) every child's model, always: the agent document, a model of its own (not the parent's: other), the --model pin (thinking clamped), masked", async () => {
+    maskingOn();
     const agentOf = async (key: string) => (await (await agent.harness.conversation(Number(ids[key]), A.context)).agent(A.context));
     const doc = await agentOf("worker");
     const base = { provider: doc.model.provider, modelId: doc.model.modelId, ...(doc.thinkingLevel && doc.thinkingLevel !== "off" ? { thinking: doc.thinkingLevel } : {}) };
@@ -262,6 +266,7 @@ describe("the board over several parents (in-process agent)", () => {
 
   // (Stage 5.2b, D273) how far a run has come: counted from the entries since run.first, later reads only the new ones
   test("(5.2b) runProgress: turns and tools since the run's first entry, its start; counted on, again from a new first; 500+; the board's working child carries it", async () => {
+    maskingOn();
     const w = await agent.harness.conversation(Number(ids.worker), A.context);
     // (Stage 11.9s) its usage: 100 in, 10 out per call, `at` read from the cache, 1 written
     const usage = (calls: number, at: number) => ({ input: 100, output: 10 * calls, cacheRead: at, cacheWrite: 1, totalTokens: 0 });

@@ -28,6 +28,7 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { fileNode } from "./helpers/fn-ast.ts";
 import { callSites, lit, nodesIn } from "./helpers/ts-calls.ts";
 import { client, sh, waitReply, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -111,6 +112,7 @@ describe("piAgentSecrets: which values of Pi's files are secrets", () => {
 
 describe("createHostKeys: at once, and as the files change", () => {
   test("registers at once; a changed file is read again; one that will not do is logged by name only; a folder made later is found; nothing throws", () => {
+    maskingOn();
     const dir = join(tmp, "unit", "agent");
     const logs: string[] = [];
     // no folder yet: nothing, no error
@@ -156,6 +158,7 @@ describe("createHostKeys: at once, and as the files change", () => {
   });
 
   test("at most maxValues values in all, each counted once (a file read again gives the same ones); the cap said once", () => {
+    maskingOn();
     const dir = join(tmp, "capped", "agent");
     mkdirSync(dir, { recursive: true });
     const logs: string[] = [];
@@ -175,6 +178,7 @@ describe("createHostKeys: at once, and as the files change", () => {
   });
 
   test("the folder's watch: a new file is read without a call to check()", async () => {
+    maskingOn();
     const dir = join(tmp, "watched", "agent");
     mkdirSync(dir, { recursive: true });
     const keys = createHostKeys({ piDir: dir, log: () => {}, checkMs: 0 });
@@ -279,6 +283,7 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
   });
 
   test("createHostKeys: hosts.yml's plain-text token at once, the keyring's asked for (ready settles after), again when hosts.yml changes and after ghAskMs; the log says counts and hosts only", async () => {
+    maskingOn();
     const dir = ghFolder("gh-rounds", "github.com:\n    users:\n        alice:\nghe.example.com:\n    oauth_token: gho_" + fake("p1") + "\n", { "github.com-alice": `gho_${fake("k1")}` });
     const logs: string[] = [];
     const read = readerFor(dir);
@@ -314,6 +319,7 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
   });
 
   test("createHostKeys: a round that got no token (signed out, a locked keyring's time limit) is said once and not repeated until hosts.yml changes; the server's Enterprise tokens; close() ends the ask in flight", async () => {
+    maskingOn();
     const dir = ghFolder("gh-none", "github.com:\n    users:\n        nobody:\n", {});
     const logs: string[] = [];
     let asks = 0, last: Promise<string | undefined> = Promise.resolve(undefined);
@@ -371,7 +377,7 @@ describe("over HTTP: a project's agent cats Pi's files", () => {
     mkdirSync(piDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(piDir, "auth.json"), JSON.stringify(auth, null, 2), { mode: 0o600 });
     writeFileSync(join(piDir, "cliproxyapi.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:9", apiKey: fake("H4") }), { mode: 0o600 });
-    s = await startServer({ home, seedProject: true, env: { PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
+    s = await startServer({ home: maskingOn(home), seedProject: true, env: { PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
     c = client(s.base);
     sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
   }, 40_000);

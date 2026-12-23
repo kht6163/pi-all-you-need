@@ -11,12 +11,15 @@ import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registe
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome, TREE_LINT_MS } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { testRunner } from "./helpers/runner.ts";
 import { tokenScanWorst } from "./helpers/timing-cases.ts";
 import { codeOnly, maskCalls, slicedAfter } from "./helpers/mask-lexer.ts"; // (Stage 5.6q's lexer, D297)
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
+// (Stage 13.0g, D669) the masking itself: on for the whole file (off by default; tests/mask-switch.test.ts is the switch's)
+maskingOn();
 
 const tmp = tmpHome("piayn-qa-");
 // A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake

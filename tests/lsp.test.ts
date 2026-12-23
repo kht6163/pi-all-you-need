@@ -14,6 +14,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PATH, type Srv } from "./helpers/server.ts";
@@ -105,6 +106,7 @@ describe("language servers", () => {
   }, 60_000);
 
   test("(Stage 5.9p) a source line and a diagnostic cut for the model are masked whole first: a known value across the cut shows no part", async () => {
+    await maskingOn(srv);
     // (written here, not by the tool: a tool call holding a known value is refused) the value across the line's cut at
     // 200 and the diagnostic's at 400; cut first, afterTool's masking could not see it (its first characters showed)
     writeFileSync(join(root, "src", "k.ts"), `// ${"x".repeat(185)} ${SECRET} tail\n// ${"y".repeat(380)} ${SECRET} ERROR\n`);
@@ -311,6 +313,7 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
   };
 
   test("the last 2000 characters: a known secret across the cut shows no part (cutting first showed its end)", async () => {
+    maskingOn();
     const err = `boot\n${"w ".repeat(400)}${S}${" end".repeat(498)}\n`;
     expect(err.slice(-2000)).toStartWith(S.slice(-7)); // (the old cut)
     const { st } = await run(err);
@@ -321,6 +324,7 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
   });
 
   test("the ring's cut start inside a long key: its rest is [CUT-REDACTED] in the last error (and in Settings > LSP)", async () => {
+    maskingOn();
     const key = `sk-proj-${"kLm9Qx2Vb7Np4Rt8Yw3Za6".repeat(6)}`; // (its pattern needs the "sk-" the ring drops)
     const pre = "x ".repeat(300), ringStart = pre.length + 18;
     const head = `${pre}${key} failed: `;
@@ -331,6 +335,7 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
   });
 
   test("the last error's last line is cut from the ring masked whole (a credential on the line after its scheme showed)", async () => {
+    maskingOn();
     const cred = `Zz9${"q".repeat(30)}Kk7`;
     const { st, error } = await run(`error: request failed, header Authorization: Bearer\n${cred}\n`);
     expect(st.lastError).toBe("exited with code 1: error: request failed, header Authorization: Bearer [REDACTED]");
@@ -347,6 +352,7 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
   });
 
   test("a start that fails: its message masked before its 300-character cut (it showed a known secret's start)", async () => {
+    maskingOn();
     const { st, error } = await run("", new Error(`bwrap: ${"q".repeat(285)} ${S} rest`));
     expect([st.state, st.lastError, st.error]).toEqual(["failed", `could not start: bwrap: ${"q".repeat(285)} `, { code: "lsp_start_failed", params: { detail: `bwrap: ${"q".repeat(285)} ` } }]);
     expect(String((error as Error)?.message)).not.toContain(S.slice(0, 6)); // (the lsp tool's answer to the model)

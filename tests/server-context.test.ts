@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, pollState, sseState, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -58,6 +59,7 @@ describe("compact / reset / instructions over HTTP", () => {
   }, 40000);
 
   test("instructions: GET empty; POST sets (masked, trimmed), reaches the prompt; caps and shape; \"\" clears", async () => {
+    await maskingOn(s);
     expect((await c.get(`/api/sessions/${sid}/instructions`)).j).toEqual({ text: "", masked: false });
     let r = await c.post(`/api/sessions/${sid}/instructions`, { text: `  Be brief. ${SECRET}  ` });
     expect([r.status, r.j]).toEqual([200, { ok: true, text: "Be brief. [REDACTED]" }]);
@@ -126,6 +128,7 @@ describe("compact / reset / instructions over HTTP", () => {
   }, 90000);
 
   test("reset: the handoff shows under the note (masked); the model sees only it; caps", async () => {
+    await maskingOn(s);
     await say(c, sid, "remember walrus");
     let r = await c.post(`/api/sessions/${sid}/reset`, { handoff: `go on; ${SECRET}` });
     expect([r.status, r.j]).toEqual([200, { ok: true }]);

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ALL_DESIGNS_PER_SESSION, ALL_DESIGNS_SESSIONS, allDesignsReader, designEntry, registerAllDesignsRoutes, sessionEntries } from "../src/features/all-designs.ts";
 import { designStore } from "../src/design/store.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -89,6 +90,7 @@ describe("the collector over a store (in-process agent)", () => {
   });
 
   test("the listed sessions (deleted, archived, PiP and design-less ones left out; a subagent's kept), the newest design first; masked", async () => {
+    maskingOn();
     const r = allDesignsReader(store);
     const all = await r.collect(deps());
     expect([all.on, all.now, all.more]).toEqual([true, 42, 0]);
@@ -118,6 +120,7 @@ describe("the collector over a store (in-process agent)", () => {
   });
 
   test("cheap: a session is read again only when its designs.json changed; sessions no longer listed leave the cache", async () => {
+    maskingOn();
     const r = allDesignsReader(store);
     await r.collect(deps());
     const first = r.reads;

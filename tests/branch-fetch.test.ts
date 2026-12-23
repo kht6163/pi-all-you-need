@@ -14,6 +14,7 @@ import { fetchAllArgv, fetchArgv } from "../src/worktrees.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -123,6 +124,7 @@ describe.skipIf(!hasGit)("over HTTP: a bare origin (Stage 11.1n, D572)", () => {
   const fetchS = (id: string) => c.post(`/api/sessions/${id}/branches/fetch`, {});
 
   test("a new remote branch: not listed before the fetch; after it, in the remote group (newest first), a secret name masked; the upstream's behind follows; no local branch moved", async () => {
+    await maskingOn(s);
     let r = await branches(A);
     expect(r.status).toBe(200);
     expect(r.j.remote).toEqual([]); // origin/main has its local main

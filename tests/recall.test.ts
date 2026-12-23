@@ -12,6 +12,7 @@ import { ruleNote, stableRequest } from "../src/stable-request.ts";
 import { HISTORY_MAX, historyList, historyRead, historySearch, RECALL_NOTE, recallRequest } from "../src/recall.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -54,6 +55,7 @@ describe("session_history over a stub server", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("search: every word, in any order, newest first, fenced; before the compaction too; a secret neither found nor shown", async () => {
+    await maskingOn(srv);
     const s = await hist({ action: "search", query: "kestrel ZEBRA" });
     expect(s.error).toBe(false);
     expect(s.text.startsWith("<session-history>\n")).toBe(true);

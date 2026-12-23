@@ -22,6 +22,7 @@ import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { MCP_CONFIG_STATES, MCP_INSTANCE_STATES, type ApprovalCtx, type McpDoc, type McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { FAKE_MCP, linkedFake, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
@@ -210,14 +211,21 @@ describe("secrets (§2.5)", () => {
 
   test("plain values that look secret, arguments that hold one (pattern, DSN password, this server's value), masking DoS values", () => {
     const ghp = `ghp_${"a1B2c3D4e5".repeat(4)}`;
-    expect(code(() => build(stdioBody({}, { env: [{ name: "TOKENISH", secret: false, value: ghp }] })))).toBe('400 mcp_plain_looks_secret {"name":"TOKENISH"}');
-    expect(code(() => build(stdioBody({}, { env: [{ name: "AUTHZ", secret: false, value: "Bearer abcdefghijklmnop" }] })))).toBe('400 mcp_plain_looks_secret {"name":"AUTHZ"}');
-    const args = (a: string[], env: any[] = []) => code(() => build(stdioBody({}, { launch: { kind: "command", command: MCP_TEST_BUN, args: a }, env })));
-    expect(args([FAKE_MCP, `--token=${ghp}`])).toBe('400 mcp_secret_in_args {"index":1}');
-    expect(args(["postgresql://user:hunter2pw@db.example/x"])).toBe('400 mcp_secret_in_args {"index":0}');
-    expect(args([FAKE_MCP, `--key=${SECRET}`], [{ name: "API_KEY", secret: true, value: SECRET }])).toBe('400 mcp_secret_in_args {"index":1}');
-    expect(args([FAKE_MCP, "--port=3000"], [{ name: "API_KEY", secret: true, value: SECRET }])).toBe("ok");
-    expect(code(() => build(stdioBody({}, { env: [{ name: "API_KEY", secret: true, value: SECRET }, { name: "COPY", secret: false, value: `x${SECRET}` }] })))).toBe('400 mcp_plain_looks_secret {"name":"COPY"}');
+    // (Stage 13.0g, D669) the save's checks keep a secret out of a plain field whatever the masking switch says
+    const saves = () => {
+      expect(code(() => build(stdioBody({}, { env: [{ name: "TOKENISH", secret: false, value: ghp }] })))).toBe('400 mcp_plain_looks_secret {"name":"TOKENISH"}');
+      expect(code(() => build(stdioBody({}, { env: [{ name: "AUTHZ", secret: false, value: "Bearer abcdefghijklmnop" }] })))).toBe('400 mcp_plain_looks_secret {"name":"AUTHZ"}');
+      const args = (a: string[], env: any[] = []) => code(() => build(stdioBody({}, { launch: { kind: "command", command: MCP_TEST_BUN, args: a }, env })));
+      expect(args([FAKE_MCP, `--token=${ghp}`])).toBe('400 mcp_secret_in_args {"index":1}');
+      expect(args(["postgresql://user:hunter2pw@db.example/x"])).toBe('400 mcp_secret_in_args {"index":0}');
+      expect(args([FAKE_MCP, `--key=${SECRET}`], [{ name: "API_KEY", secret: true, value: SECRET }])).toBe('400 mcp_secret_in_args {"index":1}');
+      expect(args([FAKE_MCP, "--port=3000"], [{ name: "API_KEY", secret: true, value: SECRET }])).toBe("ok");
+      expect(code(() => build(stdioBody({}, { env: [{ name: "API_KEY", secret: true, value: SECRET }, { name: "COPY", secret: false, value: `x${SECRET}` }] })))).toBe('400 mcp_plain_looks_secret {"name":"COPY"}');
+    };
+    saves();
+    expect(code(() => build(stdioBody({}, { env: [{ name: "API_KEY", secret: true, value: projectDir }] })))).toBe("ok"); // (nothing is masked by it)
+    maskingOn();
+    saves();
     // T17: a path, $HOME, $PIAYN_HOME or a project's path (or a part of one) is never a secret
     for (const v of ["/etc/passwd", projectDir, projectDir.slice(1, 12), require("node:os").homedir().slice(1), join(tmp, "home").slice(-8)]) {
       expect([v, code(() => build(stdioBody({}, { env: [{ name: "API_KEY", secret: true, value: v }] })))]).toEqual([v, '400 mcp_secret_not_secret {"name":"API_KEY"}']);
@@ -269,6 +277,7 @@ describe("secrets (§2.5)", () => {
   });
 
   test("a server URL is masked only where it can carry a key: query values and token-like path segments; a plain endpoint is not", () => {
+    maskingOn();
     const st = new McpStore({ data: join(tmp, "urls"), log: () => {} });
     mkdirSync(join(tmp, "urls"), { recursive: true });
     st.load();
@@ -511,6 +520,7 @@ describe("the store (§2.3)", () => {
   };
 
   test("no file: no server; a save writes three files 600 with no secret value in mcp.json; registered and derived; short marked", () => {
+    maskingOn();
     const data = dataOf("plain");
     const st = storeAt(data);
     expect([st.list(), st.problem, st.configChanged]).toEqual([[], null, null]);
@@ -579,6 +589,7 @@ describe("the store (§2.3)", () => {
   });
 
   test("values from disk: a planted path is never registered (T17); a row bound to another origin is missing (T10); a broken secrets file logs no parser text; replace keeps the stored approval", () => {
+    maskingOn();
     // an outside mcp-secrets.json with a project path (a value, a Basic form of it, a URL query): nothing of it masks
     const data = dataOf("planted");
     const planted = `planted-${TAG}-value-xyz`;

@@ -39,7 +39,7 @@ const view = (o: Record<string, any> = {}) => ({
   tools: { list: [], at: null }, instructions: true, maskPatterns: true, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 }, rev: 3,
   ...o,
 });
-const list = (servers: any[], o: Record<string, any> = {}) => ({ enabled: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
+const list = (servers: any[], o: Record<string, any> = {}) => ({ enabled: true, masking: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
 const ready = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } };
 const tool = (name: string, original: string, o: Record<string, any> = {}) => ({ name, original, title: "", description: "d", readOnlyHint: false, destructiveHint: false, openWorldHint: false, disabled: false, state: "ok", ...o });
 const fail = (code: string, params?: Record<string, unknown>) => { throw Object.assign(new Error(code), { code, ...(params ? { params } : {}) }); };
@@ -350,6 +350,17 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     act(() => S.onSwitch({ extensions: [{ id: "spend", on: true }] }));
     await flush();
     expect(h.calls.length).toBe(n + 2);
+    // (Stage 13.0g, D669) the card's and the edit form's masking switch only while "secret-masking" is on, with no request
+    act(() => { S.get().open.add(ID); S.redraw(); });
+    const shown = () => $("st-mcp").textContent!.includes(T("mcp.mask"));
+    const turn = async (on: boolean) => { act(() => S.onSwitch({ extensions: [{ id: "secret-masking", on }] })); await flush(); };
+    expect(shown()).toBe(true);
+    await turn(false);
+    expect(shown()).toBe(false);
+    await click(`edit:${ID}`);
+    expect(shown()).toBe(false);
+    await turn(true);
+    expect([shown(), h.calls.length]).toEqual([true, n + 2]);
   });
 
   test("index.ts: the `extensions` event's body, parsed once through extensions/shared.ts extEventBody, reaches the switch (no body: nothing)", async () => {

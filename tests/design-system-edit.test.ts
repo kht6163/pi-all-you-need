@@ -16,6 +16,7 @@ import { loadSystem } from "../src/design/system.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 const H = (c: string) => c.repeat(64);
@@ -47,6 +48,7 @@ const sysOf = async (files: Map<string, string>) => (await loadSystem(memoryFs(f
 // value across the cut showed its start
 describe("src/design/system.ts messages (Stage 6.2p)", () => {
   test("a tokens file's JSON error quoting a known value across the 120 cut shows no part of it", async () => {
+    maskingOn();
     const { registerSecret } = await import("../src/mask.ts");
     const K = "Q62pDesignTz4Wq8Lm7"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run); one word
     registerSecret(K, "design test value");
@@ -375,6 +377,7 @@ describe("PUT /api/sessions/<id>/design/system", () => {
   }, 60000);
 
   test("422: an edit that adds an error (contrast below its minimum, a reference to nothing) with the problems; a known secret", async () => {
+    await maskingOn(s);
     await ext(true);
     write({ "tokens.json": BASE_TEXT });
     const st = await get();
@@ -423,6 +426,7 @@ describe("PUT /api/sessions/<id>/design/system", () => {
   }, 60000);
 
   test("(Stage 4.6c) ops: an add with a dark value; a remove refused while a token refers to it, saved with the referrer changed; a rename in both files; refusals", async () => {
+    await maskingOn(s);
     await ext(true);
     write({ "tokens.json": BASE_TEXT, "tokens.dark.json": DARK_TEXT });
     let st = await get();

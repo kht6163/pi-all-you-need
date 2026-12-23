@@ -17,6 +17,7 @@ import { refuse } from "../src/refusal.ts";
 import { SshError } from "../src/ssh/errors.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -61,6 +62,7 @@ describe("over HTTP", () => {
   }, 30000);
 
   test("(12.5h) edit: write, keep the mode, remove, 409 on a stale version, 413, secrets, links, Origin", async () => {
+    await maskingOn(s);
     const F = "/api/system-files/file";
     const addProject = async (path: string) => { const r = await c.post("/api/projects", { path }); expect(r.status).toBe(201); return String(r.j.project?.id ?? r.j.id); };
     const putF = (q: string, body: unknown, headers: Record<string, string> = { origin: s.base, "content-type": "application/json" }) =>
@@ -152,6 +154,7 @@ describe("an SSH project (a stand-in remote side)", () => {
     expect((await systemFilesAnswer(p, d(() => undefined))).system?.scope).toBe("global"); // no SSH side
   });
   test("(12.5i) its file edited on its host: the host's path and file, masked; the host not reached: ssh_*; the helper failing: 500", async () => {
+    maskingOn();
     const routes = new Map<string, any>();
     const json = (status: number, body: unknown) => Response.json(body, { status });
     const token = ["gh", "p_", "Zx9".repeat(12)].join("");

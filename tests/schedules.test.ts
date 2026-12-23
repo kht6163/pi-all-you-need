@@ -19,6 +19,7 @@ import { sseState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { skippedNote } from "../src/pip.ts";
 
 cleanEnv();
@@ -87,6 +88,7 @@ describe("schedules.ts", () => {
   });
 
   test("schedulesField: soonest first, display-masked, no task id", () => {
+    maskingOn();
     const doc = { items: { 2: { id: "2", text: `b ${SECRET}`, next: 20, zone: "UTC", createdAt: 1, runs: 0, taskId: 9 }, 1: { id: "1", text: "a", next: 30, every: { minutes: 60 }, zone: "UTC", createdAt: 1, runs: 2, taskId: 8 } } };
     expect(schedulesField(doc)).toEqual({ schedules: [
       { id: "2", text: "b [REDACTED]", next: 20, zone: "UTC", createdAt: 1, runs: 0 },
@@ -129,6 +131,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   }
 
   test("a one-time message goes out at its time, marked scheduled, and is gone from the list", async () => {
+    maskingOn();
     await withAgent("once", async (agent, c, changed) => {
       const s = await A.addSchedule(agent, c, req(`in 30m check the build ${SECRET}`));
       expect(s).toMatchObject({ id: "1", text: "check the build [REDACTED]", runs: 0 });
@@ -222,6 +225,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   const skipNotes = (s: any) => s.items.filter((i: any) => i.type === "note" && i.code === "schedule_skipped");
   const sched1 = async (agent: Opened, c: any) => (await A.sessionSchedules(agent, c)).schedules?.find((x) => x.id === "1") as any;
   test("a repeat skips while its last message waits; the skip lines fold; a free queue sends again", async () => {
+    maskingOn();
     await withAgent("skip", async (agent, c, changed) => {
       await A.sendMessage(c, "STUB_BASH:sleep 30", { whenBusy: "steer", choose: agent.chooseNext });
       // its answer (the bash call's card) is in before the skips, so nothing comes between their lines (under load it
@@ -376,6 +380,7 @@ describe("schedules over HTTP", () => {
   }, 40000);
 
   test("set, list (/state and the open stream), cancel; bad bodies refused; nothing logged but ids", async () => {
+    await maskingOn(s);
     const sse = await sseState(s.base, sid), seen = sse.states;
     expect("schedules" in seen[seen.length - 1]).toBe(false);
     let r = await post(`/api/sessions/${sid}/schedules`, { when: `in 30m first one ${SECRET}`, zone: "Asia/Seoul" });
@@ -407,8 +412,9 @@ describe("schedules over HTTP", () => {
   }, 40000);
 
   test("a server restart later: the one that came due goes out at once, as the session's message", async () => {
+    maskingOn();
     await s.stop();
-    s = await startServer({ home, env: { ...SERVER_ENV, PIAYN_CLOCK_OFFSET_MS: String(31 * MIN) } });
+    s = await startServer({ home: maskingOn(home), env: { ...SERVER_ENV, PIAYN_CLOCK_OFFSET_MS: String(31 * MIN) } });
     let st: any = {};
     for (let i = 0; i < 300; i++) {
       st = (await get(`/api/sessions/${sid}/state`)).j;

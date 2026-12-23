@@ -18,6 +18,7 @@ import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -68,6 +69,7 @@ describe("summarize: forkable answers", () => {
     for (const a of [{ name: "a.png" }, { name: "a.png", path: "uploads/3/b.png" }, { name: "a.png", path: "uploads/x/a.png" }, { name: "a.png", path: 7 }, null]) expect(uploadOwner(a)).toEqual({});
   });
   test("forkTitle: masked, cut so the suffix fits, a stand-in for an untitled source", () => {
+    maskingOn();
     expect(forkTitle("Fix the tests")).toBe("Fix the tests (fork)");
     expect(forkTitle("")).toBe("(untitled) (fork)");
     const long = forkTitle("x".repeat(200));

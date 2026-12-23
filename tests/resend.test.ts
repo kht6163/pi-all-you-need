@@ -16,6 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
 
@@ -61,6 +62,7 @@ describe("resend helpers", () => {
     expect(resendText(point("fix it", [{ name: "a.png", display: "a.png" }]), "")).toEqual({ text: "", edited: true });
   });
   test("resendText: an edit sendMessage would refuse (past the secret scan's budget) is refused before any fork", () => {
+    maskingOn();
     const huge = "A".repeat(1_600_000); // a stored login token: every 43-char window is hashed, more than the budget
     setTokenHashSource(() => new Uint8Array(32));
     try {

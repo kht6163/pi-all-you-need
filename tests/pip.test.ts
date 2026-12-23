@@ -21,6 +21,7 @@ import { ABOUT_MAX, aboutContext, ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS,
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_HEAD } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll, steady } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -84,6 +85,7 @@ describe("the pure parts", () => {
     expect(rules[0]).toStartWith("- Be brief:");
   });
   test("(4.3c) pipInstructions: none without a file; the text until the file changes; cut at a character; a directory logs once", () => {
+    maskingOn();
     const dir = join(tmp, "instr"), file = join(dir, "pip.md"), logs: string[] = [];
     mkdirSync(dir, { recursive: true });
     const get = pipInstructions(file, (l) => logs.push(l));
@@ -109,6 +111,7 @@ describe("the pure parts", () => {
     expect(get()).toBeUndefined();
   });
   test("lines, quotes, ages, status lines, session refs, the fence, report texts, the hourly cap", () => {
+    maskingOn();
     expect(oneLine("a\n b   c", 10)).toBe("a b c");
     expect(oneLine("x".repeat(20), 10)).toBe(`${"x".repeat(9)}…`);
     expect(quoted('say “hi”\nnow')).toBe('“say "hi" now”');
@@ -229,6 +232,7 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("(4.3c) the owner's standing instructions in data/pip.md: a section of PiP's prompt, masked, the new text once it changes", async () => {
+    await maskingOn(srv);
     await ensurePip();
     const file = join(home, "data", "pip.md");
     const section = async () => { const n = answers(await state(pip)).length; await send(c, pip, "STUB_SECTION:pip_instructions"); return answers(await answered(pip, n)).at(-1)!; };
@@ -362,6 +366,7 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("sessions and session_read; a send needs a read first; it is marked via PiP; its report comes back", async () => {
+    await maskingOn(srv);
     await ensurePip();
     const a = await newSession(c);
     await send(c, a, `hello ${STUB_SECRET}`);

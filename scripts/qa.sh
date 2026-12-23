@@ -82,6 +82,8 @@ suite(){ # one full pass in auth mode $MODE with its own PIAYN_HOME
 QH=$QROOT/$MODE; LOG=$QH/qa-run.log; AUTH=(); T=""; T_OLD=""; PJ=""   # init creates QH (700)
 echo "################ auth mode: $MODE (PIAYN_HOME=$QH) ################"
 piayn init | sed 's/^/   /'
+# (Stage 13.0g, D669) these checks are of the masking too: its switch on (off by default)
+printf '{"version":1,"on":{"secret-masking":true}}' > "$QH/data/extensions.json"
 [ "$(stat -c %a "$QH")" = 700 ] && ok "[$MODE] home 700" || bad "[$MODE] home perms"
 if [ "$MODE" = token ]; then T=$(piayn token); else check "auth off: no login token was ever created (no data/auth.json)" test ! -e "$QH/data/auth.json"; fi
 

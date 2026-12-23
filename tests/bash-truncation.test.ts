@@ -30,6 +30,7 @@ import { ownExecFailure } from "../src/host-exec-env.ts";
 import { createRemoteEnv } from "../src/ssh/env.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll, steady } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -115,6 +116,7 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
   }, 30_000);
 
   test("the notice holds counts only, of the masked output: a known value in the dropped lines and the kept ones", async () => {
+    maskingOn();
     // (written here: a command holding a known value is refused before it runs)
     const lines = Array.from({ length: 1000 }, (_, i) => `${i + 1} ${SECRET}\n`);
     writeFileSync(join(dir, "known.txt"), lines.join(""));
@@ -143,6 +145,7 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
   }, 30_000);
 
   test("(Stage 6.4s) no spill: a command past the thresholds writes nothing of its output to disk while it runs (before: the raw output, known value and all)", async () => {
+    maskingOn();
     // (written here: a command holding a known value is refused before it runs) 3000 lines, about 120 KB: past the
     // pipe's buffer, so `cat` ends only once the server has read past the spill thresholds (2000 lines, 50 KiB)
     writeFileSync(join(dir, "big.txt"), Array.from({ length: 3000 }, (_, i) => `${i + 1} ${SECRET}\n`).join(""));

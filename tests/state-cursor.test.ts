@@ -29,6 +29,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -146,6 +147,7 @@ describe("the cursor (src/state-cursor.ts)", () => {
   });
 
   test("stateDelta: the full state for a changed or newly masked item, another bind, a missing first item, a window moved back", () => {
+    maskingOn();
     const entries = [user(1, "the deploy key is cursor-test-secret-7f3a9c2e51d08b46 for now"), ...turns(2, 6)];
     const one = sum({ entries, docs: {} });
     const have = parseHave(stateCursor(one.s.items, BIND))!;
@@ -310,6 +312,7 @@ describe("every push (src/state-cursor.ts, Stage 4.6a)", () => {
   });
 
   test("a sequence: a streaming answer, a tool call then its result, a queued message, an interrupted call, a newly masked item, a git branch switch, a compaction, a reset", () => {
+    maskingOn();
     const { step, log, state } = pushes();
     const secret = "push-test-secret-41c9e07d2b6fa853";
     let entries: any[] = [...turns(1, 3), user(13, `the token is ${secret}`), ...turns(14, 2)];
@@ -443,6 +446,7 @@ describe("a growing item (src/state-cursor.ts, Stage 5.7t5, D311)", () => {
   });
 
   test("delta=2 pushes: a streaming answer, thinking and a running call's output go as their growth; masking that changes what was sent (Bearer then its token, a key, a newly known secret), a cut at 1 MiB, an output past its card's cut: the item whole; merged byte for byte", () => {
+    maskingOn();
     const { step, log } = pushes(true);
     const entries = [...turns(1, 3), user(13, "stream an answer"), call(14, "c14", "make")];
     const v = (o: Parameters<typeof docs>[0]) => ({ entries, docs: docs(o) });
@@ -768,6 +772,7 @@ describe("GET /api/sessions/<id>/events?have=", () => {
   }, 90_000);
 
   test("?delta=2 (Stage 5.7t5, D311): a streaming answer goes as its growth; merged, every push is the plain stream's state; a ?delta=1 stream beside it never gets a growth; a secret streamed in is masked whole", async () => {
+    await maskingOn(s);
     const g = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     for (let i = 0; i < 6; i++) await send(g, `STUB_BIG:message ${i}: ${"some words of a message in a session with some length. ".repeat(40)}`);
     const [plain, d1, d2] = await Promise.all([openStream(s, g), openStream(s, g, "?delta=1"), openStream(s, g, "?delta=2")]);

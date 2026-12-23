@@ -16,6 +16,7 @@ import { mcpOrigin } from "../src/mcp/tools.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, tool, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -90,6 +91,7 @@ describe("the session's own step", () => {
   }, 30_000);
 
   test("its agent gets it (idle: a new run at once), as the person's text; the answer, the state's counts, the card; a retry sends nothing", async () => {
+    await maskingOn(srv);
     const body = { key: "todo:a", text: `look at the tests too ${STUB_SECRET}`, requestId: "same-1" };
     const r = await c.post(`/api/sessions/${s}/feedback`, body);
     expect([r.status, r.j]).toEqual([202, { id: 1, key: "todo:a", target: { kind: "me", sessionId: s }, delivery: "now" }]);

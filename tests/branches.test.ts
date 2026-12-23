@@ -14,6 +14,7 @@ import { elsewhereOf } from "../src/branches.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -68,7 +69,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     hostGit(G, ["commit", "-qam", "feature work"], at(1_700_100_000));
     hostGit(G, ["switch", "-q", "main"]);
     hostGit(G, ["branch", `key-${SECRET}`, "dev"]);
-    s = await startServer({ home, env: { HOME: testHome, PIAYN_STUB_SECRET: SECRET } });
+    s = await startServer({ home: maskingOn(home), env: { HOME: testHome, PIAYN_STUB_SECRET: SECRET } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: G });
     pid = p.j.project?.id ?? p.j.id;

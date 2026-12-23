@@ -14,6 +14,7 @@ import { PLAN_APPROVED_TOOL, PLANNING, PLANNING_TODO } from "../src/plan.ts";
 import { checklistOf, nowStep, parseChecklist, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT } from "../src/progress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, runTools, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -55,6 +56,7 @@ describe("parseChecklist", () => {
   });
 
   test("caps: every item counted, the first STEPS_KEPT names kept; names masked, then cut", () => {
+    maskingOn();
     const many = Array.from({ length: 60 }, (_, i) => `- [${i < 10 ? "x" : " "}] step ${i + 1}`).join("\n");
     const c = parseChecklist(many)!;
     expect([c.total, c.done, c.steps.length]).toEqual([60, 10, STEPS_KEPT]);

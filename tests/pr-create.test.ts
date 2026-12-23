@@ -18,6 +18,7 @@ import { ghArgs, GhError } from "../src/github.ts";
 import { registerSecret } from "../src/mask.ts";
 import { createPrCreate, PR_CREATE_EXTENSION, prCreateNote, prCreateNoteText, type PrCreateNoteData } from "../src/pr-create.ts";
 import { cleanEnv } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 cleanEnv();
 const SHA = "0123456789abcdef0123456789abcdef01234567", NEW = "89abcdef0123456789abcdef0123456789abcdef";
@@ -131,6 +132,7 @@ describe("PR create (src/pr-create.ts)", () => {
   });
 
   test("checkPrTitle / checkPrBody", () => {
+    maskingOn();
     expect(checkPrTitle("  Fix it  ")).toEqual({ ok: true, title: "Fix it" });
     expect([checkPrTitle("x".repeat(256)).ok, (checkPrTitle("a\tb") as any).code, (checkPrTitle("a\u00a0b") as any).code, (checkPrTitle("   ") as any).code]).toEqual([true, "pr_title_bad", "pr_title_hidden", "pr_title_empty"]);
     const SECRET = "pr-create-secret-9f1-QxZ";

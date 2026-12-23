@@ -2037,6 +2037,10 @@
     "login.invalidToken": "The token is not valid",
     "login.tooMany": "Too many attempts. Try again in a minute",
 
+    // ---- mask-switch
+    "ext.secret-masking.title": "Secret masking",
+    "ext.secret-masking.desc": "Replaces known keys and tokens (piayn's own, the ones in Pi's ~/.pi/agent files, gh's, the login token) and text shaped like a key with [REDACTED] on screen, in the stored conversation, in logs and in what the model gets, and blocks tool calls, commands, attachments, commits, pushes and pull requests that hold a key (a mere look-alike is asked about before a commit or push). Work that has to pass a one-time token on can fail. Applies at once. Off: values reach the model provider, the stored conversation and the logs as they are.",
+
     // ---- mcp
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)

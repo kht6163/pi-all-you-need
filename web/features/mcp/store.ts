@@ -97,13 +97,17 @@ export function onEvent(ev: { data: unknown }): void {
   set({ data: m.view });
   if (shown() && moved.length) reloadOpenLogs(moved);
 }
-/** `event: extensions` (its parsed body): the "mcp" switch turned on or off: the banner and every status follow. */
+/** `event: extensions` (its parsed body): the "mcp" switch turned on or off: the banner and every status follow; "secret-masking" too. */
 export function onSwitch(body: any): void {
   const d = get().data;
   if (!d) return;
-  const row = body && Array.isArray(body.extensions) ? body.extensions.find((x: any) => x && x.id === "mcp") : null;
+  const rowOf = (id: string) => (body && Array.isArray(body.extensions) ? body.extensions.find((x: any) => x && x.id === id) : null);
+  // (Stage 13.0g) "secret-masking": the cards' masking switch shows only while it is on
+  const mask = rowOf("secret-masking"), masking = typeof mask?.on === "boolean" ? mask.on : d.masking;
+  if (masking !== d.masking) set({ data: { ...d, masking } });
+  const row = rowOf("mcp");
   if (!row || typeof row.on !== "boolean" || row.on === d.enabled) return;
-  set({ data: { ...d, enabled: row.on } });
+  set({ data: { ...d, masking, enabled: row.on } });
   if (shown()) void load();
 }
 live.onEvent = onEvent;

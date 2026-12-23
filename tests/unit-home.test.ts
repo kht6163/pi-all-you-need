@@ -13,6 +13,7 @@ import { rotatingLog } from "../src/logfile.ts";
 import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { testRunner } from "./helpers/runner.ts";
 import { literalsIn } from "./helpers/ts-calls.ts";
@@ -297,6 +298,7 @@ describe("Stage 1.5", () => {
     expect(needsThinkingOff({ messages: [user, abortedThinking, { role: "user", content: "again" }] })).toBe(false);
   });
   test("partials: a completed tool call keeps its exact-masked arguments; an aborted message never carries {}", async () => {
+    maskingOn();
     registerSecret("completed-call-secret-13572468");
     const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
     const c0 = { type: "toolCall", id: "a", name: "bash", arguments: { command: "echo completed-call-secret-13572468" } };
@@ -379,6 +381,7 @@ describe("Stage 1.5", () => {
     pool.stop();
   }, 20000);
   test("login token: a token rotated while running is masked at once (the hash source re-checks auth.json)", async () => {
+    maskingOn();
     const { setTokenHashSource } = await import("../src/mask.ts");
     const { createToken, Auth } = await import("../src/auth.ts");
     const dir = join(tmp, "tokrot");

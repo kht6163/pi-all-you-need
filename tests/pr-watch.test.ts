@@ -40,6 +40,7 @@ import {
 } from "../src/pr-watch.ts";
 import { PrWatchRefused, refusalOf, safeLine, type SessionRemotes } from "../src/pr-lookup.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 
 setDefaultTimeout(10_000); // (Stage 12.3x) twice its waits' longest cap (5 s): a slow wait fails with its message, not bun's kill of the file's processes
@@ -230,6 +231,7 @@ describe("the read-only allowlist and the runner", () => {
   });
 
   test("the runner: refused argv never spawned; missing gh; stderr classified and masked; too large refused; the budget; two at a time; abort kills", async () => {
+    maskingOn();
     const dir = join(tmp, "runner");
     mkdirSync(dir, { recursive: true });
     const script = (name: string, body: string) => { const p = join(dir, name); writeFileSync(p, `#!/bin/bash\n${body}\n`); chmodSync(p, 0o755); return p; };
@@ -537,6 +539,7 @@ describe("what GitHub says, read", () => {
   });
 
   test("tailSafe / logText: the end of a log, masked, a token split at a cut never half shown, the fence's closers defused", () => {
+    maskingOn();
     const raw = `${"a".repeat(100)}${TOKEN} end`;
     expect(tailSafe(raw, 10)).toBe(" end"); // (the cut fell inside the token: its rest is dropped)
     expect(tailSafe("xyz", 10)).toBe("xyz");
@@ -558,6 +561,7 @@ describe("what GitHub says, read", () => {
   const L = (o: Partial<Look> = {}): Look => ({ state: "OPEN", title: "Fix the parser", head: "abc1234def5678", base: "main", mergeable: "MERGEABLE", checks: [], remarks: [], ignored: 0, ...o });
 
   test("composeReport: nothing to tell; a failure once per commit (none pending), a conflict once, remarks in order with limits; hostile input stays data", () => {
+    maskingOn();
     expect(composeReport(W(), L(), [])).toBeUndefined();
     const failing = L({ checks: [{ name: 'lint "x" <y>\n', state: "failed", job: "1" }, { name: "test", state: "failed" }] });
     const r = composeReport(W(), failing, [{ name: 'lint "x" <y>\n', text: "error 1" }, { name: "test", text: "(no log)" }])!;
@@ -611,6 +615,7 @@ describe("what GitHub says, read", () => {
   });
 
   test("prWatchesField and describeWatch(es): masked, malformed watches left out; Stage 3.4k: several, oldest first, an id and a key each", () => {
+    maskingOn();
     const w = { repo: "o/n", head: "o/n", number: 3, url: "https://evil.example", title: `T ${SECRET}`, branch: "b", base: "main", by: "agent", createdAt: 1, taskId: 9, status: "watching",
       next: 5, sent: 2, max: 10, since: "x", seen: ["c1"], lastNewsAt: 1, errors: 0, note: `waiting ${TOKEN}`, checks: "pending", ignored: 2 };
     const one = (x: any) => prWatchesField({ watches: [x] }).prWatches?.[0];
@@ -747,6 +752,7 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
   const sendIn = (rt: any) => phases.send({ state: { checkpoint: { phase: "send", text: "x", data: {}, seen: ["c1"] } } }, rt, ctx);
 
   test("a failed read in a look or a send: a failed look (backoff, note, state pushed), then the watch ends failed after the window", async () => {
+    maskingOn();
     const doc = { watches: [watchOf()] };
     // a look: was a throw (the task faulted, the watch "watching" for good)
     let r = runtime(doc, { reads: 1 });
@@ -983,6 +989,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   const code = (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof PrWatchRefused ? `${e.status} ${e.code}${e.params ? ` ${JSON.stringify(e.params)}` : ""}` : String(e)));
 
   test("a failure is told once per commit with its log, a conflict once, writers' remarks once; nothing on a quiet look", async () => {
+    maskingOn();
     const repo = "o/n1";
     fake.prs.set(`${repo}#7`, prJson(repo, 7));
     fake.lists.set(`${repo} feat-x`, [{ number: 7, url: `https://github.com/${repo}/pull/7`, headRepositoryOwner: { login: "o" } }]);
@@ -1088,6 +1095,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   }, 30_000);
 
   test("failures: retried; rate limits not counted; an hour of them ends it; 14 quiet days end it; more to tell than its messages ends it", async () => {
+    maskingOn();
     const repo = "o/n3";
     fake.prs.set(`${repo}#4`, prJson(repo, 4));
     const c = await session(repo);
@@ -1260,6 +1268,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   }, 30_000);
 
   test("Stage 3.4j: an Enterprise remote: watched on its host (every call names it); addresses on another host or on github.com refused; a host gh has no login for (a spoof): 403 prw_host_signed_out, no call to it; gh signed out later: a failed look", async () => {
+    maskingOn();
     const H = "ghe.example.com", ref = `${H}/o/e1`;
     fake.hosts.add(H);
     fake.prs.set(`${ref}#7`, prJson(ref, 7));

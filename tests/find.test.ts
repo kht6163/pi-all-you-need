@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer } from "./helpers/server.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -56,6 +57,7 @@ describe("searchItems", () => {
   });
 
   test("a secret is masked before the search: never found, never in a snippet", () => {
+    maskingOn();
     expect(A.searchItems(items(entries), SECRET).total).toBe(0);
     expect(A.searchItems(items(entries), SECRET.slice(0, 20)).total).toBe(0);
     const r = A.searchItems(items(entries), "the key was");
@@ -89,6 +91,7 @@ describe("searchItems", () => {
   });
 
   test("(Stage 12.6d, D652) searchWords: every word in any order and place, newest first, masked items only; the find keeps its phrase", () => {
+    maskingOn();
     expect(A.searchWords(items(entries), "FINE parser").matches.map((m) => [m.entryId, m.type])).toEqual([[4, "assistant"]]);
     expect(A.searchWords(items(entries), "src parser").matches.map((m) => [m.entryId, m.type, m.n])).toEqual([[2, "tool", 2], [2, "thinking", 0]]);
     expect(A.searchItems(items(entries), "src parser").total).toBe(0); // (a phrase: the words in that order)
@@ -110,6 +113,7 @@ describe("searchItems", () => {
   });
 
   test("(Stage 11.4o, AU1 #10) searchSession: the next query reuses the history's masking (the same matches); a new known secret masks it again", async () => {
+    maskingOn();
     const M = await import("../src/mask.ts");
     const LATER = "find-later-secret-7a6b5c4d3e2f";
     const run = (i: number) => `${"x".repeat(50)}${i} the needle ${LATER} said ${"y".repeat(50)}`;
@@ -156,7 +160,8 @@ describe("GET /api/sessions/:id/search", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("finds messages before a compaction (not in the state any more), masked, newest first", async () => {
-    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
+    maskingOn();
+    srv = await startServer({ home: maskingOn(join(tmp, "home")), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

@@ -25,6 +25,7 @@ import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply 
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { callsIn, fileNode, fnNode } from "./helpers/fn-ast.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -569,6 +570,7 @@ describe("the Ask card over HTTP", () => {
 
   // (Stage 6.1d) the answer is a signal kept in the call's task: the person's own words are masked before it is stored
   test("own words holding a known secret: masked in the reply and never stored as they were", async () => {
+    await maskingOn(s);
     const id = await newSession(c, { projectId: pid });
     const k = await asked(id);
     expect((await answer(id, { id: k.id, answers: [{ other: `use ${SECRET} here` }, { picked: ["Redis"] }] })).status).toBe(200);

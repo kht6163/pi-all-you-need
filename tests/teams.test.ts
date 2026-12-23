@@ -37,6 +37,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
@@ -518,6 +519,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("masking, the export and search of a team message", async () => {
+    await maskingOn(srv);
     const lead = await newSession(c);
     const m = await start(lead, "masky", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));

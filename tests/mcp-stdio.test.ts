@@ -23,6 +23,7 @@ import * as platformProc from "../src/platform/proc.ts";
 import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 setDefaultTimeout(20_000); // (Stage 12.3y) twice its waits' longest cap (10 s, a helper's default when a cap is left out): a slow wait fails with its message, not bun's kill of the file's processes
@@ -120,6 +121,7 @@ describe("pure parts", () => {
   });
 
   test("stderrLine: masked first (a registered secret, a key pattern), then cut to 2000 characters", () => {
+    maskingOn();
     registerSecret(SECRET, "stdio test secret");
     expect(stderrLine(`boot with ${SECRET}`)).not.toContain(SECRET);
     expect(stderrLine(`boot with ${SECRET}`)).toContain("[REDACTED]");
@@ -132,6 +134,7 @@ describe("pure parts", () => {
   });
 
   test("(Stage 6.2h, D345) stderrLine: a line of a known value with line breaks shows none of it (before: each line as it was)", () => {
+    maskingOn();
     const ML = "Q62i stdioBEGIN\nSt0St0St0St0\nQ62i stdioEND"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
     expect(ML.length).toBeLessThanOrEqual(42);
     registerSecret(ML, "stdio test value with line breaks");
@@ -407,6 +410,7 @@ describe("the host stdio transport through the manager", () => {
   }, starts(2));
 
   test("stderr is masked in the ring and the log (logs/mcp/<id>.log); non-JSON stdout is dropped and noted; a secret in argv is never spawned", async () => {
+    maskingOn();
     const s = r.add(fake("noisy", ["--stderr", "starting", "--stdout-junk", "3"]));
     const c = await r.m.acquire(s.id, { origin: "person" });
     await c.callTool({ name: "stderr", arguments: { text: `later ${SECRET}` } });
@@ -431,6 +435,7 @@ describe("the host stdio transport through the manager", () => {
   }, starts(3));
 
   test("close: stdin, then SIGTERM, then SIGKILL to the group; a setsid'd grandchild goes with the nonce sweep; no file left", async () => {
+    maskingOn();
     const pidfile = join(markers, "grandchild.pid");
     const s = r.add(fake("stubborn", ["--ignore-sigterm", "--grandchild", pidfile, "--marker", marker("stubborn")]));
     await r.m.start(s.id);

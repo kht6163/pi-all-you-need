@@ -28,7 +28,7 @@
  *   script, code mode off and tool_search never offer it.
  * - Results (§5.5, convertResult): text, checked images, notes for what is left out; the text of a call the model made
  *   itself goes in one `<mcp-result server=".." tool="..">` fence (a script's nested call gets the plain text). A server
- *   with maskPatterns also gets the secret patterns masked (src/mask.ts maskSecrets): a host server can read host
+ *   with maskPatterns also gets the secret patterns masked (src/mask.ts maskShapes): a host server can read host
  *   credentials piayn does not know. Exact known secrets are masked for every tool by the agent's afterTool hook.
  * - A call (execute): the policy again (the server still ok here, the tool not turned off), the manager's acquire (a lazy
  *   start), tools/call with the server's timeouts, never retried (§5.4: an interrupted call may have taken effect).
@@ -55,7 +55,7 @@ import { isDeclarable } from "./declarable.ts";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { attribute, CLIPPED, ONE_LINE, oneLine, quoted, unfence } from "../fence.ts";
-import { containsKnownSecret, forcedCut, maskClip, maskExecDeep, maskSecrets } from "../mask.ts";
+import { containsKnownSecret, forcedCut, maskClip, maskExecDeep, maskShapes } from "../mask.ts";
 import { sniffImage, UPLOAD_MAX_BYTES } from "../upload.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type McpConfigStatus, type McpInstanceView, type McpOrigin, type McpServer } from "./types.ts";
 
@@ -337,7 +337,7 @@ export function convertResult(raw: any, o: ConvertOpts): Converted {
     addText(s);
   }
   let text = parts.join("\n");
-  if (o.maskPatterns) text = maskSecrets(text).text;
+  if (o.maskPatterns) text = maskShapes(text);
   // unfenced before the cut: unfence makes the text longer (a `<` becomes a 3-byte `‹`), so the cut measures the bytes
   // that are sent and the harness never cuts the closing fence off (mcpFence's own unfence is then a no-op)
   if (!o.nested) text = unfence(text, "mcp-result");
@@ -541,7 +541,7 @@ type ProjectState = {
 };
 /** Every string in a JSON value with the secret patterns masked (maskSecrets). */
 const patternMaskDeep = (v: unknown): unknown =>
-  typeof v === "string" ? maskSecrets(v).text : Array.isArray(v) ? v.map(patternMaskDeep) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, patternMaskDeep(x)])) : v;
+  typeof v === "string" ? maskShapes(v) : Array.isArray(v) ? v.map(patternMaskDeep) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, patternMaskDeep(x)])) : v;
 const fail = (text: string, details: Record<string, unknown>) => ({ output: [{ type: "text", text }], isError: true, details: { mcp: details } });
 const isAbort = (e: any, signal?: AbortSignal) => !!signal?.aborted || e?.name === "AbortError";
 
@@ -798,7 +798,7 @@ export function createMcpTools(o: {
         // (a closed one reconnects, 3.7j; an auto-list's failure is the card's, 3.7u: the next call starts it as usual)
         const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || (i.state === "error" && !i.closed && !i.autoList));
         const cached = s.instructions ? source.cachedTools(s.id)?.instructions : undefined;
-        const instructions = cached && s.maskPatterns ? maskSecrets(cached).text : cached; // (exec-masked in the cache)
+        const instructions = cached && s.maskPatterns ? maskShapes(cached) : cached; // (exec-masked in the cache)
         return { name: s.name, ...(bad ? { unavailable: bad.state === "broken" ? "broken" : bad.error?.code ?? "error" } : {}), ...(instructions ? { instructions } : {}), ...(s.place ? { place: s.place } : {}) };
       }), { deferred: st.deferred, only: o2.only });
     },

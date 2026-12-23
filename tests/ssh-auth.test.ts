@@ -17,6 +17,7 @@ import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS, type SshAuthEvent } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type SshTarget } from "./helpers/ssh.ts";
@@ -48,6 +49,7 @@ function rig(target: SshTarget, o: { authMs?: number } = {}) {
 
 describe("the relay (fake ssh: a password host)", () => {
   test("the askpass program and its socket; a question (state auth, masked, an expiry); the answer -> ready, login password, a known secret; done", async () => {
+    maskingOn();
     const f = fakeSsh(tmp, { auth: `password:${SECRET}`, config: "Host pw\n  HostName 192.0.2.70\n  User alice\n" });
     const r = rig(f);
     const id = await r.add("pw");

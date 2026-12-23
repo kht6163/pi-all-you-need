@@ -41,7 +41,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { classifyHost, egressHeaders, isSelfTarget, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "./egress.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
+import { maskAll, MIN_SECRET_LENGTH, registerSecret, tooShortToMask } from "./mask.ts";
 import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./addresses.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
 import { refuse, Refusal } from "./refusal.ts";
@@ -599,7 +599,7 @@ export class EndpointStore {
 }
 
 const shortKey = (key: string | undefined | null) =>
-  key && key.length < MIN_SECRET_LENGTH
+  key && tooShortToMask(key)
     ? { warning: `the key is shorter than ${MIN_SECRET_LENGTH} characters, so it is not masked in output and logs`, warningCode: "short_key", warningParams: { min: MIN_SECRET_LENGTH } }
     : {};
 

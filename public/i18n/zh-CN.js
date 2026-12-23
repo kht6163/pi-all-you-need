@@ -2035,6 +2035,10 @@
     "login.invalidToken": "令牌无效",
     "login.tooMany": "尝试次数过多，请 1 分钟后再试",
 
+    // ---- mask-switch
+    "ext.secret-masking.title": "密钥遮盖",
+    "ext.secret-masking.desc": "把已知的密钥和令牌（piayn 自己的、Pi 的 ~/.pi/agent 文件中的、gh 的、登录令牌）以及形似密钥的文本，在界面、会话记录、日志和发给模型的内容中替换为 [REDACTED]，并阻止包含密钥的工具调用、命令、附件、提交、推送和 PR（仅形似的，在提交和推送前会询问）。需要原样传递一次性令牌的工作可能会失败。立即生效。关闭：这些值会原样留在模型提供商、会话记录和日志中。",
+
     // ---- mcp
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { CONTINUABLE, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, reportLine, runFailureItem, summarize } from "../src/agent.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { poll } from "./helpers/poll.ts";
 import { FAULT_LINE, startServer, type Srv } from "./helpers/server.ts";
 import { missingKeys, publicSource } from "./helpers/source.ts";
@@ -30,6 +31,7 @@ describe("pure parts", () => {
   });
 
   test("summarize: the line after the entries and before the queue, masked then cut; not in the export", () => {
+    maskingOn();
     const secret = `sk-ant-api03-${"A".repeat(90)}`;
     const value = {
       entries: [{ id: 1, kind: "pi.user", model: [{ role: "user", content: "hi", timestamp: 1000 }] }],
@@ -46,6 +48,7 @@ describe("pure parts", () => {
   });
 
   test("reportLine: the kind, the task and its session, the reason and the count, the error (masked)", () => {
+    maskingOn();
     const task = { id: 12, kind: "pi.generation", conversationId: 4 };
     expect(reportLine({ kind: "task_interrupted", task, reason: "interrupted", restarts: 3, error: new Error("the host stopped") })).toBe("task_interrupted: session 4 pi.generation task 12 (interrupted, cut off 3 times): the host stopped");
     expect(reportLine({ kind: "task_interrupted", task, reason: "restart_limit", restarts: 1, error: undefined })).toBe("task_interrupted: session 4 pi.generation task 12 (restart_limit, cut off 1 time)");

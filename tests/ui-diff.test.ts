@@ -11,6 +11,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
+import { maskingOn } from "./helpers/masking.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -155,6 +156,7 @@ describe("summarize: an edit's diff on its tool item", () => {
     { id: 2, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "Successfully replaced 1 block(s) in a.txt." }], isError, ...(details === undefined ? {} : { details }) }] },
   ];
   test("a successful edit carries details.diff (not the patch), masked; failures, other tools and no details carry none", () => {
+    maskingOn();
     const secret = `sk-diff-${"q".repeat(24)}`;
     registerSecret(secret);
     const s: any = summarize({ entries: entries({ diff: `-1 key = ""\n+1 key = "${secret}"`, patch: "--- a\n+++ b", firstChangedLine: 1 }), docs: {} });

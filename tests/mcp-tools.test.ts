@@ -31,6 +31,7 @@ import { MCP_LIMIT_DEFAULTS, MCP_LIMITS } from "../src/mcp/types.ts";
 import { isDeclarable, undeclarableName } from "../src/mcp/declarable.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { FAKE_MCP, linkedFake, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { FAKE_PNG } from "./fixtures/fake-mcp.ts";
 
@@ -173,6 +174,7 @@ describe("convertResult (§5.5)", () => {
   });
 
   test("images: a real png kept; a wrong mime, bad base64, a non-image and a secret-bearing one left out with a note", () => {
+    maskingOn();
     const secretImg = Buffer.concat([Buffer.from(FAKE_PNG, "base64"), Buffer.from(SECRET)]).toString("base64").replace(/=+$/, "");
     const pad = (s: string) => s + "=".repeat((4 - (s.length % 4)) % 4);
     const r = convertResult({ content: [
@@ -239,6 +241,7 @@ describe("convertResult (§5.5)", () => {
   });
 
   test("pattern masking: on masks token-shaped text a server returns; off keeps it (exact known secrets: the agent's afterTool)", () => {
+    maskingOn();
     const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
     expect(textOf(convertResult({ content: [{ type: "text", text: `key ${token}` }] }, { ...base, maskPatterns: true }))).not.toContain(token);
     expect(textOf(convertResult({ content: [{ type: "text", text: `key ${token}` }] }, { ...base, maskPatterns: false }))).toContain(token);
@@ -482,6 +485,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
 describe("the tools cache (src/mcp/tool-cache.ts, §5.10)", () => {
   const server = (id: string, name: string, tools: Partial<{ disabled: string[] }> = {}) => ({ id, name, tools: { exposure: "auto", disabled: [], ...tools } }) as any;
   test("first list acked; new / changed / removed with one log line; ack clears the badge; the file is 600 and masked", () => {
+    maskingOn();
     const logs: string[] = [];
     const root = join(tmp, "cache");
     const c = createToolCache({ root, log: (l) => logs.push(l) });

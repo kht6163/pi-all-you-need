@@ -22,6 +22,7 @@ import { TODO_EXTENSION } from "../src/todo.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
+import { maskingOn } from "./helpers/masking.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -118,6 +119,7 @@ describe("the prompt (openAgent)", () => {
   });
 
   test("read as AGENTS.md: cut at 64 KB with a note, a link out of its root not followed, secrets masked; the switch off: piayn's words", async () => {
+    maskingOn();
     clear();
     const key = "AKIAQWERTYUIOPASDFGH";
     put(files[0]!, `Keep ${key} secret.\n${"x".repeat(SYSTEM_FILE_MAX + 100)}`);
