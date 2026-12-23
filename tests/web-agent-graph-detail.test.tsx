@@ -260,16 +260,16 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     expect([peekStore.getState().open, peekStore.getState().id, peekStore.getState().card, D(), $("#peek-form"), document.activeElement?.id, a.got])
       .toEqual([true, "11", "todo/t4", null, null, "amap-f-text", []]);
     expect([$(".amap-f-l")!.textContent, $(".amap-f-line")!.textContent, texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), ($(".amap-f-tell input") as HTMLInputElement).checked, ($(".amap-f-send") as HTMLButtonElement).disabled, texts(".amap-f-note"), $(".amap-f-warn")])
-      .toEqual([tt("ag.f.label", { id: "t4" }), `${tt("ag.f.to", { name: "runner" })} · ${tt("ag.f.atPause")}`, [tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], true, true, [tt("ag.f.readOnly")], null]);
+      .toEqual([tt("ag.f.label", { id: "t4" }), "runner gets it after its current tool call", [tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], true, true, [tt("ag.f.readOnly")], null]);
     // When its work ends, the main agent not told
     await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
     await act(async () => { W.fireEvent.click($(".amap-f-tell input")!); });
     await type("  shorter please  ");
-    expect([$(".amap-f-line")!.textContent, ($(".amap-f-send") as HTMLButtonElement).disabled]).toEqual([`${tt("ag.f.to", { name: "runner" })} · ${tt("ag.f.atAfter")}`, false]);
+    expect([$(".amap-f-line")!.textContent, ($(".amap-f-send") as HTMLButtonElement).disabled]).toEqual(["runner gets it when its current work ends", false]);
     await submit();
     await waitFor(() => expect(box().value).toBe(""));
     expect(a.posts.map(([p, b]) => [p, { ...b, requestId: typeof b.requestId }])).toEqual([["/api/sessions/5/feedback", { key: "todo:t4", text: "shorter please", when: "after", tellParent: false, requestId: "string" }]]);
-    expect($("#amap-map .amap-said")!.textContent).toBe(tt("ag.f.said", { to: tt("ag.f.to", { name: "runner" }), at: tt("ag.f.atAfter") }));
+    expect($("#amap-map .amap-said")!.textContent).toBe("Feedback sent — runner gets it when its current work ends");
     // a refusal: its words (role alert), the words kept; Send it to the main agent: the same words, to "main", a new request id
     answer = (b) => (b.to === "main" ? { ...SENT, target: { kind: "me", sessionId: "5" }, toMain: true } : refusal("feedback_target_gone", { name: "runner" }));
     await type("one more");
@@ -309,12 +309,12 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await settle(() => card("todo/t1").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
     expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-warn")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent])
-      .toEqual([[tt("ag.f.redo"), tt("ag.f.opinion")], [tt("ag.f.redo")], tt("ag.f.redoWarn"), null, tt("ag.f.sendRedo"), `${tt("ag.f.toMe")} · ${tt("ag.f.atRedo")}`]);
+      .toEqual([[tt("ag.f.redo"), tt("ag.f.opinion")], [tt("ag.f.redo")], tt("ag.f.redoWarn"), null, tt("ag.f.sendRedo"), "The main agent redoes it: the node reopens, in the same session"]);
     await type("redo it with the track");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(1));
     await act(async () => { $(".amap-f-seg [data-v=opinion]")!.click(); });
-    expect([$(".amap-f-warn"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent]).toEqual([null, tt("ag.f.send"), `${tt("ag.f.toMe")} · ${tt("ag.f.atOpinion")}`]);
+    expect([$(".amap-f-warn"), $(".amap-f-send")!.textContent, $(".amap-f-line")!.textContent]).toEqual([null, tt("ag.f.send"), "The main agent gets your opinion only; the state stays"]);
     await type("fine as it is");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(2));
@@ -323,7 +323,8 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
     await settle(() => card("wf1/a").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
-    expect([$(".amap-f-seg"), $(".amap-f-warn")!.textContent, ($(".amap-f-tell input") as HTMLInputElement).checked, $(".amap-f-l")!.textContent]).toEqual([null, tt("ag.f.redoWarn"), true, tt("ag.f.label", { id: "a" })]);
+    expect([$(".amap-f-seg"), $(".amap-f-warn")!.textContent, ($(".amap-f-tell input") as HTMLInputElement).checked, $(".amap-f-l")!.textContent, $(".amap-f-line")!.textContent])
+      .toEqual([null, tt("ag.f.redoWarn"), true, tt("ag.f.label", { id: "a" }), "Its agent redoes it: the node reopens, in the same session"]);
     await type("again, smaller");
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(3));
@@ -334,12 +335,17 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
     await settle(() => card("todo/t2").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
-    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, `${tt("ag.f.toMe")} · ${tt("ag.f.atNow")}`]);
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "The main agent gets it now, in a new turn"]);
+    // (Stage 12.9y) the line names who gets it, one sentence: my own step's is the main agent (its split follows the main
+    // agent's work, not the node's), handed work's its owner's name, a node with no session yet its agent
+    await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
+    expect($(".amap-f-line")!.textContent).toBe("메인 에이전트가 바로 새 턴으로 받아요");
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     await act(async () => { stores().session.setState({ busy: true }); });
-    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-line")!.textContent]).toEqual([[tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], `${tt("ag.f.toMe")} · ${tt("ag.f.atPause")}`]);
+    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-line")!.textContent]).toEqual([[tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], "The main agent gets it after its current tool call"]);
     await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
     await act(async () => { stores().session.setState({ busy: false }); });
-    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, `${tt("ag.f.toMe")} · ${tt("ag.f.atNow")}`]);
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, "The main agent gets it now, in a new turn"]);
     // at work again: After the tool call first again (the earlier spell's choice not kept)
     await act(async () => { stores().session.setState({ busy: true }); });
     expect(texts(".amap-f-seg button[aria-pressed=true]")).toEqual([tt("ag.f.pause")]);

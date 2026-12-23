@@ -1,6 +1,8 @@
 // A Work map card's feedback box (Stage 12.2g, D623 — the page's side; design 12.2 §3.4 "입력", §4.2–§4.4), at the foot
-// of its detail (Detail.tsx), a lazy chunk of its own. "Feedback on <id>": the words (FEEDBACK_MAX), one line saying who
-// gets them and when ("<name> · after its current tool call" — at work; at once, in a new turn — at rest), at work only
+// of its detail (Detail.tsx), a lazy chunk of its own. "Feedback on <id>": the words (FEEDBACK_MAX), one sentence saying
+// who gets them and when ("<name> gets it after its current tool call" — at work; "… now, in a new turn" — at rest; Stage
+// 12.9y: my own step's receiver is named the main agent — its at work is the session's, not the node's —, handed
+// work's its owner's name, a node with no session yet "its agent"), at work only
 // [At the next pause | When its work ends] (when "pause": a steer, "after": a followUp; Stage 12.9w: at rest no split —
 // it said a pause under a line saying at once — and "pause" sent, the server's default), "Tell the main agent too"
 // (handed work only; on by default, a person's decision 2026-12-14 — its answer goes to this session's agent too), and
@@ -69,8 +71,8 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
     if (el) { el.focus({ preventScroll: true }); el.scrollIntoView?.({ block: "nearest" }); }
   }, [quote, key]);
 
-  const to = f.name ? t("ag.f.to", { name: f.name }) : target.mine ? t("ag.f.toMe") : "";
-  const at = f.ended ? t(redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? t(whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : t("ag.f.atNow");
+  const who = target.mine ? t("ag.f.whoMain") : f.name ? t("ag.f.who", { name: f.name }) : t("ag.f.whoOwner");
+  const at = t(f.ended ? (redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? (whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : "ag.f.atNow", { who });
   const send = async (main: boolean) => {
     const words = text.trim();
     if (!words || sending || !parent) return;
@@ -84,7 +86,7 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
       await api(`/api/sessions/${encodeURIComponent(parent)}/feedback`, { method: "POST", body: JSON.stringify(body) });
       sendIdDrop(storage(), slot, body.requestId);
       setText((x) => (x.trim() === words ? "" : x));
-      say(main ? t("ag.f.saidMain") : t("ag.f.said", { to: to || t("ag.f.toMe"), at }));
+      say(main ? t("ag.f.saidMain") : t("ag.f.said", { at }));
       onSent();
     } catch (e) {
       const x = e as ApiError & { params?: Record<string, unknown> };
@@ -101,7 +103,7 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
       <label className="amap-f-l" htmlFor="amap-f-text">{label}</label>
       <textarea id="amap-f-text" className="amap-f-t" ref={box} rows={3} maxLength={FEEDBACK_MAX} value={text} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(false); } }} />
-      <p className="amap-f-line">{[to, at].filter(Boolean).join(" · ")}</p>
+      <p className="amap-f-line">{at}</p>
       {target.toolset === "read-only" ? <p className="amap-f-note">{t("ag.f.readOnly")}</p> : null}
       {target.fb?.open ? <p className="amap-f-note">{t("ag.f.waiting")}</p> : null}
       {f.ended ? (
