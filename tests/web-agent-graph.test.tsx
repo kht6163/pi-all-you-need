@@ -102,7 +102,7 @@ describe("the agent map pane", () => {
     // a job (the shared todo.job* word), one piece of work (Tasks, Chain), handed (the shared todo.live.delegated word) and
     // working (ag.sum.working's word); a job, a piece of work and the To-do are three different words
     const W8 = {
-      ja: { job: "作業", item: "タスク", handed: "委任", working: "実行中" }, ko: { job: "작업", item: "일", handed: "맡", working: "일하는" },
+      ja: { job: "作業", item: "タスク", handed: "委任", working: "実行中" }, ko: { job: "작업", item: "일", handed: "맡", working: "실행 중" },
       "zh-CN": { job: "任务", item: "工作", handed: "委派", working: "运行中" },
     } as Record<string, Record<string, string>>;
     const ITEM = ["ag.tasks", "ag.chain", "ag.tasksHint", "ag.lg.d.queued", "ag.lg.d.waiting", "ag.f.atAfter", "ag.f.after", "ag.d.asked"];
@@ -114,7 +114,23 @@ describe("the agent map pane", () => {
         ["ag.todo", "ag.tasks", "ag.chain"].filter((k) => L[l][k].includes(w.job)), ["ag.tasks", "ag.chain", "ag.jobEnded"].filter((k) => L[l][k].includes(L[l]["ag.todo"]))];
     };
     expect(Object.keys(W8).map(words)).toEqual(Object.keys(W8).map((l) => [l, [], [], [], [], [], [], []]));
-    expect(["ag.follow", "ag.nowTitle", "ag.lg.d.working"].map((k) => L.ko[k].includes("작업") || (k !== "ag.follow" && !L.ko[k].includes("일하는 중")))).toEqual([false, false, false]);
+    // (Stage 12.9x, a person's decision) ko: one word for running — 실행 중, as ja 実行中 and zh-CN 运행中 — an agent's, a
+    // session's, a subagent's, a member's, a node's, a tool's, in the map and out of it (the record
+    // .wt/notes/12.9/amap-fix8.md has the table): no 작업 중 / 일하는 중 / 일하는 곳 is left but two other meanings (the
+    // middle of a piece of work, a place); 작업 stays the job word (and the background tasks' name)
+    const KO_KEEP = { "queue.steerTitle": "작업 중간", "worktree.pillTitle": "워크트리에서 작업 중" } as Record<string, string>;
+    const KO_RUN = ["ag.follow", "ag.sum.working", "ag.lg.working", "ag.lg.d.working", "ag.nowTitle", "board.working", "board.agents.working", "branch.busy",
+      "err.sessions_busy", "live.working", "cleanup.stayed", "cleanup.orphansBusy", "cleanup.orphanBusy", "cleanup.tmpBusy", "composer.busySteer",
+      "composer.busyFollowUp", "composer.busyInterrupt", "queue.groupLabel", "pip.working", "err.project_busy", "err.push_busy", "rn.open", "rn.openCount",
+      "rn.sub", "rn.busy", "rn.linked", "rn.linkedNote", "rn.workingOn", "rn.tabAtWork", "sched.lead", "sessions.working", "sessions.linked",
+      "sessions.line.team", "settings.general.lede", "keys.sendOther", "keys.stop", "sa.status.working", "sa.count.working", "sa.ovCounts", "sa.segActive",
+      "sa.noneActive", "lp.working", "lp.agentsAria", "sb.atWork", "sb.tileLabel", "sb.working", "team.deleteBusy", "team.status.working", "status.working",
+      "drain.sessions", "err.session_busy"];
+    const OLD = /작업 ?중|일하는 (중|곳)/;
+    expect([KO_RUN.filter((k) => L.ko[k].split("실행 중").length !== 2 || OLD.test(L.ko[k])), Object.keys(L.ko).filter((k) => OLD.test(L.ko[k]) && !(k in KO_KEEP)),
+      Object.keys(KO_KEEP).filter((k) => !L.ko[k].includes(KO_KEEP[k]!)), ["ag.jobEnded", "ag.jobNotShown", "todo.jobOpen", "bg.title"].filter((k) => !L.ko[k].includes("작업")),
+      ["en", "ja", "zh-CN"].map((l) => [L[l]["status.working"], L[l]["sa.status.working"], L[l]["ag.sum.working"]])])
+      .toEqual([[], [], [], [], [["Working", "Working", "Working {count}"], ["作業中", "作業中", "実行中 {count}"], ["运行中", "工作中", "运行中 {count}"]]]);
     // (Stage 12.9v) the shared words too (a person's decision: the workflow card's state words change with them; the
     // background tasks' name bg.title and en.js stay): a workflow's running is ko 실행 중, ja 実行中, zh-CN 运行中 — not the
     // job word (ko 작업, ja 作業) nor zh-CN's piece of work (工作); ja·zh-CN's map working keys say the same word (W8 above)

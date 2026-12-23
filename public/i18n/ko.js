@@ -133,7 +133,7 @@
     "ag.openTitle": "이 세션의 할 일과 에이전트를 Work map에서 봐요",
     "ag.viewList": "목록",
     "ag.viewGraph": "그래프",
-    "ag.follow": "일하는 곳으로 이동",
+    "ag.follow": "실행 중인 곳으로 이동",
     "ag.close": "닫기",
     "ag.wave": "{n}단계",
     "ag.bgWaits": "백그라운드 작업 기다림",
@@ -155,7 +155,7 @@
     "ag.aOwner": "맡김: {name}",
     "ag.aWaits": "기다리는 것: {ids}",
     "ag.sumLabel": "상태별",
-    "ag.sum.working": "일하는 중 {count}",
+    "ag.sum.working": "실행 중 {count}",
     "ag.sum.queued": "차례 기다림 {count}",
     "ag.sum.check": "확인 필요 {count}",
     "ag.sum.blocked": "막힘 {count}",
@@ -163,8 +163,8 @@
     "ag.sum.fbAnswers": "피드백 답 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "아이콘 뜻",
-    "ag.lg.working": "일하는 중",
-    "ag.lg.d.working": "진행·맡김 — 깜박이면 지금 일하는 중",
+    "ag.lg.working": "실행 중",
+    "ag.lg.d.working": "진행·맡김 — 깜박이면 지금 실행 중",
     "ag.lg.d.queued": "같은 에이전트에게 앞 일이 있음",
     "ag.lg.d.waiting": "앞 일이 끝나길 기다림",
     "ag.lg.d.check": "끝났다고 보고됨 — 볼 차례",
@@ -174,7 +174,7 @@
     "ag.lg.d.dropped": "계획에서 뺌",
     "ag.lg.note": "카드·행에 마우스를 올리면 낱말이 보이고, 스크린리더는 늘 낱말을 읽어요.",
     "ag.lg.ok": "알겠어요", // SHORT
-    "ag.nowTitle": "지금 일하는 중 · {count}",
+    "ag.nowTitle": "지금 실행 중 · {count}",
     "ag.nowQueued": "기다림 {count}",
     "ag.b.files": "파일 {count}",
     "ag.b.commits": "커밋 {count}",
@@ -606,7 +606,7 @@
     "board.col.done": "끝남",
     "board.open": "열기",
     "board.limited": "프로바이더 한도를 기다려요",
-    "board.working": "일하는 중",
+    "board.working": "실행 중",
     "board.linked": "서브에이전트나 팀이 일해요",
     "board.reviewBody": "파일 {count}개를 고쳤고 아직 커밋하지 않았어요.",
     "board.review": "변경 검토",
@@ -619,7 +619,7 @@
     "board.scheduled": "예약",
     "board.v.now": "지금",
     "board.v.agents": "맡김",
-    "board.agents.working": "{count}개 일하는 중",
+    "board.agents.working": "{count}개 실행 중",
     "board.agents.queued": "{count}개 기다림",
     "board.agents.done": "{count}개 끝남",
     "board.agents.failed": "{count}개 실패",
@@ -657,7 +657,7 @@
     "branch.loading": "브랜치를 불러오는 중…",
     "branch.empty": "맞는 브랜치가 없어요",
     "branch.more": "{count}개 더 있어요: 입력해서 거르세요",
-    "branch.busy": "세션이 작업 중이에요: 끝난 뒤에 전환하거나 중지하세요.",
+    "branch.busy": "세션이 실행 중이에요: 끝난 뒤에 전환하거나 중지하세요.",
     "branch.switched": "{branch}(으)로 전환했어요",
     "branch.created": "{branch}을(를) 만들고 전환했어요",
     "branch.failed": "전환하지 못했어요: {error}",
@@ -690,7 +690,7 @@
     "err.branch_exists": "같은 이름의 브랜치가 이미 있어요",
     "err.branch_in_use": "그 브랜치는 다른 worktree에서 체크아웃되어 있어요",
     "err.uncommitted_changes": "커밋하지 않은 변경이 있는 파일 {count}개: 먼저 커밋하거나 되돌리세요",
-    "err.sessions_busy": "이 폴더에서 일하는 다른 세션이 작업 중이에요 ({busy}개): 먼저 중지하세요",
+    "err.sessions_busy": "이 폴더의 다른 세션이 실행 중이에요 ({busy}개): 먼저 중지하세요",
     "err.fetch_no_remote": "이 저장소에는 가져올 원격이 없어요",
     "err.fetch_running": "이 저장소에서 이미 가져오는 중이에요: 끝난 뒤에 다시 해 보세요",
     "err.fetch_failed": "원격 {remote}에서 가져오지 못했어요",
@@ -794,7 +794,7 @@
 
     // ---- chat
     // chat log
-    "live.working": "작업 중…",
+    "live.working": "실행 중…",
     "live.retrying": "다시 시도하는 중",
     "live.retryingCompaction": "요약을 다시 시도하는 중",
     "live.compacting": "컨텍스트 요약 중…",
@@ -969,7 +969,7 @@
     "cleanup.running": "정리하는 중… {done}/{total}",
     "cleanup.doneWorktrees": "워크트리 {count, plural, other {#개}}를 지웠어요.",
     "cleanup.doneSessions": "세션 {count, plural, other {#개}}를 삭제했어요.",
-    "cleanup.stayed": "{count, plural, other {#개}}는 남았어요(일하는 중, 다른 세션이 씀, 또는 그 사이 바뀜).",
+    "cleanup.stayed": "{count, plural, other {#개}}는 남았어요(실행 중, 다른 세션이 씀, 또는 그 사이 바뀜).",
     "cleanup.runFailed": "멈췄어요: {error}",
     "cleanup.cardTitle": "보관 세션",
     "cleanup.cardHint": "오래 쓰지 않은 보관 세션의 워크트리나 세션을 한꺼번에 지워요. 무엇이 사라지는지와 크기를 먼저 보여 줘요.",
@@ -983,13 +983,13 @@
     "cleanup.orphansFailed": "부모 없는 세션을 찾지 못했어요: {error}",
     "cleanup.orphansNone": "부모 없는 세션이 없어요.",
     "cleanup.orphansSummary": "부모 없는 세션 {count, plural, other {#개}}가 있어요(최근에 쓴 것부터).",
-    "cleanup.orphansBusy": "작업 중인 {count, plural, other {#개}}는 빼요. 끝난 뒤 다시 정리하세요.",
+    "cleanup.orphansBusy": "실행 중인 {count, plural, other {#개}}는 빼요. 끝난 뒤 다시 정리하세요.",
     "cleanup.orphansMore": "최근 {count}개만 골랐어요. 나머지는 다시 정리하세요.",
     "cleanup.orphanMember": "팀원 {name} · 리더 {parent}",
     "cleanup.orphanSubagent": "서브에이전트 · 부모 {parent}",
     "cleanup.orphanInTrash": "부모가 휴지통에 있음",
     "cleanup.orphanEnded": "팀이 끝남",
-    "cleanup.orphanBusy": "작업 중",
+    "cleanup.orphanBusy": "실행 중",
     "cleanup.orphansDelete": "휴지통으로 보내기 ({count})",
     "cleanup.askOrphans": "부모 없는 세션 {count, plural, other {#개}}를 삭제할까요? 휴지통으로 가서 7일 동안 복원할 수 있고, 부모를 복원하면 함께 돌아와요.",
     "cleanup.doneOrphans": "세션 {count, plural, other {#개}}를 휴지통으로 보냈어요.",
@@ -1084,7 +1084,7 @@
     "cleanup.tmpMore": "처음 {count}개만 보여요.",
     "cleanup.tmpGoneSession": "지워진 세션",
     "cleanup.tmpTrash": "휴지통에 있음",
-    "cleanup.tmpBusy": "일하는 중",
+    "cleanup.tmpBusy": "실행 중",
     "cleanup.tmpFiles": "파일 {count, plural, other {#개}}",
     "cleanup.tmpAtLeast": "{size} 이상",
     "cleanup.tmpChanged": "{when} 바뀜",
@@ -1251,9 +1251,9 @@
     // ---- composer
     "composer.placeholder": "메시지를 입력하세요",
     "composer.label": "메시지",
-    "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
-    "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
-    "composer.busyInterrupt": "작업 중 · 보내면 작업을 멈추고 바로 보내요",
+    "composer.busySteer": "실행 중 · 보내면 다음 단계에 반영돼요",
+    "composer.busyFollowUp": "실행 중 · 보내면 끝난 뒤 전달돼요",
+    "composer.busyInterrupt": "실행 중 · 보내면 작업을 멈추고 바로 보내요",
     "composer.pasteHint": "붙여 넣은 긴 글은 [Pasted #…] 자리에 원문 그대로 들어가 전송돼요",
     "composer.pasteNotKept": "이 브라우저에 공간이 없어 붙여 넣은 글은 새로고침하면 사라져요",
     "chat.showMore": "더 보기",
@@ -2734,7 +2734,7 @@
     "stop": "정지",
     "stop.withQueue": "정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)",
     "stop.failed": "정지 실패: {error}",
-    "queue.groupLabel": "작업 중에 보낼 때",
+    "queue.groupLabel": "실행 중에 보낼 때",
     "queue.steer": "끼어들기", // SHORT
     "queue.steerTitle": "지금 작업 중간(다음 도구 실행 뒤)에 바로 전달해요",
     "queue.followUp": "대기열", // SHORT
@@ -2812,7 +2812,7 @@
     "pip.title": "PiP",
     "pip.open": "PiP 열기",
     "pip.close": "PiP 닫기",
-    "pip.working": "일하는 중",
+    "pip.working": "실행 중",
     "pip.unread": "새 답",
     "pip.ask": "PiP에게 물어보세요…",
     "pip.askQuote": "PiP에게 보내기", // SHORT
@@ -3227,7 +3227,7 @@
     "err.project_unavailable": "프로젝트 폴더를 쓸 수 없어요: {reason}",
     "err.project_required": "세션을 만들 프로젝트를 고르세요",
     "err.projects_unreadable": "프로젝트 목록 파일을 읽을 수 없어요 (서버 로그 확인)",
-    "err.project_busy": "작업 중인 세션이 있어 삭제할 수 없어요 ({busy}개). 먼저 중지하세요",
+    "err.project_busy": "실행 중인 세션이 있어 삭제할 수 없어요 ({busy}개). 먼저 중지하세요",
     "err.project_delete_failed": "세션을 모두 삭제하지 못해 프로젝트를 남겼어요 ({total}개 중 {deleted}개 삭제됨)",
     "err.bad_remove_mode": "잘못된 삭제 요청이에요",
     "err.project_changed": "확인하는 사이 세션 수가 바뀌었어요 (활성 {active}, 보관 {archived})",
@@ -3545,7 +3545,7 @@
     "err.bad_push": "푸시 요청을 읽을 수 없어요.",
     "err.push_off": "설정 > 확장에서 푸시가 꺼져 있어요.",
     "err.push_subagent": "이 세션은 다른 세션을 위해 일해요(서브에이전트나 팀원). 그 세션에서 푸시하세요.",
-    "err.push_busy": "세션이 작업 중이에요. 끝나면 푸시하세요.",
+    "err.push_busy": "세션이 실행 중이에요. 끝나면 푸시하세요.",
     "err.push_running": "이 프로젝트의 푸시나 확인이 진행 중이에요. 잠시 뒤에 다시 하세요.",
     "err.push_detached": "폴더가 브랜치 위에 있지 않아요(detached HEAD).",
     "err.push_branch_name": "브랜치 이름은 ASCII 글자, 숫자, . _ / - 로 100자 이하여야 해요.",
@@ -3644,13 +3644,13 @@
     "runfail.failed": "계속하지 못했어요: {error}",
     "err.not_continuable": "이어 갈 실패한 실행이 없어요",
     // ---- running
-    // 지금 실행 중 보드 (Stage 4.5a): 모든 세션의 작업 중인 세션과 예약 메시지 (런처, 사이드바 버튼)
+    // 지금 실행 중 보드 (Stage 4.5a): 모든 세션의 실행 중인 세션과 예약 메시지 (런처, 사이드바 버튼)
     "rn.title": "지금 실행 중",
     "rn.menu": "지금 실행 중",
-    "rn.open": "지금 실행 중: 작업 중인 세션과 예약 메시지",
-    "rn.openCount": "지금 실행 중: 세션 {count}개 작업 중",
+    "rn.open": "지금 실행 중: 세션과 예약 메시지",
+    "rn.openCount": "지금 실행 중: 세션 {count}개",
     "rn.close": "닫기",
-    "rn.sub": "작업 중인 세션 {work}개 · 예약 메시지 {scheduled}개",
+    "rn.sub": "실행 중인 세션 {work}개 · 예약 메시지 {scheduled}개",
     "rn.moreSessions": "{count}개 더 있음(표시 안 함)",
     "rn.refreshing": "갱신 중…",
     "rn.loading": "불러오는 중…",
@@ -3665,9 +3665,9 @@
     "rn.goesOn": "표시된 마지막 시각 뒤에도 계속 반복돼요",
     "rn.sessions": "세션",
     "rn.openSession": "{title} 열기",
-    "rn.busy": "작업 중",
-    "rn.linked": "연결된 세션 작업 중",
-    "rn.linkedNote": "서브에이전트나 팀원이 작업 중이라 그 보고를 기다려요.",
+    "rn.busy": "실행 중",
+    "rn.linked": "연결된 세션 실행 중",
+    "rn.linkedNote": "서브에이전트나 팀원이 실행 중이라 그 보고를 기다려요.",
     "rn.agents": "서브에이전트·팀원",
     "rn.limited": "프로바이더 한도 대기 중",
     "rn.asking": "답을 기다리는 중",
@@ -3678,7 +3678,7 @@
     "rn.stop": "중지",
     "rn.stopTitle": "{title}의 실행 중지",
     "rn.stopFailed": "중지하지 못했어요: {error}",
-    "rn.workingOn": "작업 중인 메시지",
+    "rn.workingOn": "실행 중인 메시지",
     "rn.scheduled": "예약 메시지",
     "rn.once": "한 번",
     "rn.schedMore": "예약 {count}개 더",
@@ -3688,7 +3688,7 @@
     "rn.tabs": "지금 실행 중: 세션 또는 서브에이전트",
     "rn.tabSessions": "세션",
     "rn.tabSubagents": "서브에이전트",
-    "rn.tabAtWork": "{count}개 작업 중",
+    "rn.tabAtWork": "{count}개 실행 중",
     "rn.tabNeeds": "{count}개 확인 필요",
 
     // ---- schedules
@@ -3704,7 +3704,7 @@
     "sched.cd.days": "{d}일 {h}시간", // SHORT
     "sched.countTitle": "보낼 때까지 남은 시간",
     "sched.title": "예약 메시지 — {title}",
-    "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 작업 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
+    "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 실행 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
     "sched.help": "시각을 먼저 영어로 쓰세요: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, 또는 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays. 시각은 내 시간대 기준이에요.",
     "sched.none": "예약된 메시지가 없어요.",
     "sched.label": "새 예약: 시각, 그다음 메시지",
@@ -3869,14 +3869,14 @@
     "sessions.label": "세션 목록",
     "sessions.noMatch": "일치하는 세션이 없어요",
     "sessions.noArchived": "보관된 세션이 없어요",
-    "sessions.working": "작업 중",
-    "sessions.linked": "연결된 세션이 작업 중",
+    "sessions.working": "실행 중",
+    "sessions.linked": "연결된 세션이 실행 중",
     "sessions.unread": "새 답변",
     "sessions.line.ask": "질문",
     "sessions.line.failed": "실패",
     "sessions.line.limit": "한도",
     "sessions.line.stalled": "멈춤",
-    "sessions.line.team": "팀원 {count}명 중 {working}명이 작업 중이에요",
+    "sessions.line.team": "팀원 {count}명 중 {working}명이 실행 중이에요",
     "group.today": "오늘",
     "group.yesterday": "어제",
     "group.week": "지난 7일",
@@ -3955,7 +3955,7 @@
     "settings.autoTitles.savedOn": "이제 모델이 세션 제목을 지어요",
     "settings.autoTitles.savedOff": "세션 제목은 첫 메시지로 정해요",
     "settings.autoTitles.error": "세션 제목 설정을 저장하지 못했어요",
-    "settings.general.lede": "언어, 테마, 화면, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
+    "settings.general.lede": "언어, 테마, 화면, 실행 중 입력 방식은 이 브라우저에만 저장돼요.",
     "settings.theme": "테마",
     "theme.light": "라이트", // SHORT
     "theme.dark": "다크", // SHORT
@@ -4033,11 +4033,11 @@
     "keys.find": "세션에서 찾기",
     "keys.send": "보내기",
     "keys.newline": "줄 바꾸기",
-    "keys.sendOther": "작업 중 반대 방식으로 보내기: 기본이 지금 반영이면 끝나고, 끝나고면 지금 반영으로",
+    "keys.sendOther": "실행 중 반대 방식으로 보내기: 기본이 지금 반영이면 끝나고, 끝나고면 지금 반영으로",
     "keys.commands": "명령 (입력창 맨 앞에서)",
     "keys.mention": "파일이나 폴더 언급",
     "keys.history": "빈 입력창에서: 전에 보낸 메시지",
-    "keys.stop": "작업 중인 에이전트 멈추기",
+    "keys.stop": "실행 중인 에이전트 멈추기",
 
     // ---- sign-in
     // sign-in card (inside a provider row)
@@ -4691,13 +4691,13 @@
     // Stage 3.4w: a delete confirmation's line (the open session's subagents are deleted with it)
     "sa.deleteChildren": "이 세션의 {count, plural, other {서브에이전트 #개}}도 함께 삭제돼요.",
     "sa.open": "열기",
-    "sa.status.working": "작업 중",
+    "sa.status.working": "실행 중",
     "sa.status.idle": "완료",
     "sa.status.queued": "시작 전",
     "sa.progress.turn": "턴 {turns}",
     "sa.progress.tools": "도구 {count}개",
     "sa.progress.toolsMore": "도구 {count}+개",
-    "sa.count.working": "작업 중 {count}",
+    "sa.count.working": "실행 중 {count}",
     "sa.count.queued": "시작 전 {count}",
     "sa.count.done": "완료 {count}",
     "sa.count.failed": "실패 {count}",
@@ -4745,12 +4745,12 @@
     "sa.reportVerb": "보고", // SHORT
     "sa.ovGroup": "에이전트", // SHORT
     // Stage 12.3d (D626): the overview's one row of the agents, the right panel's Agents tab (its segment, More)
-    "sa.ovCounts": "작업 중 {active} · 완료 {done}",
+    "sa.ovCounts": "실행 중 {active} · 완료 {done}",
     "sa.ovNamesMore": "{names} 외 {count}개",
     "sa.segLabel": "보일 에이전트",
-    "sa.segActive": "작업 중 {count}", // SHORT
+    "sa.segActive": "실행 중 {count}", // SHORT
     "sa.segDone": "완료 {count}", // SHORT
-    "sa.noneActive": "지금 작업 중인 에이전트가 없어요",
+    "sa.noneActive": "지금 실행 중인 에이전트가 없어요",
     "sa.noneDone": "아직 끝난 에이전트가 없어요",
     "sa.doneMore": "{count}개 더 보기", // SHORT
     "lp.title": "실행 중", // SHORT
@@ -4761,8 +4761,8 @@
     "lp.bgCell": "백그라운드", // SHORT
     "lp.bgAria": "{count, plural, other {백그라운드 작업 #개 실행 중}}",
     "lp.agentsCell": "에이전트", // SHORT
-    "lp.working": "일하는 중 {count}", // SHORT
-    "lp.agentsAria": "에이전트 {count}개, {working}개 일하는 중",
+    "lp.working": "실행 중 {count}", // SHORT
+    "lp.agentsAria": "에이전트 {count}개, {working}개 실행 중",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
@@ -4784,11 +4784,11 @@
     "sb.cell": "{name}, {state}",
     "sb.older": "+{count}",
     "sb.olderTitle": "먼저 끝난 {count}개 더: 세션을 열어 보세요",
-    "sb.atWork": "작업 중인 서브에이전트",
-    "sb.tileLabel": "{name}, 작업 중: {now}",
+    "sb.atWork": "실행 중인 서브에이전트",
+    "sb.tileLabel": "{name}, 실행 중: {now}",
     "sb.more": "{count}개 더 보기",
     "sb.fewer": "접기",
-    "sb.working": "작업 중…",
+    "sb.working": "실행 중…",
     "sb.workingOn": "작업: {text}",
     "sb.thinking": "생각하는 중…",
     "sb.compacting": "컨텍스트를 요약하는 중…",
@@ -4831,9 +4831,9 @@
     "team.deleteMembers": "리더의 워크트리에서 일하는 {count, plural, other {팀원 #명}}({names})도 함께 삭제돼요.",
     "team.deleteOthers": "{count, plural, other {팀원 #명}}({names})은 자기 세션으로 남지만, 리더가 없어 팀은 끝나요.",
     "team.deleteAlso": "남는 {count, plural, other {팀원 #명}}({names})도 함께 지우기",
-    "team.deleteBusy": "작업 중인 {count, plural, other {#명}}은 멈추고 지워져요.",
+    "team.deleteBusy": "실행 중인 {count, plural, other {#명}}은 멈추고 지워져요.",
     "team.openTitle": "팀원의 세션 열기",
-    "team.status.working": "작업 중",
+    "team.status.working": "실행 중",
     "team.status.idle": "대기",
     "team.status.deleted": "삭제됨",
     "team.list": "팀",
@@ -4917,7 +4917,7 @@
     // ---- topbar
     // sidebar footer, top bar
     "status.idle": "대기", // SHORT
-    "status.working": "작업 중", // SHORT
+    "status.working": "실행 중", // SHORT
     "status.reconnecting": "재연결 중…", // SHORT
     "status.compacting": "요약 중…",
     "model.unset": "모델 미설정",
@@ -5017,7 +5017,7 @@
     "update.confirmManual": "piayn을 {from}에서 {to}(으)로 바꿔요. 바꾼 뒤 서버를 직접 다시 시작해야 적용돼요. 코드는 GitHub의 {repo} 저장소에서 받아 이 컴퓨터에서 실행해요.",
     "update.confirmPackage": "bun이 {where}에서 piayn {to}와 그 의존성을 받아 {from} 대신 설치하고 서버를 다시 시작해요. 작성 중인 답변은 다시 시작한 뒤 이어지지만, 지금 실행 중인 명령·background 작업·MCP 호출은 끊겨요. 끊긴 것은 에이전트에게 알려 확인하고 이어가게 해요. 받은 코드는 이 컴퓨터에서 실행돼요.",
     "update.confirmPackageManual": "bun이 {where}에서 piayn {to}와 그 의존성을 받아 {from} 대신 설치해요. 바꾼 뒤 서버를 직접 다시 시작해야 적용돼요. 받은 코드는 이 컴퓨터에서 실행돼요.",
-    "drain.sessions": "작업 중인 대화 {count}개",
+    "drain.sessions": "실행 중인 대화 {count}개",
     "drain.background": "실행 중인 background 작업 {count}개",
     "drain.skills": "스킬 설치",
     "drain.nothing": "남은 것 없음",
@@ -5417,7 +5417,7 @@
     "err.worktree_remove_failed": "워크트리를 제거하지 못했어요",
     "err.worktree_not_gone": "워크트리 폴더가 그대로 있어요. 다시 만들 필요가 없어요",
     "err.no_worktree": "이 세션에는 워크트리가 없어요",
-    "err.session_busy": "세션이 작업 중이에요. 먼저 멈추세요",
+    "err.session_busy": "세션이 실행 중이에요. 먼저 멈추세요",
     "err.bad_worktree": "워크트리 옵션이 올바르지 않아요",
     "settings.projects.wt.bad": "워크트리 설정 값이 올바르지 않아요 ({field})",
     "deny.not_git": "git 저장소가 아니에요",
