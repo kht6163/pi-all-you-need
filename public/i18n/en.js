@@ -2671,6 +2671,7 @@
     "model.set_default": "Make default",
     "model.default_saved": "Default model changed to {model}",
     "model.thinking": "Thinking",
+    "tc.label": "Thinking level: {level}",
     "model.empty": "No provider is set up",
     "model.no_match": "No model matches “{query}”",
     "model.pinned": "Pinned to {model} with --model",

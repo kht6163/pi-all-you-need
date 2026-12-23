@@ -1,5 +1,5 @@
 // Opening and closing the composer's model menu (Stage 8.7d, D428; was app.js openModelMenu / closeModelMenu /
-// focusModelMenu, Stage 2.4–2.5s; the thinking menu went in Stage 9.9c, D466: the levels are the model menu's row). React-free: ./ModelChip.tsx
+// focusModelMenu, Stage 2.4–2.5s; the thinking chip's menu is its own state, ./ModelChip.tsx). React-free: ./ModelChip.tsx
 // draws from this store. A write is drawn before it returns (flushSync): the page reads the menus right after (the
 // e2e, app.d/commands.js's `$("model-menu").hidden`, the focus moved into them).
 import { flushSync } from "react-dom";

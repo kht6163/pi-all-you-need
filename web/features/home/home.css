@@ -59,6 +59,7 @@ html body.hm-on .main > .composer-wrap{ /* (.main >: over :root[data-view=empty]
    has the room (Stage 10.1c: "work…" and "s…" before, mock p2) */
 .hm-env-i{ display:none; }
 @media (max-width:599px){
+  .hm-pick{ min-width:44px; } /* (Stage 13.0f) no narrower than its button's 44 px: the model chip beside it was over its edge once the row was full */
   .hm-pick > .btn, html body.hm-on .model-chip{ max-width:140px; min-width:44px; padding-inline:8px; justify-content:center; }
   .hm-ch .hm-meta{ font-size:var(--fs-xs); }
   .hm-chev, .hm-el, html body.hm-on .mc-chev{ display:none; }

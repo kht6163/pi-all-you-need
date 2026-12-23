@@ -2691,6 +2691,7 @@
     "model.set_default": "기본 모델로 지정",
     "model.default_saved": "기본 모델을 {model}(으)로 바꿨어요",
     "model.thinking": "추론", // SHORT
+    "tc.label": "추론 수준: {level}",
     "model.empty": "설정된 프로바이더가 없어요",
     "model.no_match": "‘{query}’와 일치하는 모델이 없어요",
     "model.pinned": "--model로 {model}에 고정돼 있어요",

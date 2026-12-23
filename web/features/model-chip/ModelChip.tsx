@@ -1,9 +1,10 @@
 // The composer's model chip and its menu (Stage 8.7d, D428; was app.js renderChip / renderModelMenu and the menu's
 // listeners, Stage 2.4–2.5s). Drawn from the `me` store (web/core/models.ts: the rows, the stars, the chip's ref as
 // app.js last synced it) and ./menu.ts's store.
-//   Chips (#chip-host): #model-chip, one text button since Stage 9.9c (D466, F14: the thinking chip and its menu of
-//     Stage 3.6i went) - the next message's model (muted while it cannot send, "own" when the session chose it), its
-//     level word .mc-think (the id, D132) and a chevron.
+//   Chips (#chip-host): two text buttons (Stage 9.9c, D466, F14; the level its own chip again since Stage 13.0f, D668) -
+//     #model-chip, the next message's model (muted while it cannot send, "own" when the session chose it), its Fast words
+//     and a chevron; #think-chip, the level it runs with (the id, D132; "off" too) and a chevron, for a model with two
+//     levels or more, disabled while pinned; its menu #think-menu (role=menu: that model's levels, a pick applies).
 //   ModelMenu (#model-menu, role=dialog, above the composer): "Follow default" (the project's default when it has one),
 //     the models grouped (the starred first, Stage 2.5s) with a star each and a thinking row under the current one, the
 //     search box over 8 models, the pinned line (--model), the message line and "Make default".
@@ -11,20 +12,21 @@
 // empties the search box first and then closes with the focus back on the chip; nothing while an IME composes. Tab (or a
 // click elsewhere that takes the focus) out of a menu closes it, a pointer down outside too; a null relatedTarget (a
 // rebuild removing the focused node, the window losing focus) keeps it open. While open each menu is a back-stack layer.
-import { Fragment, useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
-import { useLayer } from "../../core/layers.ts";
+import { useLayer, useOccasion } from "../../core/layers.ts";
 import { stores, useStore } from "../../core/store.ts";
 import type { ChipRef } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { lazyPart } from "../../core/lazy-part.tsx";
+import { menuKeys as levelKeys } from "../../ui/menu-keys.ts";
 import { Tags } from "../../ui/model-rows.tsx";
 import { chipMenus, closeModelMenu, focusModelMenu, models, openModelMenu } from "./menu.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
 
 /** (Stage 10.4s, D505) the speed row under a Fast model's thinking row: its own chunk (./Speed.tsx). */
-/** (Stage 10.4y, D509) and the chip's "· Fast" beside its level (`chip`), drawn for a Fast model only. */
+/** (Stage 10.4y, D509) and the chip's "· Fast" after its name (`chip`), drawn for a Fast model only. */
 const SpeedRow = lazyPart(() => import("./Speed.tsx").then((m) => m.default));
 const sameRef = (a: { provider: string; modelId: string } | null, b: { provider: string; modelId: string } | null) => !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;
 /** The chip's model's row (undefined: not in the list, or no list yet). */
@@ -55,9 +57,48 @@ function useOutside(open: boolean, menuId: string, chipId: string, close: () => 
   }, [open]);
 }
 
-/** #chip-host: the model chip, one button (Stage 9.9c, D466, F14): the model's name and the level it runs with as its id
- *  (D132; none when off or the model does not reason), a chevron; a click opens the model menu, its levels the row under
- *  the current model. */
+/** (Stage 13.0f, D668) The level the next message runs with, a chip of its own: a click lists the model's levels (the
+ *  model menu keeps its row of them), a pick applies and closes, the focus back on the chip (never in the text field: a
+ *  phone's keyboard stays down). */
+function ThinkChip({ c, levels }: { c: ChipRef; levels: string[] }): ReactNode {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const modelOpen = useStore(chipMenus, (s) => !!s.model);
+  const btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
+  const level = c.level || "off", label = t("tc.label", { level: thinkingLabel(level) });
+  const close = (refocus = false) => { setOpen(false); if (refocus) btn.current?.focus(); };
+  useLayer(open, "think-menu", close);
+  useOccasion(open, ["login", "hashchange", "settings", "open:menu", "open:overlay", "open:launcher", "open:picker", "open:settings"], close);
+  useOutside(open, "think-menu", "think-chip", close);
+  useEffect(() => { if (modelOpen) setOpen(false); }, [modelOpen]); // (one of the two menus at a time)
+  useEffect(() => { if (open) (box.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? box.current?.querySelector("button"))?.focus(); }, [open]);
+  const pick = async (lv: string) => {
+    close(true);
+    if (lv === level) return;
+    await models().choose({ provider: c.ref!.provider, modelId: c.ref!.modelId, thinkingLevel: lv }, false);
+    const msg = stores().me.getState().modelMsg; // (the model menu's line, which is closed: said above the composer)
+    if (msg?.kind === "error") page.notice(msg.fn);
+  };
+  return (
+    <span className="think-wrap">
+      <button ref={btn} type="button" id="think-chip" className="think-chip" aria-haspopup="menu" aria-expanded={open} aria-controls="think-menu" disabled={c.pinned}
+        aria-label={label} title={c.pinned ? `${label} · ${t("cmd.modelPinned")}` : label} onClick={() => { closeModelMenu(false); setOpen(!open); }}>
+        <span className="tc-text">{thinkingLabel(level)}</span><Icon name="chevron-down" cls="tc-chev" />
+      </button>
+      <div ref={box} id="think-menu" className="menu think-menu" role="menu" aria-label={t("model.thinking")} hidden={!open}
+        onKeyDown={(e) => levelKeys(e, [...e.currentTarget.querySelectorAll("button")], close)} onBlur={(e) => leaving(e, "think-chip", close)}>
+        {open ? levels.map((lv) => (
+          <button key={lv} type="button" role="menuitemradio" aria-checked={lv === level} data-level={lv} onClick={() => void pick(lv)}>
+            <span className="tcm-label">{thinkingLabel(lv)}</span><Icon name="check" cls="tcm-check" />
+          </button>
+        )) : null}
+      </div>
+    </span>
+  );
+}
+
+/** #chip-host: the model chip (its name, its Fast words, a chevron: a click opens the model menu) and, for a model with
+ *  two levels or more, the thinking chip beside it. */
 export function Chips(): ReactNode {
   const t = useT();
   const { chip, rows, c } = useChip();
@@ -65,12 +106,15 @@ export function Chips(): ReactNode {
   const label = c.ref ? modelRefLabel(c.ref, rows) : t("model.unset");
   const m = rowOf(rows, c);
   const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t(c.project ? "model.following_project" : "model.following")}`);
-  const word = c.level && c.level !== "off" && (m ? m.reasoning : true) ? thinkingLabel(c.level) : "";
+  const levels: string[] = m?.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
   const cls = ["model-chip", chip.warn ? "warn" : "", c.own ? "own" : ""].filter(Boolean).join(" ");
   return (
-    <button type="button" id="model-chip" className={cls} aria-haspopup="dialog" aria-expanded={open} aria-controls="model-menu" title={title} aria-label={title} onClick={openModelMenu}>
-      <span id="model-chip-text" className="mc-text">{label}</span><span id="model-chip-think" className="mc-think" hidden={!word}>{word}</span>{m?.fast && <SpeedRow chip />}<Icon name="chevron-down" cls="mc-chev" />
-    </button>
+    <>
+      <button type="button" id="model-chip" className={cls} aria-haspopup="dialog" aria-expanded={open} aria-controls="model-menu" title={title} aria-label={title} onClick={openModelMenu}>
+        <span id="model-chip-text" className="mc-text">{label}</span>{m?.fast && <SpeedRow chip />}<Icon name="chevron-down" cls="mc-chev" />
+      </button>
+      {levels.length > 1 ? <ThinkChip c={c} levels={levels} /> : null}
+    </>
   );
 }
 

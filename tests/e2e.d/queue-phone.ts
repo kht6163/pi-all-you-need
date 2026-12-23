@@ -35,7 +35,7 @@ const MEASURE = `(() => {
   return { parts: parts.map((n) => n.textContent), wrapped: parts.filter((n) => lines(n) > 1).map((n) => n.textContent),
     spread: Math.round(Math.max(...mid) - Math.min(...mid)), field: Math.round(text.getBoundingClientRect().height), scrolls: text.scrollHeight > text.clientHeight,
     log: Math.round(document.getElementById("log").getBoundingClientRect().height), over: document.scrollingElement.scrollHeight - innerHeight,
-    bar: Math.round(document.querySelector(".topbar").getBoundingClientRect().height), meter: document.getElementById("meter").getClientRects().length > 0, chip: document.getElementById("model-chip").getClientRects().length > 0 };
+    bar: Math.round(document.querySelector(".topbar").getBoundingClientRect().height), meter: document.getElementById("meter").getClientRects().length > 0, chip: ["model-chip", "think-chip"].filter((id) => document.getElementById(id)?.getClientRects().length > 0).length };
 })()`;
 
 export default [
@@ -50,6 +50,8 @@ export default [
       for (const t of ["q1", "q2"]) expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: t, whenBusy: "followUp", requestId: `e2e-${sid}-${t}` })).toBe(202);
       await page.until(`document.querySelectorAll("#queue-chips .q-chip").length === 2 && !document.getElementById("queue-row").hidden`, "two queued, the bar");
       await page.eval(setValue("#text", DRAFT, { focus: true }));
+      // (Stage 13.0f) the stub's model given levels: the thinking chip waits with the model chip
+      await page.until(`(__piayn.modelRows = (window.__e2eRows ??= __piayn.modelRows || []).map((m) => ({ ...m, reasoning: true, thinkingLevels: ["off", "high"] })), __piayn.modelsAt = Date.now(), __piayn.renderChip(), __piayn.modelsLoading === null && !!document.getElementById("think-chip"))`, "the thinking chip");
       try {
         await page.send("Emulation.setUserAgentOverride", { userAgent: UA });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -62,7 +64,7 @@ export default [
           // two lines of the draft (24 px each and the field's padding), the rest inside it; the log keeps room
           expect([loc, m.field <= 64, m.scrolls, m.log >= 120, m.over]).toEqual([loc, true, true, true, 0]);
           // (Stage 5.8w) the top bar one row (its meter row waits), the composer's chip line too
-          expect([loc, m.bar <= 56, m.meter, m.chip]).toEqual([loc, true, false, false]);
+          expect([loc, m.bar <= 56, m.meter, m.chip]).toEqual([loc, true, false, 0]);
         }
         await language(page, "ko");
         await size(page, 360, 380, true);
@@ -71,11 +73,12 @@ export default [
         await size(page, 390, 844, true);
         const tall = await page.eval<any>(MEASURE);
         // (Stage 10.1a, D472, F28) the top bar one row at any height now: the ring is the overview's
-        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over, tall.bar <= 56, tall.meter, tall.chip]).toEqual([true, [], true, 0, true, false, true]);
+        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over, tall.bar <= 56, tall.meter, tall.chip]).toEqual([true, [], true, 0, true, false, 2]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.setUserAgentOverride", { userAgent: "" });
         await viewport(page, null);
+        await page.eval(`(() => { if (window.__e2eRows) __piayn.modelRows = window.__e2eRows; delete window.__e2eRows; __piayn.modelsAt = 0; __piayn.renderChip(); })()`);
         await page.eval(`(async () => { PiaynI18n.setLocale("ko", { persist: false }); await PiaynI18n.ready(); })()`).catch(() => {});
       }
       await page.until(`innerWidth > 899`, "the desktop size");

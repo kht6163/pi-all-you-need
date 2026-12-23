@@ -4,7 +4,7 @@
 // tests/ui-providers.test.ts (the menu's star and its saves, the focus kept across a rebuild, Tab out closes),
 // ui-thinking.test.ts (think-chip wiring), ui-projects.test.ts (chipRef's project default, the "Follow" row),
 // ui-back.test.ts (the layer "model-menu") and ui-overlays.test.ts (the outside click next to the close): the chip's
-// label, warning, "own", title and level word; the thinking chip (two levels or more, its bars, disabled while pinned)
+// label, warning, "own" and title; the thinking chip (two levels or more, "off" too, disabled while pinned; Stage 13.0f)
 // and its menu; the menu's "Follow default" / project row, groups with the starred first, a thinking row under the
 // current model, the search box over 8 models, the pinned line and "Make default"; the keys (↑ ↓ Home End, Enter in the
 // search box, Esc in two steps, nothing while an IME composes), Tab out and a pointer down outside, the layers and the
@@ -25,10 +25,10 @@ document.body.innerHTML = `<div id="app"><textarea id="text"></textarea><div id=
   <form id="form"><span id="chip-host" class="host-part"></span></form><button id="elsewhere">x</button></div>`;
 type Answer = unknown | Error | ((body: any) => unknown);
 const page = {
-  layers: [] as string[], occasions: [] as string[], gets: [] as string[], posts: [] as { path: string; body: any }[],
+  layers: [] as string[], back: new Map<string, () => void>(), occasions: [] as string[], gets: [] as string[], posts: [] as { path: string; body: any }[],
   answers: {} as Record<string, Answer>, overlays: new Map<string, [() => void, Record<string, number>]>(),
   meDefault: { provider: "p", modelId: "a", thinkingLevel: "" } as any, mePinned: false, projectDefault: null as any,
-  block: "ok", synced: 0, settings: [] as string[], meAgain: 0,
+  block: "ok", synced: 0, settings: [] as string[], meAgain: 0, notices: [] as string[],
 };
 const api = async (path: string, init?: RequestInit) => {
   const body = init && init.body ? JSON.parse(String(init.body)) : undefined;
@@ -42,8 +42,9 @@ const legacy: Record<string, unknown> = {
   on: () => {},
   closeOverlays: (o: string) => { page.occasions.push(o); },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
-  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); } },
+  backStack: { open: (k: string, close: () => void) => { page.layers.push(k); page.back.set(k, close); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); } },
   openSettings: (tab: string) => page.settings.push(tab),
+  notice: (f: () => string) => { page.notices.push(f()); },
 };
 setPage(legacy);
 afterAll(() => { setPage(null); });
@@ -89,7 +90,7 @@ beforeEach(async () => {
   // (Stage 8.9e) the chips and the menu: the places' parts in this page's hosts (rtl cleans up after each)
   await W.partsIn("chip-host", document.getElementById("chip-host")!); await W.partsIn("model-menu-host", document.getElementById("model-menu-host")!);
   await act(() => { provided.modelMenuClose!(false); });
-  page.layers = []; page.occasions = []; page.gets = []; page.posts = []; page.synced = 0; page.settings = []; page.meAgain = 0;
+  page.layers = []; page.occasions = []; page.gets = []; page.posts = []; page.synced = 0; page.settings = []; page.meAgain = 0; page.notices = [];
   page.meDefault = { provider: "p", modelId: "a", thinkingLevel: "" }; page.mePinned = false; page.projectDefault = null; page.block = "ok";
   page.answers = { "/api/models": modelsAnswer(), "/api/sessions/s1/model": { model: { provider: "p", modelId: "a" }, thinkingLevel: "low", modelSet: true, follows: "global" } };
   await put(S.me, { models: ROWS, modelsAt: Date.now(), modelsLoading: null, favorites: [], sessionModel: null, sessionModelGen: 0, modelMsg: null });
@@ -119,23 +120,98 @@ describe("the chips", () => {
     expect($("model-chip-text").textContent).toBe(tt("model.unset"));
   });
 
-  test("one chip (Stage 9.9c, D466, F14): the model's name and its level as its id, a chevron; no box icon, no thinking chip or menu (the levels are the menu's row)", async () => {
+  test("two chips (Stage 13.0f, D668; one since 9.9c, D466): the model's name and a chevron; the level its own chip beside it, \"off\" too; none for a model with nothing to choose; pinned: disabled, its title says why", async () => {
+    const chips = () => [...$("chip-host").querySelectorAll("button.model-chip, button.think-chip")].map((n) => n.id);
+    const tc = () => document.getElementById("think-chip") as HTMLButtonElement | null;
+    const level = async (modelId: string, thinkingLevel: string) => { page.meDefault = { provider: "p", modelId, thinkingLevel }; await sync(); };
+    await level("a", "low");
+    expect([chips(), $("model-chip").textContent, tc()!.textContent]).toEqual([["model-chip", "think-chip"], "Alpha", "low"]);
+    for (const n of [$("model-chip"), tc()!]) expect([...n.querySelectorAll("use")].map((u) => u.getAttribute("href")!.replace(/^.*#i-/, ""))).toEqual(["chevron-down"]);
+    expect([tc()!.disabled, tc()!.title, tc()!.getAttribute("aria-label"), tc()!.getAttribute("aria-haspopup"), tc()!.getAttribute("aria-expanded")])
+      .toEqual([false, tt("tc.label", { level: "low" }), tt("tc.label", { level: "low" }), "menu", "false"]);
+    // off (or no level said): the chip says "off", to turn it on there
+    await level("a", "off");
+    expect(tc()!.textContent).toBe("off");
+    await level("a", "");
+    expect(tc()!.textContent).toBe("off");
+    // --model: disabled, the title says why; a click opens nothing
+    page.mePinned = true;
+    await level("a", "low");
+    expect([tc()!.disabled, tc()!.title]).toEqual([true, `${tt("tc.label", { level: "low" })} · ${tt("cmd.modelPinned")}`]);
+    await click(tc()!);
+    expect($("think-menu").hidden).toBe(true);
+    page.mePinned = false;
+    // no reasoning (levels listed or not), one level, a model not in the list: no chip
+    await put(S.me, { models: [...ROWS, { provider: "p", id: "one", name: "One", reasoning: true, thinkingLevels: ["high"] }, { provider: "p", id: "flat", name: "Flat", reasoning: false, thinkingLevels: ["off", "low"] }] });
+    for (const id of ["b", "one", "flat", "unknown"]) { await level(id, "high"); expect([id, chips()]).toEqual([id, ["model-chip"]]); }
+  });
+
+  test("the level menu (Stage 13.0f, D668): the model's levels, the current one checked and focused; ↑ ↓ Home End, Esc; a pick POSTs the level and closes it, the model menu never open", async () => {
+    await put(S.session, { sid: "s1" });
+    await put(S.me, { sessionModel: { sid: "s1", model: { provider: "p", modelId: "a" }, thinkingLevel: "low", modelSet: true } });
+    await sync();
+    const menu = $("think-menu"), tc = $("think-chip"), items = () => [...menu.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
+    const at = () => (document.activeElement as HTMLElement).dataset.level;
+    await click(tc);
+    expect([menu.hidden, menu.getAttribute("role"), tc.getAttribute("aria-expanded"), page.layers, $("model-menu").hidden]).toEqual([false, "menu", "true", ["think-menu"], true]);
+    expect([items().map((n) => [n.textContent, n.getAttribute("aria-checked")]), at()]).toEqual([[["off", "false"], ["low", "true"], ["high", "false"]], "low"]);
+    for (const [k, want] of [["ArrowDown", "high"], ["ArrowDown", "off"], ["ArrowUp", "high"], ["Home", "off"], ["End", "high"]] as const) { await key(menu, k); expect([k, at()]).toEqual([k, want]); }
+    await key(menu, "Escape");
+    expect([menu.hidden, document.activeElement === tc, page.layers, tc.getAttribute("aria-expanded")]).toEqual([true, true, [], "false"]);
+    // the chip again closes it
+    await click(tc); await click(tc);
+    expect(menu.hidden).toBe(true);
+    // the level it has: closes, nothing sent; another: sent, closed, the focus on the chip (no text field: a phone's keyboard stays down)
+    await click(tc); await click(items()[1]!);
+    expect([menu.hidden, page.posts]).toEqual([true, []]);
+    page.answers["/api/sessions/s1/model"] = (b: any) => ({ model: { provider: "p", modelId: "a" }, thinkingLevel: b.thinkingLevel, modelSet: true });
+    await click(tc); await click(items()[2]!);
+    expect([menu.hidden, $("model-menu").hidden, page.posts, tc.textContent, document.activeElement === tc, page.layers])
+      .toEqual([true, true, [{ path: "/api/sessions/s1/model", body: { provider: "p", modelId: "a", thinkingLevel: "high" } }], "high", true, []]);
+    // a refusal (the model menu's line, not open here) is said above the composer
+    page.answers["/api/sessions/s1/model"] = (b: any) => (b ? new Error("nope") : { model: { provider: "p", modelId: "a" }, thinkingLevel: "high", modelSet: true });
+    await click(tc); await click(items()[0]!);
+    expect([menu.hidden, tc.textContent, page.notices]).toEqual([true, "high", [tt("model.change_failed", { error: "nope" })]]);
+  });
+
+  test("the level menu closes on a pointer down outside, the focus leaving, Back, another overlay's occasion and its chip gone; never open beside the model menu", async () => {
     page.meDefault = { provider: "p", modelId: "a", thinkingLevel: "low" };
     await sync();
-    const chip = $("model-chip");
-    expect([$("model-chip-text").textContent, $("model-chip-think").hidden, $("model-chip-think").textContent]).toEqual(["Alpha", false, "low"]);
-    expect([...chip.querySelectorAll("use")].map((u) => u.getAttribute("href")!.replace(/^.*#i-/, ""))).toEqual(["chevron-down"]);
-    expect([document.getElementById("think-chip"), document.getElementById("think-menu"), page.overlays.has("think-menu")]).toEqual([null, null, false]);
-    // off: no word; a model that does not reason: none; one not in the list says the level it runs with
-    page.meDefault = { provider: "p", modelId: "a", thinkingLevel: "off" };
+    const hidden = () => document.getElementById("think-menu")?.hidden;
+    const reopen = async () => { await click($("think-chip")); expect([hidden(), $("model-menu").hidden]).toEqual([false, true]); };
+    await reopen();
+    await act(() => { fireEvent.pointerDown($("think-menu")); });
+    expect(hidden()).toBe(false);
+    await act(() => { fireEvent.pointerDown($("elsewhere")); });
+    expect(hidden()).toBe(true);
+    await reopen();
+    await act(() => { fireEvent.blur(document.activeElement!, { relatedTarget: null }); });
+    expect(hidden()).toBe(false);
+    await act(() => { fireEvent.blur(document.activeElement!, { relatedTarget: $("elsewhere") }); });
+    expect([hidden(), page.layers]).toEqual([true, []]);
+    await reopen();
+    await act(() => { page.back.get("think-menu")!(); });
+    expect(hidden()).toBe(true);
+    let n = S.ui.getState().occasion.n;
+    for (const name of ["login", "hashchange", "settings", "open:menu", "open:overlay", "open:launcher", "open:picker", "open:settings"]) {
+      await reopen();
+      await put(S.ui, { occasion: { name, n: ++n } });
+      expect([name, hidden()]).toEqual([name, true]);
+    }
+    // each of the two menus closes the other
+    await reopen();
+    await act(() => { provided.modelMenuOpen!(); });
+    await settle();
+    expect([hidden(), $("model-menu").hidden, page.layers]).toEqual([true, false, ["model-menu"]]);
+    await reopen();
+    expect(page.layers).toEqual(["think-menu"]);
+    // its model changed under it to one without levels: gone, and closed when one with levels is back
+    page.meDefault = { provider: "p", modelId: "b", thinkingLevel: "" };
     await sync();
-    expect($("model-chip-think").hidden).toBe(true);
-    page.meDefault = { provider: "p", modelId: "b", thinkingLevel: "high" };
+    expect([hidden(), page.layers]).toEqual([undefined, []]);
+    page.meDefault = { provider: "p", modelId: "a", thinkingLevel: "" };
     await sync();
-    expect([$("model-chip-think").hidden, $("model-chip-think").textContent]).toEqual([true, ""]);
-    page.meDefault = { provider: "x", modelId: "unknown", thinkingLevel: "high" };
-    await sync();
-    expect([$("model-chip-think").hidden, $("model-chip-think").textContent]).toEqual([false, "high"]);
+    expect(hidden()).toBe(true);
   });
 });
 

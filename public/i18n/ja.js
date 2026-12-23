@@ -2668,6 +2668,7 @@
     "model.set_default": "デフォルトにする",
     "model.default_saved": "デフォルトモデルを {model} に変更しました",
     "model.thinking": "推論",
+    "tc.label": "推論レベル: {level}",
     "model.empty": "設定済みのプロバイダーがありません",
     "model.no_match": "「{query}」に一致するモデルはありません",
     "model.pinned": "--model で {model} に固定されています",

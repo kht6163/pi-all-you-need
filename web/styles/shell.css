@@ -146,10 +146,10 @@
 #settings-btn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
 
 /* ---------- composer: model chip and menu ---------- */
-/* (Stage 5.8w, D318) a phone with its keyboard up: the model and plan chips wait, as the top bar's second row does (the model:
+/* (Stage 5.8w, D318) a phone with its keyboard up: the model, thinking and plan chips wait, as the top bar's second row does (the model:
    /model or the chips again once the keyboard goes down; plan mode: the session menu, /plan); the text field keeps its row */
 @media (max-width: 599px) and (max-height: 480px){
-  .composer .model-chip, .composer .plan-chip{ display:none; }
+  .composer .model-chip, .composer .think-wrap, .composer .plan-chip{ display:none; }
 }
 /* Japanese and Chinese have no spaces between words: keep-all (for Korean) would not break their lines at all */
 html:lang(ja) body, html:lang(zh) body{ word-break:normal; }

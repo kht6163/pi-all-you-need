@@ -4,7 +4,7 @@
 // standard). A lazy chunk (./ModelChip.tsx lazyPart: the first screen does not carry it), drawn with the thinking row's
 // classes (its buttons .mm-level too: a click stops here, the list's handler takes .mm-level as a thinking level).
 // Turning it on says what it costs (the menu's message line).
-// (Stage 10.4y, D509) The chip says it too (ChipSpeed: "· Fast" / "· Ultra Fast" beside the level, in its muted words, the
+// (Stage 10.4y, D509) The chip says it too (ChipSpeed: "· Fast" / "· Ultra Fast" after the name, in muted words, the
 // menu's names), drawn from here when the chip's model is a Fast one: the session's speed read once per session and
 // shared with the row (`known`), so a pick shows on the chip at once.
 import { useEffect, useState, type ReactNode } from "react";

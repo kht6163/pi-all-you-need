@@ -1,4 +1,4 @@
-// The composer's model chip and its menu as React (Stage 8.7d, D428; design 8.5 §4.4 C2; one chip since Stage 9.9c, D466): ./ModelChip.tsx
+// The composer's model chip and its menu as React (Stage 8.7d, D428; design 8.5 §4.4 C2; the thinking chip beside it again since Stage 13.0f, D668): ./ModelChip.tsx
 // in #form's #chip-host (the chips) and in #model-menu-host above the composer (the menu), drawn at once (mountNow:
 // app.js's boot, app.d/commands.js and the e2e read #model-chip and #model-menu as the page shows). The data is
 // web/core/models.ts (the page's one, made by app.js: PiaynLib.pageModels); opening and closing is ./menu.ts. Was app.js's

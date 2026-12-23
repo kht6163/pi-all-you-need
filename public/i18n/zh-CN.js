@@ -2669,6 +2669,7 @@
     "model.set_default": "设为默认",
     "model.default_saved": "默认模型已改为 {model}",
     "model.thinking": "推理",
+    "tc.label": "推理级别：{level}",
     "model.empty": "尚未设置任何提供商",
     "model.no_match": "没有与“{query}”匹配的模型",
     "model.pinned": "已通过 --model 固定为 {model}",

@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, serverSteps, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, serverSteps, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
@@ -71,9 +71,21 @@ export default [
         expect(await page.eval<boolean>(`!document.getElementById("hm-proj") && !document.getElementById("hm-env")`)).toBe(true); // (a session open: none)
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
         await page.until(`document.documentElement.dataset.view === "empty" && document.getElementById("hm-env") && document.getElementById("hm-proj")`, "the row's two buttons", 15_000);
-        // in the row: +, the project, the environment, the model chip
-        expect(await page.eval<string[]>(`[...document.querySelectorAll("#form .composer-row #attach, #form .composer-row #hm-proj, #form .composer-row #hm-env, #form .composer-row #model-chip")].map((n) => n.id)`))
-          .toEqual(["attach", "hm-proj", "hm-env", "model-chip"]);
+        // in the row: +, the project, the environment, the model chip, (Stage 13.0f, D668) the thinking chip (the stub's model given levels)
+        const LEVELS = `(__piayn.modelRows = (window.__e2eRows ??= __piayn.modelRows || []).map((m) => ({ ...m, name: "Claude Opus 5.5", reasoning: true, thinkingLevels: ["off", "medium", "xhigh"] })), __piayn.modelsAt = Date.now(), __piayn.renderChip(), __piayn.modelsLoading === null && !!document.getElementById("think-chip"))`;
+        await page.until(LEVELS, "the thinking chip at the home");
+        const ROW_IDS = `[...document.querySelectorAll("#form .composer-row :is(#attach, #hm-proj, #hm-env, #model-chip, #think-chip)")]`;
+        expect(await page.eval<string[]>(`${ROW_IDS}.map((n) => n.id)`)).toEqual(["attach", "hm-proj", "hm-env", "model-chip", "think-chip"]);
+        // a phone: all of them inside the row, none over another, the level uncut
+        try {
+          await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+          await page.until(LEVELS, "the thinking chip at 390 px");
+          expect(await page.eval<any>(`(() => {
+            const row = document.querySelector("#form .composer-row"), rb = row.getBoundingClientRect(), tc = document.getElementById("think-chip");
+            const rs = [...${ROW_IDS}, document.getElementById("send")].map((n) => n.getBoundingClientRect());
+            return [rs.every((r) => r.left >= rb.left - 0.5 && r.right <= rb.right + 0.5), rs.every((r, i) => !i || r.left >= rs[i - 1].right - 0.5), rs.every((r) => r.width >= 44), tc.scrollWidth <= tc.clientWidth, document.scrollingElement.scrollWidth - innerWidth];
+          })()`)).toEqual([true, true, true, true, 0]);
+        } finally { await viewport(page, null); }
         await page.eval(`document.getElementById("hm-env").click()`);
         await page.until(`!document.getElementById("hm-env-menu").hidden && document.activeElement && document.activeElement.closest("#hm-env-menu")`, "the environment's menu, focused");
         expect(await page.eval<boolean>(`document.getElementById("hm-env-menu").getBoundingClientRect().bottom <= document.getElementById("hm-env").getBoundingClientRect().top`)).toBe(true);
@@ -91,7 +103,7 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("hm-proj-menu").hidden && document.activeElement === document.getElementById("hm-proj")`, "Esc: closed, the focus back");
       } finally {
-        await page.eval(`(__piayn.homeEnv = null, true)`);
+        await page.eval(`(__piayn.homeEnv = null, (() => { if (window.__e2eRows) __piayn.modelRows = window.__e2eRows; delete window.__e2eRows; __piayn.modelsAt = 0; __piayn.renderChip(); })(), true)`);
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
     },
