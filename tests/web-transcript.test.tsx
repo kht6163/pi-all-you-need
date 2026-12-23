@@ -20,6 +20,7 @@ const T = await import("../web/features/transcript/Transcript.tsx");
 const { drawNow, transcriptStore } = await import("../web/features/transcript/store.ts");
 const scroll = await import("../web/features/transcript/scroll.ts");
 const E = await import("../web/features/transcript/earlier.ts");
+const { setPage } = await import("../web/core/page-ref.ts");
 const { stores, earlierInitial } = await import("../web/core/store.ts");
 const { registerTranscriptView } = await import("../web/features/transcript/views.ts");
 
@@ -466,6 +467,15 @@ describe("the earlier pages (earlier.ts)", () => {
     W.fakeApi({ "/api/sessions/1/history?before=20": () => { S.setState({ gen: 4 }); return { items: [{ type: "user", entryId: 5 }], hasMore: false }; } });
     await E.loadEarlier();
     expect([S.getState().earlier.items.length, S.getState().earlier.loading]).toEqual([1, false]);
+    // (Stage 13.0i) the masking switch changed (event: masking): what was loaded goes, the list is asked for again, and
+    // a page on its way (as it was masked before) is dropped
+    let lists = 0;
+    setPage({ refreshSessions: async () => { lists++; } });
+    E.maskingChanged();
+    expect([S.getState().earlier, lists]).toEqual([earlierInitial("1"), 1]);
+    W.fakeApi({ "/api/sessions/1/history?before=40": () => { E.maskingChanged(); return { items: [{ type: "user", entryId: 20 }], hasMore: true }; } });
+    await E.loadEarlier();
+    expect([S.getState().earlier.items, S.getState().earlier.loading]).toEqual([[], false]);
     grow();
     S.setState({ sid: null, earlier: earlierInitial(null) });
     log.remove();

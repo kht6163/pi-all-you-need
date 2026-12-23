@@ -739,16 +739,21 @@ export async function serve(opts: ServeOptions) {
     sessionState,
   });
   // (Stage 13.0g, D669) the switch "secret-masking" acts at once: the masking, the keys read for it, every open session
+  let failuresAgain = () => {}; // (registerPriority's, below)
   extensions.onChange((v) => {
     if (v.id !== MASKING_EXTENSION || v.on === maskingOn()) return;
     setMasking(v.on);
     if (v.on) hostKeys = readHostKeys();
     else { hostKeys?.close(); hostKeys = undefined; }
     pushAll();
+    // (Stage 13.0i) the rows' texts, and `event: masking` {on}: the page asks again for the lists it keeps (web/features/transcript)
+    failuresAgain();
+    agent.activity.again();
+    for (const st of streams) st.notify?.(JSON.stringify({ on: v.on }), "masking");
   });
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
-  progressChanged = (id, row) => { agent.activity.setProgress(id, row && row.now ? { ...row, now: maskAll(row.now) } : row); void refreshState(id, "progress").catch(() => {}); };
+  progressChanged = (id, row) => { agent.activity.setProgress(id, row); /* (its text masked as it goes out, Stage 13.0i) */ void refreshState(id, "progress").catch(() => {}); };
 
   // Open SSE streams with the credential that opened them; re-validated every 5 s and at once on logout / token change.
   // close(ev) ends a stream with `event: <ev>`: "logout" (the default: the UI shows the login form) or "gone" (the
@@ -760,7 +765,7 @@ export async function serve(opts: ServeOptions) {
   // (ProviderDirectory.onSignInChange; names and a count only), so every open tab shows the expiry and its badge at once.
   type Stream = { valid: () => boolean; close: (ev?: string | null) => void; sessionId?: string; notify?: (data: string, ev?: string) => void };
   const streams = new Set<Stream>();
-  agent.activity.onChange((e) => { const d = JSON.stringify(e); for (const st of streams) st.notify?.(d); });
+  agent.activity.onChange((e) => { const d = JSON.stringify(maskDeep(e)); for (const st of streams) st.notify?.(d); });
   directory.onSignInChange((c) => {
     log(`provider ${c.providerId}: ${c.needsSignIn ? "sign-in expired (needs sign-in)" : "sign-in mark cleared"}`);
     const d = JSON.stringify(maskDeep({ provider: { id: c.providerId, name: c.name }, needsSignIn: c.needsSignIn, count: c.count }));
@@ -1329,7 +1334,7 @@ export async function serve(opts: ServeOptions) {
         const d = await attach(id, conv, send, have, deltas, grows, win);
         if (closed) { d(); return; } // the client went away while the view was opening
         detach = d;
-        entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down
+        entry.notify!(JSON.stringify(maskDeep(agent.activity.snapshot()))); // what the list may have missed while this stream was down
         if (req.signal.aborted) close();
       },
       cancel() { cleanup?.(); },
@@ -1397,7 +1402,7 @@ export async function serve(opts: ServeOptions) {
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   registerFastRoutes({ sessionRoute, json, log, agent }); // a session's Fast / Ultra Fast (Stage 10.4s, D505)
   registerAskRoutes({ sessionRoute, json, log, agent, extensions, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
-  registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
+  failuresAgain = registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
   registerRunningRoutes({ route, json, agent, folderOf: shownFolder }); // GET /api/running: the Running now board (Stage 4.5a, D208)
   registerStallWatch({ agent, log, stall }); // a linked session at work with no progress: its parent told once (Stage 5.0g, D265)
   registerStranded({ agent, log }); // followed messages left queued in a session gone idle, taken back (Stage 6.1m, D343)
@@ -1622,7 +1627,7 @@ export async function serve(opts: ServeOptions) {
             streams.add(entry);
             const pingNow = (first = false) => { try { controller.enqueue(enc.encode(first ? SSE_FIRST : SSE_PING)); } catch { close(); } };
             pingNow(true); // (Stage 6.0f) at once, then every period: the page sees it (public/lib.d/stream-watch.js); (7.9i) the first with the reconnection time
-            entry.notify!(JSON.stringify(agent.activity.snapshot()));
+            entry.notify!(JSON.stringify(maskDeep(agent.activity.snapshot())));
             if (!closed) ping = setInterval(() => pingNow(), SSE_PING_MS);
             if (req.signal.aborted) close();
           },

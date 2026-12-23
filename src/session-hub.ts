@@ -9,7 +9,7 @@ import { context } from "./session-base.ts";
 import type { deviceCacheInfo } from "./device-cache.ts";
 import { owning, viewState } from "./durable-views.ts";
 import { cursorBind, cursorMemo, cursorState, pushMessage, revState, revToken, sameJson, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts";
-import { createMaskMemo, type MaskMemo } from "./mask.ts";
+import { createMaskMemo, maskingOn, type MaskMemo } from "./mask.ts";
 import type { RefreshStateFn, stateTable } from "./features/state.ts";
 
 export type SessionHubDeps = {
@@ -99,7 +99,9 @@ export function createSessionHub(deps: SessionHubDeps) {
     // (Stage 12.1i) the one hub by its key (attach keys it so), not a walk of every hub
     const h = await hubs.get(String(Number(id)))?.catch(() => undefined);
     if (!h) return;
-    const fields = await c.load(h.conv);
+    // (Stage 13.0i) the masking switch changed while it was loading: loaded again, never the other way's text kept
+    let fields: Record<string, unknown>, was: boolean;
+    do { was = maskingOn(); fields = await c.load(h.conv); } while (was !== maskingOn());
     // (Stage 5.3g) the same fields as before: nothing to push (linkedProgress every 3 s, the other hubs of refreshStateAll)
     if (sameJson(fields, h.state[key])) return;
     h.state[key] = fields;
@@ -268,7 +270,15 @@ export function createSessionHub(deps: SessionHubDeps) {
     for (const [id, p] of hubs) { const h = await p.catch(() => undefined); if (h) out[id] = { ...h.work }; }
     return out;
   };
-  /** (Stage 13.0g) Every open session's state made and pushed again (the masking switch changed what it shows). */
-  const pushAll = () => { for (const p of hubs.values()) void p.then((h) => h.push?.(), () => {}); };
+  /**
+   * (Stage 13.0g) Every open session's state made and pushed again (the masking switch changed what it shows): the
+   * transcript at once, then (Stage 13.0i) what each contributor loaded, a goal's or a running command's text, as it loads.
+   */
+  const pushAll = () => {
+    for (const [id, p] of hubs) {
+      void p.then((h) => h.push?.(), () => {});
+      for (const c of hubContributors()) void refreshState(id, c.key).catch(() => {});
+    }
+  };
   return { attach, pushAll, refreshState, refreshStateAll, headsChanged, summaryOpts, hubStats, hubWork, hubs };
 }

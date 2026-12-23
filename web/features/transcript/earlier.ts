@@ -73,7 +73,7 @@ export async function loadEarlierIn(b: EarlierBox): Promise<void> {
   b.set({ loading: true });
   try {
     const r = await get(`/api/sessions/${sid}/history?before=${before}`);
-    if (!b.fresh()) return; // another session opened meanwhile (or this one again: Stage 8.6a)
+    if (!b.fresh() || !b.get().loading) return; // another session opened meanwhile (or this one again: Stage 8.6a), or maskingChanged
     const mark = readingMark(b.log(), b.rows()); // the reading position (Stage 8.6b: an item and its place)
     const now = b.get();
     b.set({
@@ -86,6 +86,15 @@ export async function loadEarlierIn(b: EarlierBox): Promise<void> {
   } finally {
     if (b.get().sid === sid && b.get().loading) b.set({ loading: false });
   }
+}
+
+/**
+ * `event: masking` (Stage 13.0i): the server's "secret-masking" switch changed. The earlier messages loaded before are as
+ * they were masked then: dropped ("Load earlier messages" asks again), and the session list is asked for again.
+ */
+export function maskingChanged(): void {
+  mainBox().set(null);
+  page.refreshSessions().catch(() => {});
 }
 
 /**

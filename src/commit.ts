@@ -55,7 +55,7 @@ export const COMMIT_ENTRY_KIND = "piayn.commit";
 
 export class CommitError extends Refusal {}
 
-/** The most a scan reads (the staged diff of the checked paths); more: 413 commit_too_large. */
+/** The most a scan for secrets reads (the staged diff of the checked paths); more: 413 commit_too_large. No scan with the masking switch off. */
 export const COMMIT_SCAN_MAX = 32 * 1024 * 1024;
 export const COMMIT_BODY_MAX = 64 * 1024;
 const MESSAGE_MAX = 16 * 1024, MESSAGE_LINES = 500;
@@ -306,10 +306,12 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
     const counted = num.map((r) => r.split("\t").slice(2).join("\t"));
     const extra = counted.find((p) => !checked.has(p));
     if (extra !== undefined) throw refuse(CommitError, "commit_refused", "a checked path is a folder now: check the files in it", { status: 409, params: { reason: "folder", path: extra } });
-    const scan = await gitIn(o, T(["diff", "--cached", "-a", "-U0", "--irreversible-delete", "--src-prefix=a/", "--dst-prefix=b/", ...flags]), { env, ms: STEP_MS, max: COMMIT_SCAN_MAX });
-    if (scan.truncated) throw refuse(CommitError, "commit_too_large", "the change is too large to check here: commit it from a terminal", { status: 413 });
-    if (scan.code !== 0) throw failed("diff", scan);
-    const sections = scan.stdout.split(/^(?=diff --git )/m).filter((s) => s.startsWith("diff --git "));
+    // (Stage 13.0i) the change's text is read for the secret checks only: with the switch "secret-masking" off none is
+    // made, and its size refuses nothing
+    const scan = !maskingOn() ? undefined : await gitIn(o, T(["diff", "--cached", "-a", "-U0", "--irreversible-delete", "--src-prefix=a/", "--dst-prefix=b/", ...flags]), { env, ms: STEP_MS, max: COMMIT_SCAN_MAX });
+    if (scan?.truncated) throw refuse(CommitError, "commit_too_large", "the change is too large to check here: commit it from a terminal", { status: 413 });
+    if (scan && scan.code !== 0) throw failed("diff", scan);
+    const sections = (scan?.stdout ?? "").split(/^(?=diff --git )/m).filter((s) => s.startsWith("diff --git "));
     const stats = { files: num.length, added: 0, removed: 0 };
     for (const r of num) { const [a = "", d = ""] = r.split("\t"); if (/^\d+$/.test(a)) { stats.added += Number(a); stats.removed += Number(d); } }
     const secrets: string[] = [];

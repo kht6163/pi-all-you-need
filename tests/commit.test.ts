@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { checkAuthor, checkMessage, commitInfo, commitNoteText, makeCommit, previewCommit, undoCommit, undoNoteText, type CommitTarget } from "../src/commit.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
+import { setMasking } from "../src/mask.ts";
 import { WIN32_PATHS } from "../src/path-flavor.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -195,6 +196,17 @@ describe("a commit of the checked paths", () => {
       expect([body, (await refusal(previewCommit(t, body))).status]).toEqual([body, 400]);
     }
   }, 30_000);
+
+  test("(13.0i) masking off: a change over the scan's 32 MiB is previewed and committed, nothing read for secrets; on, it is refused as before", async () => {
+    const R = repo("large"), t = target(R), paths = [{ path: "large.txt" }];
+    writeFileSync(join(R, "large.txt"), Buffer.alloc(33 * 1024 * 1024, "0123456789abcde\n"));
+    const pv = await previewCommit(t, { paths });
+    expect([pv.warnings, pv.stats]).toEqual([[], { files: 1, added: 33 * 65536, removed: 0 }]);
+    maskingOn();
+    expect(await refusal(previewCommit(t, { paths }))).toMatchObject({ status: 413, code: "commit_too_large" });
+    setMasking(false);
+    expect((await makeCommit(t, { paths, message: "m", head: pv.head, tree: pv.tree })).files).toBe(1);
+  }, 60_000);
 
   test("states: a merge in progress (and its conflict), a detached HEAD, index.lock, nothing to commit; not a repository", async () => {
     const R = repo("states");

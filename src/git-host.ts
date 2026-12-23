@@ -142,7 +142,7 @@ type Where = "host" | "jail";
 /** The protocol a step may use: none, the remote's (https; tests http), or file (the bundle). */
 type Proto = "none" | "remote" | "file";
 export type GitStep = "init" | "lsRemote" | "fetchRemote" | "fetchBundle" | "revParse" | "catExists" | "isAncestor" | "mergeBase" | "count" | "roots" | "log"
-  | "diffstat" | "ciPaths" | "objects" | "catBatch" | "packIndex" | "push" | "dropRefs";
+  | "diffstat" | "ciPaths" | "objects" | "batchCheck" | "catBatch" | "packIndex" | "push" | "dropRefs";
 const KiB = 1024, MiB = 1024 * 1024;
 /** Where each step runs, its protocol, its time limit and its stdout cap (design §4.1). */
 export const GIT_STEPS: Record<GitStep, { where: Where; proto: Proto; timeoutMs: number; max: number }> = {
@@ -160,6 +160,8 @@ export const GIT_STEPS: Record<GitStep, { where: Where; proto: Proto; timeoutMs:
   diffstat: { where: "jail", proto: "none", timeoutMs: 60_000, max: 8 * MiB },
   ciPaths: { where: "jail", proto: "none", timeoutMs: 60_000, max: 1 * MiB },
   objects: { where: "jail", proto: "none", timeoutMs: 120_000, max: 32 * MiB },
+  // (at most 61 bytes for each id `objects` gave in 41: never more than this)
+  batchCheck: { where: "jail", proto: "none", timeoutMs: 120_000, max: 48 * MiB },
   // (a stream: the caller's consumer reads it and keeps its own budget; this cap is a last bound)
   catBatch: { where: "jail", proto: "none", timeoutMs: 300_000, max: 80 * MiB },
   packIndex: { where: "jail", proto: "none", timeoutMs: 30_000, max: 32 * MiB },
@@ -225,6 +227,8 @@ export const gitHostArgs = {
   ciPaths: (base: string, h: string): string[] => ["diff-tree", "-r", "-z", "--no-renames", "--name-only", hex(base), hex(h), "--", ...CI_PATHSPECS],
   /** Every object the push adds (ids only: names never parsed; an old git's names after the id are cut by the reader). */
   objects: (h: string, nots: readonly string[]): string[] => ["rev-list", "--objects", "--no-object-names", hex(h), "--not", ...hexes(nots)],
+  /** Objects' types and sizes (stdin: their ids), no content read. */
+  batchCheck: (): string[] => ["cat-file", "--batch-check"],
   /** Objects' contents (stdin: their ids), a stream. */
   catBatch: (): string[] => ["cat-file", "--batch"],
   /** The ids a pack index holds (stdin: the quarantine pack's .idx). */
@@ -305,6 +309,7 @@ function builtArgs(step: GitStep, args: readonly string[], o: { remote: GitRemot
     case "diffstat": built = tryBuild(() => A.diffstat(args[6] ?? "", args[7] ?? "")); break;
     case "ciPaths": built = tryBuild(() => A.ciPaths(args[5] ?? "", args[6] ?? "")); break;
     case "objects": built = tryBuild(() => A.objects(args[3] ?? "", notsOf(args, 5))); break;
+    case "batchCheck": built = A.batchCheck(); break;
     case "catBatch": built = A.catBatch(); break;
     case "packIndex": built = A.packIndex(); break;
     case "push": {

@@ -360,6 +360,12 @@ describe("Stage 2.2 provider", () => {
       expect(logs.filter((l) => l.startsWith("GPT through Responses"))).toEqual(["GPT through Responses: off (1 model)", "GPT through Responses: on (1 model)"]);
       const err = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return e instanceof ProviderError ? `${e.code}/${e.status}` : String(e); } };
       expect(err(() => st.setResponses("yes"))).toBe("bad_responses/400");
+      // (Stage 13.0i) a models.json that is not JSON: the parser's message (it quotes an unquoted value) is not logged
+      const kept = readFileSync(join(dir, "models.json"), "utf8");
+      writeFileSync(join(dir, "models.json"), `{"providers": {"cliproxyapi": {"apiKey": FAKEkey0secret0value0123}}}`);
+      expect(err(() => st.setResponses(false))).toBe("fs/500");
+      expect(logs.at(-1)).toBe(`provider responses switch failed: cannot parse ${join(dir, "models.json")}: not valid JSON`);
+      writeFileSync(join(dir, "models.json"), kept);
       const ext = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: true });
       ext.load();
       expect(err(() => ext.setResponses(false))).toBe("managed_externally/409");

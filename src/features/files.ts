@@ -9,7 +9,7 @@ import { exportSession, SessionGone, sessionFolder, sessionProject, type Agent }
 import type { Backends } from "../backend.ts";
 import { attachmentDisposition, exportFileName } from "../export.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "../files.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { maskAll, maskDeep, maskingOn } from "../mask.ts";
 import type { PathFlavor } from "../path-flavor.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { commandRows, type CommandSet } from "../prompts.ts";
@@ -137,7 +137,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));
-      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { runner: backends.get(p), root: p.path, cwd }, fresh);
+      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}\0${maskingOn()}`, /* (Stage 13.0i) a name masking would change is left out of a list */ { runner: backends.get(p), root: p.path, cwd }, fresh);
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));
     } catch (e) {

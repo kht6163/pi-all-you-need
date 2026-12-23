@@ -10,7 +10,7 @@ import { gzipSync } from "node:zlib";
 import { networkInterfaces } from "node:os";
 import { cleanEnv } from "./helpers/env.ts";
 import { maskingOn } from "./helpers/masking.ts";
-import { registerSecret } from "../src/mask.ts";
+import { registerSecret, setMasking } from "../src/mask.ts";
 import { webNet, netAllows } from "../src/webtools/limits.ts";
 import { checkWebUrl, plainTextUrl, webGet, WebFailure } from "../src/webtools/net.ts";
 import { WebCache } from "../src/webtools/cache.ts";
@@ -173,6 +173,16 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect(past.text).toMatch(/^No more: the page has \d+ characters/);
     const always = await webFetch({ url: at("/long"), render: "always" }, deps({ cache }));
     expect([always.isError, always.text]).toEqual([true, NO_RENDERER]);
+  });
+
+  test("(13.0i) the masking switch turned on or off: the page is not taken from the cache as it was masked before", async () => {
+    const d = deps(), url = at("/page");
+    expect((await webFetch({ url }, d)).text).toContain(SECRET);
+    maskingOn();
+    const on = (await webFetch({ url }, d)).text;
+    expect([on.includes(SECRET), on.includes("[REDACTED]")]).toEqual([false, true]);
+    setMasking(false);
+    expect((await webFetch({ url }, d)).text).toContain(SECRET);
   });
 
   test("the same failure three times in a minute is answered from memory", async () => {

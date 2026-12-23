@@ -44,7 +44,7 @@ import { context, SessionMeta, sessionSchedules, type Agent } from "../agent.ts"
 import { taskGraphOnce } from "../durable-views.ts";
 import { hiddenLink } from "../links.ts";
 import { argLine, clip, runProgress, type RunProgress } from "../live-now.ts";
-import { maskAll, maskClip } from "../mask.ts";
+import { maskAll, maskClip, maskingOn } from "../mask.ts";
 import { ProgressDoc, runningProgress, type RunningProgress } from "../progress.ts"; // plan progress (Stage 5.2d, D274)
 import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
@@ -375,7 +375,10 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
     return out;
   };
 
+  let masked = maskingOn();
   const board = async (): Promise<RunningBoard> => {
+    // (Stage 13.0i) the kept messages and steps are masked: read again once the masking switch changed
+    if (masked !== maskingOn()) { masked = maskingOn(); kept.clear(); kids.clear(); }
     const work = new Set(d.atWork().filter((id) => ID.test(id)).map((id) => String(Number(id))));
     const sched = new Set([...await d.scheduled()].filter((id) => ID.test(id)).map((id) => String(Number(id))).sort((a, b) => Number(b) - Number(a)).slice(0, RUNNING_SCAN));
     type Cand = { id: string; meta: any; busy: boolean; linked: boolean; limited: boolean; asking: boolean; stalled?: number; stalledAgents?: string[]; schedules: RunningSchedule[] };

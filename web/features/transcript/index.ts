@@ -7,7 +7,8 @@ import { fill } from "../../core/ports.ts";
 import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
-import { loadEarlier } from "./earlier.ts";
+import { sse } from "../../core/sse.ts";
+import { loadEarlier, maskingChanged } from "./earlier.ts";
 import { followEnd, installScroll, landLog, logToEnd, logTouched, syncJump } from "./scroll.ts";
 import { flushSync } from "react-dom";
 import { foldsChanged, groupChoiceByKey, groupWholeHas, setGroupChoiceByKey, setUnfolded, setWhole } from "./folds.ts";
@@ -45,4 +46,5 @@ if (page.has("on") && col) {
   installScroll();
   onState(70, followEnd);
   onState(80, syncJump);
+  sse("masking", maskingChanged, 165); // the "secret-masking" switch (Stage 13.0i)
 }

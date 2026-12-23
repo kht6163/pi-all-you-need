@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { createGhChecks, createGhRunner, ghEnv } from "../src/github.ts";
 import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-host.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
-import { registerSecret } from "../src/mask.ts";
+import { registerSecret, setMasking } from "../src/mask.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
@@ -279,6 +279,19 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     expect(readdirSync(join(data, "push", "tmp"))).toEqual([]);
   }, 60000);
 
+  test("(13.0i) masking off: no object's size refuses a push (one over 10 MiB, over 64 MiB in all), the large ones' contents never read; turned on before the push, the preview is not used", async () => {
+    const sc = scenario("large");
+    commit(sc, "conf.txt", `ghp_${"A1b2C3d4E5".repeat(3)}abcdef\n`);
+    commit(sc, "eleven.bin", Buffer.alloc(11 * 1024 * 1024, 1));
+    const c = commit(sc, "ninety.bin", Buffer.alloc(90 * 1024 * 1024, 2));
+    const pv = await ready(sc);
+    expect([pv.sha, pv.warnings]).toEqual([c, []]);
+    setMasking(true);
+    try { expect(await code(pushIt(sc, pv))).toBe("push_expired"); } finally { setMasking(false); }
+    expect(await code(ready(sc).then((p) => pushIt(sc, p)))).toBe("ok");
+    expect(remoteHead(sc, "feat")).toBe(c);
+  }, 90000);
+
   test("what the push carries: secrets refused, secret-like a warning, too large to scan, CI files, config files, LFS, a deployment-like name", async () => {
     maskingOn();
     const sc = scenario("carry");
@@ -327,6 +340,15 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     gitIn(sc.dir, ["reset", "-q", "--hard", "HEAD~1"]);
     commit(sc, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
     expect(await code(ready(sc))).toBe("push_lfs");
+    // (Stage 13.0i) the masking off: Git LFS is refused all the same, a pointer or an attribute, alone or beside a large object
+    setMasking(false);
+    expect(await code(ready(sc))).toBe("push_lfs");
+    gitIn(sc.dir, ["reset", "-q", "--hard", "HEAD~1"]);
+    commit(sc, "big.bin", Buffer.alloc(10 * 1024 * 1024 + 1, 1));
+    commit(sc, "sub/model.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n");
+    const lfs = await ready(sc).catch((e) => e);
+    expect([lfs.code, lfs.params]).toEqual(["push_lfs", { where: [{ sha7: expect.any(String), path: "sub/model.bin" }] }]);
+    maskingOn();
     // a deployment-like branch name: typed to push
     const d = scenario("deploy");
     gitIn(d.dir, ["checkout", "-qb", "release/1.0"]);

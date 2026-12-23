@@ -23,7 +23,8 @@
  *   commit, ancestry, new roots, count, log, diffstat (paths: CI files refused, other config files warned; a new branch's
  *   CI paths against the default branch's tip too, Stage 3.7x), every new
  *   object listed and found IN the bundle's pack (self-containment, review B1 (b)), scanned (known secrets, the login
- *   token, GitHub token shapes: refused; Git LFS: refused; secret-like patterns: a warning to acknowledge); the pack
+ *   token, GitHub token shapes: refused; Git LFS: refused; secret-like patterns: a warning to acknowledge; with the
+ *   switch "secret-masking" off only Git LFS is looked for and no object's size refuses the push, Stage 13.0i); the pack
  *   moved into the mirror only when all passed.
  * - push: the token, the same commit, every warning kind acknowledged, the branch typed when its name looks like a
  *   deployment branch; the checks, the budget, the lock; the commit still in the mirror; GitHub's view again; the mirror
@@ -59,7 +60,7 @@ export const PUSH_PREVIEW_MS = 10 * 60_000;
 export const PUSH_PREVIEWS_MAX = 8;
 /** The most a bundle may be. */
 export const PUSH_BUNDLE_MAX = 256 * 1024 * 1024;
-/** The most one object may be to be scanned, and all of them together. */
+/** The most one object may be to be scanned for secrets, and all of them together (nothing is with the masking switch off, Stage 13.0i). */
 export const PUSH_OBJECT_MAX = 10 * 1024 * 1024;
 export const PUSH_SCAN_MAX = 64 * 1024 * 1024;
 /** Branches piayn pushed, kept per project (the newest). */
@@ -82,6 +83,8 @@ export const CI_WARNED = /^(?:\.github(?:\/|$)|\.husky(?:\/|$)|\.devcontainer(?:
 export const GITHUB_TOKEN_SHAPE = /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])/;
 /** A GitHub token's shape in `text` while masking is on (Stage 13.0g, src/mask-switch.ts; off: never). */
 export const githubTokenIn = (text: string): boolean => maskingOn() && GITHUB_TOKEN_SHAPE.test(text);
+/** A Git LFS pointer file is smaller than this (its specification). */
+const LFS_POINTER_MAX = 1024;
 const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1\n");
 /** A .gitattributes line asking for Git LFS. */
 export const LFS_ATTR = /filter\s*=\s*lfs\b/;
@@ -250,6 +253,8 @@ type Preview = {
   sha?: string; remoteSha?: string; baseSha?: string; newBranch?: boolean; ahead?: number; mirror?: string;
   needs: { retype?: "repo" | "branch"; acks: string[] }; warningsHash?: string; expires: number;
   ac: AbortController; answer?: Record<string, unknown>;
+  /** (Stage 13.0i) Whether its objects were scanned for secrets (the masking switch as the scan began). */
+  scanned?: boolean;
   /** A push of this preview under way (claimed before its first await: a second request with the token is refused at once). */
   pushing?: boolean;
 };
@@ -584,7 +589,8 @@ export function createPush(d: PushDeps): Push {
             throw refuse(PushError, "push_bad_objects", "the commits need objects the bundle does not carry", { status: 422 });
           }
         }
-        const scan = await scanObjects(ids, stat.blobs, (args, more) => jail("catBatch", args, more));
+        const scanned = maskingOn();
+        const scan = await scanObjects(ids, stat.blobs, scanned, jail);
         if (scan.refusal) throw scan.refusal;
         warnings.push(...scan.warnings);
         // the branch's name and the acknowledgements
@@ -600,7 +606,7 @@ export function createPush(d: PushDeps): Push {
         }
         checkMirror(mirror);
         const expires = now() + previewMs;
-        Object.assign(p, { stage: "ready", sha, remoteSha, baseSha, newBranch: !remoteSha, ahead, mirror, needs, expires,
+        Object.assign(p, { stage: "ready", sha, remoteSha, baseSha, newBranch: !remoteSha, ahead, mirror, needs, expires, scanned,
           warningsHash: createHash("sha256").update(JSON.stringify(warnings)).digest("hex") });
         const answer = {
           stage: "ready", token: p.token, repo: s.repo, remote: s.remote, remotes: s.remotes, private: s.private, defaultBranch: s.defaultBranch, branch: s.branch, sha,
@@ -633,8 +639,11 @@ export function createPush(d: PushDeps): Push {
   /**
    * cat-file --batch over every new object, read as a stream: each header's size checked BEFORE its content is read
    * (over PUSH_OBJECT_MAX, or past PUSH_SCAN_MAX in all: unscannable), each object scanned with a pause between them.
+   * (Stage 13.0i) `secrets` false (the masking switch is off): nothing is scanned for secrets, so no size refuses the
+   * push. Git LFS alone is looked for, in what can show it (lfsCandidates), read in parts of PUSH_SCAN_MAX; the other
+   * objects are not read.
    */
-  const scanObjects = async (ids: string[], blobPaths: Map<string, string>, run: (args: string[], more: { stdin: string; consume: (c: Uint8Array) => Promise<boolean | void> }) => Promise<GitResult>): Promise<{ refusal?: PushError; warnings: PushWarning[] }> => {
+  const scanObjects = async (all: string[], blobPaths: Map<string, string>, secretsToo: boolean, jail: (step: "batchCheck" | "catBatch", args: string[], more: { stdin: string; consume?: (c: Uint8Array) => Promise<boolean | void> }) => Promise<GitResult>): Promise<{ refusal?: PushError; warnings: PushWarning[] }> => {
     const warnings: PushWarning[] = [];
     const secrets: { sha7: string; path?: string }[] = [];
     let refusal: PushError | undefined, total = 0, seen = 0;
@@ -673,7 +682,7 @@ export function createPush(d: PushDeps): Push {
           // the size first: never read an object past the limits
           if (size > PUSH_OBJECT_MAX) { refusal = refuse(PushError, "push_unscannable", "an object is too large to scan for secrets", { status: 422, params: { sha7: m[1]!.slice(0, 7), ...(blobPaths.has(m[1]!) ? { path: shown(blobPaths.get(m[1]!)!, 300) } : {}) } }); return false; }
           total += size;
-          if (total > PUSH_SCAN_MAX) { refusal = refuse(PushError, "push_unscannable", "the commits are too large to scan for secrets", { status: 422 }); return false; }
+          if (secretsToo && total > PUSH_SCAN_MAX) { refusal = refuse(PushError, "push_unscannable", "the commits are too large to scan for secrets", { status: 422 }); return false; }
           want = { id: m[1]!, type: m[2]!, size };
         }
         if (pending.length < want.size + 1) return true;
@@ -685,13 +694,48 @@ export function createPush(d: PushDeps): Push {
         await new Promise((r) => setImmediate(r)); // (the server's other requests between objects)
       }
     };
-    const r = await run(gitHostArgs.catBatch(), { stdin: ids.map((x) => `${x}\n`).join(""), consume });
-    if (refusal) return { refusal, warnings };
-    const rf = jailFailure("cat-file", r);
-    if (rf) return { refusal: rf, warnings };
-    if (r.code !== 0 || r.large || seen !== ids.length) { logFail("cat-file", r); return { refusal: refuse(PushError, "push_unscannable", "the commits could not be scanned", { status: 422 }), warnings }; }
+    let parts = [all];
+    if (!secretsToo) {
+      const c = await lfsCandidates(all, attrs, jail);
+      if (c instanceof PushError) return { refusal: c, warnings };
+      parts = c;
+    }
+    for (const ids of parts) {
+      seen = 0;
+      const r = await jail("catBatch", gitHostArgs.catBatch(), { stdin: ids.map((x) => `${x}\n`).join(""), consume });
+      if (refusal) return { refusal, warnings };
+      const rf = jailFailure("cat-file", r);
+      if (rf) return { refusal: rf, warnings };
+      if (r.code !== 0 || r.large || seen !== ids.length) { logFail("cat-file", r); return { refusal: secretsToo ? refuse(PushError, "push_unscannable", "the commits could not be scanned", { status: 422 }) : failed(), warnings }; }
+    }
     if (secrets.length) return { refusal: refuse(PushError, "push_secret", "the commits hold a secret (a known value, the login token or a GitHub token): remove it from the history", { status: 409, params: { where: secrets.slice(0, 10) } }), warnings };
     return { warnings };
+  };
+
+  /**
+   * (Stage 13.0i) The objects that can show Git LFS: a blob small enough to be a pointer (LFS_POINTER_MAX) and the pushed
+   * .gitattributes files (`attrs`; one over PUSH_OBJECT_MAX is not read), in parts of at most PUSH_SCAN_MAX. From their
+   * types and sizes: no content is read. An object that is not there refuses the push, as the scan does.
+   */
+  const lfsCandidates = async (ids: string[], attrs: ReadonlySet<string>, jail: (step: "batchCheck", args: string[], more: { stdin: string }) => Promise<GitResult>): Promise<string[][] | PushError> => {
+    const r = await jail("batchCheck", gitHostArgs.batchCheck(), { stdin: ids.map((x) => `${x}\n`).join("") });
+    const rf = jailFailure("cat-file --batch-check", r);
+    if (rf) return rf;
+    const rows = lines(r.stdout);
+    if (r.code !== 0 || r.large || rows.length !== ids.length) { logFail("cat-file --batch-check", r); return failed(); }
+    const parts: string[][] = [];
+    let room = 0;
+    for (const row of rows) {
+      const m = /^([0-9a-f]{40}) (blob|tree|commit|tag) (\d{1,12})$/.exec(row);
+      if (!m) return refuse(PushError, "push_bad_objects", "an object is missing", { status: 422 });
+      const size = Number(m[3]);
+      if (m[2] !== "blob" || size > (attrs.has(m[1]!) ? PUSH_OBJECT_MAX : LFS_POINTER_MAX)) continue;
+      const cost = size + 64; // (its header line too)
+      if (cost > room) { parts.push([]); room = PUSH_SCAN_MAX; }
+      parts.at(-1)!.push(m[1]!);
+      room -= cost;
+    }
+    return parts;
   };
 
   // ---- the API
@@ -739,7 +783,8 @@ export function createPush(d: PushDeps): Push {
       if (!d.enabled()) throw refuse(PushError, "push_off", "Push is turned off (Settings > Extensions)", { status: 409 });
       const p = previews.get(sid);
       if (!p || p.token !== o.token || p.stage !== "ready" || !p.sha || !p.mirror) throw refuse(PushError, "push_no_preview", "no such preview: preview again", { status: 404 });
-      if (now() > p.expires) { previews.delete(sid); throw refuse(PushError, "push_expired", "the preview expired: preview again", { status: 409 }); }
+      // (Stage 13.0i) made while the masking switch was off and it is on now: its commits were not scanned
+      if (now() > p.expires || (maskingOn() && !p.scanned)) { previews.delete(sid); throw refuse(PushError, "push_expired", "the preview expired: preview again", { status: 409 }); }
       if (o.sha !== p.sha) throw refuse(PushError, "push_changed", "the previewed commit is not the one asked for: preview again", { status: 409 });
       const acks = new Set(o.acks ?? []);
       if (!p.needs.acks.every((k) => acks.has(k))) throw refuse(PushError, "push_ack", "acknowledge every warning first", { status: 400, params: { acks: p.needs.acks } });

@@ -18,7 +18,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { Type } from "../schema.ts";
 import { registerExtension } from "../features/extensions.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
-import { errLine, maskAll, maskClip } from "../mask.ts";
+import { errLine, maskAll, maskClip, maskEpoch } from "../mask.ts";
 import { attribute, ATTRIBUTE, unfence } from "../fence.ts";
 import { Semaphore } from "../semaphore.ts";
 import { pkgVersion } from "../version.ts";
@@ -169,7 +169,9 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
   const limit = Math.min(WEBTOOLS_LIMITS.limitMax, Math.max(WEBTOOLS_LIMITS.limitMin, intOf(args?.limit) ?? WEBTOOLS_LIMITS.limitDefault));
   const cache = deps.cache ?? sharedCache;
   const path = render === "always" ? "render" : render === "never" ? "http" : "auto";
-  const key = `${url.toString()}|${path}`;
+  // (Stage 13.0i) a page is kept as it was masked: one read before the masking changed (its switch) is not used after it
+  const keyOf = (u: string) => `${u}|${path}|${maskEpoch()}`;
+  const key = keyOf(url.toString());
   let page = cache.get(key);
   if (!page) {
     const again = cache.repeatedFailure(key);
@@ -189,7 +191,7 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
       } finally { fetches.give(); }
       // masked whole, before any part is cut (no marker split: src/fence.ts 5.9m)
       page = { ...page, markdown: maskAll(page.markdown), ...(page.title ? { title: maskAll(page.title) } : {}) };
-      cache.set(key, page, [`${page.finalUrl}|${path}`]);
+      cache.set(keyOf(url.toString()), page, [keyOf(page.finalUrl)]); // (the key as it is now: the switch may have changed since)
     } catch (e) {
       const text = e instanceof WebFailure ? e.message : `web_fetch failed: ${errLine(e, 200)}`;
       if (!signal?.aborted) cache.failed(key, text);

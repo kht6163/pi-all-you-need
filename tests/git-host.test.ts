@@ -56,7 +56,7 @@ describe("the argv allowlist", () => {
     ["log", gitHostArgs.log(H, [H2])], ["diffstat", gitHostArgs.diffstat(H2, H)], ["objects", gitHostArgs.objects(H, [H2, H3])],
     ["catBatch", gitHostArgs.catBatch()], ["packIndex", gitHostArgs.packIndex()],
     ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", "")], ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", H2)], ["dropRefs", gitHostArgs.dropRefs()],
-    ["ciPaths", gitHostArgs.ciPaths(H2, H)],
+    ["ciPaths", gitHostArgs.ciPaths(H2, H)], ["batchCheck", gitHostArgs.batchCheck()],
   ];
 
   test("every builder's exact argv", () => {
@@ -82,6 +82,7 @@ describe("the argv allowlist", () => {
       "18 push": `push --porcelain --no-verify --no-follow-tags --no-recurse-submodules --no-signed --force-with-lease=refs/heads/feat/x:${H2} https://github.com/acme/api.git ${H}:refs/heads/feat/x`,
       "19 dropRefs": "update-ref --stdin",
       "20 ciPaths": `diff-tree -r -z --no-renames --name-only ${H2} ${H} -- .github .husky .devcontainer .gitmodules .vscode/tasks.json`,
+      "21 batchCheck": "cat-file --batch-check",
     });
     // (Stage 11.6z, D584) a git older than the step's one newer option: the same argv without it, the only other form
     expect(all.map(([k, a]) => olderGitArgs(k, a)?.join(" ")).filter(Boolean)).toEqual([
@@ -130,6 +131,7 @@ describe("the argv allowlist", () => {
       ["log", gitHostArgs.log(H, [H2]).map((a) => (a.startsWith("--format") ? "--format=%B" : a))],
       ["log", [...gitHostArgs.log(H, [H2]).slice(0, 1), "--ext-diff", ...gitHostArgs.log(H, [H2]).slice(1)]],
       ["catBatch", ["cat-file", "--batch", "--follow-symlinks"]],
+      ["batchCheck", ["cat-file", "--batch-check", "--batch-all-objects"]],
       ["dropRefs", ["update-ref", "-d", "refs/heads/main"]],
       ["objects", ["rev-list", "--objects", H, "--not", H2, "--no-object-names"]],
       ["objects", ["rev-list", "--objects", "--no-object-names", "--no-object-names", H, "--not", H2]],

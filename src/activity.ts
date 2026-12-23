@@ -291,6 +291,8 @@ export class SessionActivity {
       ...(this.progress.size ? { progress: Object.fromEntries(this.progress) } : {}),
     };
   }
+  /** (Stage 13.0i) An event to every listener though nothing here changed (its texts are masked as they go out: src/server.ts). */
+  again() { this.kick(); }
   /** One session's row fields. */
   field(id: string): RowStatus {
     const at = this.ended.get(id), sa = this.seen.get(id);

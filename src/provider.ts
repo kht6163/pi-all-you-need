@@ -652,7 +652,10 @@ export class ProviderStore {
     try {
       this.writeSettings();
       const f = this.opts.modelsJson;
-      const file = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : undefined;
+      const text = existsSync(f) ? readFileSync(f, "utf8") : undefined;
+      let file: any;
+      // (Stage 13.0i) the parser's message can repeat an unquoted value, a key written in the file: none is logged
+      try { file = text === undefined ? undefined : JSON.parse(text); } catch { throw new Error(`cannot parse ${f}: not valid JSON`); }
       const p = file?.providers?.[PROVIDER_ID];
       if (p?.piaynGenerated && Array.isArray(p.models)) {
         const api = on ? "openai-responses" : "openai-completions";

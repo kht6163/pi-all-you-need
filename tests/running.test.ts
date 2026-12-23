@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { SessionMeta } from "../src/agent.ts";
 import { clipText, promptOf, RUNNING_STEPS, RUNNING_TEXT, runningReader, scheduledSessions, stepsOf } from "../src/features/running.ts";
-import { registerSecret } from "../src/mask.ts";
+import { registerSecret, setMasking } from "../src/mask.ts";
 import { gate } from "./helpers/gate.ts";
 import { waitReply } from "./helpers/http.ts";
 import { writeFileSync } from "node:fs";
@@ -287,6 +287,11 @@ describe("the reader (a fake harness)", () => {
     reads = 0;
     expect((await r.board()).sessions[1].prompt!.text).toBe("do the thing [REDACTED]");
     expect(reads).toBe(1 + 1); // (each: one page, its newest entry the same as last time)
+    // (Stage 13.0i) the masking switch turned off and on again: read again, not kept as it was masked
+    setMasking(false);
+    expect((await r.board()).sessions[1].prompt!.text).not.toContain("[REDACTED]");
+    setMasking(true);
+    expect((await r.board()).sessions[1].prompt!.text).toBe("do the thing [REDACTED]");
     // a long run: 60 more entries, none a message: the one kept is found at the cut, without reading back further
     entries["1"] = [...Array.from({ length: 60 }, (_, i) => other(200 - i)), ...entries["1"]];
     reads = 0;

@@ -85,7 +85,8 @@ export function needsYouNames(agents: Record<string, ChildRecord> | undefined, r
   return out.sort((a, b) => a.at - b.at).slice(-FAILED_AGENTS).map((x) => x.name);
 }
 
-export function registerPriority({ agent, log }: { agent: Agent; log: Log }): void {
+/** The returned function (Stage 13.0i): the masking switch changed, so the failures and names kept masked are read again. */
+export function registerPriority({ agent, log }: { agent: Agent; log: Log }): () => void {
   // (Stage 5.6a, D291) a parent's subagents that need someone, from its records (the board's judgement); a count that a
   // later one overtook is dropped
   const counting = new Map<string, number>();
@@ -110,7 +111,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     await parents.ensure();
     for (const p of [...parents.list()]) await recount(p).catch(() => {});
   })().catch((e) => log(`failed subagents not counted: ${errLine(e)}`));
-  const check = async (id: string) => {
+  const check = async (id: string, again = false) => {
     const conv = await agent.harness.conversation(Number(id) as any, context).catch(() => undefined);
     if (!conv) return;
     const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
@@ -122,7 +123,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     if (meta?.parent && hiddenLink(meta.parent)) return;
     if (!meta?.createdAt || meta.deletedAt || meta.pip) return;
     agent.activity.setFailed(id, why);
-    if (why) log(`session ${id}: its run failed`);
+    if (why && !again) log(`session ${id}: its run failed`);
   };
   // (Stage 4.3b, D204) linkedBusy: each working session's parents, up its chain, read once each
   const parentOf = new Map<string, string>();
@@ -182,4 +183,9 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     wasBusy = now;
     for (const id of Object.keys(e.ended ?? {})) void check(id).catch(() => {});
   });
+  return () => {
+    const { failed, failedAgents } = agent.activity.snapshot();
+    for (const id of Object.keys(failed ?? {})) void check(id, true).catch(() => {});
+    for (const id of Object.keys(failedAgents ?? {})) recountLater(id);
+  };
 }

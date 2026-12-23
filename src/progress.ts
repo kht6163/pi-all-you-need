@@ -28,7 +28,7 @@
  */
 import { createHash } from "node:crypto";
 import { defineDoc } from "@earendil-works/pi-durable";
-import { maskClip } from "./mask.ts";
+import { maskClip, maskingOn } from "./mask.ts";
 import { todoByName, todoCount, todoCounted, todoJobs, todoNow, todoOrder, TODO_JOB_NAME, TODO_JOBS, TODO_TITLE, TODO_NOTE, type TodoBy, type TodoJob, type TodoJobView, type TodoNode, type TodoPlan, type TodoState } from "./shared/todo.ts";
 import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
@@ -256,8 +256,8 @@ export function progressCall(details: any): ProgressCall | undefined {
   return { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(now ? { now, ...(p.nowBlocked === true ? { nowBlocked: true as const } : {}) } : {}), ...(jobs.length ? { jobs } : {}) };
 }
 
-/** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry then, and the list. */
-export const scanned = new Map<string, { newest: number; list?: StepList }>();
+/** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry and the masking switch then (Stage 13.0i: its steps are masked), and the list. */
+export const scanned = new Map<string, { newest: number; masked: boolean; list?: StepList }>();
 const SCANNED_KEEP = 200;
 /**
  * The checklist of the newest agent message among a session's PROGRESS_SCAN newest entries, for a session whose
@@ -268,8 +268,8 @@ export async function scannedProgress(conv: any): Promise<StepList | undefined> 
   const id = String(conv.id);
   let page: any = await conv.entries({}, 50, undefined, context).catch(() => undefined);
   const newest = Number(page?.items?.[0]?.id ?? 0);
-  const was = scanned.get(id);
-  if (was && was.newest === newest) return was.list;
+  const was = scanned.get(id), masked = maskingOn();
+  if (was && was.newest === newest && was.masked === masked) return was.list;
   let list: StepList | undefined, seen = 0;
   outer: while (page) {
     for (const e of page.items ?? []) {
@@ -282,7 +282,7 @@ export async function scannedProgress(conv: any): Promise<StepList | undefined> 
     page = await conv.entries({}, 50, page.next, context).catch(() => undefined);
   }
   scanned.delete(id);
-  scanned.set(id, { newest, ...(list ? { list } : {}) });
+  scanned.set(id, { newest, masked, ...(list ? { list } : {}) });
   while (scanned.size > SCANNED_KEEP) scanned.delete(scanned.keys().next().value!);
   return list;
 }

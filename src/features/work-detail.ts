@@ -17,6 +17,7 @@
  */
 import { context, type Agent } from "../agent.ts";
 import { argLine, clip } from "../live-now.ts";
+import { maskingOn } from "../mask.ts";
 import { ProgressDoc } from "../progress.ts";
 import { Refusal, refusalReply, refuse } from "../refusal.ts";
 import type { TodoNode } from "../shared/todo.ts";
@@ -229,7 +230,7 @@ async function scanOf(agent: Agent, sid: string, t: Target): Promise<Scan> {
   if (!keep) scans.set(harness, (keep = new Map()));
   let locks = reading.get(harness);
   if (!locks) reading.set(harness, (locks = new Map()));
-  const k = `${sid}|${t.from}|${t.to ?? ""}|${t.answers ?? ""}`;
+  const k = `${sid}|${t.from}|${t.to ?? ""}|${t.answers ?? ""}|${maskingOn()}`; // (Stage 13.0i: its texts are masked as they are read)
   const before = locks.get(k);
   const mine = (async () => {
     await before?.catch(() => {});

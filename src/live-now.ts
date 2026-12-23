@@ -5,7 +5,7 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { lineTidy } from "./fence.ts";
-import { maskClip } from "./mask.ts";
+import { maskClip, maskingOn } from "./mask.ts";
 import { newTally, tallyCounts, tallyEntry, type WorkTally } from "./work-detail.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
@@ -82,7 +82,7 @@ export const PROGRESS_SCAN = 500;
 /** How many sessions' counts are kept per harness (the least recently read go first). */
 const PROGRESS_KEEP = 500;
 const PROGRESS_PAGE = 100;
-type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown>; tokens: number; ctx?: number; lastAt?: number; work: WorkTally };
+type Counted = { /** the masking switch as it was (its texts are masked: counted again once it changed, Stage 13.0i) */ masked: boolean; first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown>; tokens: number; ctx?: number; lastAt?: number; work: WorkTally };
 /** An answer's tokens (its usage's four counts; 0 when it has none). */
 const usageTokens = (u: any): number => {
   if (!u || typeof u !== "object") return 0;
@@ -132,7 +132,8 @@ async function count(harness: any, id: string, first: number, ctx: any): Promise
   let keep = counted.get(harness);
   if (!keep) counted.set(harness, (keep = new Map()));
   const was = keep.get(id);
-  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {}, tokens: 0, work: newTally() };
+  const masked = maskingOn();
+  const c: Counted = was && was.first === first && was.masked === masked ? was : { masked, first, newest: first - 1, turns: 0, tools: 0, calls: {}, tokens: 0, work: newTally() };
   const fresh = c !== was;
   const conv: any = await harness.conversation(Number(id) as any, ctx).catch(() => undefined);
   if (conv) {

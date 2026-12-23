@@ -162,4 +162,28 @@ describe("a running server", () => {
     // what was stored masked stays so
     expect(JSON.stringify((await c.get(`/api/sessions/${sid}/state`)).j.items)).toContain("[REDACTED]");
   }, 40_000);
+
+  test("(13.0i) on and off: what the open session's state holds beside its transcript follows at once (the goal, a scheduled message, a background task, a running !cmd), a failed run's row too", async () => {
+    const mk = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const id = await mk(), failed = await mk();
+    expect((await c.post(`/api/sessions/${failed}/messages`, { text: `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3_600_000, status: 400, text: `400 invalid_request_error: ${SECRET}` })}` })).status).toBe(202);
+    const row = async () => String((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === failed)?.failed ?? "");
+    await poll("the failed row", async () => (await row()).includes(SECRET), { ms: 15_000 });
+    await runTools(c, id, `STUB_TOOL:background ${JSON.stringify({ action: "start", command: `sleep 60; echo ${SECRET}` })}`);
+    expect((await c.post(`/api/sessions/${id}/schedules`, { when: "in 5h", text: `later ${SECRET}` })).status).toBe(201);
+    expect((await c.post(`/api/sessions/${id}/goal`, { command: `test ${SECRET}` })).status).toBe(200);
+    expect((await c.post(`/api/sessions/${id}/shell`, { command: `sleep 60; echo ${SECRET}` })).status).toBe(202);
+    const held = (st: any) => [st.goal?.command, st.schedules?.[0]?.text, st.background?.tasks?.[0]?.command ?? st.background?.[0]?.command, st.shell?.running?.command].map(String);
+    const plain = [`test ${SECRET}`, `later ${SECRET}`, `sleep 60; echo ${SECRET}`, `sleep 60; echo ${SECRET}`], hidden = plain.map((x) => x.replace(SECRET, "[REDACTED]"));
+    const same = (a: string[]) => (st: any) => JSON.stringify(held(st)) === JSON.stringify(a);
+    const stream = await sseState(s.base, id, same(plain));
+    try {
+      await switchMasking(s, true);
+      await stream.until(same(hidden), 10_000);
+      await poll("the row masked", async () => { const r = await row(); return r.includes("[REDACTED]") && !r.includes(SECRET); });
+      await switchMasking(s, false);
+      await stream.until(same(plain), 10_000);
+      await poll("the row as it was", async () => (await row()).includes(SECRET));
+    } finally { stream.close(); await c.post(`/api/sessions/${id}/shell/stop`, {}); }
+  }, 60_000);
 });

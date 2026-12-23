@@ -75,7 +75,7 @@ import { ONE_LINE, QUOTED, quote } from "../fence.ts";
 import { writeFileAtomic } from "../home.ts";
 import { hostRun } from "../host-launch.ts";
 import { hostToolEnv } from "../host-shell.ts";
-import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
+import { errLine, maskAll, maskClip, maskDeep, maskingOn } from "../mask.ts";
 import { Refusal, refuse, refusalReply } from "../refusal.ts";
 import type { BackgroundTasks } from "./background.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -347,7 +347,7 @@ export class AntigravityService {
     const bin = this.binary();
     if (!bin) throw refuse(AgyLookupError, "agy_not_found", "The Antigravity CLI was not found on this computer.");
     let key = bin;
-    try { const real = realpathSync(bin); key = `${real}\0${statSync(real).mtimeMs}`; } catch {}
+    try { const real = realpathSync(bin); key = `${real}\0${statSync(real).mtimeMs}\0${maskingOn()}`; } catch {} // (Stage 13.0i: the answer is masked as it is read)
     const had = this.looked.get(what);
     if (!refresh && had && had.key === key && Date.now() - had.at < AGY_LOOKUP_KEEP_MS) return { value: had.value as T, at: had.at };
     const flying = this.looking.get(what);

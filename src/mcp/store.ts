@@ -125,13 +125,14 @@ export class McpStore {
     this.dropped = false;
     this.d = EMPTY_DOC();
     this.sec = EMPTY_SECRETS();
-    const read = (file: string, what: string, secret = false): any => {
+    const read = (file: string, what: string): any => {
       if (!existsSync(file)) return undefined;
       let raw: any;
       try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) {
         this.problem ??= "unreadable";
-        // the secrets file's parser message can repeat an unquoted value: none is logged for it
-        const why = secret ? "not valid JSON" : errLine(e);
+        // the parser's message can repeat an unquoted value (a secret; in mcp.json one typed into it by hand, Stage 13.0i):
+        // none is logged. A read error's names the path only
+        const why = typeof e?.code === "string" ? errLine(e) : "not valid JSON";
         this.o.log(`mcp: ${file} cannot be used (${why}); no MCP server runs and nothing is written until it is fixed or removed`);
         return null;
       }
@@ -148,7 +149,7 @@ export class McpStore {
       return raw;
     };
     const m = read(this.files.mcp, "mcp.json");
-    const s = read(this.files.secrets, "mcp-secrets.json", true);
+    const s = read(this.files.secrets, "mcp-secrets.json");
     if (m) {
       if (!Array.isArray(m.servers) || !isObj(m.projects ?? {}) || !isObj(m.runtimes ?? {})) {
         this.problem ??= "unreadable";

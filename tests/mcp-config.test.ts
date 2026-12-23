@@ -615,6 +615,11 @@ describe("the store (§2.3)", () => {
     logs.length = 0;
     const st2 = storeAt(bad);
     expect([st2.problem, logs.some((l) => l.includes("not valid JSON")), logs.some((l) => l.includes(unquoted))]).toEqual(["unreadable", true, false]);
+    // (Stage 13.0i) nor mcp.json's: one typed by hand can hold a secret too
+    const bad2 = dataOf("badmcp");
+    writeFileSync(join(bad2, "mcp.json"), `{"version": 1, "servers": [{"env": ${unquoted}}]}`);
+    logs.length = 0;
+    expect([storeAt(bad2).problem, logs.some((l) => l.includes("not valid JSON")), logs.some((l) => l.includes(unquoted))]).toEqual(["unreadable", true, false]);
     // a stale copy written back never brings an approval back (only setApproval changes it)
     const st3 = storeAt(dataOf("stale"));
     const sv = saveNew(st3, stdioBody({ name: "stale" }));
