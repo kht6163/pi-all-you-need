@@ -40,6 +40,8 @@ async function stopDuring(name: string, how: (server: number, groups: number[], 
     const id = await newSession(c);
     await send(c, id, "STUB_BASH:echo started; sleep 30; echo done");
     await pollState(c, id, (st) => (st.items ?? []).some((i: any) => i.type === "tool" && i.status === "running"), { what: "the command running" });
+    // (Stage 13.0g) what it printed is in the call's stored progress: the stop then cannot come before it was read
+    await pollState(c, id, (st) => (st.items ?? []).some((i: any) => i.type === "tool" && String(i.output ?? "").includes("started")), { ms: 20_000, what: "the command's first output" });
     const groups = await pollState(c, id, () => { const g = commandGroups(home); return g.length ? g : undefined; }, { what: "its process group" });
     // (the call's result entry is stored: the card has its resultEntryId, which only a stored pi.tool-result gives)
     const stored = () => pollState(c, id, (st) => (st.items ?? []).some((i: any) => i.type === "tool" && i.resultEntryId !== undefined), { ms: 20_000, what: "the call's result stored" });
@@ -75,7 +77,6 @@ describe("a running command when the server stops", () => {
       await stored();
       process.kill(server, "SIGTERM");
     });
-    // (what it printed before is kept when it was read in time: "started" may or may not be there)
-    expect([r.status, r.output.endsWith("<harness>\n[error] Command exited with code 143\n</harness>")]).toEqual(["error", true]);
+    expect([r.status, r.output.startsWith("started\n"), r.output.endsWith("<harness>\n[error] Command exited with code 143\n</harness>")]).toEqual(["error", true, true]);
   }, 60_000);
 });
