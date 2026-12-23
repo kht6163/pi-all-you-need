@@ -120,7 +120,7 @@ export function mapWho(children: MapChild[], runs: MapRun[]): TodoWho {
 }
 
 // ---- the bands
-/** A workflow owner: its run when there; `node` (Stage 12.0f, D614) the run's node a {workflow, node} names, when the run has it — the card is that node's too. */
+/** A workflow owner: its run when there; `node` (Stage 12.0f, D614) the run's node a {workflow, node} names, when the run has it — the card is that node's too (Stage 13.0d: every card naming it, as the server sends each one's feedback there). */
 export type TodoOwnerView = { kind: "me" } | { kind: "subagent" | "team"; name: string; child?: MapChild } | { kind: "workflow"; name: string; run?: MapRun; node?: MapNode };
 /** `turn` (Stage 12.2a, D621): handed to a working child that is at another node first — it waits its turn (mapTurns). */
 export type TodoCard = { node: TodoNode; live: TodoLive; owner: TodoOwnerView; turn?: true };
@@ -157,9 +157,8 @@ export function agentMap(state: any): AgentMap {
         const run = o && "run" in o ? runs.find((r) => r.id === o.run.id) : undefined;
         const want = n.by.node;
         const rn = run && o && "run" in o && o.node ? run.nodes.find((x) => x.id === want) : undefined;
-        const joined = rn && !merged.get(run!.id)?.has(rn.id);
-        owner = { kind: "workflow", name: n.by.workflow, ...(run ? { run } : {}), ...(joined ? { node: rn } : {}) };
-        if (run && joined) merged.set(run.id, new Set([...(merged.get(run.id) ?? []), rn!.id]));
+        owner = { kind: "workflow", name: n.by.workflow, ...(run ? { run } : {}), ...(rn ? { node: rn } : {}) };
+        if (run && rn) merged.set(run.id, new Set([...(merged.get(run.id) ?? []), rn.id]));
         if (run && !first.has(run.id)) first.set(run.id, n.id);
         if (run && !rn && !whole.has(run.id)) whole.set(run.id, n.id);
       } else {

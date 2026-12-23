@@ -395,22 +395,27 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     // not) and (b) one handed to a workflow node still queued — delegated, no session (feedback_node_not_started): no
     // split under a line that says it cannot get it; the main agent at once
     await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
-    const s2 = { ...s, progress: { ...s.progress, nodes: [...s.progress.nodes, node("t6", "doing", { by: { workflow: "deploy" } }), node("t7", "doing", { by: { workflow: "auth", node: "q" } })] },
+    const s2 = { ...s, progress: { ...s.progress, nodes: [...s.progress.nodes, node("t6", "doing", { by: { workflow: "deploy" } }), node("t7", "doing", { by: { workflow: "auth", node: "q" } }), node("t8", "doing", { by: { workflow: "auth", node: "q" } })] },
       workflows: [{ ...s.workflows[0], nodes: [...s.workflows[0].nodes, { id: "q", state: "queued", wave: 1, dependsOn: [] }] }, { id: "wf2", name: "deploy", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "b", state: "running", wave: 1, dependsOn: [], sessionId: "14" }] }] };
     await setState(s2);
     const seen: unknown[] = [];
-    for (const k of ["t6", "t7"]) {
+    for (const k of ["t6", "t7", "t8"]) {
       const handed = card(`todo/${k}`).className.includes("amap-n--delegated");
       await settle(() => card(`todo/${k}`).click());
       await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
       seen.push([k, handed, $(".amap-f-seg"), $(".amap-f-line")!.textContent, $(".amap-f-tell"), $(".amap-f-send")!.textContent]);
       await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
     }
+    // (Stage 13.0d) t8, a second step naming the same node: its box is the first's (receiver, reason, the one button)
+    expect(seen.pop()).toEqual(["t8", ...(seen[1] as unknown[]).slice(1)]);
     expect(seen).toEqual([["t6", true, null, "To the main agent · handed to the whole workflow deploy", null, tt("ag.f.toMain")], ["t7", true, null, "To the main agent · q has not started yet", null, tt("ag.f.toMain")]]);
     await settle(() => card("todo/t6").click());
     await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
     await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
     expect($(".amap-f-line")!.textContent).toBe("받는 이 메인 에이전트 · 워크플로 deploy 전체에 맡김");
+    // (Stage 13.0d) the refusals' words name who without a particle either
+    expect([tt("err.feedback_no_owner", { name: "ci-wait" }), tt("err.feedback_target_gone", { name: "ci-wait" })])
+      .toEqual(["아직 시작하지 않은 담당이에요: ci-wait — 메인 에이전트에게 보내세요", "삭제된 담당이에요: ci-wait — 메인 에이전트에게 보내세요"]);
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     await type("deploy later");
     await submit();

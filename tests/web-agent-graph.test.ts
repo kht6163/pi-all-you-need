@@ -118,7 +118,11 @@ describe("the bands", () => {
     const card = (id: string) => m.todo.find((c) => c.node.id === id)!;
     expect([card("t7").live, card("t10").live]).toEqual(["delegated", "waiting"]);
     expect(card("t7").owner).toMatchObject({ kind: "workflow", name: "auth", run: { id: "wf1" }, node: { id: "a", sessionId: "21", model: "p/sonnet" } });
-    expect((card("t11").owner as any).node).toBeUndefined(); // (b is t10's already: one card a node)
+    // (Stage 13.0d) a second step naming node b knows the node as the first does (its feedback goes there too: the server
+    // reads the step's own by); the map still draws no run node beside them, the summary counts what it did
+    expect(card("t11").owner).toEqual(card("t10").owner);
+    expect(card("t11").owner).toMatchObject({ kind: "workflow", name: "auth", run: { id: "wf1" }, node: { id: "b", state: "pending" } });
+    expect(mapSummary(m).keys).toEqual({ working: ["todo/t7", "todo/t2", "agent/12", "agent/31"], queued: ["wf3/y"], check: ["todo/t4"], blocked: ["todo/t8"], failed: [] });
     expect(m.under).toEqual({});
     expect([...m.live, ...m.ended].map((r) => r.id)).toEqual(["wf3", "wf2"]);
     expect(mapFollow(m)).toBe("todo/t7");
