@@ -14,7 +14,7 @@ import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
 import { htmlSource } from "./helpers/source.ts";
 
 const W = await webEnv();
-const { act, render } = W;
+const { act, render, waitFor } = W;
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const T = await import("../web/features/transcript/Transcript.tsx");
 const { drawNow, transcriptStore } = await import("../web/features/transcript/store.ts");
@@ -476,6 +476,18 @@ describe("the earlier pages (earlier.ts)", () => {
     W.fakeApi({ "/api/sessions/1/history?before=40": () => { E.maskingChanged(); return { items: [{ type: "user", entryId: 20 }], hasMore: true }; } });
     await E.loadEarlier();
     expect([S.getState().earlier.items, S.getState().earlier.loading]).toEqual([[], false]);
+    // (Stage 13.0k) pressed again before that page is here: it is not taken for the new one
+    const waits: ((v: unknown) => void)[] = [];
+    W.fakeApi({ "/api/sessions/1/history?before=40": () => new Promise((r) => { waits.push(r); }) });
+    const old = E.loadEarlier();
+    E.maskingChanged();
+    const now = E.loadEarlier();
+    await waitFor(() => expect(waits.length).toBe(2));
+    waits[0]!({ items: [{ type: "user", entryId: 20, text: "before the switch" }], hasMore: true });
+    await old;
+    waits[1]!({ items: [{ type: "user", entryId: 20, text: "now" }], hasMore: true });
+    await now;
+    expect(S.getState().earlier.items.map((x: any) => x.text)).toEqual(["now"]);
     grow();
     S.setState({ sid: null, earlier: earlierInitial(null) });
     log.remove();

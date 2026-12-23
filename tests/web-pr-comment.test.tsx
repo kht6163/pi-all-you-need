@@ -155,6 +155,12 @@ describe("Stage 8.3g: PR comment under the call (React)", () => {
     await act(async () => { fireEvent.click(c.box().querySelector(".prc-reject")!); });
     await waitFor(() => expect(c.box().querySelector(".prc-msg")?.textContent).toBe(W.I18N.t("err.prc_changed")));
     expect(calls.map((x) => x.method)).toEqual(["GET", "POST", "GET"]);
+    // (Stage 13.0k) the masking switch changed: the proposals asked for again, as they are masked now
+    const { maskingChanged } = await import("../web/features/transcript/earlier.ts");
+    proposals = [raw({ body: "[REDACTED]", masked: true })];
+    await act(async () => { maskingChanged(); });
+    await waitFor(() => expect(c.box().textContent).toContain("[REDACTED]"));
+    expect(calls.map((x) => x.method)).toEqual(["GET", "POST", "GET", "GET"]);
     // a failed load: no new GET from drawing; the state's new rev asks again
     act(() => unmountAll());
     C.resetPrc();

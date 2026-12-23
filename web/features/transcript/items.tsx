@@ -12,6 +12,7 @@ import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { hostSlotDom } from "../../core/host-slot.tsx";
 import { t, useLocale } from "../../core/i18n.ts";
+import { askMasked, masking, maskRev } from "../../core/masking.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldActivity, foldStore, foldVersion, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
@@ -356,9 +357,11 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
   useFolds(rowKey);
   const loc = useLocale();
-  const [full, setFull] = useState<{ id: number; text: string; cut: boolean } | null>(null);
+  // (Stage 13.0k) what Show full loaded goes once the "secret-masking" switch changes: the state's text again, and the button
+  const rev = useStore(masking, (s) => s.rev);
+  const [full, setFull] = useState<{ id: number; text: string; cut: boolean; rev: number } | null>(null);
   // (RV6 #2) arguments the server cut (argsClipped: a long string's start), loaded whole on Show full
-  const [fullArgs, setFullArgs] = useState<{ key: string; args: any } | null>(null);
+  const [fullArgs, setFullArgs] = useState<{ key: string; args: any; rev: number } | null>(null);
   const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
   const body = useRef<HTMLDivElement>(null);
   useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);
@@ -371,7 +374,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const a = item.args || {};
   const path = PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n") ? a.path : undefined;
   // a clipped output (the server keeps its last 8000 characters) loads in full from the result's entry (masked, ≤ 1 MiB)
-  const shownFull = full && full.id === item.resultEntryId ? full : null;
+  const shownFull = full && full.id === item.resultEntryId && full.rev === rev ? full : null;
   const out = shownFull ? (shownFull.cut ? `${shownFull.text}\n${t("tool.fullCut")}` : shownFull.text)
     : item.output || (item.status === "running" || item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput")); // (running: its head says so)
   const canFull = !!item.truncated && typeof item.resultEntryId === "number" && !shownFull;
@@ -381,16 +384,16 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
     if (loading.current || !at) return;
     loading.current = true;
     try {
-      const r: any = await api(`/api/sessions/${at}/entry/${id}`);
+      const r: any = await askMasked(() => api(`/api/sessions/${at}/entry/${id}`));
       if (!ref.current?.isConnected) return; // (another session opened meanwhile, or the preview closed)
-      flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated }));
+      flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated, rev: maskRev() }));
     } catch (err: any) {
       page.notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     } finally { loading.current = false; }
   };
   const fullRef = (b: (HTMLButtonElement & { __load?: () => Promise<void> }) | null) => { if (b) b.__load = loadFull; };
   const fullBtn = canFull ? <button ref={fullRef} type="button" className="tool-full" data-entry={String(item.resultEntryId)} onClick={(e) => { e.stopPropagation(); void loadFull(); }}>{t("tool.showFull")}</button> : null;
-  const callKey = `${item.entryId}:${item.id}`, whole = fullArgs && fullArgs.key === callKey ? fullArgs.args : null;
+  const callKey = `${item.entryId}:${item.id}`, whole = fullArgs && fullArgs.key === callKey && fullArgs.rev === rev ? fullArgs.args : null;
   const args = whole ?? item.args, cutArgs = !!item.argsClipped && !whole;
   // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result;
   // cut arguments make none (a part of a file would read as the whole) until they come whole
@@ -420,9 +423,9 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       if (loading.current || !at) return;
       loading.current = true;
       try {
-        const r: any = await api(`/api/sessions/${at}/entry/${item.entryId}?call=${encodeURIComponent(String(item.id))}`);
+        const r: any = await askMasked(() => api(`/api/sessions/${at}/entry/${item.entryId}?call=${encodeURIComponent(String(item.id))}`));
         if (!ref.current?.isConnected) return;
-        flushSync(() => setFullArgs({ key: callKey, args: r.args ?? {} }));
+        flushSync(() => setFullArgs({ key: callKey, args: r.args ?? {}, rev: maskRev() }));
       } catch (err: any) {
         page.notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
       } finally { loading.current = false; }

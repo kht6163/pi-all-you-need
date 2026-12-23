@@ -16,6 +16,7 @@ import { POSIX, WIN32 } from "../src/ssh/confine.ts";
 import { LINUX } from "../src/ssh/remote-os.ts";
 import { worktreeMethods, type WorktreeFs } from "../src/ssh/remote-worktree.ts";
 import { listFiles } from "../src/files.ts";
+import { maskingOn, registerSecret, setMasking } from "../src/mask.ts";
 import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
 import { createRemoteFiles, sshHostSection } from "../src/ssh/remote-files.ts";
 import { expandCommand, type CommandSet } from "../src/prompts.ts";
@@ -245,6 +246,7 @@ describe("the remote prompt files (§7.5)", () => {
         if (state.down) return { ok: false, error: { code: "ssh_unreachable", message: "ssh_unreachable: the SSH host cannot be used now (unreachable)" } };
         const o = a[0] ?? {};
         const found = (p: string) => ({ path: p, real: p, size: Buffer.byteLength(files.get(p)!.text), mtimeMs: files.get(p)!.mtimeMs });
+        if (m === "scanContext" && o.names.includes("SYSTEM.md")) return ans([`${o.cwd}/SYSTEM.md`].filter((p) => files.has(p)).map(found));
         if (m === "scanContext") return ans([`${o.root}/AGENTS.md`, `${o.root}/sub/AGENTS.md`].filter((p) => files.has(p) && (p === `${o.root}/AGENTS.md` || o.cwd.startsWith(`${o.root}/sub`))).map(found));
         // (Stage 11.1b) the host account's ~/.agents/skills: files under /home/u/.agents/skills, asked with home: true
         const isHome = (p: string) => p.startsWith("/home/u/.agents/skills/");
@@ -298,6 +300,34 @@ describe("the remote prompt files (§7.5)", () => {
     expect(await h.rf.skillsSection("/r", "/r")).toContain("<location>/r/.pi/skills/s1/SKILL.md</location>");
     h.state.down = true;
     expect((await h.rf.commands("/r", "/r")).skills.map((x) => x.name)).toEqual(["s1"]);
+  });
+
+  test("(Stage 13.0k) the host down after the masking switch changed: the last files as they are masked now, none lost, both ways", async () => {
+    const was = maskingOn(), key = `fake-${"k3y".repeat(12)}`, shaped = `sk-ant-api03-${"Fak3".repeat(12)}`;
+    registerSecret(key);
+    try {
+      for (const first of [false, true]) {
+        const h = fakeHost();
+        h.files.set("/r/AGENTS.md", { text: `rules ${key} ${shaped} end\n`, mtimeMs: 1 });
+        h.files.set("/r/sub/AGENTS.md", { text: `${"x".repeat(64 * 1024 - 10)}${key}${"y".repeat(2000)}\n`, mtimeMs: 1 }); // (the key across the cut)
+        h.files.set("/r/.piayn/SYSTEM.md", { text: `system ${key} end`, mtimeMs: 1 });
+        h.files.set("/r/.pi/prompts/greet.md", { text: `---\ndescription: say ${key}\n---\nHello ${shaped}\n`, mtimeMs: 1 });
+        h.files.set("/r/.pi/skills/s1/SKILL.md", { text: `---\nname: s1\ndescription: with ${key}\n---\nDo it.\n`, mtimeMs: 1 });
+        const all = async () => {
+          const c = await h.rf.commands("/r/sub", "/r");
+          return [await h.rf.context("/r/sub", "/r"), (await h.rf.system("/r")).system?.text, c.templates.map((x) => [x.name, x.description, x.content]), c.skills.map((x) => [x.name, x.description])];
+        };
+        setMasking(!first);
+        const want = await all(); // (what a host that answers gives after the switch)
+        setMasking(first);
+        await all();
+        h.state.down = true;
+        setMasking(!first);
+        const got = await all(), text = JSON.stringify(got);
+        expect(got).toEqual(want);
+        expect([first, text.includes(key), text.includes(shaped), text.includes("fake-k3y"), text.includes("[REDACTED]"), text.includes("rules ")]).toEqual([first, first, first, first, !first, true]);
+      }
+    } finally { setMasking(was); }
   });
 
   // (Stage 4.7n, D226; pi-pocket (MIT) ff123131 kept this machine's AGENTS.md and skills out of a remote session's

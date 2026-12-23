@@ -6,6 +6,7 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
+import { masking } from "../../core/masking.ts";
 import { page } from "../../core/page-ref.ts";
 
 /** The cards' cache (mutable; each change bumps prcUi.rev). busy: the proposal id under way; msg: a request's error line for item `id`. */
@@ -37,6 +38,13 @@ export async function prcLoad(sid: string): Promise<void> {
   prcCalls.loading = false;
   prcRender();
 }
+/** (Stage 13.0k) The masking switch changed: the proposals (and whether one can be posted) are as before it, asked for again. */
+masking.subscribe(() => {
+  if (!prcCalls.sid) return;
+  prcCalls.list = null;
+  void prcLoad(prcCalls.sid);
+  prcRender();
+});
 /** A decision's answer, read (lib prCommentList: the proposals after it): the cards follow at once. */
 export function prcTake(sid: string, list: unknown[]): void {
   if (prcCalls.sid !== sid) return;

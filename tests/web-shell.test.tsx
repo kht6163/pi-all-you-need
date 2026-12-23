@@ -69,6 +69,20 @@ describe("the card (item \"shell\")", () => {
     await act(async () => { (c.d().querySelector(".shell-full") as HTMLButtonElement).click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect([calls.at(-1)![0], c.d().querySelector(".term")!.textContent, !!c.d().querySelector(".shell-full")]).toEqual(["/api/sessions/7/shell/41", "1\n2\n3\n", false]);
+    // (Stage 13.0k) the masking switch changed: the state's text again, and the button; an answer on its way as it changed is asked for again
+    const { maskingChanged } = await import("../web/features/transcript/earlier.ts");
+    const term = () => [c.d().querySelector(".term")!.textContent, !!c.d().querySelector(".shell-full")];
+    setPage({ refreshSessions: async () => {} });
+    act(() => { maskingChanged(); });
+    expect(term()).toEqual(["3\n", true]);
+    const waits: ((v: unknown) => void)[] = [];
+    answer = () => new Promise((r) => { waits.push(r); });
+    await act(async () => { (c.d().querySelector(".shell-full") as HTMLButtonElement).click(); });
+    act(() => { maskingChanged(); });
+    for (const [i, text] of ["as before the switch", "as now"].entries()) {
+      await act(async () => { waits[i]?.({ text }); await new Promise((r) => setTimeout(r, 0)); });
+      expect(term()).toEqual(i ? ["as now", false] : ["3\n", true]);
+    }
     const e = card(item({ output: "" }));
     expect(e.d().querySelector(".term")!.textContent).toBe(T("shell.noOutput"));
   });

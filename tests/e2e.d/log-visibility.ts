@@ -11,7 +11,7 @@
 // Stage 12.8c: on a phone, a finger's weak drag up from the end (Chrome's touch input) stops following at once, in a
 // stopped session and a streaming one; dragged back to the end it follows again.
 import { expect } from "bun:test";
-import { freshSession, laterSession, osMedia, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, osMedia, postFromPage, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
 const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
@@ -284,8 +284,8 @@ export default [
     },
   },
   {
-    name: "log visibility (Stage 5.7p): Load earlier keeps the place read, with scroll anchoring and without",
-    timeout: 30_000,
+    name: "log visibility (Stage 5.7p): Load earlier keeps the place read, and so does the masking switch that drops the loaded items (Stage 13.0k), with scroll anchoring and without",
+    timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
       await laterSession(ctx);
@@ -297,7 +297,8 @@ export default [
           items: Array.from({ length: 60 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", text: "earlier " + i + " " + "word ".repeat(30 + (i % 5) * 50), entryId: 100 + i })) }),
           { headers: { "content-type": "application/json" } })) : real(u, o); })()`);
       try {
-        for (const anchor of ["auto", "none"]) {
+        let on = false; // (the "secret-masking" switch: off by default)
+        for (const anchor of ["none", "auto"]) {
           await page.eval(`(() => { __piayn.resetEarlier(__piayn.current); document.getElementById("log").style.overflowAnchor = "${anchor}"; })()`);
           await page.eval(DRAW(true));
           await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400 && !document.getElementById("earlier-btn").hidden`, "the items and Load earlier");
@@ -312,8 +313,42 @@ export default [
           await page.until(`document.querySelectorAll("#hist > [data-key]").length >= 60 && !__piayn.earlier.loading`, "the earlier items in #hist");
           await page.eval(FRAMES);
           expect([anchor, Math.abs((await page.eval<number>(top)) - before) < 2]).toEqual([anchor, true]);
+          // (Stage 13.0k) the "secret-masking" switch turned (the server's own event): the loaded items go, the place stays
+          const turn = async (loaded: boolean) => {
+            await page.eval(`(() => { window.__e2eLVLists = 0; const f = window.fetch; window.__e2eLVTurn = f; window.fetch = (u, o) => { if (/\\/api\\/sessions(\\?|$)/.test(String(u))) window.__e2eLVLists++; return f(u, o); }; })()`);
+            expect(await postFromPage(page, "/api/extensions", { id: "secret-masking", on: (on = !on) })).toBe(200);
+            await page.until(`window.__e2eLVLists > 0${loaded ? ` && !document.querySelector("#hist > [data-key]")` : ""}`, "the masking switch's event taken", 5000);
+            await page.eval(`(() => { window.fetch = window.__e2eLVTurn; })()`);
+            await page.eval(FRAMES);
+          };
+          const again = async () => {
+            await page.eval(`document.getElementById("earlier-btn").click()`);
+            await page.until(`document.querySelectorAll("#hist > [data-key]").length >= 60 && !__piayn.earlier.loading`, "the earlier items again");
+            await page.eval(FRAMES);
+          };
+          await turn(true);
+          expect([anchor, "a live item read", Math.abs((await page.eval<number>(top)) - before) < 2, await page.eval<boolean>(`__piayn.stick`)]).toEqual([anchor, "a live item read", true, false]);
+          // nothing loaded: nothing moves
+          const still = await page.eval<number>(`document.getElementById("log").scrollTop`);
+          await turn(false);
+          expect([anchor, "nothing loaded", await page.eval<number>(`document.getElementById("log").scrollTop`)]).toEqual([anchor, "nothing loaded", still]);
+          // a loaded item read: the first live item comes in view, at its top
+          await again();
+          await page.eval(`(() => { const l = document.getElementById("log"), n = document.querySelectorAll("#hist > [data-key]")[20];
+            l.dispatchEvent(new WheelEvent("wheel")); l.scrollTop += n.getBoundingClientRect().top - l.getBoundingClientRect().top - 60; l.dispatchEvent(new Event("scroll")); })()`);
+          await page.eval(FRAMES);
+          await turn(true);
+          const first = await page.eval<[number, number, number]>(`(() => { const v = ${VIEW}, n = document.querySelector("#col > [data-key]").getBoundingClientRect(); return [n.top, v.top, v.bottom]; })()`);
+          expect([anchor, "a loaded item read", first[0] >= first[1] - 2 && first[0] < first[2] - 100]).toEqual([anchor, "a loaded item read", true]);
+          // following the end: at the end still
+          await again();
+          await page.eval(`document.getElementById("jump-latest").click()`);
+          await page.until(`(() => { const s = ${AT_END}; return s.end && s.stick && !document.getElementById("log").classList.contains("log-drawn"); })()`, "at the end, following", 5000);
+          await turn(true);
+          expect([anchor, await page.eval<any>(AT_END)]).toEqual([anchor, { end: true, stick: true }]);
         }
       } finally {
+        await postFromPage(page, "/api/extensions", { id: "secret-masking", on: null });
         await page.eval(`(() => { if (window.__e2eLVFetch) window.fetch = window.__e2eLVFetch; document.getElementById("log").style.overflowAnchor = ""; })()`);
       }
       await page.eval(MINE_DONE);

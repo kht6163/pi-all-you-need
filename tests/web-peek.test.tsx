@@ -389,6 +389,11 @@ describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
     await waitFor(() => expect(document.querySelectorAll("#peek-log .peek-earlier .hist > [data-key]").length).toBe(2));
     expect([posts.map((p) => p[0]), [...document.querySelectorAll("#peek-log .hist > [data-key]")].map((n) => (n as HTMLElement).dataset.key), document.querySelector("#peek-log .earlier-btn")])
       .toEqual([["/api/sessions/16/history?before=30"], ["pk16:h:s/0:user", "pk16:h:s/1:assistant"], null]);
+    // (Stage 13.0k) the masking switch changed: the loaded items go, and the button is back
+    const { maskingChanged } = await import("../web/features/transcript/earlier.ts");
+    V.refreshSessions = async () => {};
+    await act(async () => { maskingChanged(); });
+    expect([document.querySelectorAll("#peek-log .hist > [data-key]").length, !!document.querySelector("#peek-log .earlier-btn")]).toEqual([0, true]);
   });
 
   test("what only the open session can do shows none: Edit / Resend, Retry, Fork, a path's viewer, the parts features add to a card", async () => {

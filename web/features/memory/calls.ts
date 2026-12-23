@@ -10,6 +10,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
+import { masking, maskRev } from "../../core/masking.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { memoryChip, memoryExpect, memoryNotes } from "../../lib/memory-first.ts";
 
@@ -58,6 +59,13 @@ export async function memCallsLoad(pid: string): Promise<void> {
   memCalls.loading = false;
   memCallsRender();
 }
+/** (Stage 13.0k) The masking switch changed: the notes are as they were masked before, dropped and asked for again. */
+masking.subscribe(() => {
+  if (!memCalls.pid) return;
+  memCalls.notes = null;
+  void memCallsLoad(memCalls.pid);
+  memCallsRender();
+});
 /** A change's answer (the project's notes after it): the cards follow at once. */
 export function memCallsTake(pid: string, body: unknown): void {
   if (memCalls.pid !== pid) return;
@@ -82,10 +90,11 @@ export async function memCallAct(n: HTMLElement, item: { id: string; memory: { i
   flushSync(memCallsRender); // (drawn now: the button goes disabled before lineFocus looks)
   // (Stage 5.5r) the redraw takes the focused button away: the card's line holds it while it is sent
   lineFocus(n);
+  const rev = maskRev();
   try {
     const r = await api(`/api/memory/${encodeURIComponent(pid)}/${id}`, { method: "POST", body: JSON.stringify({ action: act === "reject" ? "discard" : "approve", expect: memoryExpect(note) }) });
     memCalls.busy = 0;
-    memCallsTake(pid, r);
+    if (rev === maskRev()) memCallsTake(pid, r); else void memCallsLoad(pid); // (Stage 13.0k: masked as before the switch changed)
     tabLink.take?.(pid, r);
   } catch (err) {
     memCalls.busy = 0;

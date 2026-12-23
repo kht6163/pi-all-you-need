@@ -960,8 +960,12 @@ also `SameSite=Strict`.
 - **It applies at once, without a restart**: open sessions are shown again (the transcript, the goal, scheduled messages,
   background tasks, a running `!cmd`, linked sessions), with the session list and the running board; an answer or a
   command under way follows from its next piece of output, the next tool call and result on; a web page read before is
-  read again, and a push previewed while it was off is previewed again. Earlier messages you had loaded are dropped:
-  **Load earlier messages** asks for them again. What was stored stays as it was stored: a value
+  read again, and a push previewed while it was off is previewed again. Earlier messages you had loaded are dropped, in
+  a session preview too: **Load earlier messages** asks for them again, and what you were reading stays in its place (an
+  earlier message being read gives way to the first message still shown). An output or a call's arguments opened whole
+  with **Show full output** go back to the short text; press it again for the whole. The notes and PR comments proposed
+  in the conversation's cards are asked for again. The prompt files of an SSH host that cannot be reached now are used
+  as last read, masked as the switch is now. What was stored stays as it was stored: a value
   replaced by `[REDACTED]` does not come back when the switch is turned off, and one stored while it was off is hidden on
   the screen after it is turned on (when it is known or has a key's shape) but stays in the database and in what the
   model gets. MCP tool definitions kept from before follow when the server lists its tools again.

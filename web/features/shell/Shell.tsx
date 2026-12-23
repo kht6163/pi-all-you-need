@@ -10,6 +10,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
+import { askMasked, masking, maskRev } from "../../core/masking.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -46,9 +47,10 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
   const choice = cardChoice(rowKey), open = choice ?? true;
   const toggle = useFold(rowKey, open);
-  const [full, setFull] = useState<{ id: number; text: string } | null>(null);
+  const rev = useStore(masking, (s) => s.rev); // (Stage 13.0k: the whole output goes once the masking switch changes)
+  const [full, setFull] = useState<{ id: number; text: string; rev: number } | null>(null);
   const [loading, setLoading] = useState(false);
-  const shown = full && full.id === item.entryId ? full : null;
+  const shown = full && full.id === item.entryId && full.rev === rev ? full : null;
   const badge = shellBadge(item);
   // (Stage 10.3e; the server's 10.3f) a command the server's stop cut short (a new worktree's setup command): it says so
   const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || (item.status === "killed" && item.error ? tt("shell.cut") : "");
@@ -59,9 +61,9 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
     if (!sid || loading) return;
     setLoading(true);
     try {
-      const r: any = await api(`/api/sessions/${sid}/shell/${item.entryId}`);
+      const r: any = await askMasked(() => api(`/api/sessions/${sid}/shell/${item.entryId}`));
       if (!ref.current?.isConnected) return; // (another session opened meanwhile, or the preview closed)
-      flushSync(() => setFull({ id: item.entryId, text: String(r.text ?? "") }));
+      flushSync(() => setFull({ id: item.entryId, text: String(r.text ?? ""), rev: maskRev() }));
     } catch (err) {
       if (!loggedOut(err)) page.notice(() => t("tool.showFullFailed", { error: errText(err) }));
     } finally { setLoading(false); }

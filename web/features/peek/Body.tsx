@@ -7,18 +7,19 @@
 // (Stage 10.0d, D471; sheet s6 Peek; Stage 10.4m, D502: a modal in the middle on every screen again) its
 // head has the child's model chip (another model than the parent's) and its read-only chip (the subagents' store).
 // (Stage 12.4b, D633) Opened from a Work map card (store `card`): that card's feedback box in the message box's place.
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t as tt, useLocale, useT } from "../../core/i18n.ts";
+import { masking } from "../../core/masking.ts";
 import { earlierInitial, stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { rowsClick, useStick } from "../../ui/pip-rows.tsx";
 import { progressShown } from "../../core/session.ts";
 import { MeterFace } from "../ctx/Meter.tsx";
-import { earlierNext, fillGapIn, loadEarlierIn, type EarlierBox } from "../transcript/earlier.ts";
+import { dropEarlier, earlierNext, fillGapIn, loadEarlierIn, type EarlierBox } from "../transcript/earlier.ts";
 import { LogScopeCtx, type LogScope } from "../transcript/items.tsx";
 import { KeyedRows, type Row as TRow } from "../transcript/rows.tsx";
 import { histRows, liveRows, views } from "../transcript/Transcript.tsx";
@@ -141,9 +142,13 @@ function Log() {
   const box = (): EarlierBox => ({
     sid: id, fresh: () => alive.current && e.current.sid === id, get: () => e.current,
     set: (p, later) => { const f = () => { e.current = p ? { ...e.current, ...p } : earlierInitial(id); setEarly(e.current); }; if (later) f(); else flushSync(f); },
-    live: () => now.current.last?.items ?? [], log: () => ref.current!, rows: () => [...(hist?.children ?? []), ...(col?.children ?? [])],
+    live: () => now.current.last?.items ?? [], log: () => ref.current!, rows: () => [...(hist?.children ?? []), ...(col?.children ?? [])], kept: () => [...(col?.children ?? [])],
     stick: atEnd, land: (f) => f(ref.current!), after: () => {},
   });
+  // (Stage 13.0k) the masking switch changed: the loaded items go, as the main log's
+  const drop = useRef(() => {});
+  drop.current = () => { if (ref.current) dropEarlier(box()); };
+  useEffect(() => masking.subscribe(() => drop.current()), []);
   const day = new Date().toDateString(), loc = locale + day, P = `pk${id}:`;
   const show = !!last && !gone && Array.isArray(last.items);
   const live: any[] = show ? last.items : [];

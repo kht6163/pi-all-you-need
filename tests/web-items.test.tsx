@@ -307,6 +307,23 @@ describe("folding cards", () => {
     await act(async () => { await b.__load!(); });
     expect([d.col.querySelector(".term")!.textContent, !!d.col.querySelector(".tool-full")]).toEqual(["full of /api/sessions/2/entry/12", false]);
     expect(seen[0]).toBe("DETAILS:done:tool-body");
+    // (Stage 13.0k) the masking switch changed: the state's text again, and the button; pressed, asked again; an answer
+    // on its way as it changed (masked as before) is never shown: asked for again
+    const { maskingChanged } = await import("../web/features/transcript/earlier.ts");
+    const was = legacy.api, had = legacy.refreshSessions, term = () => [d.col.querySelector(".term")!.textContent, !!d.col.querySelector(".tool-full")];
+    legacy.refreshSessions = async () => {};
+    try {
+      act(() => { maskingChanged(); });
+      expect(term()).toEqual(["tail", true]);
+      const waits: ((v: unknown) => void)[] = [];
+      legacy.api = () => new Promise((r) => { waits.push(r); });
+      const load = (d.col.querySelector(".tool-full") as typeof b).__load!();
+      act(() => { maskingChanged(); });
+      await act(async () => { waits[0]!({ text: "as before the switch" }); await new Promise((r) => setTimeout(r, 0)); });
+      expect([...term(), waits.length]).toEqual(["tail", true, 2]);
+      await act(async () => { waits[1]!({ text: "as now" }); await load; });
+      expect(term()).toEqual(["as now", false]);
+    } finally { legacy.api = was; legacy.refreshSessions = had; }
     legacy.handlers = () => [];
     d.done();
     // (restored 11.7i: J3 left this weak) a path with a line break, or another tool's path, is not marked
@@ -340,6 +357,12 @@ describe("folding cards", () => {
       await act(async () => { b.click(); await Promise.resolve(); });
       await waitFor(() => { expect(d.col.querySelectorAll(".diff .ln.add").length).toBe(3); });
       expect([asked, !!d.col.querySelector(".tool-full-args"), !!d.col.querySelector("pre.args")]).toEqual([["/api/sessions/2/entry/7?call=w%2F1"], false, false]);
+      // (Stage 13.0k) the masking switch changed: the cut arguments again
+      const { maskingChanged } = await import("../web/features/transcript/earlier.ts"), had = legacy.refreshSessions;
+      legacy.refreshSessions = async () => {};
+      act(() => { maskingChanged(); });
+      legacy.refreshSessions = had;
+      expect([!!d.col.querySelector(".tool-full-args"), d.col.querySelector("pre.args")?.textContent?.includes("tw…")]).toEqual([true, true]);
       // whole arguments (no argsClipped): the hunk and the count as before
       d.done();
       const e = draw([["t:x", { ...item, id: "x", args: { path: "a.ts", content: "x\ny\n" }, argsClipped: undefined }]]);

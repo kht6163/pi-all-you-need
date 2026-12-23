@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
+import { masking, maskRev } from "../../core/masking.ts";
 import { earlierInitial, stores, type EarlierState } from "../../core/store.ts";
 import { landLog, syncJump } from "./scroll.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -23,12 +24,12 @@ const errText = (err: any) => requestErrorText(err.code, err.message, err.params
  * (Stage 11.3j, D574) Where an earlier part lives: the open session's (#log, #hist and #col, the session store's
  * `earlier`: mainBox) or a session preview's (web/features/peek Body.tsx). `fresh`: still the log it was asked for;
  * `set`: a change drawn before it returns (`later`: not flushed — from inside a draw), null: the loaded items dropped;
- * `live`: the live items; `rows`: the drawn rows, top first; `land`: a scroll that lands (landLog); `after`: once a gap
- * was filled (the Jump to latest button).
+ * `live`: the live items; `rows`: the drawn rows, top first; `kept`: those of the live items; `land`: a scroll that
+ * lands (landLog); `after`: once a gap was filled (the Jump to latest button).
  */
 export type EarlierBox = {
   sid: string | null; fresh(): boolean; get(): EarlierState; set(p: Partial<EarlierState> | null, later?: boolean): void;
-  live(): any[]; log(): HTMLElement; rows(): Element[]; stick(): boolean; land(f: (l: HTMLElement) => void): void; after(): void;
+  live(): any[]; log(): HTMLElement; rows(): Element[]; kept(): Element[]; stick(): boolean; land(f: (l: HTMLElement) => void): void; after(): void;
 };
 const kids = (id: string) => [...(document.getElementById(id)?.children ?? [])];
 function mainBox(): EarlierBox {
@@ -36,7 +37,7 @@ function mainBox(): EarlierBox {
   return {
     sid, fresh: () => S().gen === gen && S().earlier.sid === sid, get: () => S().earlier,
     set: (p, later) => { const f = () => stores().session.setState({ earlier: p ? { ...S().earlier, ...p } : earlierInitial(S().earlier.sid) }); if (later) f(); else flushSync(f); },
-    live: () => (S().state ? S().state.items : []), log: () => document.getElementById("log") as HTMLElement, rows: () => [...kids("hist"), ...kids("col")],
+    live: () => (S().state ? S().state.items : []), log: () => document.getElementById("log") as HTMLElement, rows: () => [...kids("hist"), ...kids("col")], kept: () => kids("col"),
     stick: () => S().stick, land: landLog, after: syncJump,
   };
 }
@@ -70,10 +71,11 @@ export async function loadEarlierIn(b: EarlierBox): Promise<void> {
   if (!sid || e.sid !== sid || e.loading) return;
   const before = oldestEntryId([...e.items, ...b.live()]);
   if (before === undefined) return;
+  const rev = maskRev(); // (Stage 13.0k) another one once the answer is here: masked as before, dropped
   b.set({ loading: true });
   try {
     const r = await get(`/api/sessions/${sid}/history?before=${before}`);
-    if (!b.fresh() || !b.get().loading) return; // another session opened meanwhile (or this one again: Stage 8.6a), or maskingChanged
+    if (!b.fresh() || !b.get().loading || rev !== maskRev()) return; // another session opened meanwhile (or this one again: Stage 8.6a), or the masking switch changed
     const mark = readingMark(b.log(), b.rows()); // the reading position (Stage 8.6b: an item and its place)
     const now = b.get();
     b.set({
@@ -84,17 +86,34 @@ export async function loadEarlierIn(b: EarlierBox): Promise<void> {
   } catch (err) {
     if (b.fresh()) page.notice(() => t("log.loadEarlierFailed", { error: errText(err) }));
   } finally {
-    if (b.get().sid === sid && b.get().loading) b.set({ loading: false });
+    if (b.get().sid === sid && b.get().loading && rev === maskRev()) b.set({ loading: false });
   }
 }
 
 /**
  * `event: masking` (Stage 13.0i): the server's "secret-masking" switch changed. The earlier messages loaded before are as
- * they were masked then: dropped ("Load earlier messages" asks again), and the session list is asked for again.
+ * they were masked then: dropped ("Load earlier messages" asks again), and the session list is asked for again. (Stage
+ * 13.0k) So are the texts other parts asked for by themselves (web/core/masking.ts), and the reading position is kept.
  */
 export function maskingChanged(): void {
-  mainBox().set(null);
+  dropEarlier(mainBox(), () => masking.setState((s) => ({ rev: s.rev + 1 })));
   page.refreshSessions().catch(() => {});
+}
+/**
+ * (Stage 13.0k) The loaded items of `b` dropped (`more`: what else goes with them), what is read kept in its place, or the
+ * end when following: browsers without scroll anchoring (iOS Safari) would jump by the height that went. The place is a
+ * live item's, as only those stay: the first one on screen; with none on screen (a loaded item was read) the first of
+ * all comes to the top, below the bar over the log (its scroll padding). Nothing moved: no scroll.
+ */
+export function dropEarlier(b: EarlierBox, more: () => void = () => {}): void {
+  const l = b.log(), had = b.get().items.length > 0, end = b.stick();
+  const mark = l && b.sid && !end ? readingMark(l, b.kept()) : null;
+  more();
+  b.set(null);
+  if (end) { if (l && had) l.scrollTop = l.scrollHeight; return; }
+  if (!mark?.n) return;
+  if (mark.at >= l.clientHeight) mark.at = parseFloat(getComputedStyle(l).scrollPaddingTop) || 0;
+  if (Math.abs(mark.n.getBoundingClientRect().top - l.getBoundingClientRect().top - mark.at) >= 1) keepMark(mark, b.land);
 }
 
 /**
@@ -103,11 +122,11 @@ export function maskingChanged(): void {
  */
 export const fillEarlierGap = (liveMin: number): Promise<void> => fillGapIn(mainBox(), liveMin);
 export async function fillGapIn(b: EarlierBox, liveMin: number): Promise<void> {
-  const { sid, anchor } = b.get();
+  const { sid, anchor } = b.get(), rev = maskRev();
   b.set({ loading: true }, true);
   let page = null;
   try { page = await get(`/api/sessions/${sid}/history?before=${liveMin}&limit=400`); } catch { page = null; }
-  if (b.get().sid !== sid || b.get().anchor !== anchor) return;
+  if (b.get().sid !== sid || b.get().anchor !== anchor || rev !== maskRev()) return;
   // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
   const l = b.log(), mark = b.stick() ? null : readingMark(l, b.rows());

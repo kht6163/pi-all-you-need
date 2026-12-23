@@ -4,7 +4,7 @@
 // with the local rules: one round trip finds the candidates (scanContext / scanCommands: the same walks as
 // context-files.ts and prompts.ts), only a file whose (real path, size, mtime) changed is read again (readCapped), the
 // same caps (64 KiB a file, 256 KiB together; 64 KiB a command file), the same masking (context-files.ts cappedText)
-// and the same parsing (prompts.ts templateOf / skillFrom). When the host cannot be read the LAST text that was read is
+// and the same parsing (prompts.ts templateOf / skillFrom). When the host cannot be read the LAST answers that were read are
 // given again (one log line per failing streak): a section that went and came back would be a prompt patch and cut
 // the provider's prompt cache (D158). Never read since the server started: no section.
 // The ssh_host section's text (§7.6) is here too: the host's name (masked) and its stored platform only, so every
@@ -57,7 +57,11 @@ export function sshHostSection(name: string, platform: SshPlatform | undefined):
 export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: () => "posix" | "win32"; global: () => CommandSet; log: (l: string) => void; hostName: () => string; modes?: (project?: string) => SkillOverrides }) {
   /** the bytes read of a file, by (real path, size, mtime, how much): read again only when one of them changed */
   const reads = new Map<string, { bytes: Uint8Array; size: number }>();
-  const last = new Map<string, unknown>();
+  /**
+   * The host's answers (what a scan found, a file's bytes) of the last time each value was made. (Stage 13.0k) Not
+   * the value: that one is masked as the "secret-masking" switch was then; made again from these it is masked as it is now.
+   */
+  const last = new Map<string, Map<string, unknown>>();
   let failing = false;
   const value = async (fs: FsCalls, m: string, arg: unknown, c?: readonly string[]): Promise<any> => {
     const r = await fs.call(m, [arg], c as any);
@@ -76,31 +80,42 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
     reads.set(key, got);
     return got;
   };
-  /** The value of `make`, or the last one made for `key` when the host cannot be read now (logged once a streak). */
-  const lastGood = async <T>(key: string, make: () => Promise<T>, empty: T): Promise<T> => {
+  /** What a value is made of: the host's scans and the first bytes of its files (enough for a cut at `max`). */
+  type Host = {
+    scan(m: string, arg: unknown, c: readonly string[]): Promise<any>;
+    read(f: Found & { home?: true }, max: number): Promise<{ bytes: Uint8Array; size: number }>;
+  };
+  // (`max`, not the bytes read for it: their margin follows the longest known secret, so the switch too)
+  const hostOf = (get: (k: string, ask: (fs: FsCalls) => Promise<unknown>) => Promise<any>): Host => ({
+    scan: (m, arg, c) => get(JSON.stringify([m, arg]), (fs) => value(fs, m, arg, c)),
+    read: (f, max) => get(JSON.stringify([f.home === true, f.real, f.size, f.mtimeMs, max]), (fs) => read(fs, f, readBytesFor(max))),
+  });
+  /** The value of `make`, or made again of the last answers for `key` when the host cannot be read now (logged once a streak). */
+  const lastGood = async <T>(key: string, root: string, make: (h: Host) => Promise<T>, empty: T): Promise<T> => {
     try {
-      const v = await make();
-      last.set(key, v);
+      const fs = o.fs(root), got = new Map<string, unknown>();
+      const v = await make(hostOf(async (k, ask) => { const a = await ask(fs); got.set(k, a); return a; }));
+      last.set(key, got);
       if (last.size > 400) last.delete(last.keys().next().value!);
       failing = false;
       return v;
     } catch (e: any) {
       if (!failing) o.log(`[ssh ${o.hostName()}] the project's prompt files could not be read (${errLine(e)}): the last text read is kept`);
       failing = true;
-      return last.has(key) ? (last.get(key) as T) : empty;
+      const got = last.get(key);
+      return got ? make(hostOf(async (k) => { if (!got.has(k)) throw new Error("not read then"); return got.get(k); })) : empty;
     }
   };
-  const parsedOf = async (fs: FsCalls, f: Found & { home?: true }): Promise<Parsed> => {
+  const parsedOf = async (h: Host, f: Found & { home?: true }): Promise<Parsed> => {
     if (f.size > COMMAND_FILE_MAX) return undefined;
-    const r = await read(fs, f, readBytesFor(COMMAND_FILE_MAX));
+    const r = await h.read(f, COMMAND_FILE_MAX);
     const t = cappedText(r.bytes, r.size, COMMAND_FILE_MAX);
     return t.truncated ? undefined : parseFrontmatter(t.text);
   };
 
   const files: RemoteFiles = {
-    context: (cwd, root, top) => lastGood(`ctx\0${root}\0${cwd}\0${top ?? ""}`, async () => {
-      const fs = o.fs(root);
-      const found: Found[] = await value(fs, "scanContext", { cwd, root, ...(top !== undefined ? { top } : {}), names: [...CONTEXT_FILE_NAMES] }, [cwd, root]);
+    context: (cwd, root, top) => lastGood(`ctx\0${root}\0${cwd}\0${top ?? ""}`, root, async (h) => {
+      const found: Found[] = await h.scan("scanContext", { cwd, root, ...(top !== undefined ? { top } : {}), names: [...CONTEXT_FILE_NAMES] }, [cwd, root]);
       const out: { files: ContextFile[]; omitted: string[] } = { files: [], omitted: [] };
       let total = 0;
       for (const f of found) {
@@ -108,7 +123,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
         if (left <= 0) { out.omitted.push(f.path); continue; }
         const max = Math.min(CONTEXT_FILE_MAX, left);
         let r;
-        try { r = await read(fs, f, readBytesFor(max)); } catch (e: any) {
+        try { r = await h.read(f, max); } catch (e: any) {
           if (/^ssh_|^unknown: file helper|timeout/.test(String(e?.message))) throw e; // the host, not this file
           continue; // vanished or unreadable since the scan, as locally
         }
@@ -118,24 +133,23 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       }
       return formatContextFiles(out);
     }, undefined),
-    commands: (cwd, root, top, project) => lastGood(`cmd\0${root}\0${cwd}\0${top ?? ""}`, async () => {
-      const fs = o.fs(root);
+    commands: (cwd, root, top, project) => lastGood(`cmd\0${root}\0${cwd}\0${top ?? ""}`, root, async (h) => {
       const P = o.flavor() === "win32" ? win32 : posix;
-      const v: { prompts: Found[]; skills: (Found & { top?: boolean })[]; home?: Found[] } = await value(fs, "scanCommands", { cwd, root, ...(top !== undefined ? { top } : {}), home: true }, [cwd, root]);
+      const v: { prompts: Found[]; skills: (Found & { top?: boolean })[]; home?: Found[] } = await h.scan("scanCommands", { cwd, root, ...(top !== undefined ? { top } : {}), home: true }, [cwd, root]);
       const templates: PromptTemplate[] = [];
       for (const f of v.prompts) {
         const name = templateName(P.basename(f.path));
-        const t = name ? templateOf(name, f.path, await parsedOf(fs, f).catch(() => undefined), "project") : undefined;
+        const t = name ? templateOf(name, f.path, await parsedOf(h, f).catch(() => undefined), "project") : undefined;
         if (t) templates.push(t);
       }
       const skills: Skill[] = [];
       for (const f of v.skills) {
-        const s = skillFrom(f.path, await parsedOf(fs, f).catch(() => undefined), "project", P);
+        const s = skillFrom(f.path, await parsedOf(h, f).catch(() => undefined), "project", P);
         if (s) skills.push(s);
       }
       const home: Skill[] = [];
       for (const f of v.home ?? []) {
-        const s = skillFrom(f.path, await parsedOf(fs, { ...f, home: true }).catch(() => undefined), "remote-agents", P);
+        const s = skillFrom(f.path, await parsedOf(h, { ...f, home: true }).catch(() => undefined), "remote-agents", P);
         if (s) home.push(s);
       }
       return { templates, skills, home };
@@ -146,19 +160,18 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       return { templates: firstOfName([...g.templates, ...own.templates]), skills: withModes(firstOfName([...own.skills, ...g.skills, ...own.home]), true, o.modes?.(project)) };
     }),
     skillsSection: async (cwd, root, top, project) => formatSkills((await files.commands(cwd, root, top, project)).skills),
-    system: (root) => lastGood(`sys\0${root}`, async () => {
-      const fs = o.fs(root);
+    system: (root) => lastGood(`sys\0${root}`, root, async (h) => {
       const P = o.flavor() === "win32" ? win32 : posix;
       const dir = P.join(root, PROJECT_SYSTEM_DIR);
       const out: SystemFiles = {};
       for (const k of SYSTEM_KINDS) {
         const name = SYSTEM_FILE_NAMES[k], want = P.join(dir, name);
         // the walk from <root>/.piayn up to the root: only that folder's file is the project's (not <root>/SYSTEM.md)
-        const found: Found[] = await value(fs, "scanContext", { cwd: dir, root, names: [name] }, [dir, root]);
+        const found: Found[] = await h.scan("scanContext", { cwd: dir, root, names: [name] }, [dir, root]);
         const f = found.find((x) => x.path === want);
         if (!f) continue;
         let r;
-        try { r = await read(fs, f, readBytesFor(SYSTEM_FILE_MAX)); } catch (e: any) {
+        try { r = await h.read(f, SYSTEM_FILE_MAX); } catch (e: any) {
           if (/^ssh_|^unknown: file helper|timeout/.test(String(e?.message))) throw e; // the host, not this file
           continue; // vanished or unreadable since the scan, as locally
         }

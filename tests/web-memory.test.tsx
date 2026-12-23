@@ -201,6 +201,12 @@ describe("Stage 8.2e: memory (React)", () => {
     await waitFor(() => expect(q(".mem-call")?.getAttribute("data-state")).toBe("approved"));
     expect([document.activeElement?.tagName, q("summary .mem-call-badge")!.textContent, q(".mem-call-outcome")!.textContent]).toEqual(["SUMMARY", W.I18N.t("mem.call.badge.approved"), W.I18N.t("mem.call.approved")]);
     (globalThis as any).fetch = plain;
+    // (Stage 13.0k) the masking switch changed: the notes asked for again
+    const { maskingChanged } = await import("../web/features/transcript/earlier.ts"), asked = calls.length;
+    (pageOwn() as any).refreshSessions = async () => {};
+    await act(async () => { maskingChanged(); });
+    expect(calls.slice(asked).map((c) => [c.method, c.path])).toEqual([["GET", "/api/memory/p1"]]);
+    await waitFor(() => expect(q(".mem-call")?.getAttribute("data-state")).toBe("approved"));
     // the notes cannot be fetched: one request, no loop from the part's own render; the next load brings it back
     let gets = 0;
     setApi(async () => { gets++; throw new TypeError("offline"); });
