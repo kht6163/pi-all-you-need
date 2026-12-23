@@ -255,6 +255,12 @@ describe("folding cards", () => {
     expect([shown(st, { active: true }), shown({ ...st, busy: false }, { active: true }), shown(st), shown(st, { active: true, compacting: true }), shown(st, { active: true, retry: { at: 1 } }),
       shown({ ...st, items: [run, { type: "assistant", text: "so" }] }, { active: true }), shown({ ...st, items: [{ ...run, status: "done" }] }, { active: true })])
       .toEqual([["user", "tool below", "working"], ["user", "tool"], ["user", "tool", "working"], ["user", "tool", "working"], ["user", "tool", "working"], ["tool", "assistant", "working"], ["tool", "working"]]);
+    // (Stage 13.0c) two at work at once: both words show (the lower one alone without its word looked stopped), in a tool
+    // group too (two calls in a row are one); one ended: the one left hides its word again when the row is right under it
+    const pair = (a: string, b: string) => liveShown({ busy: true, items: [{ ...run, status: a }, { ...run, id: "r2", status: b }] }, { active: true })
+      .items.map((x: any) => (x.type === "group" ? x.members.map((m: any) => `${m.status}${m.liveBelow ? " below" : ""}`) : x.type));
+    expect(pair("running", "running")).toEqual([["running", "running"], "working"]);
+    expect([pair("done", "running"), pair("running", "done")]).toEqual([[["done", "running below"], "working"], [["running", "done"], "working"]]);
     const v = liveShown(st, { active: true });
     const d3 = draw(v.items.map((x: any, i: number): [string, any] => [v.keys[i]!, x]).filter(([, x]) => x.type === "tool"));
     const sr = d3.col.querySelector("summary > span.r")!;
