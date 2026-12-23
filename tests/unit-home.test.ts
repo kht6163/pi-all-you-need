@@ -71,9 +71,10 @@ describe("PIAYN_HOME", () => {
     const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)], preload);
     expect([r.code, r.out.includes("model config: models.json apiKey for \"cliproxyapi\" must be an env reference"), r.out.includes("DUMMY-PLAINTEXT")]).toEqual([1, true, false]);
     expect(srcLoaded(r.out)).toEqual([true, false, true]);
-    writeFileSync(join(h, "models.json"), "{ not json");
+    // (Stage 13.0h) the parser quotes an unquoted value (a key written without quotes): the message never repeats it
+    writeFileSync(join(h, "models.json"), `{"providers": {"cliproxyapi": {"apiKey": FAKEkey0secret0value0123}}}`);
     const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)], preload);
-    expect([r2.code, r2.out.includes(`model config: cannot parse ${join(h, "models.json")}`)]).toEqual([1, true]);
+    expect([r2.code, r2.out.includes(`model config: cannot parse ${join(h, "models.json")}: not valid JSON`), r2.out.includes("FAKEkey0secret")]).toEqual([1, true, false]);
     expect(srcLoaded(r2.out)).toEqual([true, false, true]);
     // --auth token without a login token: the same (with the stub models.json is not read, as serve() does not)
     const r3 = cli(["serve", "--home", h, "--port", String(TEST_PORT), "--auth", "token"], { ...preload, PIAYN_STUB: "1" });

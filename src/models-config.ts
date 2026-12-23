@@ -15,8 +15,10 @@ export const STORED_KEY_REF = "@piayn/stored-key";
 export type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>; models: Array<Record<string, any>>; piaynGenerated?: { at: number; source: string } };
 
 function parseProvider(file: string): RawProvider {
+  const text = readFileSync(file, "utf8");
   let raw: any;
-  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { throw new Error(`cannot parse ${file}: ${e.message}`); }
+  // (Stage 13.0h) the parser's message can repeat an unquoted value, a key written in the file: none is shown or logged
+  try { raw = JSON.parse(text); } catch { throw new Error(`cannot parse ${file}: not valid JSON`); }
   const p = raw?.providers?.[PROVIDER_ID];
   if (!p) throw new Error(`provider "${PROVIDER_ID}" not found in ${file}`);
   if (!Array.isArray(p.models)) throw new Error(`provider "${PROVIDER_ID}" in ${file} has no "models" list`);

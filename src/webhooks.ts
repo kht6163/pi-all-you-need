@@ -217,7 +217,10 @@ export class WebhookStore {
   constructor(private o: { file: string; log?: (l: string) => void; now?: () => number }) {
     if (!existsSync(o.file)) return;
     try {
-      const raw = JSON.parse(readFileSync(o.file, "utf8"));
+      const text = readFileSync(o.file, "utf8");
+      let raw: any;
+      // (Stage 13.0h) the parser's message can repeat an unquoted value, a hook's secret: none is logged
+      try { raw = JSON.parse(text); } catch { throw new Error("not valid JSON"); }
       if (!raw || !Array.isArray(raw.hooks)) throw new Error('no "hooks" list');
       const seen = new Set<string>();
       let dropped = 0;

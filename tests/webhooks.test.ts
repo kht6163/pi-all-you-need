@@ -78,6 +78,10 @@ describe("the store and the checks", () => {
     writeFileSync(bad, "{not json");
     const s2 = new WebhookStore({ file: bad, log: (l) => logs.push(l) });
     expect([s2.list(), logs.length, logs[0]]).toEqual([[], 1, expect.stringContaining("cannot be used")]);
+    // (Stage 13.0h) the parser quotes an unquoted value (a hook secret someone pasted without quotes): never in the log
+    writeFileSync(bad, String.raw`{"version": 1, "hooks": [{"secret": FAKEhook0secret0value0123}]}`);
+    new WebhookStore({ file: bad, log: (l) => logs.push(l) });
+    expect(logs[1]).toBe(`warning: ${bad} cannot be used (not valid JSON); no webhooks until the next change replaces it`);
     // malformed entries are dropped, good ones kept
     writeFileSync(bad, JSON.stringify({ version: 1, hooks: [{ id: "short" }, { id: "abcdefgh", secret: "s".repeat(32), name: "ok", kind: "generic", session: "3", createdAt: 1, count: 2 }, { id: "abcdefgi", secret: "s".repeat(32), name: "x", kind: "nope", session: "3" }] }));
     expect(new WebhookStore({ file: bad }).list()).toEqual([{ id: "abcdefgh", name: "ok", kind: "generic", session: "3", instructions: "", events: [], createdAt: 1, count: 2 }]);
