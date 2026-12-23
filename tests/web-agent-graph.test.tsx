@@ -130,9 +130,9 @@ describe("the agent map pane", () => {
       "settings.busyHint", "general.busyModeHint", "settings.foldActivityHint", "pip.suggest.follow", "trace.running", "delete.confirmBusy", "trash.lost"];
     const OLD = /작업 ?중|일하는 (중|곳|동안|세션들)|작업하는 중|진행 중인 작업/;
     // (Stage 12.9z) not a state word: a message is not run (rn.workingOn); the shortcut's sentence breaks after its condition;
-    // a to-do's progress keeps 진행 (todo.live.doing, todo.jobsRun)
+    // a to-do's progress keeps 진행 (todo.live.doing); (Stage 13.0b) the jobs not done, beside 실행 중: no state word
     expect([L.ko["rn.workingOn"], L.ko["keys.sendOther"].startsWith("실행 중에 반대 방식으로 보내기"), L.ko["trace.running"], L.ko["todo.live.doing"], L.ko["todo.jobsRun"]])
-      .toEqual(["처리 중인 메시지", true, "실행 중", "진행", "작업 {count}개 진행 중"]);
+      .toEqual(["처리 중인 메시지", true, "실행 중", "진행", "작업 {count}개 남음"]);
     expect([KO_RUN.filter((k) => L.ko[k].split("실행 중").length !== 2 || OLD.test(L.ko[k])), Object.keys(L.ko).filter((k) => OLD.test(L.ko[k]) && !(k in KO_KEEP)),
       Object.keys(KO_KEEP).filter((k) => !L.ko[k].includes(KO_KEEP[k]!)), ["ag.jobEnded", "ag.jobNotShown", "todo.jobOpen", "bg.title"].filter((k) => !L.ko[k].includes("작업")),
       ["en", "ja", "zh-CN"].map((l) => [L[l]["status.working"], L[l]["sa.status.working"], L[l]["ag.sum.working"], L[l]["trace.running"]])])

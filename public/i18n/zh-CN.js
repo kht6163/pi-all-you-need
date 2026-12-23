@@ -4882,9 +4882,9 @@
     "todo.jobOpen": "在 Work map 中查看此任务",
     "todo.jobNew": "新任务", // SHORT
     "todo.jobMore": "+{count}",
-    "todo.jobsRun": "{count} 个任务进行中",
+    "todo.jobsRun": "剩余 {count} 个任务",
     "todo.jobsDone": "{count} 个已完成",
-    "todo.jobsRunShort": "任务 {count} 进行",
+    "todo.jobsRunShort": "剩余任务 {count}",
     "todo.jobsDoneShort": "{count} 已完成",
     "todo.jobsNowWord": "当前",
     "todo.jobsNow": "当前 {name} {done}/{total}",

@@ -65,6 +65,8 @@
 .target.plain{ font:inherit; color:var(--fg-muted); }
 .tool summary .r{ flex:none; color:var(--fg-muted); white-space:nowrap; }
 .tool summary .r.bad{ color:var(--danger); }
+/* (Stage 13.0b) the working row right below says it: the state word for a screen reader only */
+.tool summary .r.r-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .meta{ font-size:12px; color:var(--fg-subtle); flex:none; }
 .count{ font:var(--fs-sm)/1 var(--font-mono); font-variant-numeric:tabular-nums; flex:none; }
 .count .add{ color:var(--success); } .count .del{ color:var(--danger); }

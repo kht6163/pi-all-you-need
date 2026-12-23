@@ -188,6 +188,15 @@ describe("jobs in the chat (Stage 12.3c, D625)", () => {
     expect(line()!.querySelector(".job-line-now")!.textContent).toBe(" · now Scroll follow 1/2");
     expect([line()!.querySelector(".job-line-long")!.textContent, line()!.getAttribute("aria-label")])
       .toEqual([`${tt("todo.jobsRun", { count: 1 })} · ${tt("todo.jobsDone", { count: 1 })}`, `1 job in progress · 1 done · now Scroll follow 1/2. ${tt("todo.jobOpen")}`]);
+    // (Stage 13.0b) beside a tool's 실행 중 / 実行中 / 运行中: the jobs not done (open, at work, blocked: jobs.ts jobLineOf) said
+    // without a state word (was 진행 중 / 進行中 / 进行中); en keeps "in progress"
+    const words: string[] = [];
+    for (const l of ["ko", "ja", "zh-CN"]) {
+      await act(async () => { await W.I18N.setLocale(l, { persist: false }); });
+      words.push([...line()!.querySelectorAll(".job-line-long, .job-line-short")].slice(0, 2).map((n) => n.textContent).join(" | "));
+    }
+    await act(async () => { W.I18N.setLocale("en", { persist: false }); });
+    expect(words).toEqual(["작업 1개 남음 · 1개 완료 | 작업 1 남음 · 1 완료", "作業 1 件残り · 1 件完了 | 作業 1 残り · 1 完了", "剩余 1 个任务 · 1 个已完成 | 剩余任务 1 · 1 已完成"]);
     await click(line()!);
     await W.waitFor(() => expect([agm.getState().open, agm.getState().job]).toEqual([true, "j1"]));
     await act(async () => { closeAgentMap(); });

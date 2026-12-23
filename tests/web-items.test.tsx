@@ -245,6 +245,21 @@ describe("folding cards", () => {
     const spins = (m: string | null) => [".tool[data-status=running] .st", ".tool-group[data-live=\"1\"] .tool-group-head .st", ".call[data-status=running] .cst"].map((s) => [s, cssValues(m, s, "animation").length ? cssValues(m, s, "animation") : cssValues(m, s.replace(/=(\w+)\]/, '="$1"]'), "animation")]);
     expect(spins(RM).map(([s, v]) => [s, (v as string[]).at(-1)])).toEqual(spins(null).map(([s]) => [s, "none"]));
     d.done();
+    // (Stage 13.0b) the working row right under a running tool says it ("Working… 0s"): the tool's word is for a screen
+    // reader only there; no working row right under it saying so — the session not streaming, compacting or retrying,
+    // a subagent's rows (liveShown(state)), another item between — the word shows
+    const { liveShown } = await import("../web/features/transcript/shown.ts");
+    const run = { type: "tool", id: "r", name: "bash", args: { command: "sleep 120" }, status: "running", output: "" };
+    const st = { busy: true, items: [{ type: "user", text: "go" }, run] };
+    const shown = (s: any, w?: Record<string, unknown>) => liveShown(s, w).items.map((x: any) => (x.type === "tool" ? `tool${x.liveBelow ? " below" : ""}` : x.type));
+    expect([shown(st, { active: true }), shown({ ...st, busy: false }, { active: true }), shown(st), shown(st, { active: true, compacting: true }), shown(st, { active: true, retry: { at: 1 } }),
+      shown({ ...st, items: [run, { type: "assistant", text: "so" }] }, { active: true }), shown({ ...st, items: [{ ...run, status: "done" }] }, { active: true })])
+      .toEqual([["user", "tool below", "working"], ["user", "tool"], ["user", "tool", "working"], ["user", "tool", "working"], ["user", "tool", "working"], ["tool", "assistant", "working"], ["tool", "working"]]);
+    const v = liveShown(st, { active: true });
+    const d3 = draw(v.items.map((x: any, i: number): [string, any] => [v.keys[i]!, x]).filter(([, x]) => x.type === "tool"));
+    const sr = d3.col.querySelector("summary > span.r")!;
+    expect([sr.className, sr.textContent, cssValues(null, ".tool summary .r.r-sr", "position"), cssValues(null, ".tool summary .r.r-sr", "clip-path")]).toEqual(["r r-sr", tt("trace.running"), ["absolute"], ["inset(50%)"]]);
+    d3.done();
   });
 
   test("reasoning says how long it thought; the message, answer and code block v2; action rows hover-only on a pointer, always on touch (Q6)", async () => {

@@ -19,6 +19,18 @@ export function withOpen(it: any, open: boolean): any {
   return n;
 }
 
+const underLine = new WeakMap<object, any>();
+/** (Stage 13.0b) A running tool the working row follows right below while that row says working (live.working): the
+ * same copy per item (its row's signature, as withOpen's) with `liveBelow` — its card leaves its own state word to that
+ * row on screen (items.tsx ToolView; a screen reader still hears it). */
+function withLiveBelow(it: any): any {
+  const c = underLine.get(it);
+  if (c) return c;
+  const n = { ...it, liveBelow: true };
+  underLine.set(it, n);
+  return n;
+}
+
 /** The live rows' items and keys; `working`: the working row's own fields (what it shows). */
 export function liveShown(state: any, working: Record<string, unknown> = {}): { items: any[]; keys: string[] } {
   if (!state || !Array.isArray(state.items)) return { items: [], keys: [] };
@@ -31,6 +43,9 @@ export function liveShown(state: any, working: Record<string, unknown> = {}): { 
   });
   if (state.busy || state.compacting) {
     const qi = items.findIndex((i) => i.queued), at = qi < 0 ? items.length : qi;
+    // (Stage 13.0b) the row says working (more.tsx liveLine: active, not compacting or retrying) right under a running tool
+    const above = items[at - 1];
+    if (working.active && !working.compacting && !working.retry && above?.type === "tool" && above.status === "running") items[at - 1] = withLiveBelow(above);
     items.splice(at, 0, { type: "working", ...working });
     keys.splice(at, 0, "working");
   }

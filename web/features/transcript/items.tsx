@@ -453,7 +453,8 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {sm.chip ? <span className="r">{sm.chip}</span> : null}
       {sm.count && (sm.count.add || sm.count.del) ? <span className="r num count">{sm.count.add ? <span className="add">+{sm.count.add}</span> : null}{sm.count.add && sm.count.del ? " " : null}{sm.count.del ? <span className="del">−{sm.count.del}</span> : null}</span> : null}
       {sm.badge ? <span className={`r badge ${sm.tone === "danger" ? "bad st-fail" : "st-q"}`}>{sm.badge}</span> : null}
-      {item.status === "running" ? <span className="r">{t("trace.running")}</span> : null}
+      {/* (Stage 13.0b) the working row right below says it ("Working… 0s"): the word for a screen reader only there */}
+      {item.status === "running" ? <span className={item.liveBelow ? "r r-sr" : "r"}>{t("trace.running")}</span> : null}
       {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded row says it has them */}
       {item.images > 0 ? <span className="img-count"><Icon name="image" /><span>{t("tool.images", { count: item.images })}</span></span> : null}
       <Icon name="chevron" cls="chev" />
