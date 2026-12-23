@@ -27,7 +27,7 @@
 # auth-token-H-U); without that file, gh's "no oauth token found" on stderr, exit 1. Without --no-refresh: exit 2 (the
 # server never asks gh to refresh a token), unless $GH_CONFIG_DIR/fake/old-gh is there: then it is a gh before 2.103,
 # which says "unknown flag: --no-refresh" (exit 1) to the flag and answers without it. $GH_CONFIG_DIR/fake/auth-sleep:
-# that many seconds first.
+# it sleeps that many seconds and gives nothing (as itself, exec: the reader kills gh alone, and no sleep is left behind).
 # With $GH_CONFIG_DIR a folder, every call first runs `git status` where it was started, then is recorded in $GH_CONFIG_DIR/gh.log: cwd, GH_HOST, GH_REPO,
 # GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte, and after that
 # byte (Stage 3.4j) whether GH_TOKEN / GITHUB_TOKEN / GH_ENTERPRISE_TOKEN came with it: "tok"/"" each, NUL-separated, ended
@@ -64,7 +64,7 @@ if [ "$1" = auth ] && [ "$2" = git-credential ] && [ "$#" = 3 ]; then
   exit 0
 fi
 if [ "$1" = auth ] && [ "$2" = token ] && [ "$3" = --hostname ]; then
-  if [ -f "$d/auth-sleep" ]; then sleep "$(cat "$d/auth-sleep")"; fi
+  if [ -f "$d/auth-sleep" ]; then exec sleep "$(cat "$d/auth-sleep")"; fi
   if [ -f "$d/old-gh" ]; then
     if [ "${@: -1}" = --no-refresh ]; then echo "unknown flag: --no-refresh" >&2; echo >&2; echo "Usage:  gh auth token [flags]" >&2; exit 1; fi
   elif [ "${@: -1}" != --no-refresh ]; then echo "fake gh: refresh asked" >&2; exit 2; fi
