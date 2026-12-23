@@ -302,7 +302,7 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     s.progress.nodes[0] = node("t1", "done", { note: "scanned" });
     s.workflows = [{ id: "wf1", name: "auth", status: "running", waves: { total: 1, current: 1 }, nodes: [{ id: "a", state: "failed", wave: 1, dependsOn: [], retryable: true }] }];
     const empty = { ...first, asked: undefined, decisions: [], timeline: [], earlier: 0, changes: { files: [], filesTotal: 0, commits: [] } };
-    const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
+    const a = api2({ "/api/sessions/5/work/todo%3At1": empty, "/api/sessions/5/feedback?key=todo%3At1": { items: [] }, "/api/sessions/5/work/wf%3Awf1%3Aa": empty, "/api/sessions/5/feedback?key=wf%3Awf1%3Aa": { items: [] }, "/api/sessions/5/work/todo%3At2": empty, "/api/sessions/5/feedback?key=todo%3At2": { items: [] } }, () => ({ ...SENT, key: "todo:t1", target: { kind: "me", sessionId: "5" }, delivery: "now", reopened: true }));
     await open(s);
     // (Stage 12.4b) t1 done: its chain's done head, folded until opened
     await act(async () => { $("#amap-map .amap-g-more")!.click(); });
@@ -328,6 +328,27 @@ describe("a Work map card's feedback (Stage 12.2g, D623)", () => {
     await submit();
     await waitFor(() => expect(a.posts.length).toBe(3));
     expect(a.posts[2]![1]).toMatchObject({ key: "wf:wf1:a", redo: true, tellParent: true, when: "pause" });
+    // (Stage 12.9w) my own step not at work (the session at rest): the line says at once, no [After the tool call | When
+    // its work ends] that would say otherwise; at work (the box open): the split shows, after the tool call first; at
+    // rest again: gone, and what it sends is the line's ("pause", the server's default: a receiver at rest takes it now)
+    await act(async () => { ($("#amap-map .amap-d-back") as HTMLButtonElement).click(); });
+    await settle(() => card("todo/t2").click());
+    await waitFor(() => expect($("#amap-map .amap-f")).not.toBeNull());
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, `${tt("ag.f.toMe")} · ${tt("ag.f.atNow")}`]);
+    await act(async () => { stores().session.setState({ busy: true }); });
+    expect([texts(".amap-f-seg button"), texts(".amap-f-seg button[aria-pressed=true]"), $(".amap-f-line")!.textContent]).toEqual([[tt("ag.f.pause"), tt("ag.f.after")], [tt("ag.f.pause")], `${tt("ag.f.toMe")} · ${tt("ag.f.atPause")}`]);
+    await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
+    await act(async () => { stores().session.setState({ busy: false }); });
+    expect([$(".amap-f-seg"), $(".amap-f-line")!.textContent]).toEqual([null, `${tt("ag.f.toMe")} · ${tt("ag.f.atNow")}`]);
+    // at work again: After the tool call first again (the earlier spell's choice not kept)
+    await act(async () => { stores().session.setState({ busy: true }); });
+    expect(texts(".amap-f-seg button[aria-pressed=true]")).toEqual([tt("ag.f.pause")]);
+    await act(async () => { $(".amap-f-seg [data-v=after]")!.click(); });
+    await act(async () => { stores().session.setState({ busy: false }); });
+    await type("now, please");
+    await submit();
+    await waitFor(() => expect(a.posts.length).toBe(4));
+    expect(a.posts[3]![1]).toMatchObject({ key: "todo:t2", text: "now, please", when: "pause" });
     await act(async () => { closeAgentMap(); });
   });
 

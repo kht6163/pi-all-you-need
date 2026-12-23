@@ -1,7 +1,8 @@
 // A Work map card's feedback box (Stage 12.2g, D623 — the page's side; design 12.2 §3.4 "입력", §4.2–§4.4), at the foot
 // of its detail (Detail.tsx), a lazy chunk of its own. "Feedback on <id>": the words (FEEDBACK_MAX), one line saying who
-// gets them and when ("<name> · after its current tool call" — at work; at once, in a new turn — at rest), at work
-// [At the next pause | When its work ends] (when "pause": a steer, "after": a followUp), "Tell the main agent too"
+// gets them and when ("<name> · after its current tool call" — at work; at once, in a new turn — at rest), at work only
+// [At the next pause | When its work ends] (when "pause": a steer, "after": a followUp; Stage 12.9w: at rest no split —
+// it said a pause under a line saying at once — and "pause" sent, the server's default), "Tell the main agent too"
 // (handed work only; on by default, a person's decision 2026-12-14 — its answer goes to this session's agent too), and
 // Send. An ended node: [Redo | Opinion only], Redo first (a person's decision: the node reopens and its owner works on it
 // again in its session); a workflow's node, a dropped step: Redo only (the server takes nothing else). A decision's
@@ -47,7 +48,7 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
   const busy = useStore(stores().session, (s) => !!s.busy);
   const f = boxFacts(target, busy);
   const [text, setText] = useState("");
-  const [when, setWhen] = useState<"pause" | "after">("pause");
+  const [whenAtWork, setWhen] = useState<"pause" | "after">("pause");
   const [redo, setRedo] = useState(true);
   const [tell, setTell] = useState(true);
   const [sending, setSending] = useState(false);
@@ -55,6 +56,8 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
   const box = useRef<HTMLTextAreaElement | null>(null);
   // another card: a clean box
   useEffect(() => { setText(""); setErr(null); setWhen("pause"); setRedo(true); setTell(true); }, [key]);
+  // (Stage 12.9w) at rest the split is gone: at work again (the box open) it shows After the tool call first
+  useEffect(() => { if (!f.atWork) setWhen("pause"); }, [f.atWork]);
   // a decision's "Quote in feedback": its words as a quote at the box's end (taken once: the store keeps no words after)
   const quote = useStore(agm, (s) => s.quote);
   useEffect(() => {
@@ -67,10 +70,12 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
   }, [quote, key]);
 
   const to = f.name ? t("ag.f.to", { name: f.name }) : target.mine ? t("ag.f.toMe") : "";
-  const at = f.ended ? t(redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? t(when === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : t("ag.f.atNow");
+  const at = f.ended ? t(redo || !f.opinion ? "ag.f.atRedo" : "ag.f.atOpinion") : f.atWork ? t(whenAtWork === "pause" ? "ag.f.atPause" : "ag.f.atAfter") : t("ag.f.atNow");
   const send = async (main: boolean) => {
     const words = text.trim();
     if (!words || sending || !parent) return;
+    // (Stage 12.9w) the split's choice only while it shows (not ended, at work)
+    const when = !f.ended && f.atWork ? whenAtWork : "pause";
     const body: Record<string, unknown> = { key, text: words, when, ...(target.mine ? {} : { tellParent: tell }), ...(f.ended && !main ? { redo: redo || !f.opinion } : {}), ...(main ? { to: "main" } : {}) };
     const slot = `feedback:${parent}`;
     body.requestId = sendIdFor(storage(), slot, sendFingerprint(["feedback", key, words, when, body.redo ?? null, body.tellParent ?? null, main]), () => page.uuid() ?? crypto.randomUUID());
@@ -109,12 +114,12 @@ export function FeedbackBox({ target, parent, onSent }: { target: DetailTarget; 
           ) : null}
           {redo || !f.opinion ? <p className="amap-f-warn">{t("ag.f.redoWarn")}</p> : null}
         </>
-      ) : (
+      ) : f.atWork ? (
         <div className="amap-seg amap-f-seg" role="group" aria-label={t("ag.f.whenLabel")}>
-          <button type="button" className={when === "pause" ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={when === "pause"} data-v="pause" onClick={() => setWhen("pause")}>{t("ag.f.pause")}</button>
-          <button type="button" className={when === "after" ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={when === "after"} data-v="after" onClick={() => setWhen("after")}>{t("ag.f.after")}</button>
+          <button type="button" className={whenAtWork === "pause" ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={whenAtWork === "pause"} data-v="pause" onClick={() => setWhen("pause")}>{t("ag.f.pause")}</button>
+          <button type="button" className={whenAtWork === "after" ? "amap-seg-b amap-seg-b--on" : "amap-seg-b"} aria-pressed={whenAtWork === "after"} data-v="after" onClick={() => setWhen("after")}>{t("ag.f.after")}</button>
         </div>
-      )}
+      ) : null}
       <div className="amap-f-row">
         {target.mine ? null : <label className="amap-f-tell"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />{t("ag.f.tell")}</label>}
         <button type="submit" className="btn btn-primary amap-f-send" disabled={sending || !text.trim()}>{t(f.ended && (redo || !f.opinion) ? "ag.f.sendRedo" : "ag.f.send")}</button>
