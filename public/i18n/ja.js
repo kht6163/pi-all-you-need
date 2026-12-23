@@ -111,7 +111,7 @@
     "ag.openTitle": "このセッションのやることとエージェントを Work map で見ます",
     "ag.viewList": "リスト",
     "ag.viewGraph": "グラフ",
-    "ag.follow": "作業中へ移動",
+    "ag.follow": "実行中へ移動",
     "ag.close": "閉じる",
     "ag.wave": "ウェーブ {n}",
     "ag.bgWaits": "バックグラウンド処理を待機中",
@@ -133,7 +133,7 @@
     "ag.aOwner": "委任: {name}",
     "ag.aWaits": "待ち: {ids}",
     "ag.sumLabel": "状態別",
-    "ag.sum.working": "作業中 {count}",
+    "ag.sum.working": "実行中 {count}",
     "ag.sum.queued": "順番待ち {count}",
     "ag.sum.check": "要確認 {count}",
     "ag.sum.blocked": "ブロック {count}",
@@ -141,8 +141,8 @@
     "ag.sum.fbAnswers": "フィードバック回答 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "アイコンの意味",
-    "ag.lg.working": "作業中",
-    "ag.lg.d.working": "進行中・委任中 — 点滅は今作業中",
+    "ag.lg.working": "実行中",
+    "ag.lg.d.working": "進行中・委任中 — 点滅は今実行中",
     "ag.lg.d.queued": "同じエージェントに先のタスクがある",
     "ag.lg.d.waiting": "前のタスクが終わるのを待っている",
     "ag.lg.d.check": "完了の報告あり — 確認する番",
@@ -152,7 +152,7 @@
     "ag.lg.d.dropped": "計画から外した",
     "ag.lg.note": "カード・行にマウスを乗せると言葉が見え、スクリーンリーダーは常に言葉を読みます。",
     "ag.lg.ok": "わかりました", // SHORT
-    "ag.nowTitle": "いま作業中 · {count}",
+    "ag.nowTitle": "いま実行中 · {count}",
     "ag.nowQueued": "順番待ち {count}",
     "ag.b.files": "ファイル {count}",
     "ag.b.commits": "コミット {count}",
@@ -182,7 +182,7 @@
     "ag.d.k.output": "結果",
     "ag.d.k.answer": "ユーザーの回答",
     "ag.d.quote": "フィードバックに引用",
-    "ag.d.timeline": "進行記録",
+    "ag.d.timeline": "実行履歴",
     "ag.d.times": "{tool} ×{count}",
     "ag.d.noCalls": "まだツール呼び出しはありません。",
     "ag.d.earlier": "それ以前の呼び出し {count} 件",
@@ -5258,7 +5258,7 @@
     "wf.status.cancelled": "キャンセル済み", // SHORT
     "wf.state.pending": "待機", // SHORT
     "wf.state.queued": "順番待ち", // SHORT
-    "wf.state.running": "作業中", // SHORT
+    "wf.state.running": "実行中", // SHORT
     "wf.state.held": "保留", // SHORT
     "wf.state.completed": "完了", // SHORT
     "wf.state.failed": "失敗", // SHORT
@@ -5267,7 +5267,7 @@
     "wf.state.skipped": "スキップ", // SHORT
     "wf.wave": "段階 {current}/{total}",
     "wf.done": "{done}/{total} 完了",
-    "wf.running": "{count} 件作業中",
+    "wf.running": "{count} 件実行中",
     "wf.failed": "{count} 件失敗",
     "wf.needs": "{ids} を待っています",
     "wf.waiting": "{time} 待機",
@@ -5285,7 +5285,7 @@
     "wf.less": "少なく表示",
     "wf.showAll": "すべてのノードを表示",
     "wf.cancelTitle": "ワークフロー {name} をキャンセルしますか？",
-    "wf.cancelBody": "作業中のノード {count} 件が止まります。終わったノードの結果は残ります。エージェントは報告を 1 回受け取ります。",
+    "wf.cancelBody": "実行中のノード {count} 件が止まります。終わったノードの結果は残ります。エージェントは報告を 1 回受け取ります。",
     "wf.cancelOk": "実行をキャンセル", // SHORT
     "wf.keep": "そのままにする", // SHORT
     "wf.retryFailedMsg": "再試行できませんでした: {error}",

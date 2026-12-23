@@ -91,18 +91,19 @@ describe("the agent map pane", () => {
     // (Stage 12.9t) a job head's "n/m done": the run head's word (wf.done), not the waves' (ag.wave: a run's level heads);
     // English as it was
     expect(["en", "ja", "ko", "zh-CN"].map((l) => [l, L[l]["ag.jobSteps"], L[l]["wf.done"].includes(L[l]["ag.jobSteps"]), L[l]["ag.wave"].includes(L[l]["ag.jobSteps"])]))
-      .toEqual([["en", "steps", false, false], ["ja", "完了", true, false], ["ko", "완료", true, false], ["zh-CN", "完成", true, false]]);
+      .toEqual([["en", "steps", false, false], ["ja", "完了", true, false], ["ko", "완료", true, false], ["zh-CN", "已完成", true, false]]);
     // (Stage 12.9u, D667 supplement) the detail's timeline head is not one letter off the To-do band (ko 한 일 / 할 일,
     // ja やったこと / やること); the split button's first half says when: after the tool call (ag.f.atPause under it)
-    const TL = { ja: ["進行記録", "ツール呼び出しの後で"], ko: ["진행 기록", "도구 호출 뒤에"], "zh-CN": ["进展记录", "工具调用之后"] } as Record<string, string[]>;
+    // (Stage 12.9v) ja 実行履歴, zh-CN 执行记录 (12.9u's 進行記録 / 进展记录 read as a progress note)
+    const TL = { ja: ["実行履歴", "ツール呼び出しの後で"], ko: ["진행 기록", "도구 호출 뒤에"], "zh-CN": ["执行记录", "工具调用之后"] } as Record<string, string[]>;
     expect(Object.keys(TL).map((l) => [l, L[l]["ag.d.timeline"], L[l]["ag.f.pause"], L[l]["ag.d.timeline"].includes(L[l]["ag.todo"]) || L[l]["ag.todo"].includes(L[l]["ag.d.timeline"])]))
       .toEqual(Object.keys(TL).map((l) => [l, ...TL[l], false]));
     // (Stage 12.9u) one word for one idea in the map's own keys (the record .wt/notes/12.9/amap-fix6.md has the table):
     // a job (the shared todo.job* word), one piece of work (Tasks, Chain), handed (the shared todo.live.delegated word) and
     // working (ag.sum.working's word); a job, a piece of work and the To-do are three different words
     const W8 = {
-      ja: { job: "作業", item: "タスク", handed: "委任", working: "作業中" }, ko: { job: "작업", item: "일", handed: "맡", working: "일하는" },
-      "zh-CN": { job: "任务", item: "工作", handed: "委派", working: "工作中" },
+      ja: { job: "作業", item: "タスク", handed: "委任", working: "実行中" }, ko: { job: "작업", item: "일", handed: "맡", working: "일하는" },
+      "zh-CN": { job: "任务", item: "工作", handed: "委派", working: "运行中" },
     } as Record<string, Record<string, string>>;
     const ITEM = ["ag.tasks", "ag.chain", "ag.tasksHint", "ag.lg.d.queued", "ag.lg.d.waiting", "ag.f.atAfter", "ag.f.after", "ag.d.asked"];
     const words = (l: string) => {
@@ -114,6 +115,20 @@ describe("the agent map pane", () => {
     };
     expect(Object.keys(W8).map(words)).toEqual(Object.keys(W8).map((l) => [l, [], [], [], [], [], [], []]));
     expect(["ag.follow", "ag.nowTitle", "ag.lg.d.working"].map((k) => L.ko[k].includes("작업") || (k !== "ag.follow" && !L.ko[k].includes("일하는 중")))).toEqual([false, false, false]);
+    // (Stage 12.9v) the shared words too (a person's decision: the workflow card's state words change with them; the
+    // background tasks' name bg.title and en.js stay): a workflow's running is ko 실행 중, ja 実行中, zh-CN 运行中 — not the
+    // job word (ko 작업, ja 作業) nor zh-CN's piece of work (工作); ja·zh-CN's map working keys say the same word (W8 above)
+    const RUN = { ko: "실행 중", ja: "実行中", "zh-CN": "运行中" } as Record<string, string>;
+    const NOT = { ko: ["작업"], ja: ["作業", "タスク"], "zh-CN": ["任务", "工作"] } as Record<string, string[]>;
+    expect(Object.keys(RUN).map((l) => [l, ["wf.state.running", "wf.running", "wf.cancelBody"].filter((k) => !L[l][k].includes(RUN[l]) || NOT[l]!.some((w) => L[l][k].includes(w)))]))
+      .toEqual(Object.keys(RUN).map((l) => [l, []]));
+    expect(["en", "ja", "ko", "zh-CN"].map((l) => [L[l]["bg.title"], L[l]["wf.state.running"]])).toEqual([["Background tasks", "running"], ["バックグラウンドタスク", "実行中"], ["백그라운드 작업", "실행 중"], ["后台任务", "运行中"]]);
+    // zh-CN: done is 已完成 (todo.live.done's), never a bare 完成 in the map's words; handed is 委派 (todo.live.delegated's,
+    // 8 keys against 交给's 2 labels) — the planned owner (todo.byPlanned, the to-do panel's too) and a refusal's words.
+    // (完成 as the verb "finish" stays: ag.lg.d.waiting 等待…完成, ag.lg.d.check 已报告完成)
+    const zh = L["zh-CN"], MAPKEYS = Object.keys(zh).filter((k) => (k.startsWith("ag.") || k.startsWith("wf.") || k.startsWith("todo.") || k.startsWith("err.feedback")) && !["ag.lg.d.waiting", "ag.lg.d.check"].includes(k));
+    expect([MAPKEYS.filter((k) => /(?<!已)完成/.test(zh[k])), MAPKEYS.filter((k) => /交给|交办|交付/.test(zh[k])), ["todo.byPlanned", "err.feedback_workflow_run", "agy.run.task", "todo.live.delegated", "ag.aOwner"].filter((k) => !zh[k].includes("委派"))])
+      .toEqual([[], [], []]);
     expect([btn.getAttribute("aria-label"), btn.querySelector(".amap-btn-t")?.textContent, !!btn.querySelector("svg.i")]).toEqual(["Work map", "Work map", true]);
     // open steps: it opens by itself, the focus stays where it was; the column on #app, the edge a separator
     const s = mapState();

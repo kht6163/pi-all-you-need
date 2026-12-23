@@ -5286,7 +5286,7 @@
     "wf.status.cancelled": "취소됨", // SHORT
     "wf.state.pending": "대기", // SHORT
     "wf.state.queued": "순서 대기", // SHORT
-    "wf.state.running": "작업 중", // SHORT
+    "wf.state.running": "실행 중", // SHORT
     "wf.state.held": "보류", // SHORT
     "wf.state.completed": "완료", // SHORT
     "wf.state.failed": "실패", // SHORT
@@ -5295,7 +5295,7 @@
     "wf.state.skipped": "건너뜀", // SHORT
     "wf.wave": "단계 {current}/{total}",
     "wf.done": "{done}/{total} 완료",
-    "wf.running": "{count}개 작업 중",
+    "wf.running": "{count}개 실행 중",
     "wf.failed": "{count}개 실패",
     "wf.needs": "{ids} 기다리는 중",
     "wf.waiting": "{time} 기다림",
@@ -5313,7 +5313,7 @@
     "wf.less": "덜 보기",
     "wf.showAll": "모든 노드 보기",
     "wf.cancelTitle": "워크플로 {name}을(를) 취소할까요?",
-    "wf.cancelBody": "작업 중인 노드 {count}개가 멈춰요. 끝난 노드의 결과는 남아요. 에이전트는 보고를 한 번 받아요.",
+    "wf.cancelBody": "실행 중인 노드 {count}개가 멈춰요. 끝난 노드의 결과는 남아요. 에이전트는 보고를 한 번 받아요.",
     "wf.cancelOk": "실행 취소", // SHORT
     "wf.keep": "그대로 두기", // SHORT
     "wf.retryFailedMsg": "다시 하지 못했어요: {error}",

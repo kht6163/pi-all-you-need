@@ -112,7 +112,7 @@
     "ag.openTitle": "在 Work map 中查看此会话的待办和智能体",
     "ag.viewList": "列表",
     "ag.viewGraph": "图",
-    "ag.follow": "跳到工作中",
+    "ag.follow": "跳到运行中",
     "ag.close": "关闭",
     "ag.wave": "第 {n} 波",
     "ag.bgWaits": "等待其后台任务",
@@ -134,7 +134,7 @@
     "ag.aOwner": "委派给 {name}",
     "ag.aWaits": "等待 {ids}",
     "ag.sumLabel": "按状态",
-    "ag.sum.working": "工作中 {count}",
+    "ag.sum.working": "运行中 {count}",
     "ag.sum.queued": "等待轮次 {count}",
     "ag.sum.check": "待检查 {count}",
     "ag.sum.blocked": "受阻 {count}",
@@ -142,8 +142,8 @@
     "ag.sum.fbAnswers": "反馈答复 {count}",
     // (Stage 12.4d, D635) the icons' legend: ? at the summary's end, the first-use line
     "ag.lg.title": "图标含义",
-    "ag.lg.working": "工作中",
-    "ag.lg.d.working": "进行中·已委派 — 闪烁表示当前工作中",
+    "ag.lg.working": "运行中",
+    "ag.lg.d.working": "进行中·已委派 — 闪烁表示当前运行中",
     "ag.lg.d.queued": "同一代理前面还有工作",
     "ag.lg.d.waiting": "等待前面的工作完成",
     "ag.lg.d.check": "已报告完成 — 该你查看",
@@ -153,7 +153,7 @@
     "ag.lg.d.dropped": "已从计划中移除",
     "ag.lg.note": "鼠标悬停在卡片或行上可看到文字;屏幕阅读器始终会读出文字。",
     "ag.lg.ok": "知道了", // SHORT
-    "ag.nowTitle": "当前工作中 · {count}",
+    "ag.nowTitle": "当前运行中 · {count}",
     "ag.nowQueued": "等待 {count}",
     "ag.b.files": "文件 {count}",
     "ag.b.commits": "提交 {count}",
@@ -163,7 +163,7 @@
     "ag.jobEnded": "已结束的任务 {count}",
     "ag.jobGo": "在对话中查看 ↗",
     "ag.jobLast": "最后 {time}",
-    "ag.jobSteps": "完成",
+    "ag.jobSteps": "已完成",
     "ag.jobArchived": "已归档",
     "ag.jobNotShown": "在对话中找不到开启此任务的消息",
     // (Stage 12.2f) a card's detail in the pane
@@ -183,7 +183,7 @@
     "ag.d.k.output": "结果",
     "ag.d.k.answer": "用户的回答",
     "ag.d.quote": "引用到反馈",
-    "ag.d.timeline": "进展记录",
+    "ag.d.timeline": "执行记录",
     "ag.d.times": "{tool} ×{count}",
     "ag.d.noCalls": "还没有工具调用。",
     "ag.d.earlier": "更早的调用 {count} 个",
@@ -259,7 +259,7 @@
     "agy.run.close": "关闭", // SHORT
     "agy.run.stop": "停止", // SHORT
     "agy.run.raw": "原始输出", // SHORT
-    "agy.run.task": "交给它的任务",
+    "agy.run.task": "委派给它的任务",
     "agy.run.steps": "步骤",
     "agy.run.earlier": "显示前面 {count} 个步骤",
     "agy.run.loading": "加载中…",
@@ -3783,7 +3783,7 @@
     "err.feedback_text_required": "请先填写反馈内容",
     "err.feedback_too_long": "反馈最多 {max} 个字符",
     "err.feedback_too_many": "有 {max} 条反馈在等待答复 — 请先等待答复",
-    "err.feedback_workflow_run": "该步骤交给了整个工作流 {name} — 请发给主代理",
+    "err.feedback_workflow_run": "该步骤已委派给整个工作流 {name} — 请发给主代理",
     "err.node_has_dependents": "后面的节点已经使用了这个结果",
     "err.schedule_text_required": "请在时间后写上要发给代理的消息",
     "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
@@ -4869,7 +4869,7 @@
     "todo.live.blocked": "受阻",
     "todo.live.dropped": "已移除",
     "todo.byMe": "我",
-    "todo.byPlanned": "将交给 {name}",
+    "todo.byPlanned": "将委派给 {name}",
     "todo.done": "{done}/{total} 已完成",
     "todo.handed": "已委派 {count}",
     "todo.check": "待核对 {count}",
@@ -4883,7 +4883,7 @@
     "todo.jobsRun": "{count} 个任务进行中",
     "todo.jobsDone": "{count} 个已完成",
     "todo.jobsRunShort": "任务 {count} 进行",
-    "todo.jobsDoneShort": "{count} 完成",
+    "todo.jobsDoneShort": "{count} 已完成",
     "todo.jobsNowWord": "当前",
     "todo.jobsNow": "当前 {name} {done}/{total}",
 
@@ -5259,16 +5259,16 @@
     "wf.status.cancelled": "已取消", // SHORT
     "wf.state.pending": "等待中", // SHORT
     "wf.state.queued": "排队", // SHORT
-    "wf.state.running": "工作中", // SHORT
+    "wf.state.running": "运行中", // SHORT
     "wf.state.held": "已搁置", // SHORT
-    "wf.state.completed": "完成", // SHORT
+    "wf.state.completed": "已完成", // SHORT
     "wf.state.failed": "失败", // SHORT
     "wf.state.stopped": "已停止", // SHORT
     "wf.state.cancelled": "已取消", // SHORT
     "wf.state.skipped": "已跳过", // SHORT
     "wf.wave": "阶段 {current}/{total}",
-    "wf.done": "{done}/{total} 完成",
-    "wf.running": "{count} 个工作中",
+    "wf.done": "{done}/{total} 已完成",
+    "wf.running": "{count} 个运行中",
     "wf.failed": "{count} 个失败",
     "wf.needs": "等待 {ids}",
     "wf.waiting": "已等待 {time}",
@@ -5286,7 +5286,7 @@
     "wf.less": "收起",
     "wf.showAll": "显示全部节点",
     "wf.cancelTitle": "取消工作流 {name}？",
-    "wf.cancelBody": "{count} 个工作中的节点会停止；已完成的节点保留结果。代理会收到一份报告。",
+    "wf.cancelBody": "{count} 个运行中的节点会停止；已完成的节点保留结果。代理会收到一份报告。",
     "wf.cancelOk": "取消运行", // SHORT
     "wf.keep": "保留", // SHORT
     "wf.retryFailedMsg": "无法重试：{error}",
