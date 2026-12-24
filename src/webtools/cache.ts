@@ -8,7 +8,7 @@ import { WEBTOOLS_LIMITS } from "./limits.ts";
 export type CacheLimits = Record<"cacheMs" | "cacheChars" | "entryChars" | "failRepeat" | "failWindowMs", number>;
 
 export class WebCache<V extends { markdown: string }> {
-  readonly #entries = new Map<string, { v: V; at: number }>();
+  readonly #entries = new Map<string, { v: V; at: number; ms: number }>();
   readonly #aliases = new Map<string, string>();
   readonly #fails = new Map<string, { text: string; times: number[] }>();
   #chars = 0;
@@ -19,16 +19,16 @@ export class WebCache<V extends { markdown: string }> {
     const k = this.#entries.has(key) ? key : this.#aliases.get(key);
     const e = k === undefined ? undefined : this.#entries.get(k);
     if (!e || k === undefined) return undefined;
-    if (this.now() - e.at > this.L.cacheMs) { this.#drop(k); return undefined; }
+    if (this.now() - e.at > e.ms) { this.#drop(k); return undefined; }
     this.#entries.delete(k);
     this.#entries.set(k, e);
     return e.v;
   }
-  /** Keeps `v` under `key`, `aliases` pointing at it (too large for an entry: not kept). */
-  set(key: string, v: V, aliases: readonly string[] = []): void {
+  /** Keeps `v` under `key` for `ms`, `aliases` pointing at it (too large for an entry: not kept). */
+  set(key: string, v: V, aliases: readonly string[] = [], ms = this.L.cacheMs): void {
     if (v.markdown.length > this.L.entryChars) return;
     if (this.#entries.has(key)) this.#drop(key);
-    this.#entries.set(key, { v, at: this.now() });
+    this.#entries.set(key, { v, at: this.now(), ms });
     this.#chars += v.markdown.length;
     for (const a of aliases) if (a !== key) this.#aliases.set(a, key);
     for (const [k] of this.#entries) {

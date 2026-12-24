@@ -58,7 +58,7 @@ beforeAll(() => {
         case "/long": return new Response(Array.from({ length: 60 }, (_, i) => `## Part ${i}\n\n${"word ".repeat(40)}`).join("\n\n"), { headers: { "content-type": "text/markdown" } });
         case "/spa": return new Response(`<html><body><div id="root"></div><script>${"x".repeat(100)}</script></body></html>`, { headers: { "content-type": "text/html" } });
         case "/spa-404": return new Response(`<html><body><div id="root"></div><script>${"x".repeat(100)}</script></body></html>`, { status: 404, headers: { "content-type": "text/html" } });
-        case "/429": return new Response("slow down", { status: 429, headers: { "content-type": "text/plain" } });
+        case "/429": case "/503": return new Response(`body ${hits[u.pathname]} `.repeat(400), { status: Number(u.pathname.slice(1)), headers: { "content-type": "text/plain" } });
         case "/cf": return new Response("<html><head><title>Just a moment...</title></head><body><p>Checking your browser</p></body></html>", { status: 403, headers: { "content-type": "text/html", "cf-mitigated": "challenge" } });
         case "/404": return new Response("<html><body><p>Not here</p></body></html>", { status: 404, headers: { "content-type": "text/html" } });
       }
@@ -189,19 +189,28 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect(b.text).toContain(`chars="${end}-`);
     expect(b.text.split("\n")[1]).toMatch(/^(## Part \d+|word word)/); // (a paragraph's start: cut at an empty line)
     expect(hits["/long"]).toBe(before + 1);
-    // (13.2e) what may pass is not kept: a 429, a 5xx, a page the renderer could not draw now; a 404 is
-    const twice = async (p: string, more: object = {}) => {
-      const n = hits[p] ?? 0;
-      const texts: string[] = [];
-      for (let i = 0; i < 2; i++) texts.push((await webFetch({ url: at(p) }, deps({ cache, ...more }))).text);
-      return { fetched: hits[p]! - n, texts };
-    };
-    expect([(await twice("/404")).fetched, (await twice("/429")).fetched, (await twice("/500")).fetched, (await twice("/spa")).fetched]).toEqual([1, 2, 2, 2]);
+    // (13.2p) what may pass (a 429, a 5xx, a page the renderer could not draw now) is kept for a minute: asked again and
+    // read on from the same body, fetched anew after it; a 404 and a page that came are kept 15 minutes
+    let now = 1_000_000;
+    const MIN = 60_000;
+    for (const [p, ms] of [["/429", MIN], ["/503", MIN], ["/spa", MIN], ["/404", 15 * MIN], ["/md", 15 * MIN]] as const) {
+      const c = new WebCache<WebPage>(() => now), n = hits[p] ?? 0;
+      const get = async (offset = 0) => (await webFetch({ url: at(p), offset, limit: 1000 }, deps({ cache: c }))).text;
+      const first = await get();
+      now += ms;
+      const same = [await get(), await get()], within = hits[p]! - n;
+      if (p === "/429" || p === "/503") expect(await get(1000)).toContain(`body ${n + 1} `); // (each answer's body names its number)
+      now += 1;
+      await get();
+      expect([p, same.every((t) => t === first), within, hits[p]! - n]).toEqual([p, true, 1, 2]);
+    }
     for (const [e, said] of [[new RenderUnavailable("the renderer is busy"), "rendering is unavailable: the renderer is busy."], [new WebFailure("rendering timed out"), "rendering failed: rendering timed out"]] as const) {
       let calls = 0;
       const render = async (u: URL) => { if (!calls++) throw e; return { html: `<article><p>${"drawn text ".repeat(50)}</p></article>`, finalUrl: u.toString() }; };
-      const got = await twice("/spa", { cache: new WebCache<WebPage>(), render });
-      expect([got.texts[0]!.includes(said), got.texts[1]!.includes("drawn text")]).toEqual([true, true]);
+      const d = deps({ cache: new WebCache<WebPage>(() => now), render });
+      const texts: string[] = [];
+      for (const later of [0, MIN, 1]) { now += later; texts.push((await webFetch({ url: at("/spa") }, d)).text); }
+      expect([texts[0]!.includes(said), texts[1] === texts[0], texts[2]!.includes("drawn text"), calls]).toEqual([true, true, true, 2]);
     }
     const past = await webFetch({ url: at("/long"), offset: 10_000_000 }, deps({ cache }));
     expect(past.text).toMatch(/^No more: the page has \d+ characters/);

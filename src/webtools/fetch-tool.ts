@@ -59,7 +59,7 @@ export type WebPage = {
   notes: string[];
   /** (an HTML page from HTTP) needsRender's answer. */
   need?: RenderNeed;
-  /** (Stage 13.2e) Rendering could not be done now: the page is not kept in the cache, so the next call tries again. */
+  /** (Stage 13.2e) Rendering could not be done now: the page is kept for a short time only (WEBTOOLS_LIMITS.passingMs). */
   unrendered?: true;
 };
 /** What the renderer gives for a URL: the page's HTML after its JavaScript ran, and the URL it ended at. */
@@ -193,9 +193,11 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
       } finally { fetches.give(); }
       // masked whole, before any part is cut (no marker split: src/fence.ts 5.9m)
       page = { ...page, markdown: maskAll(page.markdown), ...(page.title ? { title: maskAll(page.title) } : {}) };
-      // (Stage 13.2e) not kept: what may pass (429, 5xx, not rendered now); a rendered page's final URL is the page's own
+      // (Stage 13.2p) what may pass (429, 5xx, not rendered now) is kept a minute: a model that asks again and again, or
+      // reads the next part, does not send a request each time. (13.2e) A rendered page's final URL is the page's own
       // word, so it never answers for that URL. (the key as it is now: the switch may have changed since)
-      if (page.status !== 429 && page.status < 500 && !page.unrendered) cache.set(keyOf(url.toString()), page, page.via === "render" ? [] : [keyOf(page.finalUrl)]);
+      const passing = page.status === 429 || page.status >= 500 || page.unrendered;
+      cache.set(keyOf(url.toString()), page, page.via === "render" ? [] : [keyOf(page.finalUrl)], passing ? WEBTOOLS_LIMITS.passingMs : undefined);
     } catch (e) {
       const text = e instanceof WebFailure ? e.message : `web_fetch failed: ${errLine(e, 200)}`;
       if (!signal?.aborted) cache.failed(key, text);
