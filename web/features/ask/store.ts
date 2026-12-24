@@ -15,7 +15,7 @@ import { page } from "../../core/page-ref.ts";
 import { askAnswers, askDraft, askKept, askOther, askPick, askReady, askStoreDrop, askStorePrune, askStoreRead, askStoreWrite } from "../../lib/ask.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 
-export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
+export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[] };
 /** `auto` (Stage 10.6m): the turn's source when no person started it (src/ask.ts ASK_AUTO), shown above the questions. */
 export type AskCardData = { id: string; callId?: string; questions: AskQuestion[]; auto?: string };
 export type AskDraft = { picked: string[][]; other: string[] };

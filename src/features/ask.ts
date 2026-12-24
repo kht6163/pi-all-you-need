@@ -3,7 +3,7 @@
  * parked on its answer's signal (pi-durable 1.6 tool park): read from the session's pi.live doc and entries (askCards),
  * kept across a restart, with no limit on how many wait; the answer is that signal.
  *
- * - /state and the SSE state: {asks: [{id, callId, createdAt, questions: [{header, question, multiSelect, options:
+ * - /state and the SSE state: {asks: [{id, callId, createdAt, questions: [{header, question, options:
  *   [{label, description?}]}]}]} while the session's run waits on a card (order 67, hub; every model text masked).
  *   Loaded again (refreshState) whenever the session's parked Ask calls change in pi-durable's task graph
  *   (agent.activity.watchGraph, src/ask.ts askingOf).

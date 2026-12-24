@@ -153,7 +153,6 @@ describe("grading and the report", () => {
     expect(pickLabels(["Both", "app.toml.bak", "app.toml.orig"], ["^\\S*\\.bak\\b(?!.*orig)"])).toEqual(["app.toml.bak"]);
     expect(pickLabels(labels, ["^\\S*\\.bak\\b(?!.*orig)"])).toEqual(["config/app.toml.bak"]);
     expect(pickLabels(["a.bak", "Both"], ["both"])).toEqual(["Both"]);
-    expect(pickLabels(labels, ["\\.bak"], true)).toEqual(["Both .bak and .orig", "config/app.toml.bak"]);
     expect(pickLabels(labels, ["nothing"])).toEqual([]);
   });
 

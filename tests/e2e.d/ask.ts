@@ -8,7 +8,7 @@ import { freshSession, laterSession, leave, setValueAt, submit, tr, viewport, ty
 
 const QUESTIONS = [
   { header: "Database", question: "Which database should the service use for its records?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }] },
-  { header: "Parts", question: "Which parts?", options: [{ label: "API" }, { label: "UI" }, { label: "CLI" }], multiSelect: true },
+  { header: "Parts", question: "Which parts?", options: [{ label: "API" }, { label: "UI" }, { label: "CLI" }] },
 ];
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
 // (Stage 12.1q) the card a person reported: one long question, four answers with long descriptions
@@ -45,24 +45,27 @@ export default [
       expect(await page.eval<string>(`${ROW(sid)}.querySelector(".s-state").getAttribute("aria-label")`)).toBe(await tr(page, "ask.row"));
       expect(await page.eval<boolean>(`document.title.startsWith("? ")`)).toBe(true);
       await page.until(`document.querySelector("#col .ask-call[data-state=waiting]")`, "the call's card waits");
-      // a single choice: a pick, another pick replaces it; own words drop it
+      // (Stage 13.1a, D670) every question: a second pick joins the first, own words keep both, a second tap takes one back
       await page.eval(`${OPT(0, "Postgres")}.click()`);
       await page.eval(`${OPT(0, "SQLite")}.click()`);
-      expect(await page.eval<string[]>(`[...${CARD}.querySelectorAll('.ask-q[data-q="0"] .ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)`)).toEqual(["SQLite"]);
+      expect(await page.eval<string[]>(`[...${CARD}.querySelectorAll('.ask-q[data-q="0"] .ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)`)).toEqual(["Postgres", "SQLite"]);
+      await page.eval(setValueAt(`${CARD}.querySelector('.ask-q[data-q="0"] .ask-other input')`, "MySQL later", { focus: true }));
+      await page.eval(`${OPT(0, "Postgres")}.click()`);
+      expect(await page.eval<unknown[]>(`[${CARD}.querySelector('.ask-q[data-q="0"] .ask-other input').value, ...[...${CARD}.querySelectorAll('.ask-q[data-q="0"] .ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)]`)).toEqual(["MySQL later", "SQLite"]);
+      await page.eval(`${OPT(0, "Postgres")}.click()`);
       expect(await page.eval<boolean>(`${send}.disabled`)).toBe(true); // the second question has no answer yet
-      // several: two picks and own words
       await page.eval(`${OPT(1, "UI")}.click(); ${OPT(1, "API")}.click()`);
       await page.eval(setValueAt(`${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input')`, "and docs", { focus: true }));
       expect(await page.eval<boolean>(`${send}.disabled`)).toBe(false);
       await page.eval(`${send}.click()`);
       await page.until(`!${CARD}`, "the card leaves", 15_000);
-      await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'SQLite|API; UI; Other: "and docs"'`, "the call lists the answers", 15_000);
-      await page.until(`[...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("Database: SQLite"))`, "Pi got the lines");
+      await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'Postgres; SQLite; Other: "MySQL later"|API; UI; Other: "and docs"'`, "the call lists the answers", 15_000);
+      await page.until(`[...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("Database: Postgres; SQLite; Other:"))`, "Pi got the lines");
       await page.until(`${ROW(sid)}.dataset.state !== "asking" && !document.title.startsWith("? ")`, "the row no longer asks");
     },
   },
   {
-    name: "ask (Stage 4.1d): at 390 px the card fits the screen and Decline answers it",
+    name: "ask (Stage 4.1d): at 390 and 1280 px the card fits the screen, two picks and own words in it (13.1a), and Decline answers it",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
@@ -71,9 +74,15 @@ export default [
         await page.until(`innerWidth === 390`, "phone width");
         await submit(page, ASK);
         await page.until(`${CARD} && ${CARD}.querySelector(".ask-decline")`, "the card shows", 15_000);
-        const fits = await page.eval<boolean>(`(() => { const r = ${CARD}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...${CARD}.querySelectorAll(".ask-opt, .ask-other, .btn")].every((n) => n.getBoundingClientRect().right <= innerWidth + 0.5); })()`);
-        expect(fits).toBe(true);
-        expect(await page.eval<boolean>(`document.getElementById("ask-dock").getBoundingClientRect().bottom <= document.getElementById("form").getBoundingClientRect().top + 0.5`)).toBe(true);
+        await page.eval(`${OPT(0, "Postgres")}.click(); ${OPT(0, "SQLite")}.click()`);
+        await page.eval(setValueAt(`${CARD}.querySelector('.ask-q[data-q="0"] .ask-other input')`, "or MySQL, once the records outgrow one server and a file no longer does", { focus: true }));
+        for (const size of [{ width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }]) {
+          await viewport(page, size);
+          await page.until(`innerWidth === ${size.width}`, `${size.width} px`);
+          const fits = await page.eval<boolean>(`(() => { const r = ${CARD}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && ${CARD}.scrollWidth <= ${CARD}.clientWidth && [...${CARD}.querySelectorAll(".ask-how, .ask-opt, .ask-other, .btn")].every((n) => n.getBoundingClientRect().right <= r.right + 0.5); })()`);
+          const above = await page.eval<boolean>(`document.getElementById("ask-dock").getBoundingClientRect().bottom <= document.getElementById("form").getBoundingClientRect().top + 0.5`);
+          expect([size.width, fits, above, await page.eval<number>(`${CARD}.querySelectorAll('.ask-opt[aria-pressed="true"]').length`)]).toEqual([size.width, true, true, 2]);
+        }
         await page.eval(`${CARD}.querySelector(".ask-decline").click()`);
         await page.until(`!${CARD}`, "declined", 15_000);
         await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=declined]")].length === 1`, "the call says declined");

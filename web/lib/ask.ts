@@ -11,25 +11,20 @@ export function askDraft(card: any) {
 /** One line, as the server keeps it. */
 const askFlat = (s: any) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 /**
- * A tap on an option: a single choice takes it (and drops the own words), a second tap on it takes it back; a multiple
- * one toggles it. Returns the new draft (the old one unchanged).
+ * A tap on an option picks it, a second tap takes it back; the other picks and the own words stay (Stage 13.1a, D670).
+ * Returns the new draft (the old one unchanged).
  */
 export function askPick(card: any, draft: any, qi: any, label: any) {
-  const q = card.questions[qi];
-  if (!q) return draft;
+  if (!card.questions[qi]) return draft;
   const picked = draft.picked.map((p: any) => p.slice()), other = draft.other.slice();
-  const has = picked[qi].includes(label);
-  if (q.multiSelect) picked[qi] = has ? picked[qi].filter((l: any) => l !== label) : [...picked[qi], label];
-  else { picked[qi] = has ? [] : [label]; if (!has) other[qi] = ""; }
+  picked[qi] = picked[qi].includes(label) ? picked[qi].filter((l: any) => l !== label) : [...picked[qi], label];
   return { picked, other };
 }
-/** The own words typed for a question: a single choice drops its pick once something is written. */
+/** The own words typed for a question; its picks stay. */
 export function askOther(card: any, draft: any, qi: any, text: any) {
-  const q = card.questions[qi];
-  if (!q) return draft;
+  if (!card.questions[qi]) return draft;
   const picked = draft.picked.map((p: any) => p.slice()), other = draft.other.slice();
   other[qi] = String(text == null ? "" : text).slice(0, ASK_OTHER_MAX);
-  if (!q.multiSelect && askFlat(other[qi])) picked[qi] = [];
   return { picked, other };
 }
 /** Whether every question has an answer (a pick or own words). */
@@ -114,8 +109,7 @@ export function askStorePrune(storage: any, sid: any, items: any, now: any) {
 }
 /**
  * The kept answer `saved` as a draft of `card`, or null when it does not fit the card as it is now: another call, another
- * number of questions, a label the card does not offer (or twice), two picks of a single choice, a pick and own words
- * of a single choice, own words longer than ASK_OTHER_MAX.
+ * number of questions, a label the card does not offer (or twice), own words longer than ASK_OTHER_MAX.
  */
 export function askKept(card: any, saved: any) {
   if (!card || !Array.isArray(card.questions) || !saved || typeof saved !== "object") return null;
@@ -127,7 +121,6 @@ export function askKept(card: any, saved: any) {
     if (!Array.isArray(p) || typeof o !== "string" || o.length > ASK_OTHER_MAX) return null;
     const labels = new Set((q.options || []).map((x: any) => x.label));
     if (new Set(p).size !== p.length || p.some((l) => typeof l !== "string" || !labels.has(l))) return null;
-    if (!q.multiSelect && (p.length > 1 || (p.length === 1 && askFlat(o)))) return null;
   }
   return { picked: picked.map((p) => p.slice()), other: other.slice() };
 }

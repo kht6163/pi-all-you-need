@@ -1,5 +1,5 @@
 // The Ask card as React (Stage 4.1d, D192; 4.9p, D260; Stage 8.6g: was public/app.d/ask.js — its source pins in
-// tests/ask.test.ts went here): the dock above the composer from the open session's live state, picks (one / any), own
+// tests/ask.test.ts went here): the dock above the composer from the open session's live state, picks (any number), own
 // words (Enter sends once ready, never while composing), Send answer and Decline (POST /ask), the sent state, the
 // answer kept in this browser and restored (a reload: the tab's drafts gone), forgotten with a send and the session;
 // the state hook's row mark and prune; the call's own card (toolCard 47) at the top of its body. The browser flow:
@@ -26,7 +26,7 @@ const CARD = {
   id: "t:1", callId: "c1",
   questions: [
     { header: "Database", question: "Which database?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite" }] },
-    { header: "Parts", question: "Which parts?", options: [{ label: "API" }, { label: "UI" }], multiSelect: true },
+    { header: "Parts", question: "Which parts?", options: [{ label: "API" }, { label: "UI" }] },
   ],
 };
 const posts: [string, any][] = [];
@@ -57,7 +57,7 @@ describe("the dock", () => {
     expect(d.host.hidden).toBe(false);
     expect([d.q(".ask-title").textContent, d.q(".ask-n").textContent]).toEqual([W.I18N.t("ask.title"), W.I18N.t("ask.count", { count: 2 })]);
     expect([...d.host.querySelectorAll(".ask-legend .ask-chip")].map((n) => n.textContent)).toEqual(["Database", "Parts"]);
-    expect([d.opt(0, "Postgres").querySelector(".ask-desc")!.textContent, d.opt(1, "UI").dataset.multi, d.opt(0, "SQLite").dataset.multi]).toEqual(["One server", "1", ""]);
+    expect([d.opt(0, "Postgres").querySelector(".ask-desc")!.textContent, ...[...d.host.querySelectorAll(".ask-how")].map((n) => n.textContent)]).toEqual(["One server", W.I18N.t("ask.pickAny"), W.I18N.t("ask.pickAny")]);
     expect(d.q(".ask-card").getAttribute("aria-labelledby")).toBe(d.q(".ask-title").id);
     expect([d.other(0).maxLength, d.other(0).getAttribute("enterkeyhint"), d.other(1).getAttribute("aria-label")]).toEqual([500, "done", W.I18N.t("ask.otherLabel", { header: "Parts" })]);
     expect((d.q(".ask-send") as HTMLButtonElement).disabled).toBe(true);
@@ -79,21 +79,25 @@ describe("the dock", () => {
     expect(cards[0]!.querySelector(".ask-head + .ask-auto + .ask-qs > .ask-q:first-child")).not.toBeNull();
   });
 
-  test("picks: one replaces the other and a second tap takes it back; any toggles; own words drop a single pick; Send once every question has an answer", async () => {
+  test("picks: each option toggles, a second one joins the first; own words keep the picks and a pick the own words (13.1a, D670); Send once every question has an answer", async () => {
     const d = await dock();
     await act(() => { fireEvent.click(d.opt(0, "Postgres")); });
     await act(() => { fireEvent.click(d.opt(0, "SQLite")); });
-    expect(d.pressed(0)).toEqual(["SQLite"]);
+    expect(d.pressed(0)).toEqual(["Postgres", "SQLite"]);
     await act(() => { fireEvent.click(d.opt(0, "SQLite")); });
+    expect(d.pressed(0)).toEqual(["Postgres"]);
+    await act(() => { fireEvent.click(d.opt(0, "Postgres")); });
     expect(d.pressed(0)).toEqual([]);
     await act(() => { fireEvent.click(d.opt(0, "Postgres")); fireEvent.click(d.opt(1, "UI")); fireEvent.click(d.opt(1, "API")); });
     expect(d.pressed(1)).toEqual(["API", "UI"]);
     await act(() => { d.other(0).value = "MySQL"; fireEvent.input(d.other(0)); });
-    expect(d.pressed(0)).toEqual([]);
+    expect(d.pressed(0)).toEqual(["Postgres"]);
+    await act(() => { fireEvent.click(d.opt(0, "SQLite")); });
+    expect([d.pressed(0), d.other(0).value]).toEqual([["Postgres", "SQLite"], "MySQL"]);
     expect((d.q(".ask-send") as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { fireEvent.click(d.q(".ask-send")); });
     await tick();
-    expect(posts).toEqual([["/api/sessions/s1/ask", { id: "t:1", answers: [{ picked: [], other: "MySQL" }, { picked: ["API", "UI"] }] }]]);
+    expect(posts).toEqual([["/api/sessions/s1/ask", { id: "t:1", answers: [{ picked: ["Postgres", "SQLite"], other: "MySQL" }, { picked: ["API", "UI"] }] }]]);
     // sent: everything off, it says so, until the card leaves the state
     expect([d.q(".ask-card").dataset.state, d.q(".ask-msg").textContent, (d.q(".ask-decline") as HTMLButtonElement).disabled, (d.opt(1, "UI") as HTMLButtonElement).disabled, d.other(0).disabled]).toEqual(["sent", W.I18N.t("ask.sent"), true, true, true]);
     expect(S.askSent.has(S.askKey("s1", "t:1"))).toBe(true);
@@ -156,14 +160,14 @@ describe("the dock", () => {
 
   test("the answer not sent yet is kept in this browser and comes back after a reload; a send forgets it; so does the session's end", async () => {
     let d = await dock();
-    await act(() => { fireEvent.click(d.opt(0, "Postgres")); d.other(1).value = "and docs"; fireEvent.input(d.other(1)); });
+    await act(() => { fireEvent.click(d.opt(0, "Postgres")); fireEvent.click(d.opt(0, "SQLite")); d.other(0).value = "or MySQL"; fireEvent.input(d.other(0)); d.other(1).value = "and docs"; fireEvent.input(d.other(1)); });
     const kept = () => JSON.parse(localStorage.getItem("piayn.ask.s1") || "null");
-    expect(kept().cards["t:1"]).toMatchObject({ callId: "c1", picked: [["Postgres"], []], other: ["", "and docs"] });
+    expect(kept().cards["t:1"]).toMatchObject({ callId: "c1", picked: [["Postgres", "SQLite"], []], other: ["or MySQL", "and docs"] });
     // a reload: the tab's drafts gone, the kept answer comes back into the card
     d.r.unmount();
     S.resetAsk();
     d = await dock();
-    expect([d.pressed(0), d.other(1).value]).toEqual([["Postgres"], "and docs"]);
+    expect([d.pressed(0), d.other(0).value, d.other(1).value]).toEqual([["Postgres", "SQLite"], "or MySQL", "and docs"]);
     await act(async () => { fireEvent.click(d.q(".ask-send")); });
     await tick();
     expect(kept()).toBe(null);

@@ -1,5 +1,5 @@
 // One Ask card (Stage 4.1d, D192; React since Stage 8.6g; was public/app.d/ask.js askCardNode): each question's header
-// and text, its 2 to 4 answers as buttons (one, or several: "pick any"), a line for the person's own words (Enter sends
+// and text, its 2 to 4 answers as buttons (any number of them), and / or a line for the person's own words (Enter sends
 // once every question has an answer; never during IME composition), Send answer and Decline. A lazy chunk: the dock
 // above the composer (AskDock) and the Priority view's asking row draw it. Every model text is put in as text.
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
@@ -11,7 +11,7 @@ import { ASK_OTHER_MAX, askReady } from "../../lib/ask.ts";
 
 
 /** A question's own words: not controlled while typed (an IME composition is never written over); a draft that changed
- *  elsewhere (restored after a reload, a single pick dropped them) is put in while it is not focused. */
+ *  elsewhere (restored after a reload) is put in while it is not focused. */
 function Other({ sid, card, qi, d, off }: { sid: string; card: AskCardData; qi: number; d: AskDraft; off: boolean }): ReactNode {
   const t = useT();
   const ref = useRef<HTMLInputElement>(null);
@@ -82,10 +82,10 @@ export function AskCard({ sid, card, head, fold }: { sid: string; card: AskCardD
       {card.questions.map((q, qi) => (
         <fieldset key={qi} className="ask-q" data-q={String(qi)}>
           <legend className="ask-legend"><span className="ask-chip">{q.header}</span><span className="ask-question">{q.question}</span></legend>
-          <p className="ask-how">{t(q.multiSelect ? "ask.pickAny" : "ask.pickOne")}</p>
+          <p className="ask-how">{t("ask.pickAny")}</p>
           <div className="ask-opts" role="group" aria-label={q.question}>
             {q.options.map((o) => (
-              <button key={o.label} type="button" className="ask-opt" data-label={o.label} data-multi={q.multiSelect ? "1" : ""}
+              <button key={o.label} type="button" className="ask-opt" data-label={o.label}
                 aria-pressed={(d.picked[qi] || []).includes(o.label)} disabled={off} onClick={() => askPickAt(sid, card, qi, o.label)}>
                 <span className="ask-mark" aria-hidden="true"><Icon name="check" /></span>
                 <span className="ask-words">

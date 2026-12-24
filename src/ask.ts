@@ -1,8 +1,9 @@
 // The `ask` tool and its waiting cards (Stage 4.1d, D192; adapted from pi-pocket (MIT) 0.27.0 extensions/ask.ts and
 // extension-points.ts checkValues, a7320757 / 6e04418f / 2a6dd9aa).
 //
-// Pi asks the person 1 to 4 questions on a card, each with 2 to 4 answers to pick (one, or several with multiSelect) and
-// a line of their own words; the call waits (the turn is busy) until the person answers or declines on the card
+// Pi asks the person 1 to 4 questions on a card, each with 2 to 4 answers, of which they pick any number, and / or a
+// line of their own words (Stage 13.1a, D670; before, only a question the model marked multiSelect took several, or a
+// pick with own words: a call that still carries the field is taken and the field ignored); the call waits (the turn is busy) until the person answers or declines on the card
 // (POST /api/sessions/:id/ask, src/features/ask.ts), Stops the run, or writes a message in the chat instead (the card is
 // then declined as "chat", so the message, queued as a steer, reaches the model right after). The answer comes back as
 // one `header: answer` line per question.
@@ -56,8 +57,8 @@ export const ASK_OTHER_MAX = 500;
 export const ASK_LIMITS = { questions: 4, options: [2, 4] as const, header: 12, question: 300, label: 60, description: 160 };
 
 const DESCRIPTION = [
-  "Ask the user 1-4 questions on a card, each with 2-4 options (they may also write their own answer), and wait for the",
-  "answer: one `header: answer` line per question. Only for a decision that changes the work and only they can make;",
+  "Ask the user 1-4 questions on a card, each with 2-4 options (they may pick several and add their own words), and wait for",
+  "the answer: one `header: answer` line per question. Only for a decision that changes the work and only they can make;",
   "all questions in one call, the recommended option first. Not for permission to run tools.",
 ].join(" ");
 
@@ -67,7 +68,7 @@ export const LINKED = "Not asked: a subagent or a team member cannot ask the per
 export const NOT_A_SESSION = "Not asked: this conversation has no person to ask.";
 
 export type AskOption = { label: string; description?: string };
-export type AskQuestion = { header: string; question: string; options: AskOption[]; multiSelect: boolean };
+export type AskQuestion = { header: string; question: string; options: AskOption[] };
 /**
  * A waiting card (GET /state's `asks`, masked on the way out): its parked call's tool task and call id (id
  * `${taskId}:${callId}`), its questions, and when the model asked (its assistant entry's time).
@@ -166,16 +167,15 @@ export function normalizeQuestions(raw: unknown): AskQuestion[] | string {
       options.push({ label, ...(description ? { description } : {}) });
     }
     if (new Set(options.map((o) => o.label)).size !== options.length) return `Not asked: two options of "${header}" have the same label.`;
-    out.push({ header, question, options, multiSelect: q?.multiSelect === true });
+    out.push({ header, question, options });
   }
   return out;
 }
 
 /**
- * The card's answer checked against its questions (POST /ask): one per question, each the labels picked (one at most
- * for a single choice, no label twice, only the card's labels) and / or the person's own words (one line, at most
- * ASK_OTHER_MAX characters); a single choice takes one or the other, a multiple one at least one. An error names the
- * question, never a value.
+ * The card's answer checked against its questions (POST /ask): one per question, each the labels picked (no label
+ * twice, only the card's labels) and / or the person's own words (one line, at most ASK_OTHER_MAX characters), at least
+ * one of the two. An error names the question, never a value.
  */
 export function checkAnswers(card: Pick<AskCard, "questions">, raw: unknown): { answers: GivenAnswer[] } | { error: string } {
   if (!Array.isArray(raw) || raw.length !== card.questions.length) return { error: `answers is a list of ${card.questions.length}` };
@@ -190,8 +190,6 @@ export function checkAnswers(card: Pick<AskCard, "questions">, raw: unknown): { 
     if (a.other !== undefined && typeof a.other !== "string") return { error: `answer ${n}: other is a text` };
     const other = flat(a.other);
     if (other.length > ASK_OTHER_MAX) return { error: `answer ${n}: other is at most ${ASK_OTHER_MAX} characters` };
-    if (!q.multiSelect && picked.length > 1) return { error: `answer ${n}: the question takes one answer` };
-    if (!q.multiSelect && picked.length === 1 && other) return { error: `answer ${n}: pick an answer or write one, not both` };
     if (!picked.length && !other) return { error: `answer ${n}: pick an answer or write one` };
     // in the order the question lists them (the card's taps can come in any order)
     answers.push({ picked: labels.filter((l) => picked.includes(l)), ...(other ? { other } : {}) });
@@ -227,7 +225,7 @@ export function cardView(c: AskCard) {
   const m = (s: string) => maskAll(s);
   return {
     id: c.id, callId: c.callId, createdAt: c.createdAt, ...(c.auto ? { auto: c.auto } : {}),
-    questions: c.questions.map((q) => ({ header: m(q.header), question: m(q.question), multiSelect: q.multiSelect, options: q.options.map((o) => ({ label: m(o.label), ...(o.description ? { description: m(o.description) } : {}) })) })),
+    questions: c.questions.map((q) => ({ header: m(q.header), question: m(q.question), options: q.options.map((o) => ({ label: m(o.label), ...(o.description ? { description: m(o.description) } : {}) })) })),
   };
 }
 
@@ -295,7 +293,6 @@ const Question = Type.Object({
   question: Type.String({ minLength: 1, maxLength: ASK_LIMITS.question }),
   header: Type.String({ minLength: 1, maxLength: ASK_LIMITS.header, description: "A short tag, e.g. Database" }),
   options: Type.Array(Option, { minItems: 2, maxItems: 4 }),
-  multiSelect: Type.Optional(Type.Boolean()),
 });
 
 export function createAskTool(deps: AskToolDeps) {

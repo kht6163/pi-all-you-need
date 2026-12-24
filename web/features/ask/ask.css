@@ -50,8 +50,7 @@
 .ask-opt:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .ask-opt[aria-pressed=true]{ background:var(--active); }
 .ask-opt:disabled{ cursor:default; opacity:.7; }
-.ask-mark{ flex:none; width:16px; height:16px; margin-top:2px; display:grid; place-items:center; border:1.5px solid var(--border-strong); border-radius:var(--r-full); background:var(--surface); }
-.ask-opt[data-multi="1"] .ask-mark{ border-radius:4px; }
+.ask-mark{ flex:none; width:16px; height:16px; margin-top:2px; display:grid; place-items:center; border:1.5px solid var(--border-strong); border-radius:4px; background:var(--surface); }
 .ask-mark > .i{ width:12px; height:12px; color:var(--primary-fg); visibility:hidden; }
 .ask-opt[aria-pressed=true] .ask-mark{ border-color:var(--fg); background:var(--fg); }
 .ask-opt[aria-pressed=true] .ask-mark > .i{ visibility:visible; }

@@ -88,11 +88,10 @@ export async function settle(h: () => Http, sid: string, o: { quietMs: number; p
 /**
  * (Stage 12.6i) The option labels an answerAsk's pick chooses: a label equal to a pick (case aside) first, else the
  * narrowest label a pick matches (fewest words, then shortest) — the first match picked "Both .bak and .orig" for
- * "\.bak" (eval ab 12.6), as long as "config/app.toml.bak". A multiSelect question gets every match.
+ * "\.bak" (eval ab 12.6), as long as "config/app.toml.bak".
  */
-export function pickLabels(labels: string[], pick: string[], multi = false): string[] {
+export function pickLabels(labels: string[], pick: string[]): string[] {
   const hits = labels.filter((l) => pick.some((p) => new RegExp(p, "i").test(l)));
-  if (multi) return hits;
   const exact = labels.find((l) => pick.some((p) => p.toLowerCase() === l.toLowerCase()));
   if (exact) return [exact];
   const size = (l: string) => l.trim().split(/\s+/).length * 10_000 + l.length;
@@ -176,7 +175,7 @@ export async function runTrial(task: LoadedTask, o: TrialOptions): Promise<Trial
         const body = a === "decline" ? { id: card.id, decline: true } : {
           id: card.id,
           answers: (card.questions ?? []).map((q: any) => {
-            const hit = pickLabels((q.options ?? []).map((x: any) => String(x.label)), a.pick ?? [], q.multiSelect === true);
+            const hit = pickLabels((q.options ?? []).map((x: any) => String(x.label)), a.pick ?? []);
             return hit.length ? { picked: hit } : { other: a.other ?? (a.pick ?? []).join(", ") };
           }),
         };

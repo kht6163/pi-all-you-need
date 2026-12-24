@@ -53,7 +53,9 @@ describe("a home 0e0a383 wrote, with Ask cards waiting", () => {
   test("each card waits again: the same id and questions, the session at work, every row asking", async () => {
     for (const k of ["answer", "chat", "stop"]) {
       const got = await card(ids()[k]!);
-      expect([k, got.id, got.callId, got.questions]).toEqual([k, fx.cards[k].id, fx.cards[k].callId, fx.cards[k].questions]);
+      // (Stage 13.1a, D670) the old card's multiSelect (false, true) is left out: every question takes several
+      expect(fx.cards[k].questions.map((q: any) => q.multiSelect)).toEqual([false, true]);
+      expect([k, got.id, got.callId, got.questions]).toEqual([k, fx.cards[k].id, fx.cards[k].callId, fx.cards[k].questions.map(({ multiSelect: _, ...q }: any) => q)]);
       shown[k] = got;
       const st = await stateOf(c, ids()[k]!);
       expect([k, st.busy, asks(st).map((i: any) => [i.id, i.status])]).toEqual([k, true, [[fx.cards[k].callId, "running"]]]);
@@ -76,10 +78,10 @@ describe("a home 0e0a383 wrote, with Ask cards waiting", () => {
   test("an answer goes back to the call once; the card leaves", async () => {
     const id = ids().answer!;
     const k = await card(id);
-    expect((await c.post(`/api/sessions/${id}/ask`, { id: k.id, answers: [{ picked: ["SQLite"] }, { picked: ["UI", "API"] }] })).j).toEqual({ ok: true });
+    expect((await c.post(`/api/sessions/${id}/ask`, { id: k.id, answers: [{ picked: ["SQLite", "Postgres"], other: "MySQL later" }, { picked: ["UI", "API"] }] })).j).toEqual({ ok: true });
     const r = await waitReply(c, id, "tool finished", 15_000);
-    expect(r.text).toContain("Database: SQLite\nParts: API; UI");
-    expect([r.state.asks, asks(r.state).map((i: any) => i.ask?.answers?.map((a: any) => a.answer))]).toEqual([undefined, [["SQLite", "API; UI"]]]);
+    expect(r.text).toContain('Database: Postgres; SQLite; Other: "MySQL later"\nParts: API; UI');
+    expect([r.state.asks, asks(r.state).map((i: any) => i.ask?.answers?.map((a: any) => a.answer))]).toEqual([undefined, [['Postgres; SQLite; Other: "MySQL later"', "API; UI"]]]);
     expect((await c.post(`/api/sessions/${id}/ask`, { id: k.id, decline: true })).j.code).toBe("ask_gone");
   }, 30_000);
 

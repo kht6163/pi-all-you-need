@@ -35,13 +35,15 @@ const tmp = tmpHome("piayn-ask-");
 const options = [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }];
 const QUESTIONS = [
   { header: "Database", question: "Which database?", options },
-  { header: "Parts", question: "Which parts?", options: [...options, { label: "Redis" }], multiSelect: true },
+  { header: "Parts", question: "Which parts?", options: [...options, { label: "Redis" }] },
 ];
+// (Stage 13.1a, D670) a call an older server took, or a model's habit: `multiSelect` is no longer in the schema, ignored
+const OLD_QUESTIONS = QUESTIONS.map((q, i) => ({ ...q, multiSelect: i === 1 }));
 
 describe("questions, answers and replies", () => {
   test("the questions are flattened to one line each and checked again", () => {
-    const q = normalizeQuestions([{ header: " Data\nbase ", question: "Which\n\tdatabase?", options: [{ label: "A\u0000" }, { label: "B", description: "  " }] }]);
-    expect(q).toEqual([{ header: "Data base", question: "Which database?", multiSelect: false, options: [{ label: "A" }, { label: "B" }] }]);
+    const q = normalizeQuestions([{ header: " Data\nbase ", question: "Which\n\tdatabase?", multiSelect: true, options: [{ label: "A\u0000" }, { label: "B", description: "  " }] }]);
+    expect(q).toEqual([{ header: "Data base", question: "Which database?", options: [{ label: "A" }, { label: "B" }] }]);
     expect(normalizeQuestions([])).toContain("1 to 4");
     expect(normalizeQuestions([{ header: "A very long header", question: "Q?", options }])).toContain("header");
     expect(normalizeQuestions([{ header: "H", question: "Q?", options: [options[0]] }])).toContain("2 to 4");
@@ -51,13 +53,14 @@ describe("questions, answers and replies", () => {
     const card = { questions: normalizeQuestions(QUESTIONS) as any };
     expect(checkAnswers(card, [{ picked: ["SQLite"] }, { picked: ["Redis", "Postgres"], other: "and\nmore" }])).toEqual({ answers: [{ picked: ["SQLite"] }, { picked: ["Postgres", "Redis"], other: "and more" }] });
     expect(checkAnswers(card, [{ other: "MySQL" }, { other: "none" }])).toEqual({ answers: [{ picked: [], other: "MySQL" }, { picked: [], other: "none" }] });
+    // (Stage 13.1a, D670) every question takes several picks, and own words beside them
+    expect(checkAnswers(card, [{ picked: ["SQLite", "Postgres"], other: "x" }, { picked: ["Redis"], other: "y" }])).toEqual({ answers: [{ picked: ["Postgres", "SQLite"], other: "x" }, { picked: ["Redis"], other: "y" }] });
     const err = (raw: unknown) => (checkAnswers(card, raw) as any).error as string;
     expect(err([{ picked: ["SQLite"] }])).toContain("list of 2");
     expect(err([{ picked: ["MySQL"] }, { picked: ["Redis"] }])).toContain("answer 1");
-    expect(err([{ picked: ["SQLite", "Postgres"] }, { picked: ["Redis"] }])).toContain("one answer");
-    expect(err([{ picked: ["SQLite"], other: "x" }, { picked: ["Redis"] }])).toContain("not both");
     expect(err([{ picked: ["SQLite"] }, { picked: ["Redis", "Redis"] }])).toContain("answer 2");
     expect(err([{ picked: ["SQLite"] }, {}])).toContain("pick an answer");
+    expect(err([{ picked: [], other: " \n" }, { picked: ["Redis"] }])).toContain("answer 1: pick an answer");
     expect(err([{ picked: ["SQLite"] }, { other: "x".repeat(501) }])).toContain("500");
     // the error never carries a value
     expect(err([{ picked: ["SECRET-LABEL"] }, { picked: ["Redis"] }])).not.toContain("SECRET");
@@ -140,7 +143,7 @@ describe("the tool's refusals, park and memo (no server)", () => {
     expect([many.length, many.every((p: any, i: number) => p?.kind === "sleep" && p.signals[0].key === `c${i}`)]).toEqual([201, true]);
     expect([tool.callers, parksCall(tool)]).toEqual([["model"], true]);
     // the model's text (D158: fixed) no longer tells it not to ask in a turn no person started
-    expect([tool.description.includes("no person"), tool.description.includes("decide yourself"), tool.description.startsWith("Ask the user 1-4 questions")]).toEqual([false, false, true]);
+    expect([tool.description.includes("no person"), tool.description.includes("decide yourself"), tool.description.startsWith("Ask the user 1-4 questions"), tool.description.includes("pick several"), JSON.stringify(tool.parameters).includes("multiSelect")]).toEqual([false, false, true, true, false]);
   });
   test("woken: the answer read from its signal, checked against the card, kept in the memo; a rerun returns it; Stop's cancel says so", async () => {
     const memo = new Map<string, unknown>();
@@ -270,20 +273,21 @@ describe("a turn no person started asks (Stage 10.6k, D526)", () => {
 });
 
 describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
-  const L = loadLib(), card = { id: "t:1", questions: QUESTIONS.map((q) => ({ ...q, multiSelect: q.multiSelect === true })) };
+  const L = loadLib(), card = { id: "t:1", questions: QUESTIONS };
   test("picks, own words, ready and the answers POST /ask takes", () => {
     let d = L.askDraft(card);
     expect(L.askReady(card, d)).toBe(false);
     d = L.askPick(card, d, 0, "Postgres");
-    d = L.askPick(card, d, 0, "SQLite"); // a single choice: the second pick replaces the first
+    d = L.askPick(card, d, 0, "SQLite"); // (Stage 13.1a, D670) a second pick joins the first, in every question
+    expect(d.picked[0]).toEqual(["Postgres", "SQLite"]);
+    d = L.askPick(card, d, 0, "Postgres"); // a second tap takes it back
     d = L.askOther(card, d, 1, "  and\nmore ");
     expect(L.askReady(card, d)).toBe(true);
     d = L.askPick(card, d, 1, "Redis");
     d = L.askPick(card, d, 1, "Postgres");
     expect(L.askAnswers(card, d)).toEqual([{ picked: ["SQLite"] }, { picked: ["Postgres", "Redis"], other: "and more" }]);
-    expect(L.askPick(card, d, 0, "SQLite").picked[0]).toEqual([]); // a second tap takes it back
-    expect(L.askOther(card, d, 0, "MySQL").picked[0]).toEqual([]); // own words drop a single choice's pick
-    expect(L.askOther(card, d, 1, "x").picked[1]).toEqual(["Redis", "Postgres"]); // not a multiple one's
+    const own = L.askOther(card, d, 0, "MySQL"); // own words keep the picks, a pick keeps the own words
+    expect([own.picked[0], L.askPick(card, own, 0, "Postgres")]).toEqual([["SQLite"], { picked: [["SQLite", "Postgres"], ["Redis", "Postgres"]], other: ["MySQL", d.other[1]] }]);
     expect(L.askOther(card, d, 0, "y".repeat(900)).other[0].length).toBe(L.ASK_OTHER_MAX);
     expect(L.askSummary(card)).toBe("Which database? · Which parts?");
   });
@@ -316,12 +320,12 @@ describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
   test("askKept: a kept answer that does not fit the card as it is now is dropped", () => {
     const ok = { callId: "1", picked: [["SQLite"], ["Redis", "Postgres"]], other: ["", "x"], at: 1 };
     expect(L.askKept(kc, ok)).toEqual({ picked: ok.picked, other: ok.other });
+    const both = { ...ok, picked: [["SQLite", "Postgres"], []], other: ["mine", "x"] }; // (Stage 13.1a) several picks and own words
+    expect(L.askKept(kc, both)).toEqual({ picked: both.picked, other: both.other });
     const bad = [
       { ...ok, callId: "2" }, // another call
       { ...ok, picked: [["SQLite"]], other: [""] }, // another number of questions
       { ...ok, picked: [["MySQL"], []] }, // a label the card does not offer
-      { ...ok, picked: [["SQLite", "Postgres"], []] }, // two picks of a single choice
-      { ...ok, other: ["mine", ""] }, // a single choice's pick and own words
       { ...ok, picked: [[], ["Redis", "Redis"]] }, // twice
       { ...ok, other: ["", "y".repeat(L.ASK_OTHER_MAX + 1)] }, // too long
       { ...ok, other: ["", 5] }, null, "x", { ...ok, picked: "SQLite" },
@@ -368,7 +372,7 @@ describe("the Ask card over HTTP", () => {
   const askText = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
   const state = (id: string) => stateOf(c, id);
   const card = (id: string, ms = 10_000) => pollState(c, id, (st) => st.asks?.[0], { ms, what: "the card" });
-  const asked = async (id: string) => { expect((await c.post(`/api/sessions/${id}/messages`, { text: askText })).status).toBe(202); return card(id); };
+  const asked = async (id: string, questions: unknown = QUESTIONS) => { expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_TOOL:ask ${JSON.stringify({ questions })}` })).status).toBe(202); return card(id); };
   const answer = (id: string, body: unknown) => c.post(`/api/sessions/${id}/ask`, body);
   const SECRET = "ask-stub-secret-value-5e1d9c7a3b2f4068"; // (the server registers it: a known secret)
   const start = async () => { s = await startServer({ home: HOME, seedProject: true, env: { PIAYN_STUB_SECRET: SECRET } }); c = client(s.base); };
@@ -389,9 +393,9 @@ describe("the Ask card over HTTP", () => {
   });
 
   test("the card waits in /state and the list row; a checked answer goes back as one line per question", async () => {
-    const id = await asked(await newSession(c, { projectId: pid }));
+    const id = await asked(await newSession(c, { projectId: pid }), OLD_QUESTIONS);
     expect(id.questions.map((q: any) => q.header)).toEqual(["Database", "Parts"]);
-    expect(id.questions[1]).toMatchObject({ multiSelect: true, options: [{ label: "Postgres", description: "One server" }, { label: "SQLite" }, { label: "Redis" }] });
+    expect(id.questions).toEqual(QUESTIONS); // (Stage 13.1a) an old call's multiSelect (false, true) is taken and left out
     const sid = String((await c.get("/api/sessions")).j.sessions.find((r: any) => r.asking)?.id);
     const st = await state(sid);
     expect(st.busy).toBe(true);
@@ -399,6 +403,7 @@ describe("the Ask card over HTTP", () => {
     expect(tool.id).toBe(id.callId);
     // refusals: another card id, answers that do not fit, no Origin
     expect((await answer(sid, { id: "nope", answers: [] })).j.code).toBe("ask_gone");
+    expect((await answer(sid, { id: id.id, answers: [{ picked: [] }, { picked: ["Redis"] }] })).j.code).toBe("bad_ask_answer");
     const bad = await answer(sid, { id: id.id, answers: [{ picked: ["MySQL"] }, { picked: ["Redis"] }] });
     expect(bad.status).toBe(400);
     expect(bad.j.code).toBe("bad_ask_answer");
@@ -406,13 +411,13 @@ describe("the Ask card over HTTP", () => {
     expect((await c.post(`/api/sessions/${sid}/ask`, { id: id.id, decline: true }, { "content-type": "application/json" })).status).toBe(403);
     expect((await state(sid)).asks.length).toBe(1);
     // (Stage 6.1d) two answers at once: one is taken, the other finds it answered (409)
-    const both = await Promise.all([1, 2].map(() => answer(sid, { id: id.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis", "Postgres"], other: "a cache too" }] })));
+    const both = await Promise.all([1, 2].map(() => answer(sid, { id: id.id, answers: [{ picked: ["SQLite", "Postgres"], other: "MySQL later" }, { picked: ["Redis"], other: "a cache too" }] })));
     expect(both.map((x) => [x.status, x.j.code ?? x.j.ok]).sort()).toEqual([[200, true], [409, "ask_gone"]]);
     const r = await waitReply(c, sid, "tool finished");
-    expect(r.text).toContain('Database: SQLite\nParts: Postgres; Redis; Other: "a cache too"');
+    expect(r.text).toContain('Database: Postgres; SQLite; Other: "MySQL later"\nParts: Redis; Other: "a cache too"');
     expect(r.state.asks).toBeUndefined();
     const done = r.state.items.find((x: any) => x.type === "tool" && x.name === "ask");
-    expect(done.ask.answers.map((a: any) => a.answer)).toEqual(["SQLite", 'Postgres; Redis; Other: "a cache too"']);
+    expect(done.ask.answers.map((a: any) => a.answer)).toEqual(['Postgres; SQLite; Other: "MySQL later"', 'Redis; Other: "a cache too"']);
     expect((await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === sid).asking).toBeUndefined();
     expect((await answer(sid, { id: id.id, decline: true })).j.code).toBe("ask_gone"); // answered already
   });

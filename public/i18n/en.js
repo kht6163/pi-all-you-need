@@ -465,7 +465,6 @@
     "ask.title": "Pi asks",
     "ask.count": "{count, plural, one {# question} other {# questions}}",
     "ask.auto": "Asked after a message a person did not send ({source}): it may hold words from outside.",
-    "ask.pickOne": "Pick one, or write your own",
     "ask.pickAny": "Pick any, and add your own words if you like",
     "ask.otherPlaceholder": "Or type your own answer",
     "ask.otherLabel": "Your own answer to {header}",
