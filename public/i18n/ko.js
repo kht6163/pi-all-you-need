@@ -5053,6 +5053,8 @@
     "update.doneManual": "바꿨어요. 서버를 직접 다시 시작하면(Ctrl+C 뒤 같은 명령) 적용돼요",
     "update.restartNeeded": "새 버전 {version}을 받았어요. 서버를 다시 시작하면 적용돼요",
     "update.rolledBack": "원래 버전으로 되돌렸어요.",
+    "update.notBack": "업데이트에 실패했고 원래 버전으로 되돌리지도 못했어요. 지금 다시 시작하면 서버가 뜨지 않을 수 있어요. 되돌리기 전에는 다시 시작하지 마세요",
+    "update.depsNotBack": "업데이트에 실패해 원래 버전으로 되돌렸지만 의존성은 복구하지 못했어요. 지금 다시 시작하면 서버가 뜨지 않을 수 있어요. 의존성을 설치하기 전에는 다시 시작하지 마세요",
     "update.commandsHint": "직접 하려면 piayn 폴더에서:",
     "update.commandsHintPackage": "직접 하려면 터미널에서:",
     "update.err.off": "이 서버는 업데이트하지 않아요",
@@ -5086,7 +5088,7 @@
     "update.err.registry": "npm 레지스트리에 물을 수 없어요",
     "update.err.install": "bun이 새 버전을 설치하지 못했어요",
     "update.err.install_version": "설치된 버전이 요청한 버전이 아니에요",
-    "update.err.install_integrity": "bun이 설치한 레지스트리({registry})가 이 버전에 npm과 다른 파일을 줘서 이전 버전을 다시 설치했어요. mirror를 쓴다면 터미널에서 직접 설치하세요",
+    "update.err.install_integrity": "bun이 설치한 레지스트리({registry})가 이 버전에 npm과 다른 파일을 줘서 쓰지 않았어요. mirror를 쓴다면 터미널에서 직접 설치하세요",
     // ---- viewer
     // 파일 보기 (Stage 2.4a): 경로를 눌러 파일·폴더·이미지 보기
     "viewer.open": "{path} 열기",

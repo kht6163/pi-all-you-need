@@ -38,6 +38,7 @@ const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x
 /** The status line: an update's step, off, a restart to take, checking, a newer release, never checked (or failed), up to date. */
 export function updateLine(s: UpdateStatus, step: string | undefined, t: T): string {
   if (step) return t("update.applying", { step: t(`update.step.${step}`) });
+  if (s.unfinished) return t(s.unfinished.what === "deps" ? "update.depsNotBack" : "update.notBack"); // (Stage 13.2f: never "restart to run it")
   if (s.source === "off") return t("update.off");
   if (s.restartNeeded && s.disk) return t("update.restartNeeded", { version: s.disk.version });
   if (s.checking) return t("update.checking");
@@ -82,7 +83,7 @@ export function UpdateBlock() {
   // (while an update runs the status has no `apply`: [Update] stays, disabled)
   const canApply = st.available && !!st.latest && !st.restartNeeded && (!!a?.ok || !!step);
   const refused = a && !a.ok && !step ? a : undefined;
-  const hand = cmds ?? strings(refused?.params?.commands);
+  const hand = (step ? undefined : st.unfinished?.commands) ?? cmds ?? strings(refused?.params?.commands);
   const link = st.latest && RELEASE_URL.test(st.latest.url) && (refused?.code === "update_not_git" || refused?.code === "update_no_git") ? st.latest.url : "";
   const failedLate = st.lastError && st.checkedAt && st.lastError.at > st.checkedAt ? st.lastError : undefined;
   const line: Msg = msg
@@ -184,7 +185,7 @@ export function UpdateBlock() {
       </div>
       <DrainNotice kind="update" />
       <MsgLine id="sg-update-msg" msg={line ? { text: line.text(), kind: line.kind } : null} />
-      {hand ? <p className="field-hint sg-update-hint">{t(hand.some((c) => c.startsWith("bun ")) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
+      {hand ? <p className="field-hint sg-update-hint">{t(hand.some((c) => /^bun \w+ -g /.test(c)) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
       <pre id="sg-update-commands" className="term sg-update-pre" hidden={!hand}>{hand ? hand.join("\n") : ""}</pre>
       <pre id="sg-update-detail" className="term sg-update-pre" hidden={!detail}>{detail}</pre>
       {st.releases.length ? (

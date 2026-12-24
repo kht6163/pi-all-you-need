@@ -483,7 +483,9 @@ button carries a dot and Settings > General > About shows the new version, its r
    the same commit `git pull` would give, since `main` moves only at releases; `origin/main` is left for your next
    `git fetch` (until then `git status` may say `main` is ahead of it);
 4. runs the restart's check: `bun install --frozen-lockfile` when `bun.lock` changed, then whether the new code loads.
-   If that fails, the checkout goes back to the commit before (`git reset --keep`) and the server goes on;
+   If that fails, the checkout goes back to the commit before (`git reset --keep`) and the server goes on. If going
+   back, or installing the old dependencies again, fails too, the card says not to restart and shows what to run in
+   piayn's folder first (`git reset --keep <that commit>`, `bun install --frozen-lockfile`);
 5. restarts: as a systemd service or launchd agent the whole unit (a new supervisor too); under `serve`'s own
    supervisor only the server (if the release changed the supervisor's code, the card says to stop `serve` with Ctrl+C
    and start it again); with `--no-supervise` nothing restarts — the card says to restart it by hand.
@@ -494,7 +496,7 @@ has changed files or commits the release does not have, or is a shallow clone th
 page; download it yourself. The trust is the same as a hand-run `git pull` (release tags are not signed); anyone who
 can use piayn's API (an allowed peer with `--auth off`, the agent) can press it, and it only ever moves to the newest
 official release. `PIAYN_UPDATE_SOURCE=off` turns the check and the button off. The last update's result is kept in
-`data/update.json` (`last`: from which commit to which tag, whether it was rolled back) — if the server died in the
+`data/update.json` (`last`: from which commit to which tag, whether it was rolled back; `depsRestored: false`: the old dependencies were not) — if the server died in the
 middle, `git reset --keep <that commit>` in piayn's folder goes back by hand.
 
 **Installed with `bun install -g`** ([Install and run](#install-and-run): an npm or GitHub install in bun's global
@@ -518,7 +520,8 @@ folder), the button reinstalls piayn at the release instead, with no git of piay
    installed are the release's — npm: the integrity bun recorded in `$BUN_INSTALL/install/global/bun.lock` is npm's;
    GitHub: the commit bun recorded is the tag's — and runs the restart's check (piayn's direct packages found, the new
    code loads — nothing installed by piayn itself); if any of that fails, the version before is installed again the
-   same way and the server goes on;
+   same way and the server goes on. If that install fails too, the card says not to restart and shows the
+   `bun install -g <version before>` to run first;
 5. restarts as above.
 
 bun reads, for that `bun add`, your `~/.npmrc` and `~/.bunfig.toml` (a registry; `globalBinDir`, where the `piayn`
@@ -531,7 +534,7 @@ piayn itself (nothing changes) — run `bun install -g pi-all-you-need@<version>
 command to run in a terminal, for an install outside bun's global folder, from a file or from a fork, or in a folder
 the server cannot write. Do not run `bun install -g` yourself while it updates. `last` in `data/update.json` then
 holds the specs (`pi-all-you-need@<version>`) instead of commits; it says the install is under way from before bun runs, so a
-server that ended in the middle leaves `pending` there (run the `bun install -g <spec>` of `from` to go back).
+server that ended in the middle leaves `pending` there (run `bun install -g <back>` to go back; `back` is the spec of the version before).
 
 ## Providers and models
 
@@ -2845,8 +2848,8 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
 | `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
 | `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts; `update`: `{available: true, version}` when a newer release is out, else absent); the UI skips the login screen when it answers (always with auth off) |
-| `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). While a newer release is out the status has `apply`: `{ok: true, how: "branch" \| "detached"}` or `{ok: false, code, params: {commands}}`. Every event stream gets `event: update` `{available, version?, applying?, restartNeeded}` when it changes |
-| `POST /api/update/apply` `{tag}` | [Updating](#updating): moves piayn's checkout to the newest release (the tag the page showed): `{ok, from: {sha, version, branch?}, to: {sha, tag}, installed, restart: "auto" \| "manual", supervisorChanged?}`, then a supervised server restarts. The request stays open while it runs (its step in `applying`). 409 `update_off`, `update_none`, `update_stale` (another release is newest), `update_busy` / `restart_busy`, `update_not_git`, `update_busy_repo`, `update_branch`, `update_detached`, `update_dirty`, `update_not_ff` (with `params.commands`), `update_check_failed` `{stage, detail, rolledBack}`; 502 `update_fetch`, `update_tag_mismatch` and GitHub's codes; 500 `update_move`. A `bun install -g` install (`apply.how` `"package"` in `GET /api/update`): `from: {version, spec}`, `to: {tag, spec}`; 409 `update_unmanaged`, `update_local_install`, `update_fork_install` `{repo}`, `update_not_writable` (with `params.commands`), `update_not_published`, `update_no_provenance`, `update_wrong_repository` `{repo}`; 502 `update_registry` `{reason}`, `update_install_version` `{have, want}`, `update_install_integrity` `{registry}`, `update_tag_mismatch` `{fetched, listed}` (GitHub); 500 `update_install` |
+| `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). While a newer release is out the status has `apply`: `{ok: true, how: "branch" \| "detached"}` or `{ok: false, code, params: {commands}}`. `unfinished` `{what: "back" \| "deps", commands?}`: the last update failed and the version (or the dependencies) before could not be put back; a restart may not start. Every event stream gets `event: update` `{available, version?, applying?, restartNeeded}` when it changes |
+| `POST /api/update/apply` `{tag}` | [Updating](#updating): moves piayn's checkout to the newest release (the tag the page showed): `{ok, from: {sha, version, branch?}, to: {sha, tag}, installed, restart: "auto" \| "manual", supervisorChanged?}`, then a supervised server restarts. The request stays open while it runs (its step in `applying`). 409 `update_off`, `update_none`, `update_stale` (another release is newest), `update_busy` / `restart_busy`, `update_not_git`, `update_busy_repo`, `update_branch`, `update_detached`, `update_dirty`, `update_not_ff` (with `params.commands`), `update_check_failed` `{stage, detail, rolledBack, depsRestored?: false}`; 502 `update_fetch`, `update_tag_mismatch` and GitHub's codes; 500 `update_move`. A `bun install -g` install (`apply.how` `"package"` in `GET /api/update`): `from: {version, spec}`, `to: {tag, spec}`; 409 `update_unmanaged`, `update_local_install`, `update_fork_install` `{repo}`, `update_not_writable` (with `params.commands`), `update_not_published`, `update_no_provenance`, `update_wrong_repository` `{repo}`; 502 `update_registry` `{reason}`, `update_install_version` `{have, want}`, `update_install_integrity` `{registry}`, `update_tag_mismatch` `{fetched, listed}` (GitHub); 500 `update_install` |
 | `POST /api/restart` `{}` | restarts the server (only when supervised: `serve`'s default, not `--no-supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 
 ### Providers, models and settings

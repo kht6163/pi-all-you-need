@@ -492,6 +492,8 @@ function lastOf(raw: unknown): UpdateLast | undefined {
     from: { ...(git ? { sha: from.sha as string } : { spec: cleanName(from.spec) }), version: typeof from.version === "string" ? cleanName(from.version).slice(0, 40) : "", ...(from.branch === "main" ? { branch: "main" } : {}) },
     to: { ...(git ? { sha: to.sha as string } : { spec: to.spec as string }), tag: to.tag },
     ...(typeof r.rolledBack === "boolean" ? { rolledBack: r.rolledBack } : {}),
+    ...(r.depsRestored === false ? { depsRestored: false as const } : {}),
+    ...(pkg && spec(r.back) ? { back: r.back as string } : {}),
     ...(r.restart === "auto" || r.restart === "manual" ? { restart: r.restart } : {}),
   };
 }

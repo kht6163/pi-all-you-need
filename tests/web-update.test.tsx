@@ -204,6 +204,27 @@ describe("Stage 10.9o: the update block (web/features/about)", () => {
     expect(($("sg-update-apply") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  test("(Stage 13.2f) not rolled back, or the dependencies not restored: never \"restart to run it\" — not to restart, and what to run, where; after a failed [Update] and on a page opened later (one that ran when idle)", async () => {
+    standIn(true);
+    const back = "git reset --keep 1111111", deps = "bun install --frozen-lockfile", pkg = "bun install -g pi-all-you-need@2026.12.9";
+    const last = { at: 1, ok: false, code: "update_check_failed", rolledBack: false, from: { version: "2026.12.9" }, to: { tag: "v2026.12.11" } };
+    const stuck = (unfinished: UpdateStatus["unfinished"]) => S({ restartNeeded: true, disk: { version: "2026.12.11" }, last, unfinished });
+    for (const [st, line, commands, hint] of [
+      [stuck({ what: "back", commands: [back, deps] }), "update.notBack", [back, deps], "update.commandsHint"],
+      [stuck({ what: "back", commands: [pkg] }), "update.notBack", [pkg], "update.commandsHintPackage"],
+      [stuck({ what: "back" }), "update.notBack", [], undefined],
+      [{ ...AVAIL(), unfinished: { what: "deps", commands: [deps] } }, "update.depsNotBack", [deps], "update.commandsHint"],
+    ] as [UpdateStatus, string, string[], string | undefined][]) {
+      const r = await block(st);
+      expect([text("sg-update-status"), text("sg-update-commands"), shown("sg-update-commands"), document.querySelector(".sg-update-hint")?.textContent]).toEqual([t(line), commands.join("\n"), commands.length > 0, hint && t(hint)]);
+      r.unmount();
+    }
+    await block(AVAIL(), { "POST /api/update/apply": () => { answers["GET /api/update"] = stuck({ what: "back", commands: [back, deps] }); return apiErr("update_check_failed", "no", { stage: "start", detail: "", rolledBack: false }); } });
+    act(() => ($("sg-update-apply") as HTMLButtonElement).click());
+    await W.waitFor(() => expect(text("sg-update-status")).toBe(t("update.notBack")));
+    expect([text("sg-update-msg"), text("sg-update-commands"), $("sg-update-apply")]).toEqual([t("update.err.check_failed"), `${back}\n${deps}`, null]);
+  });
+
   test("(D551) a bun package install: the confirmation says bun installs it from npm or GitHub; a refusal's commands are a terminal's; its step and texts", async () => {
     standIn(false);
     let r = await block({ ...AVAIL(), supervised: true, apply: { ok: true, how: "package", via: "npm" } });

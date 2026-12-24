@@ -6,7 +6,7 @@
 // Run: bun run t tests/update-apply.test.ts
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRestartGate, registerAboutRoutes } from "../src/features/about.ts";
 import { createUpdater, fetchArgs, fetchConfig, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
@@ -49,7 +49,8 @@ beforeAll(() => {
   release("2026.1.1");
   gitIn(work, ["branch", "old"]);
   release("2026.1.2");
-  release("2026.1.3", "process.exit(3);\n"); // does not start
+  // does not start (and, asked by a test, leaves git's lock: the roll back fails too)
+  release("2026.1.3", "const f = require(\"node:fs\");\nif (f.existsSync(\".git/test-lock\")) f.writeFileSync(\".git/index.lock\", \"\");\nprocess.exit(3);\n");
   gitIn(work, ["checkout", "-q", "-b", "odd", "v2026.1.1"]);
   release("2026.1.4", "process.exit(0);\n", "2026.1.9"); // package.json says another version
   gitIn(work, ["checkout", "-q", "main"]);
@@ -313,6 +314,47 @@ describe.skipIf(!have)("apply", () => {
     expect(rec.records.map((x) => [x.ok, x.code, x.rolledBack, x.pending])).toEqual([[false, "update_unchecked", undefined, true], [false, "update_check_failed", true, undefined]]);
     expect(gitIn(dir, ["status", "--porcelain"]).trim()).toBe("");
   });
+
+  // (Stage 13.2f) the shown commands are run as they are (the git ones: no real install here)
+  const status = (rec: Rec) => ({ restartNeeded: true, last: { at: 1, ...rec.records.at(-1) } });
+  test.each([["main", "git reset --keep"], ["detached", "git checkout --detach"]])("the check and the roll back fail (%s): rolledBack false; what to run by hand goes back; a HEAD someone moved gets none", async (how, cmd) => {
+    const dir = checkout(), from = commitOf["2026.1.1"]!, lock = join(dir, ".git", "index.lock");
+    if (how === "detached") gitIn(dir, ["checkout", "-q", "--detach", "v2026.1.1"]);
+    const failing = (then: () => void) => updater(dir, { prepare: async () => { then(); return { ok: false, code: "restart_start", installed: true, error: "does not load", detail: "" }; } });
+    const a = failing(() => writeFileSync(lock, "")); // (another git at work: the roll back's git refuses)
+    expect(await refusal(a.apply("v2026.1.2"))).toMatchObject({ code: "update_check_failed", params: { rolledBack: false } });
+    expect([head(dir), a.rec.records.at(-1).rolledBack]).toEqual([commitOf["2026.1.2"]!, false]);
+    rmSync(lock);
+    const left = await a.u.unfinished(status(a.rec));
+    expect(left).toEqual({ what: "back", commands: [`${cmd} ${from}`, "bun install --frozen-lockfile"] });
+    // started with that version: it does start; an update under way: its step instead
+    expect(await a.u.unfinished({ ...status(a.rec), restartNeeded: false })).toBeUndefined();
+    expect(await a.u.unfinished({ ...status(a.rec), applying: { step: "deps", since: 1 } })).toBeUndefined();
+    // on another branch at that commit: `git reset` would move it
+    gitIn(dir, ["checkout", "-q", "-b", "mine"]);
+    expect(await a.u.unfinished(status(a.rec))).toEqual({ what: "back" });
+    gitIn(dir, ["checkout", "-q", ...(how === "main" ? ["main"] : ["--detach", "v2026.1.2"])]);
+    gitIn(dir, left!.commands![0]!.split(" ").slice(1));
+    expect([head(dir), gitIn(dir, ["status", "--porcelain"]).trim(), await a.u.unfinished(status(a.rec))]).toEqual([from, "", undefined]);
+    // someone commits while the check runs: left alone
+    const b = failing(() => gitIn(dir, ["commit", "-q", "--allow-empty", "-m", "mine"]));
+    expect(await refusal(b.apply("v2026.1.2"))).toMatchObject({ params: { rolledBack: false } });
+    expect([gitIn(dir, ["rev-parse", "HEAD^"]).trim(), await b.u.unfinished(status(b.rec))]).toEqual([commitOf["2026.1.2"]!, undefined]);
+  });
+
+  test("rolled back, the old dependencies not (ensureDeps fails or throws): depsRestored false in the record and the answer; `bun install` by hand until they are there", async () => {
+    for (const ensureDeps of [async () => ({ ok: false as const, installed: true, error: "offline", detail: "" }), async () => { throw new Error("boom"); }]) {
+      const dir = checkout();
+      const { u, apply, rec } = updater(dir, { ensureDeps, prepare: async () => ({ ok: false, code: "restart_start", installed: true, error: "does not load", detail: "" }) });
+      expect(await refusal(apply("v2026.1.2"))).toMatchObject({ code: "update_check_failed", params: { rolledBack: true, depsRestored: false } });
+      expect([head(dir), rec.records.at(-1)]).toEqual([commitOf["2026.1.1"]!, expect.objectContaining({ rolledBack: true, depsRestored: false })]);
+      put(dir, "bun.lock", JSON.stringify({ lockfileVersion: 1, workspaces: { "": {} }, packages: { a: ["a@1.0.0", "", {}, ""] } }));
+      const st = { ...status(rec), restartNeeded: false };
+      expect(await u.unfinished(st)).toEqual({ what: "deps", commands: ["bun install --frozen-lockfile"] });
+      put(dir, "node_modules/a/package.json", JSON.stringify({ name: "a", version: "1.0.0" }));
+      expect(await u.unfinished(st)).toBeUndefined();
+    }
+  });
 });
 
 describe.skipIf(!have)("(Stage 10.9w) SR13: a stalled fetch, a long status, the restart's gate", () => {
@@ -424,6 +466,13 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
     expect([head(badDir), gitIn(badDir, ["symbolic-ref", "HEAD"]).trim()]).toEqual([commitOf["2026.1.1"], "refs/heads/main"]);
     const st = (await c.get("/api/update")).j;
     expect([st.available, st.restartNeeded, st.last]).toEqual([true, false, expect.objectContaining({ ok: false, code: "update_check_failed", rolledBack: true })]);
+    expect(st.unfinished).toBeUndefined();
+    // (Stage 13.2f) the roll back fails too: the status says what to run, the switch's answer as well
+    writeFileSync(join(badDir, ".git", "test-lock"), "");
+    expect(await c.post("/api/update/apply", { tag: "v2026.1.3" })).toMatchObject({ status: 409, j: { code: "update_check_failed", params: { rolledBack: false } } });
+    const unfinished = { what: "back", commands: [`git reset --keep ${commitOf["2026.1.1"]}`, "bun install --frozen-lockfile"] };
+    expect((await c.get("/api/update")).j).toMatchObject({ restartNeeded: true, last: { rolledBack: false }, unfinished });
+    expect((await c.post("/api/update", { auto: true })).j.status).toMatchObject({ unfinished });
   });
 
   test("a stub server without PIAYN_UPDATE_ROOT: 409 update_off, and the worktree the tests run from is where it was", async () => {

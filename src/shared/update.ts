@@ -30,13 +30,21 @@ export type UpdateStep = "fetch" | "verify" | "move" | "install" | "deps" | "che
  * update_check_failed with rolledBack): `pending` while no [Update] is under way (`applying` absent) means the server
  * ended in the middle — the checkout may be at `to` unchecked (back by hand: `git reset --keep <from.sha>`).
  * (D551) A package install's has `spec` (G's spec of piayn before; the one installed) instead of the commits.
+ * (Stage 13.2f) depsRestored false: rolled back, but the old bun.lock's packages could not be installed again. `back`:
+ * the spec that installs a package's version before (from.spec may be a range). A record from before has neither.
  */
 export type UpdateLast = {
   at: number; ok: boolean; code?: string; pending?: true;
   from: { sha?: string; version: string; branch?: string; spec?: string };
   to: { sha?: string; tag: string; spec?: string };
-  rolledBack?: boolean; restart?: "auto" | "manual";
+  rolledBack?: boolean; depsRestored?: false; back?: string; restart?: "auto" | "manual";
 };
+/**
+ * (Stage 13.2f) What the last [Update] left on disk that a restart may not come up with, as the disk is now: "back" (the
+ * new version is there and was not rolled back) or "deps" (rolled back, the packages are not the old bun.lock's).
+ * `commands`: what to run by hand (a checkout's in piayn's folder), absent when none is known to be right.
+ */
+export type UpdateUnfinished = { what: "back" | "deps"; commands?: string[] };
 
 export type UpdateStatus = {
   /** The repository releases are looked up in ("owner/name"), or "off" (PIAYN_UPDATE_SOURCE=off, a stub server without one, a refused value). */
@@ -73,6 +81,7 @@ export type UpdateStatus = {
   /** (D549) An [Update] under way: its step and since when. */
   applying?: { step: UpdateStep; since: number };
   last?: UpdateLast;
+  unfinished?: UpdateUnfinished;
 };
 
 /** The SSE `update` event (every open stream gets it, so no notes). */

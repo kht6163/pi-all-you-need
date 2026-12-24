@@ -5026,6 +5026,8 @@
     "update.doneManual": "已切换。自己重启服务器（Ctrl+C 后运行同一命令）即可生效",
     "update.restartNeeded": "已下载新版本 {version}。重启服务器即可生效",
     "update.rolledBack": "已恢复到原来的版本。",
+    "update.notBack": "更新失败，也未能恢复到原来的版本。现在重启，服务器可能无法启动。恢复之前请不要重启",
+    "update.depsNotBack": "更新失败，已恢复到原来的版本，但未能恢复依赖。现在重启，服务器可能无法启动。安装依赖之前请不要重启",
     "update.commandsHint": "如需手动操作，在 piayn 文件夹中运行：",
     "update.commandsHintPackage": "如需手动操作，在终端中运行：",
     "update.err.off": "此服务器不自行更新",
@@ -5059,7 +5061,7 @@
     "update.err.registry": "无法访问 npm 注册表",
     "update.err.install": "bun 无法安装新版本",
     "update.err.install_version": "安装的版本不是所请求的版本",
-    "update.err.install_integrity": "bun 安装所用的注册表（{registry}）为此版本提供了与 npm 不同的文件，因此已重新安装之前的版本。如果使用镜像，请在终端中手动安装",
+    "update.err.install_integrity": "bun 安装所用的注册表（{registry}）为此版本提供了与 npm 不同的文件，因此未使用。如果使用镜像，请在终端中手动安装",
     // ---- viewer
     // 文件查看器 (Stage 2.4a)
     "viewer.open": "打开 {path}",

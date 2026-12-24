@@ -23,7 +23,8 @@
  *   (data/update.json `last`; Stage 10.9w, SR13 O1: as {ok: false, pending: true, code: "update_unchecked"} until the
  *   check is over — a server that died meanwhile leaves it so), then src/deps.ts prepareRestart (D454: bun install when bun.lock differs, the code on
  *   disk loads). It failing: back to the commit before (reset --keep / checkout --detach), the dependencies checked
- *   again; nothing on disk that would not start.
+ *   again; nothing on disk that would not start. (Stage 13.2f) Either of these failing too is in `last` and the answer
+ *   (rolledBack false, depsRestored false), and unfinished() gives GET /api/update what to run by hand.
  * Every git: the server's git found in PATH's absolute entries, GIT_SAFE_ARGS (no fsmonitor, no hooks, no pager or
  * colour), a made environment (no global or system config: a public repository needs no credentials, and the owner's
  * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables; (Stage
@@ -40,7 +41,7 @@
  */
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { INSTALL_ENV_PASS, detailOf, type EnsureResult, type PrepareResult } from "./deps.ts";
+import { checkDeps, INSTALL_ENV_PASS, detailOf, type EnsureResult, type PrepareResult } from "./deps.ts";
 import { GIT_SAFE_ARGS } from "./git-safe.ts";
 import { installKind } from "./install-kind.ts";
 import { maskClip } from "./mask.ts";
@@ -51,8 +52,8 @@ import { refuse } from "./refusal.ts";
 import type { RunMark } from "./run-mark.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
-import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
-import type { UpdateApply, UpdateStep } from "./shared/update.ts";
+import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, unfinishedPackage, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
+import type { UpdateApply, UpdateStatus, UpdateStep, UpdateUnfinished } from "./shared/update.ts";
 
 /** A read's time limit (rev-parse, status, cat-file, ...). */
 export const UPDATE_GIT_MS = 10_000;
@@ -256,7 +257,7 @@ export type UpdaterOptions = {
 export type GitResult = { code: number; out: string; err: string; timedOut?: boolean; over?: boolean };
 export type GitDone = { from: { sha: string; version: string; branch?: string }; to: { sha: string; tag: string }; installed: boolean; supervisorChanged: boolean; how: "branch" | "detached" };
 export type ApplyDone = GitDone | PackageDone;
-export type GitRecord = { from: GitDone["from"]; to: GitDone["to"]; ok: boolean; pending?: true; code?: string; rolledBack?: boolean };
+export type GitRecord = { from: GitDone["from"]; to: GitDone["to"]; ok: boolean; pending?: true; code?: string; rolledBack?: boolean; depsRestored?: false };
 
 export function createUpdater(o: UpdaterOptions) {
   const log = o.log ?? (() => {});
@@ -400,15 +401,18 @@ export function createUpdater(o: UpdaterOptions) {
       ready = { ok: false, code: "restart_start", installed: false, error: `the check failed: ${e?.message ?? e}`, detail: "" };
     }
     if (!ready.ok) {
-      const rolledBack = await rollBack(pre.how, pre.head, t);
+      const rolledBack = await rollBack(pre.how, pre.head, t).catch(() => false);
+      // (Stage 13.2f) said in the record and the answer when the old bun.lock's packages did not come back
+      let left: { depsRestored?: false } = {};
       if (rolledBack && ready.installed) {
-        try { const d = await o.ensureDeps(); if (!d.ok) log(`update: after the roll back the dependencies still differ: ${d.error}`); } catch (e: any) { log(`update: after the roll back the dependency check failed: ${e?.message ?? e}`); }
+        left = { depsRestored: false };
+        try { const d = await o.ensureDeps(); if (d.ok) left = {}; else log(`update: after the roll back the dependencies still differ: ${d.error}`); } catch (e: any) { log(`update: after the roll back the dependency check failed: ${e?.message ?? e}`); }
       }
-      hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack });
+      hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack, ...left });
       log(`update: ${tag} not kept (${ready.code}: ${ready.error})${rolledBack ? "; back at the commit before" : "; NOT rolled back"}`);
       // (Stage 10.9u) restart_deps_wait: an install of that release's bun.lock failed less than a minute ago (retryInSec s)
       const deps = ready.code !== "restart_start";
-      throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } });
+      throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, ...left, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } });
     }
     hooks.record({ from, to, ok: true });
     return { from, to, installed: ready.installed, supervisorChanged: await supervisorChanged(pre.head, t).catch(() => false), how: pre.how };
@@ -437,6 +441,30 @@ export function createUpdater(o: UpdaterOptions) {
     }
   }
 
-  return { preflight, apply, check, git };
+  /**
+   * (Stage 13.2f) What the last [Update] left that a restart may not come up with (src/shared/update.ts), as the disk is
+   * now: gone once someone put it right. The commands only while HEAD is where the update left it (on another branch,
+   * `git reset` would move that one).
+   */
+  async function unfinished(s: Pick<UpdateStatus, "last" | "applying" | "restartNeeded">): Promise<UpdateUnfinished | undefined> {
+    const last = s.last;
+    if (!last || last.ok || s.applying) return undefined;
+    const pkg = installKind(o.root).kind !== "checkout";
+    if (!last.from.sha) return pkg ? unfinishedPackage(o.root, last, s.restartNeeded) : undefined;
+    if (pkg) return undefined;
+    const install = "bun install --frozen-lockfile";
+    if (last.rolledBack) return last.depsRestored === false && !checkDeps(o.root).ok ? { what: "deps", commands: [install] } : undefined;
+    // (a version this server started with does start: an update cut off by the server's end)
+    if ((last.rolledBack === undefined && !last.pending) || !s.restartNeeded) return undefined;
+    try {
+      if ((await sha("HEAD")) !== last.to.sha) return undefined;
+      const sym = await git(["symbolic-ref", "-q", "HEAD"]);
+      const on = sym.code === 0 ? sym.out.trim() : "";
+      const back = on === "" ? `git checkout --detach ${last.from.sha}` : `git reset --keep ${last.from.sha}`;
+      return { what: "back", ...(on === (last.from.branch ? `refs/heads/${last.from.branch}` : "") ? { commands: [back, install] } : {}) };
+    } catch { return { what: "back" }; } // (no git any more)
+  }
+
+  return { preflight, apply, check, git, unfinished };
 }
 export type Updater = ReturnType<typeof createUpdater>;

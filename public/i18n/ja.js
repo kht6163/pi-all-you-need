@@ -5025,6 +5025,8 @@
     "update.doneManual": "切り替えました。サーバーを自分で再起動すると (Ctrl+C の後に同じコマンド) 反映されます",
     "update.restartNeeded": "新しいバージョン {version} を取得しました。サーバーを再起動すると反映されます",
     "update.rolledBack": "元のバージョンに戻しました。",
+    "update.notBack": "アップデートに失敗し、元のバージョンにも戻せませんでした。いま再起動するとサーバーが起動しない可能性があります。元に戻すまで再起動しないでください",
+    "update.depsNotBack": "アップデートに失敗したため元のバージョンに戻しましたが、依存関係は復元できませんでした。いま再起動するとサーバーが起動しない可能性があります。依存関係をインストールするまで再起動しないでください",
     "update.commandsHint": "自分で行うには piayn フォルダーで:",
     "update.commandsHintPackage": "自分で行うにはターミナルで:",
     "update.err.off": "このサーバーはアップデートしません",
@@ -5058,7 +5060,7 @@
     "update.err.registry": "npm レジストリに問い合わせできませんでした",
     "update.err.install": "bun が新しいバージョンをインストールできませんでした",
     "update.err.install_version": "インストールされたバージョンが要求したものと違います",
-    "update.err.install_integrity": "bun がインストールしたレジストリ（{registry}）がこのバージョンに npm と異なるファイルを返したため、以前のバージョンを入れ直しました。ミラーを使っている場合はターミナルで手動でインストールしてください",
+    "update.err.install_integrity": "bun がインストールしたレジストリ（{registry}）がこのバージョンに npm と異なるファイルを返したため、使用しませんでした。ミラーを使っている場合はターミナルで手動でインストールしてください",
     // ---- viewer
     // ファイルビューア (Stage 2.4a)
     "viewer.open": "{path} を開く",

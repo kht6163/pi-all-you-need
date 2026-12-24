@@ -51,7 +51,7 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { detailOf, installEnv, runChild, type PrepareResult } from "./deps.ts";
+import { checkPackageDeps, detailOf, installEnv, runChild, type PrepareResult } from "./deps.ts";
 import { LEGACY_PACKAGE_NAME, PACKAGE_NAME, type InstallKind } from "./install-kind.ts";
 import { maskClip } from "./mask.ts";
 import { RUN_MARK } from "./platform/proc.ts";
@@ -59,7 +59,7 @@ import { Refusal, refuse } from "./refusal.ts";
 import type { RunMark } from "./run-mark.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { pkgVersion } from "./version.ts";
-import type { UpdateStep } from "./shared/update.ts";
+import type { UpdateLast, UpdateStep, UpdateUnfinished } from "./shared/update.ts";
 import type { UpdateSource } from "./update.ts";
 
 export { LEGACY_PACKAGE_NAME, PACKAGE_NAME };
@@ -107,7 +107,7 @@ const PACKAGE_ERRORS = {
   update_not_published: "that release is not on npm yet; try again in a few minutes",
   update_no_provenance: "that release on npm has no provenance (piayn's releases are published by its CI): not installed",
   update_wrong_repository: "that release on npm was published from another repository than piayn's: not installed",
-  update_install_integrity: "the registry bun installed from gave other bytes than npm's for that release: the version before was installed again",
+  update_install_integrity: "the registry bun installed from gave other bytes than npm's for that release: not kept",
   update_registry: "npm's registry could not be asked",
   update_install: "bun could not install the release",
   update_install_version: "the install is not the release asked for",
@@ -318,7 +318,7 @@ const manifestSpec = (G: string): string | undefined => {
 const real = (p: string) => { try { return realpathSync(p); } catch { return ""; } };
 const lastLine = (out: string, code: number) => maskClip(((out.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
 
-export type PackageRecord = { from: { version: string; spec: string }; to: { tag: string; spec: string }; ok: boolean; pending?: true; code?: string; rolledBack?: boolean };
+export type PackageRecord = { from: { version: string; spec: string }; to: { tag: string; spec: string }; ok: boolean; pending?: true; code?: string; rolledBack?: boolean; back?: string };
 export type PackageApplyOptions = {
   root: string;
   /** installKind(root) (a package). */
@@ -373,6 +373,22 @@ export async function rollBackPackage(o: PackageApplyOptions, bunInstall: string
   } catch (e: any) { o.log(`update: the roll back failed: ${e?.message ?? e}`); return false; }
 }
 
+/**
+ * (Stage 13.2f) What the last [Update] of a package left (src/shared/update.ts UpdateUnfinished), as the disk is now.
+ * restartNeeded: another version than this server started with (one it started with does start).
+ */
+export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded: boolean): UpdateUnfinished | undefined {
+  if (last.ok || (last.rolledBack !== false && !last.pending)) return undefined;
+  const have = pkgVersion(root), was = last.from.version;
+  // (another version than either: someone installed it since — unless that is what the install gave)
+  const bad = have === was ? !checkPackageDeps(root).ok : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version");
+  if (!bad) return undefined;
+  const to = last.to.spec ?? "";
+  // (a record from before Stage 13.2f names no `back`: the version before, from where the new one came)
+  const back = last.back ?? (VERSION.test(was) ? to.startsWith("github:") ? `${to.replace(/#.*$/, "")}#v${was}` : `${PACKAGE_NAME}@${was}` : "");
+  return { what: "back", ...(SPEC_RE.test(back) ? { commands: [`bun install -g ${back}`] } : {}) };
+}
+
 /** Whether this bun takes --minimum-release-age. */
 const takesGate = (v: string) => { try { return Bun.semver.satisfies(v, GATE_BUN); } catch { return false; } };
 
@@ -414,11 +430,12 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
   const hash0 = supervisorHash(o.root);
   const back = () => rollBackPackage(o, pre.bunInstall, prevSpec, gateOf(prevAt), fromVersion);
   const handBack = prevSpec ? [`bun install -g ${prevSpec}`] : undefined;
+  const record = (r: PackageRecord) => o.hooks.record({ ...r, ...(!r.ok && prevSpec ? { back: prevSpec } : {}) });
   // install: recorded as under way first (SR15 S2), then its outcome
   o.hooks.step("install");
-  o.hooks.record({ from, to, ok: false, pending: true, code: "update_installing" });
+  record({ from, to, ok: false, pending: true, code: "update_installing" });
   const failed = (code: PackageErrorCode, params: Record<string, unknown>, status: number, rolledBack?: boolean) => {
-    o.hooks.record({ from, to, ok: false, code, ...(rolledBack !== undefined ? { rolledBack } : {}) });
+    record({ from, to, ok: false, code, ...(rolledBack !== undefined ? { rolledBack } : {}) });
     return refused(code, { ...params, ...(rolledBack !== undefined ? { rolledBack, ...(!rolledBack && handBack ? { commands: handBack } : {}) } : {}) }, status);
   };
   let r: Awaited<ReturnType<typeof install>>;
@@ -452,7 +469,7 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
       throw failed("update_tag_mismatch", { fetched: fetched ?? null, listed: commit }, 502, await back());
     }
   }
-  o.hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" });
+  record({ from, to, ok: false, pending: true, code: "update_unchecked" });
   o.log(`update: piayn's install went from ${fromVersion} to ${version} (${pre.spec})`);
   // the code on disk (D454's check: a package's direct dependencies, nothing installed; then the start check)
   o.hooks.step("deps");
@@ -462,11 +479,11 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
   }
   if (!ready.ok) {
     const rolledBack = await back();
-    o.hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack });
+    record({ from, to, ok: false, code: "update_check_failed", rolledBack });
     o.log(`update: ${o.tag} not kept (${ready.code}: ${ready.error})${rolledBack ? `; back at ${fromVersion}` : "; NOT rolled back"}`);
     const deps = ready.code !== "restart_start";
     throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "find its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: false, ...(!rolledBack && handBack ? { commands: handBack } : {}) } });
   }
-  o.hooks.record({ from, to, ok: true });
+  record({ from, to, ok: true });
   return { from, to, installed: false, supervisorChanged: supervisorHash(o.root) !== hash0, how: "package" };
 }

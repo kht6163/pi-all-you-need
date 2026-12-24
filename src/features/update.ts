@@ -3,7 +3,9 @@
  * update block. Registered by registerUpdateRoutes with src/server.ts route (global route table), behind the Host,
  * peer, Origin, 415 and auth checks.
  *   GET  /api/update        the status (src/shared/update.ts UpdateStatus); while a newer release is out, `apply`: whether
- *                           [Update] can move this checkout or why not (no network, at most every 10 s)
+ *                           [Update] can move this checkout or why not (no network, at most every 10 s); (Stage 13.2f)
+ *                           `unfinished`: the last [Update] failed and could not put the version or packages before back
+ *                           (in the two POSTs' status too)
  *   POST /api/update        {auto: boolean} -> {ok, status}: the daily check's switch, kept in data/update.json; another
  *                           body: 400 update_bad_body
  *   POST /api/update/check  -> {ok, status}; 409 update_off (this server checks nothing: PIAYN_UPDATE_SOURCE) or
@@ -14,7 +16,7 @@
  *                           event). 409 update_off (no source, or a stub server without PIAYN_UPDATE_ROOT), update_none,
  *                           update_stale (another release is newest now), update_busy / restart_busy, a refusal of the
  *                           checkout (update_not_git, update_branch, update_dirty, ... with params.commands),
- *                           update_check_failed {stage, detail, rolledBack}; 502 update_fetch, update_tag_mismatch,
+ *                           update_check_failed {stage, detail, rolledBack, depsRestored?: false}; 502 update_fetch, update_tag_mismatch,
  *                           GitHub's codes; 500 update_move. Under a supervisor the server restarts after the answer
  *                           (exit 75), else the page says to restart by hand.
  *                           (D551) A bun global package install (src/update-package.ts): `bun add -g` of the release —
@@ -35,7 +37,7 @@ import { isJsonObject, refuse, refusalReply } from "../refusal.ts";
 import { createUpdateBook, UpdateError, updateRoot, type UpdateBook } from "../update.ts";
 import { ApplyError, createUpdater, type Updater } from "../update-apply.ts";
 import { packageInstaller } from "../update-package.ts";
-import type { UpdateApply } from "../shared/update.ts";
+import type { UpdateApply, UpdateStatus } from "../shared/update.ts";
 import type { RestartGate } from "./about.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
@@ -72,22 +74,26 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
     cached = { tag, at: now(), v };
     return v;
   };
+  const withUnfinished = async (s: UpdateStatus): Promise<UpdateStatus> => {
+    const unfinished = await updater?.unfinished(s);
+    return unfinished ? { ...s, unfinished } : s;
+  };
   route("/api/update", {}, async ({ req, smallJson, peer }) => {
     if (req.method === "POST") {
       const { body, error } = await smallJson(256);
       if (error) return error;
       if (!isJsonObject(body) || typeof body.auto !== "boolean") return json(...refusalReply(refuse(UpdateError, "update_bad_body", "send {auto: true | false}", { status: 400 })));
       if (body.auto !== update.status().auto) log(`update: the daily check switched ${body.auto ? "on" : "off"} from the web UI${peer ? ` (peer ${peer})` : ""}`);
-      return json(200, maskDeep({ ok: true, status: update.setAuto(body.auto) }));
+      return json(200, maskDeep({ ok: true, status: await withUnfinished(update.setAuto(body.auto)) }));
     }
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
-    const s = update.status();
+    const s = await withUnfinished(update.status());
     if (s.available && s.latest && !s.applying) s.apply = await applyOf(s.latest.tag);
     return json(200, maskDeep(s));
   });
   route("/api/update/check", {}, async ({ req }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    try { return json(200, maskDeep({ ok: true, status: await update.check() })); } catch (e) { return failed(e); }
+    try { return json(200, maskDeep({ ok: true, status: await withUnfinished(await update.check()) })); } catch (e) { return failed(e); }
   });
   // (Stage 11.2a, D565) {tag, when: "idle"} under a supervisor: while work a restart would cut off goes on (src/drain.ts),
   // 202 {ok, waiting: true, drain}; the update is made once it ended — the checks below again, then as at once (an answer

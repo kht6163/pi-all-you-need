@@ -289,6 +289,14 @@ describe("the book", () => {
     expect(book({ file: f }).status().last).toEqual({ at: 5, ok: false, pending: true, code: "update_unchecked", from, to, restart: "manual" });
     writeFileSync(f, JSON.stringify({ v: 1, last: { at: 5, ok: true, pending: "yes", from, to } }));
     expect(book({ file: f }).status().last).toEqual({ at: 5, ok: true, from, to });
+    // (Stage 13.2f) dependencies not restored; a package's spec to go back to, only one that is a spec
+    writeFileSync(f, JSON.stringify({ v: 1, last: { at: 5, ok: false, rolledBack: true, depsRestored: false, from, to } }));
+    expect(book({ file: f }).status().last).toEqual({ at: 5, ok: false, rolledBack: true, depsRestored: false, from, to });
+    const pkg = { at: 5, ok: false, rolledBack: false, from: { version: "2026.1.1", spec: "^2026.1.1" }, to: { tag: "v2026.1.2", spec: "pi-all-you-need@2026.1.2" } };
+    for (const [back, kept] of [["pi-all-you-need@2026.1.1", { back: "pi-all-you-need@2026.1.1" }], ["x; rm y", {}]] as const) {
+      writeFileSync(f, JSON.stringify({ v: 1, last: { ...pkg, back } }));
+      expect(book({ file: f }).status().last).toEqual({ ...pkg, ...kept });
+    }
   });
 
   test("the checkout on disk: its package.json version; another than at the start says restartNeeded", () => {

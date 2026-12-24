@@ -168,7 +168,7 @@ const source = () => updateSource(`http://127.0.0.1:${gh.port}/piayn-test/piayn`
 const installer = () => ({ bun: BUN, registry: reg.url, loopback: true });
 const env = () => ({ PATH: process.env.PATH, HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, GITHUB_TOKEN: "ghp_not_passed", NPM_CONFIG_TOKEN: "npm_not_passed", BUN_INSTALL: "/nowhere/else", GITHUB_API_URL: "http://127.0.0.1:1", ...DEAD_PROXY });
 
-function pkgUpdater(root: string, o: { published?: (tag: string) => number | undefined; dataDir?: string } = {}) {
+function pkgUpdater(root: string, o: { published?: (tag: string) => number | undefined; dataDir?: string; bun?: string } = {}) {
   const lines: string[] = [];
   const dataDir = o.dataDir ?? join(tmp, `data-${++n}`);
   mkdirSync(dataDir, { recursive: true });
@@ -177,7 +177,7 @@ function pkgUpdater(root: string, o: { published?: (tag: string) => number | und
     getJson: (url) => getGithubJson(url),
     prepare: (onCheck) => prepareRestart(root, { dataDir, env: { PATH: process.env.PATH, HOME: join(tmp, "home") }, execPath: BUN, log: (l) => lines.push(l), onCheck, start: { home: dataDir, auth: "off" } }),
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }),
-    pkg: { installer: installer(), runDir: join(dataDir, "run", "update"), published: o.published ?? (() => now0 - 2 * HOUR) },
+    pkg: { installer: { ...installer(), ...(o.bun ? { bun: o.bun } : {}) }, runDir: join(dataDir, "run", "update"), published: o.published ?? (() => now0 - 2 * HOUR) },
   });
   const rec = { steps: [] as string[], records: [] as any[] };
   const apply = (tag: string) => u.apply(tag, { step: (s) => rec.steps.push(s), record: (r) => rec.records.push(r) });
@@ -358,6 +358,28 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     expect(lines.join("\n")).toMatch(/--minimum-release-age=\d+ pi-all-you-need@2026\.1\.1/);
   }, 30_000);
 
+  test("(Stage 13.2f) the check and the second `bun add` fail: rolledBack false; the command shown installs the version before (never from's range); a record without `back` gives the same", async () => {
+    const g = await globalInstall("2026.1.1");
+    writeFileSync(join(g.G, "package.json"), JSON.stringify({ dependencies: { [NAME]: "^2026.1.1" } }));
+    const bun = join(tmp, "no-back-bun");
+    writeFileSync(bun, `#!/bin/sh\ncase "$*" in *@2026.1.1) echo offline; exit 1;; esac\nexec "${BUN}" "$@"\n`);
+    chmodSync(bun, 0o755);
+    const { u, apply, rec } = pkgUpdater(g.root, { bun });
+    const commands = ["bun install -g pi-all-you-need@2026.1.1"];
+    expect(await apply("v2026.1.3").catch((e) => e)).toMatchObject({ code: "update_check_failed", params: { rolledBack: false, commands } });
+    const last = { at: 1, ...rec.records.at(-1) };
+    expect([versionIn(g.root), last.rolledBack, last.from.spec, last.back]).toEqual(["2026.1.3", false, "^2026.1.1", "pi-all-you-need@2026.1.1"]);
+    const { back: _, ...old } = last;
+    for (const l of [last, old]) expect(await u.unfinished({ restartNeeded: true, last: l })).toEqual({ what: "back", commands });
+    const gone = { ...old, to: { tag: "v2026.1.3", spec: `github:${REPO}#v2026.1.3` } };
+    expect(await u.unfinished({ restartNeeded: true, last: gone })).toEqual({ what: "back", commands: [`bun install -g github:${REPO}#v2026.1.1`] });
+    // as a person runs it
+    const p = Bun.spawn([BUN, ...commands[0]!.split(" ").slice(1)], { cwd: join(tmp, "home"), stdout: "ignore", stderr: "pipe", env: { ...env(), BUN_INSTALL: g.bunInstall, NPM_CONFIG_REGISTRY: `${reg.url}/` } });
+    const err = await new Response(p.stderr).text();
+    expect([await p.exited, versionIn(g.root), err.includes("error")]).toEqual([0, "2026.1.1", false]);
+    expect(await u.unfinished({ restartNeeded: false, last })).toBeUndefined();
+  }, 30_000);
+
   test("refused before any install: no provenance (409), not on npm (409), an install's gate that blocks it (500 update_install, nothing changed)", async () => {
     const g = await globalInstall("2026.1.1");
     const { apply } = pkgUpdater(g.root);
@@ -399,7 +421,7 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     try {
       for (let i = 0; i < 400 && !existsSync(join(d, "started")); i++) await Bun.sleep(25);
       expect(existsSync(join(d, "started"))).toBe(true);
-      expect(records).toEqual([{ from: { version: "2026.1.1", spec: "2026.1.1" }, to: { tag: "v2026.1.2", spec: "pi-all-you-need@2026.1.2" }, ok: false, pending: true, code: "update_installing" }]);
+      expect(records).toEqual([{ from: { version: "2026.1.1", spec: "2026.1.1" }, to: { tag: "v2026.1.2", spec: "pi-all-you-need@2026.1.2" }, ok: false, pending: true, code: "update_installing", back: "pi-all-you-need@2026.1.1" }]);
     } finally {
       // (a failed check above still lets bun go and waits for it: nothing writes in the test's folder after its end)
       writeFileSync(join(d, "go"), "");
@@ -477,7 +499,7 @@ describe("[Update] of a GitHub install (the real bun, the fake GitHub's tarballs
     expect([err.code, err.status, err.params]).toEqual(["update_tag_mismatch", 502, { fetched: "deadbee", listed: C2, rolledBack: true }]);
     expect(tarballGets().slice(before)).toEqual(["v2026.1.2", C1.slice(0, 7)]);
     expect([versionIn(g.root), installKind(g.root).kind === "package" && installKind(g.root).commit]).toEqual(["2026.1.1", C1.slice(0, 7)]);
-    expect(records.at(-1)).toMatchObject({ ok: false, code: "update_tag_mismatch", rolledBack: true });
+    expect(records.at(-1)).toMatchObject({ ok: false, code: "update_tag_mismatch", rolledBack: true, back: `github:${REPO}#${C1.slice(0, 7)}` });
   }, 30_000);
 });
 

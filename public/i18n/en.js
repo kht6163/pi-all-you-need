@@ -5030,6 +5030,8 @@
     "update.doneManual": "Updated. Restart the server yourself (Ctrl+C, then the same command) to run it",
     "update.restartNeeded": "Version {version} is downloaded. Restart the server to run it",
     "update.rolledBack": "Went back to the previous version.",
+    "update.notBack": "The update failed and the previous version could not be put back. If you restart now, the server may not start. Do not restart it until the previous version is back",
+    "update.depsNotBack": "The update failed. The previous version is back, but its dependencies could not be restored. If you restart now, the server may not start. Do not restart it until they are installed",
     "update.commandsHint": "To do it yourself, in the piayn folder:",
     "update.commandsHintPackage": "To do it yourself, in a terminal:",
     "update.err.off": "This server does not update itself",
@@ -5063,7 +5065,7 @@
     "update.err.registry": "Could not ask npm's registry",
     "update.err.install": "bun could not install the new version",
     "update.err.install_version": "The installed version is not the one asked for",
-    "update.err.install_integrity": "The registry bun installed from ({registry}) gave other files than npm's for this version, so the version before was installed again. If you use a mirror, install it yourself in a terminal",
+    "update.err.install_integrity": "The registry bun installed from ({registry}) gave other files than npm's for this version, so it was not used. If you use a mirror, install it yourself in a terminal",
     // ---- viewer
     // file viewer (Stage 2.4a): a path opens the file, folder or image
     "viewer.open": "Open {path}",
