@@ -392,6 +392,88 @@ describe("drafts and the history", () => {
     expect([storage.getItem("piayn.draft.s2"), p.c.texts.has("s2")]).toEqual([null, false]);
   });
 
+  // (Stage 13.1h) a session's own draft is never written over by words typed with none open
+  const LONG = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
+  const pasteIn = (p: ReturnType<typeof page>, v: string) => act(async () => { p.c.paste({ clipboardData: { files: [], getData: () => v }, preventDefault() {} } as unknown as ClipboardEvent); });
+  const open = (p: ReturnType<typeof page>, id: string) => act(() => { p.c.park(id); stores().session.setState({ sid: id }); });
+  /** What the page does with the open session: deleted (sessionForget 30 and 40, then the close), or left for the home (sessionClosed). */
+  const remove = (p: ReturnType<typeof page>, id: string) => act(() => { p.c.dropDraft(id); p.c.forgetPastes(id); stores().session.setState({ sid: null }); p.c.closed(); });
+  const leave = (p: ReturnType<typeof page>) => act(() => { stores().session.setState({ sid: null }); p.c.home(); p.c.closed(); });
+
+  test("(Stage 13.1h) typed with no session, then a session with a draft (parked or stored) opened: both stay, long pastes too; the home shows the kept words again and the session keeps its own", async () => {
+    const p = page();
+    storage.setItem("piayn.draft.s1", "[Pasted #1: 2 lines] mine");
+    storage.setItem("piayn.pastes.s1", JSON.stringify({ 1: "s1's own" }));
+    await pasteIn(p, LONG);
+    const kept = p.text().value;
+    open(p, "s1");
+    expect([p.text().value, p.c.pastesOf("s1"), storage.getItem("piayn.draft.s1")]).toEqual(["[Pasted #1: 2 lines] mine", { 1: "s1's own" }, "[Pasted #1: 2 lines] mine"]);
+    expect([storage.getItem("piayn.draft.new"), JSON.parse(storage.getItem("piayn.pastes.new")!)]).toEqual([kept, { 1: LONG }]);
+    await p.type("[Pasted #1: 2 lines] mine, more"); // (its debounced write still pending when it is left)
+    leave(p);
+    expect([p.text().value, p.c.pastesOf(null), storage.getItem("piayn.draft.s1")]).toEqual([kept, { 1: LONG }, "[Pasted #1: 2 lines] mine, more"]);
+    open(p, "s1"); // (now its draft is this tab's parked copy)
+    expect([p.text().value, storage.getItem("piayn.draft.new")]).toEqual(["[Pasted #1: 2 lines] mine, more", kept]);
+    leave(p);
+    open(p, "s2"); // (an empty one: the words move in, as before)
+    expect([p.text().value, p.c.pastesOf("s2"), p.c.pastesOf(null), storage.getItem("piayn.draft.s2"), storage.getItem("piayn.draft.new")]).toEqual([kept, { 1: LONG }, {}, kept, null]);
+  });
+
+  test("(Stage 13.1h) the session written in is deleted and another with a draft opens by itself: both stay; words kept already join them, their pastes renumbered; nothing waiting: a left session's words stay in the box as before", async () => {
+    const p = page();
+    storage.setItem("piayn.draft.s2", "two's"); storage.setItem("piayn.draft.s3", "three's");
+    open(p, "s1");
+    await pasteIn(p, LONG);
+    const one = p.text().value;
+    remove(p, "s1");
+    open(p, "s2");
+    expect([p.text().value, storage.getItem("piayn.draft.s2"), storage.getItem("piayn.draft.new"), p.c.pastesOf(null)]).toEqual(["two's", "two's", one, { 1: LONG }]);
+    await p.type("");
+    await pasteIn(p, `${LONG}\ntwo`);
+    remove(p, "s2");
+    open(p, "s3");
+    expect([p.text().value, storage.getItem("piayn.draft.new")]).toEqual(["three's", `${one}\n[Pasted #2: 301 lines]`]);
+    expect(p.c.pastesOf(null)).toEqual({ 1: LONG, 2: `${LONG}\ntwo` });
+    await p.type("");
+    remove(p, "s3"); // (an empty box, none left to open: refreshSessions' showNewDraft)
+    act(() => { p.c.showNewDraft(); });
+    expect(p.text().value).toBe(`${one}\n[Pasted #2: 301 lines]`);
+    open(p, "s4");
+    leave(p);
+    expect([p.text().value.startsWith(one), storage.getItem("piayn.draft.new")]).toEqual([true, null]);
+    open(p, "s4"); // (its own words, still its draft: opened again, its pastes with it)
+    expect([p.text().value.startsWith(one), p.c.pastesOf("s4")]).toEqual([true, { 1: LONG, 2: `${LONG}\ntwo` }]);
+    // two drafts that read the same, each a paste of its own
+    await p.type("");
+    remove(p, "s4");
+    storage.setItem("piayn.draft.s5", one); storage.setItem("piayn.pastes.s5", JSON.stringify({ 1: "other" }));
+    await pasteIn(p, LONG);
+    open(p, "s5");
+    expect([p.text().value, p.c.pastesOf("s5"), storage.getItem("piayn.draft.new"), p.c.pastesOf(null)]).toEqual([one, { 1: "other" }, one, { 1: LONG }]);
+  });
+
+  test("(Stage 13.1h) a send from the home that lands in a session opened meanwhile with its own draft: the words go once, that draft stays; one waiting for a session being made sends nothing else", async () => {
+    let made!: (id: string) => void, making: Promise<string> | null = null;
+    const p = page({ creating: () => making, ensureSession: () => new Promise((r) => { made = r; }) });
+    storage.setItem("piayn.draft.s1", "mine");
+    await p.type("go");
+    await act(async () => { p.form.requestSubmit(); });
+    open(p, "s1");
+    await act(async () => { made("s1"); });
+    await p.settle();
+    expect([sent().map(([u, b]) => [u, b.text]), p.text().value, storage.getItem("piayn.draft.s1"), storage.getItem("piayn.draft.new")]).toEqual([[["/api/sessions/s1/messages", "go"]], "mine", "mine", null]);
+    await p.type("");
+    remove(p, "s1");
+    storage.setItem("piayn.draft.s2", "two's");
+    making = new Promise((r) => { made = r; });
+    await p.type("again");
+    await act(async () => { p.form.requestSubmit(); });
+    open(p, "s2");
+    await act(async () => { made("s2"); });
+    await p.settle();
+    expect([sent().length, p.text().value, storage.getItem("piayn.draft.new")]).toEqual([1, "two's", "again"]);
+  });
+
   test("↑ in an empty box recalls the session's sent texts, newest first, then this browser's; ↓ comes back to the typed draft; not with a modifier, a selection or a held box; a recall is not stored as the draft", async () => {
     const p = page();
     storage.setItem("piayn.sent", JSON.stringify(["from elsewhere"]));

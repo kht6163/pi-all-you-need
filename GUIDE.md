@@ -2173,7 +2173,8 @@ page (a drop outside the composer never opens the file). Each file is uploaded a
 업로드 중 N% / the size and a server thumbnail for images, or the error (by its code, in the UI language) with 다시 시도
 (network, busy) and 첨부 빼기. Send is disabled while an upload runs or one failed. The draft (attachments and the typed text) is per
 session (in memory: a reload drops it, the files stay; text typed with no session open moves into the session that
-opens next) and survives a failed send; a message sent while the first attachment is still creating the session
+opens next, unless that one has a draft of its own: then both stay, and the text is back in the box when no session is open)
+and survives a failed send; a message sent while the first attachment is still creating the session
 waits for that session instead of creating a second one; removing a chip leaves the file in the project. A message may be
 attachments only. The agent gets the paths in a note (with the original names); images also as images when the
 model takes them, otherwise a gray notice says only the paths were sent (the paperclip tooltip says so too). Sent

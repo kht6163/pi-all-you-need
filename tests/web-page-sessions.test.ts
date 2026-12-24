@@ -29,7 +29,7 @@ const LIST = pageList({ api: (p: string) => api(p), storage: () => null, onProje
 g.__piaynPageSession = { open: (id: string, title: string) => { did.push(["open", id, title]); S.session.setState({ sid: id }); }, take: rec("take"), gone: rec("gone"), closed: rec("closed"), resetEarlier: rec("resetEarlier") };
 g.__piaynPageTopbar = { sync: rec("topbar.sync"), none: rec("topbar.none"), opening: rec("topbar.opening"), status: rec("topbar.status"), title: () => "Old", editing: rec("topbar.editing") };
 const pruned: string[][] = [];
-g.__piaynPageComposer = { notice: (m: () => string) => did.push(["notice", typeof m === "function" ? m() : m]), missing: rec("composer.missing"), showNewDraft: rec("composer.showNewDraft"), pruneDrafts: (ids: string[]) => { pruned.push(ids); } };
+g.__piaynPageComposer = { notice: (m: () => string) => did.push(["notice", typeof m === "function" ? m() : m]), missing: rec("composer.missing"), showNewDraft: rec("composer.showNewDraft"), home: rec("composer.home"), pruneDrafts: (ids: string[]) => { pruned.push(ids); } };
 const provided: Record<string, (...a: any[]) => any> = {}; // (the features' ports: tests/helpers/ports.ts, Stage 8.9i)
 for (const n of ["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "syncHash", "showSettings", "hideSettings", "noteServerClock", "syncRowStates", "findClose", "syncJump", "transcriptDraw", "branchState", "editResend", "resendOpen", "forkOpen"]) provided[n] = rec(n);
 let creating: Promise<string> | null = null, targetWait: Promise<unknown> | null = null, target: string | null = "p1";

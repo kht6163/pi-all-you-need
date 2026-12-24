@@ -117,15 +117,19 @@ describe("the page's glue (Stage 8.9d, D439: was tests/ui-* source checks of app
   });
 
   test("(Stage 10.6at) a close (sessionClose 10) is the person's home, kept by the lists' refreshes; forgetSession's (a deleted one) is not", () => {
-    const real = P.hub.closeSession;
+    const real = P.hub.closeSession, home = P.COMPOSER.home, left: unknown[] = [];
     P.hub.closeSession = () => {};
+    P.COMPOSER.home = () => { left.push([S.session.getState().sid, S.composer.getState().shownFor]); };
+    S.composer.setState({ shownFor: "7" });
     try {
       handler("sessionClose", 10)();
       expect(P.S.homeKept()).toBe(true);
+      // (Stage 13.1h) the composer's kept words come back at the home only, while it still knows whose text it holds
+      expect([left, S.composer.getState().shownFor]).toEqual([[[null, "7"]], null]);
       S.session.setState({ sid: "8" });
       P.forgetSession("8");
-      expect([P.S.homeKept(), S.session.getState().sid]).toEqual([false, null]);
-    } finally { P.hub.closeSession = real; S.session.setState({ sid: null }); }
+      expect([P.S.homeKept(), S.session.getState().sid, left.length]).toEqual([false, null, 1]);
+    } finally { P.hub.closeSession = real; P.COMPOSER.home = home; S.session.setState({ sid: null }); }
   });
 
   test("the adapters the features call: a user row's fold, the head menu, the composer's put", () => {

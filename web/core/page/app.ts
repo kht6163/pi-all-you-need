@@ -261,7 +261,7 @@ function makeApp(): PageApp {
   // (Stage 8.5a, D421) out of every list, its own title gone, and (D242) left out of a list asked before it went
   App.on("sessionForget", (id) => LIST.forget(id), 10);
   // what was typed there stays in the composer, now the new-session one; (Stage 10.6at) the person's home unless deleted (sessionClosed)
-  App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); P.shownFor = null; S.sessionClosed(); }, 10);
+  App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); S.sessionClosed(); P.shownFor = null; }, 10); // (sessionClosed reads whose text the box holds)
   App.on("sessionClose", () => SESSION.idle(), 30);
 
   /** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text. */

@@ -77,7 +77,7 @@ let leftFor: "next" | "home" = "next";
 /** forgetSession's sessionClose on its way (sessionClosed: a deleted one, not the person's home) */
 let forgetting = false;
 /** The open session closed (sessionClose 10, web/core/page/app.ts): the person's home unless forgetSession closes it. */
-function sessionClosed(): void { leftFor = forgetting ? "next" : "home"; }
+function sessionClosed(): void { leftFor = forgetting ? "next" : "home"; if (!forgetting) COMPOSER().home(); }
 /** Whether the person's home is kept from the lists' refreshes (leftFor). */
 const homeKept = (): boolean => leftFor === "home";
 
