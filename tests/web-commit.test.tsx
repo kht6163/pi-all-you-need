@@ -115,7 +115,7 @@ async function shut() { await act(async () => { closeChanges(); }); }
 
 test("(Stage 13.2i) the refusals under another session's work name it: title, project, archived, how many more", () => {
   const p = { busy: 1, count: 1, title: "Fix login", project: "site", archived: 0, more: 0 };
-  for (const say of [(x: object) => commitErrorText("sessions_busy", "raw", x), (x: object) => requestErrorText("sessions_in_folder", "raw", x)]) {
+  for (const say of [(x: object) => commitErrorText("sessions_busy", "raw", x), (x: object) => requestErrorText("sessions_busy", "raw", x), (x: object) => requestErrorText("sessions_in_folder", "raw", x)]) { // (13.3d: a revert's and a branch switch's)
     const one = say(p), two = say({ ...p, busy: 3, count: 3, archived: 1, more: 2 });
     expect(one).toContain("Fix login"); expect(one).toContain("site");
     expect(one).not.toMatch(/[{}]|archived|보관|more|외 /);

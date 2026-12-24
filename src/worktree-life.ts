@@ -25,8 +25,8 @@
 // through the project's backend (this computer, or an SSH host's run mode, one step a channel).
 // (Stage 13.1c, D671) A worktree on a detached HEAD: its commits in no branch, remote-tracking branch or tag had only its
 // HEAD, which goes with it. Right before each folder goes (inner or outer, forced too) they get a branch
-// (keepCommits: piayn/kept-<hash>), and so do those a bisect, rebase, merge or cherry-pick in progress there names
-// (Stage 13.2j); one that cannot be looked at or made keeps the folder (look_failed).
+// (keepCommits: piayn/kept-<hash>), and so do those a bisect, rebase, merge, cherry-pick or revert in progress there names
+// (Stage 13.2j; 13.3d: with the HEAD on a branch too); one that cannot be looked at or made keeps the folder (look_failed).
 // git 2.17 at least: `--porcelain` (2.7), `-z` only from 2.36 (exit 129 before: asked again without it), the `locked`
 // and `prunable` lines from 2.31 (without them a lock is git's refusal of the plain remove), rev-list --exclude (1.9).
 import type { ProjectBackend } from "./backend.ts";
@@ -46,6 +46,8 @@ export type WtEntry = { path: string; head?: string; branch?: string; detached?:
 const said = (x: { stderr: string; stdout: string; code: number | null }) => maskClip(String(x.stderr || x.stdout).trim().split("\n")[0] || `exit ${x.code}`, 300);
 /** The list's output at most (a repository of thousands of worktrees is not one piayn removes in). */
 const LIST_MAX_BYTES = 1024 * 1024;
+/** The commits on no branch looked at in one removal, at most this much of git's list (some 100,000). */
+const ALONE_MAX_BYTES = 8 * LIST_MAX_BYTES;
 /** Inner worktrees removed at most in one removal (more: refused, look_failed). */
 export const NESTED_MAX = 50;
 
@@ -228,71 +230,127 @@ export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): Ne
 
 /**
  * (Stage 13.2j) The files in a worktree's git folder that name the commits an operation in progress there started from or
- * takes (a finished one's ORIG_HEAD is not among them). A bisect's good and bad ones are its refs/bisect/.
+ * takes (a finished one's ORIG_HEAD is not among them). A bisect's good and bad ones are its refs/bisect/, what a rebase
+ * --rebase-merges has made so far its refs/rewritten/. (Stage 13.3d) The todos: the commits a cherry-pick or revert of
+ * several has not taken yet, and those a person added to a rebase's (its own are its orig-head's; REBASE_HEAD: the one it
+ * stopped at, out of the todo by then).
  */
-const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/orig-head", "MERGE_HEAD", "CHERRY_PICK_HEAD"] as const;
+const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/orig-head", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "sequencer/todo", "rebase-merge/git-rebase-todo"] as const;
+/** A todo's lines at most, and the reflog's looked through for a rebase's start (more: not known, the folder stays). */
+export const TODO_MAX = 5000;
+const REFLOG_MAX = 1000;
+type Failed = { stderr: string; stdout: string; code: number | null };
+const unread = (why: string): Failed => ({ stderr: why, stdout: "", code: null });
+
+/** (Stage 13.3d) The commits a todo's line names, as it names them (a label too: git says it is none); undefined: a line not read. */
+function todoNames(line: string): string[] | undefined {
+  const [cmd = "", ...rest] = line.trim().split(/\s+/), args = rest.filter((x) => !/^-[Cc]$/.test(x)); // (fixup -C <commit>, merge -C <commit> <label>)
+  if (line.includes("\0")) return undefined; // (cut short by a crash)
+  if (!cmd || /^[#;@!$%^&|:]/.test(cmd) || /^(?:x|exec|b|break|noop|l|label|u|update-ref)$/.test(cmd)) return []; // (the comment characters git picks from)
+  if (/^(?:p|pick|revert|r|reword|e|edit|s|squash|f|fixup|d|drop)$/.test(cmd)) return args.length ? args.slice(0, 1) : undefined;
+  if (/^(?:m|merge|t|reset)$/.test(cmd)) return args.slice(0, args.includes("#") ? args.indexOf("#") : undefined);
+  return undefined;
+}
+/**
+ * (Stage 13.3d) The commit a rebase in progress takes its commits from, when its orig-head is empty: where the HEAD was
+ * before the rebase's start (its reflog), only when ORIG_HEAD, which the start sets, says the same one: a rebase of a
+ * commit named to it (`git rebase main <commit>`) starts from another. "(start)": what the older `rebase --apply` writes
+ * (before git 2.39) has none, and its ORIG_HEAD may be the wrong one. undefined: not known.
+ */
+async function beforeRebase(r: WtBackend, root: string, path: string): Promise<string | undefined> {
+  const log = await git(r, root, ["-C", path, "reflog", "show", "--format=%gs", "-n", String(REFLOG_MAX), "HEAD"]);
+  const said = log.stdout.split("\n"), i = said.findIndex((x) => /^(?!commit).*\((?:start|finish|abort)\): /.test(x));
+  if (log.code !== 0 || i < 0 || !said[i]!.includes("(start): checkout ")) return undefined;
+  const at = await git(r, root, ["-C", path, "rev-parse", "ORIG_HEAD^{commit}", `HEAD@{${i + 1}}^{commit}`]);
+  const [orig = "", before] = at.stdout.split("\n").map((x) => x.trim());
+  return at.code === 0 && SHA.test(orig) && orig === before ? orig : undefined;
+}
 /**
  * The commits the operations in progress in the worktree at `path` name. The files are read with git (`diff --no-index`,
  * as src/changes.ts reads a new file): rev-parse does not read rebase-merge/orig-head, and the backend's fs reads inside
  * the project's folder only, where a repository's git folder need not be. `--text`: a repository's .gitattributes
  * (`* binary`) would leave the content out.
  */
-async function inProgress(r: WtBackend, root: string, path: string): Promise<{ tips: string[] } | { what: string; res: { stderr: string; stdout: string; code: number | null } }> {
-  const refs = await git(r, root, ["-C", path, "for-each-ref", "--format=%(objectname)", "refs/bisect"]);
+async function inProgress(r: WtBackend, root: string, path: string): Promise<{ tips: string[] } | { what: string; res: Failed }> {
+  const refs = await git(r, root, ["-C", path, "for-each-ref", "--format=%(objectname)", "refs/bisect", "refs/rewritten"]);
   if (refs.code !== 0) return { what: "the look at the bisect", res: refs };
-  const tips = refs.stdout.split("\n").map((x) => x.trim()).filter((x) => SHA.test(x));
+  const names = refs.stdout.split("\n").map((x) => x.trim()).filter((x) => SHA.test(x));
   const at = await git(r, root, ["-C", path, "rev-parse", ...IN_PROGRESS.flatMap((f) => ["--git-path", f])]);
   const files = at.stdout.split("\n").map((x) => x.replace(/\r$/, "")).filter(Boolean);
   if (at.code !== 0 || files.length !== IN_PROGRESS.length) return { what: "the look at the git folder", res: at };
   const P = r.path ?? POSIX_PATHS;
+  const kinds = await Promise.all(files.map((f) => r.pathKind(P.resolve(path, f)).catch(() => "other")));
   for (const [i, name] of IN_PROGRESS.entries()) {
-    const file = P.resolve(path, files[i]!);
-    if (await r.pathKind(file).catch(() => "other") === "missing") continue;
-    const res = await git(r, root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--", "/dev/null", file]);
+    // (rebase --quit leaves REBASE_HEAD behind: a finished one's)
+    if (kinds[i] === "missing" || (name === "REBASE_HEAD" && kinds[IN_PROGRESS.indexOf("rebase-merge/orig-head")] === "missing")) continue;
+    const res = await git(r, root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--", "/dev/null", P.resolve(path, files[i]!)]);
+    const no = (x: Failed) => ({ what: `the read of ${name}`, res: x });
+    if (res.truncated) return no(unread("it is too long"));
     const lines = res.stdout.split("\n");
-    // (Stage 13.2t) an empty file names no commit: git read it (exit 1; 128 when it cannot) and says a new file, no content;
-    // a rebase's orig-head is never empty: which commits it was to take is then not known, the folder stays (below)
-    if (!name.endsWith("/orig-head") && res.code === 1 && lines[1]?.startsWith("new file mode ") && !lines.some((l) => /^(?:@@|\+\+\+|Binary files) /.test(l))) continue;
+    // (Stage 13.2t) an empty file names no commit: git read it (exit 1; 128 when it cannot) and says a new file, no content.
+    // A rebase's orig-head and a cherry-pick's todo are never empty: which commits it was to take is then not known, the
+    // folder stays — but for a rebase whose start tells (beforeRebase)
+    if (res.code === 1 && lines[1]?.startsWith("new file mode ") && !lines.some((l) => /^(?:@@|\+\+\+|Binary files) /.test(l))) {
+      const before = name.endsWith("/orig-head") ? await beforeRebase(r, root, path) : undefined;
+      if (before) names.push(before);
+      else if (name.endsWith("/orig-head") || name === "sequencer/todo") return no(unread("it is empty"));
+      continue;
+    }
     const said = lines.slice(lines.findIndex((l) => l.startsWith("@@")) + 1).filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim());
+    if (res.code !== 1 || !said.length) return no(res);
+    if (name.endsWith("todo")) {
+      const named = said.map(todoNames);
+      if (said.length > TODO_MAX) return no(unread(`it has more than ${TODO_MAX} lines`));
+      if (!named.every((x) => x !== undefined)) return no(unread("it has a line piayn does not read"));
+      names.push(...named.flat());
+      continue;
+    }
     const shas = said.filter((l) => SHA.test(l));
     // (a bisect started on a branch names the branch: its commits are the branch's)
-    if (res.code !== 1 || !said.length || (shas.length !== said.length && name !== "BISECT_START")) return { what: `the read of ${name}`, res };
-    tips.push(...shas);
+    if (shas.length !== said.length && name !== "BISECT_START") return no(res);
+    names.push(...shas);
   }
-  return { tips };
+  // (Stage 13.3d) all asked of git at once (a todo's are often abbreviated); one it does not have (gone with a gc) cannot be lost
+  const asked = [...new Set(names)];
+  if (!asked.length) return { tips: [] };
+  const res = await git(r, root, ["-C", path, "cat-file", "--batch-check=%(objectname)"], { stdin: asked.map((x) => `${x}^{commit}\n`).join("") });
+  const tips = res.stdout.split("\n").filter(Boolean), what = "the look at the commits an operation in progress names";
+  if (res.code !== 0) return { what, res };
+  if (res.truncated || tips.length !== asked.length || !tips.every((x) => SHA.test(x) || x.endsWith(" missing"))) return { what, res: unread("git does not tell one of them") };
+  return { tips: tips.filter((x) => SHA.test(x)) };
 }
 
 /**
  * (Stage 13.1c, D671) Before the worktree at `path` goes: when its HEAD is detached and has commits no branch,
  * remote-tracking branch or tag has, a new branch piayn/kept-<the commit's first 12 digits> on it (never a session's
  * piayn/<id>); (Stage 13.2j) so do the commits an operation in progress there names (inProgress: a bisect's or a stopped
- * rebase's HEAD is not the work's end); (Stage 13.2t) one that is an ancestor of another gets no branch of its own.
- * `kept`: the names; `unknown`: not looked at or not made — the folder must stay.
+ * rebase's HEAD is not the work's end; Stage 13.3d: a merge's or cherry-pick's on a branch too); (Stage 13.2t) one that is
+ * an ancestor of another gets no branch of its own. `kept`: the names; `unknown`: not looked at or not made — the folder
+ * must stay.
  */
 async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ kept: string[] } | { unknown: string }> {
   const sym = await git(r, root, ["-C", path, "symbolic-ref", "-q", "HEAD"]);
-  if (sym.code === 0) return { kept: [] }; // (on a branch: its commits are the branch's)
-  const no = (what: string, x: { stderr: string; stdout: string; code: number | null }) => ({ unknown: `${what} of ${maskAll(path)} failed: ${said(x)}` });
-  if (sym.code !== 1) return no("the look at the HEAD", sym);
-  const head = await git(r, root, ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]);
-  const tip = head.stdout.trim();
-  if (head.code !== 0 || !SHA.test(tip)) return no("the look at the detached HEAD", head);
+  const no = (what: string, x: Failed) => ({ unknown: `${what} of ${maskAll(path)} failed: ${said(x)}` });
+  if (sym.code !== 0 && sym.code !== 1) return no("the look at the HEAD", sym);
+  const tips = new Set<string>();
+  if (sym.code === 1) { // (on a branch: its commits are the branch's)
+    const head = await git(r, root, ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]);
+    if (head.code !== 0 || !SHA.test(head.stdout.trim())) return no("the look at the detached HEAD", head);
+    tips.add(head.stdout.trim());
+  }
   const op = await inProgress(r, root, path);
   if ("what" in op) return no(op.what, op.res);
+  for (const x of op.tips) tips.add(x);
   const kept: string[] = [];
-  let own: string[] = [];
-  for (const sha of new Set([...op.tips, tip])) {
-    const count = await git(r, root, ["rev-list", "--count", sha, "--not", "--branches", "--remotes", "--tags"]);
-    if (count.code !== 0 || !/^\d+$/.test(count.stdout.trim())) return no("the look for commits on no branch", count);
-    if (Number(count.stdout.trim()) > 0) own.push(sha);
-  }
-  if (own.length > 1) {
-    const ends = await git(r, root, ["merge-base", "--independent", ...own]);
-    const left = ends.stdout.split("\n").map((x) => x.trim()).filter(Boolean);
-    if (ends.code !== 0 || !left.length || !left.every((x) => own.includes(x))) return no("the look for the last commits", ends);
-    own = left;
-  }
-  for (const sha of own) {
+  if (!tips.size) return { kept };
+  // every commit on no branch, remote-tracking branch or tag, with its parents: a tip that is a parent there is in another's line
+  const alone = await git(r, root, ["rev-list", "--parents", "--stdin", "--not", "--branches", "--remotes", "--tags"], { stdin: [...tips].map((x) => `${x}\n`).join(""), maxBytes: ALONE_MAX_BYTES });
+  const rows = alone.stdout.split("\n").filter(Boolean).map((l) => l.trim().split(" "));
+  if (alone.code !== 0) return no("the look for commits on no branch", alone);
+  if (alone.truncated || !rows.flat().every((x) => SHA.test(x))) return no("the look for commits on no branch", unread("git's answer is too long, or not one piayn reads"));
+  const own = new Set(rows.map((x) => x[0]!)), under = new Set(rows.flatMap((x) => x.slice(1)));
+  for (const sha of tips) {
+    if (!own.has(sha) || under.has(sha)) continue;
     const name = `piayn/kept-${sha.slice(0, 12)}`;
     const made = await git(r, root, ["update-ref", `refs/heads/${name}`, sha, ""]); // ("": it must not exist)
     if (made.code !== 0) return no(`making the branch ${name} for the commits on no branch`, made);

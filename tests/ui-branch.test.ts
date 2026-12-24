@@ -118,7 +118,7 @@ describe("lib.d/branch.js", () => {
   });
   test("texts: the error codes, the notes and the picker's lines in every language (placeholders filled)", () => {
     for (const l of I18N_LOCALES) withLocale(l, () => {
-      for (const [code, params] of [["branch_unavailable", {}], ["bad_branch", {}], ["no_such_branch", {}], ["branch_exists", {}], ["branch_in_use", {}], ["uncommitted_changes", { count: 2 }], ["sessions_busy", { busy: 1 }]] as const) {
+      for (const [code, params] of [["branch_unavailable", {}], ["bad_branch", {}], ["no_such_branch", {}], ["branch_exists", {}], ["branch_in_use", {}], ["uncommitted_changes", { count: 2 }], ["sessions_busy", { busy: 1, title: "Fix login", project: "site", archived: 0, more: 0 }], ["subagents_busy", { busy: 1 }]] as const) {
         const text = UI.requestErrorText(code, "server text", params);
         expect([l, code, text !== "server text" && !/[{}]/.test(text)]).toEqual([l, code, true]);
       }

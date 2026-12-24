@@ -20,7 +20,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { join } from "node:path";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
 import { claimPath, discardWorktree, dropClaim, newClaim, removeWorktree } from "../src/worktrees.ts";
-import { branchVerdict, settleBranch } from "../src/worktree-life.ts";
+import { branchVerdict, settleBranch, TODO_MAX } from "../src/worktree-life.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -241,18 +241,103 @@ describe("removeWorktree: the branches of what it removes", () => {
     expect((await removeWorktree(host.runner, root, { path: outer, made: "piayn/34" })).kept).toEqual([`piayn/kept-${tip.slice(0, 12)}`]);
     expect(existsSync(outer)).toBe(false);
   });
-  test("(D671) a rebase in progress whose orig-head is empty: its commits are not known, the folder stays", async () => {
-    const root = fresh(), outer = outerAt(root, "36"); five(outer);
+  // (Stage 13.3d) before: look_failed at every try here too
+  const emptied = (at: string, how: string) => writeFileSync(gitOut(at, ["rev-parse", "--path-format=absolute", "--git-path", `rebase-${how}/orig-head`]), "");
+  for (const how of ["merge", "apply"]) test(`(D671) a rebase --${how} whose orig-head is empty: the commit before its start in the HEAD's reflog is kept; not known for certain: the folder stays`, async () => {
+    const root = fresh(), outer = outerAt(root, "36"), c = five(outer), tip = c[4]!;
     writeFileSync(join(root, "c3.txt"), "other\n"); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "conflict"]);
-    for (const how of ["merge", "apply"]) {
-      expect(() => hostGit(outer, ["rebase", `--${how}`, "main"])).toThrow();
-      const file = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", `rebase-${how}/orig-head`]), was = readFileSync(file);
-      writeFileSync(file, "");
+    const stays = async (why: string) => {
       await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/36" })).rejects.toThrow(`the read of rebase-${how}/orig-head`);
-      expect([existsSync(outer), branches(root).filter((b) => b.startsWith("piayn/kept-"))]).toEqual([true, []]);
-      writeFileSync(file, was);
-      hostGit(outer, ["rebase", "--abort"]);
+      expect([why, existsSync(outer), branches(root).filter((b) => b.startsWith("piayn/kept-"))]).toEqual([why, true, []]);
+    };
+    // (the rebase of a commit named to it, from another one: the reflog has only where the HEAD was)
+    hostGit(outer, ["checkout", "-q", "--detach", c[0]!]);
+    expect(() => hostGit(outer, ["rebase", `--${how}`, "main", tip])).toThrow();
+    const file = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", `rebase-${how}/orig-head`]), was = readFileSync(file);
+    writeFileSync(file, "");
+    await stays("a commit named");
+    writeFileSync(file, was);
+    hostGit(outer, ["rebase", "--abort"]);
+    hostGit(outer, ["checkout", "-q", "--detach", tip]);
+    expect(() => hostGit(outer, ["rebase", `--${how}`, "main"])).toThrow();
+    emptied(outer, how);
+    const log = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"]), lines = readFileSync(log);
+    writeFileSync(log, "");
+    await stays("no reflog");
+    writeFileSync(log, lines);
+    const orig = gitOut(outer, ["rev-parse", "ORIG_HEAD"]);
+    hostGit(outer, ["update-ref", "ORIG_HEAD", "HEAD"]);
+    await stays("another ORIG_HEAD");
+    hostGit(outer, ["update-ref", "ORIG_HEAD", orig]);
+    const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/36" });
+    expect([existsSync(outer), held(root, tip), out.kept?.length]).toEqual([false, [`piayn/kept-${tip.slice(0, 12)}`], 2]); // (and what the rebase made)
+  });
+
+  // (Stage 13.3d) before: a HEAD on a branch was not looked past, and of several commits only the one it stopped at was seen
+  for (const on of ["a branch", "a detached HEAD"]) for (const how of ["merge", "cherry-pick", "cherry-pick of several", "revert", "revert of several"]) {
+    test(`(D671) ${on} in the middle of a ${how}: the commits it names are kept, one branch for the line`, async () => {
+      const root = fresh(), outer = outerAt(root, "40"), c = five(outer);
+      hostGit(outer, ["checkout", "-q", "piayn/40"]);
+      writeFileSync(join(outer, "c3.txt"), "other\n"); writeFileSync(join(outer, "c4.txt"), "other\n"); hostGit(outer, ["add", "-A"]); hostGit(outer, ["commit", "-q", "-m", "conflict"]);
+      if (on !== "a branch") hostGit(outer, ["checkout", "-q", "--detach"]);
+      const several = how.endsWith("several"), last = several || how === "merge" ? c[4]! : c[3]!;
+      expect(() => hostGit(outer, how === "merge" ? ["merge", last] : [how.split(" ")[0]!, ...(several ? [c[2]!, c[3]!, last] : [last])])).toThrow();
+      const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/40" });
+      expect([existsSync(outer), out.kept, held(root, last)]).toEqual([false, [`piayn/kept-${last.slice(0, 12)}`], [`piayn/kept-${last.slice(0, 12)}`]]);
+      expect(branches(root)).toContain("piayn/40"); // (its own commit)
+    });
+  }
+
+  test("(D671) what a rebase was given beside its own commits, and what it has made on another line, are kept", async () => {
+    const root = fresh(), extra = outerAt(root, "41"), outer = outerAt(root, "42"), c = five(extra);
+    const one = (name: string, text: string) => { writeFileSync(join(outer, name), text); hostGit(outer, ["add", "-A"]); hostGit(outer, ["commit", "-q", "-m", name]); return gitOut(outer, ["rev-parse", "HEAD"]); };
+    hostGit(root, ["worktree", "remove", "--force", extra]);
+    // picks added to a rebase -i: it stops at the first, the second is only in its todo
+    hostGit(outer, ["checkout", "-q", "--detach"]); one("c1.txt", "mine\n");
+    const other = gitOut(root, ["commit-tree", "main^{tree}", "-p", "main", "-m", "another line"]);
+    const add = `sh -c 'printf "pick %s\n" ${c[0]} ${other} >> "$1"' x`;
+    expect(() => hostGit(outer, ["rebase", "-i", "HEAD~1"], { GIT_SEQUENCE_EDITOR: add })).toThrow();
+    await removeWorktree(host.runner, root, { path: outer, made: "piayn/42" });
+    expect([c[0]!, other].map((x) => held(root, x))).toEqual([c[0]!, other].map((x) => [`piayn/kept-${x.slice(0, 12)}`]));
+    // (rebase --quit leaves REBASE_HEAD behind: a finished one's, nothing to keep)
+    const r3 = fresh(), o3 = outerAt(r3, "45"); five(o3);
+    writeFileSync(join(r3, "c3.txt"), "other\n"); hostGit(r3, ["add", "-A"]); hostGit(r3, ["commit", "-q", "-m", "conflict"]);
+    expect(() => hostGit(o3, ["rebase", "main"])).toThrow();
+    hostGit(o3, ["rebase", "--quit"]); hostGit(o3, ["checkout", "-q", "-f", "piayn/45"]);
+    expect(gitOut(o3, ["rev-parse", "REBASE_HEAD"])).toMatch(/^[0-9a-f]{40}$/);
+    expect((await removeWorktree(host.runner, r3, { path: o3, made: "piayn/45" })).kept).toBeUndefined();
+    // rebase --rebase-merges: the side line's new commits are its label's (refs/rewritten/)
+    const r2 = fresh(), o2 = outerAt(r2, "43"), at = (args: string[]) => gitOut(o2, args);
+    const make = (name: string, text: string) => { writeFileSync(join(o2, name), text); hostGit(o2, ["add", "-A"]); hostGit(o2, ["commit", "-q", "-m", name]); };
+    hostGit(o2, ["checkout", "-q", "--detach"]); make("side.txt", "s\n"); const side = at(["rev-parse", "HEAD"]);
+    hostGit(o2, ["checkout", "-q", "--detach", "main"]); make("c3.txt", "mine\n");
+    hostGit(o2, ["merge", "-q", "--no-ff", "-m", "both", side]);
+    writeFileSync(join(r2, "c3.txt"), "other\n"); hostGit(r2, ["add", "-A"]); hostGit(r2, ["commit", "-q", "-m", "conflict"]);
+    expect(() => hostGit(o2, ["rebase", "--rebase-merges", "main"])).toThrow();
+    const made = at(["for-each-ref", "--format=%(objectname) %(contents:subject)", "refs/rewritten"]).split("\n").find((l) => l.endsWith(" side.txt"))!.split(" ")[0]!;
+    expect(made).not.toBe(side);
+    await removeWorktree(host.runner, r2, { path: o2, made: "piayn/43" });
+    expect(held(r2, made)).toEqual([`piayn/kept-${made.slice(0, 12)}`]);
+  });
+
+  test("(D671) a todo that is not read, or is too long, keeps the folder; a commit that is gone holds nothing back", async () => {
+    const root = fresh(), outer = outerAt(root, "44"), c = five(outer);
+    hostGit(outer, ["checkout", "-q", "piayn/44"]);
+    writeFileSync(join(outer, "c3.txt"), "other\n"); hostGit(outer, ["add", "-A"]); hostGit(outer, ["commit", "-q", "-m", "conflict"]);
+    expect(() => hostGit(outer, ["cherry-pick", c[2]!, c[4]!])).toThrow();
+    const todo = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", "sequencer/todo"]), was = readFileSync(todo, "utf8");
+    const failing: any = Object.create(host.runner);
+    failing.run = (argv: string[], o: any) => (argv.includes("cat-file") ? Promise.resolve({ stdout: "", stderr: "no cat-file", code: 128 }) : host.runner.run(argv, o));
+    await expect(removeWorktree(failing, root, { path: outer, made: "piayn/44" })).rejects.toThrow("no cat-file");
+    for (const [text, why] of [["", "sequencer/todo"], [`${was}\0\0\0\n`, "a line piayn does not read"], [`${was}pick\n`, "a line piayn does not read"], [was.repeat(TODO_MAX), `more than ${TODO_MAX} lines`]] as const) {
+      writeFileSync(todo, text);
+      await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/44" })).rejects.toThrow(why);
+      expect([why, existsSync(outer), branches(root)]).toEqual([why, true, ["main", "piayn/44"]]);
     }
+    writeFileSync(todo, `${was}pick ${"1".repeat(40)} gone\n`);
+    writeFileSync(join(todo, "..", "..", "CHERRY_PICK_HEAD"), `${"2".repeat(40)}\n`);
+    const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/44" });
+    expect([existsSync(outer), out.kept]).toEqual([false, [`piayn/kept-${c[4]!.slice(0, 12)}`]]);
   });
   for (const attr of ["* binary", "* -diff"]) test(`(D671) a repository whose .gitattributes say "${attr}": the operation's files are read all the same`, async () => {
     const root = fresh();
@@ -339,6 +424,15 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       expect(() => hostGit(g.outer, ["rebase", "--onto", "main", "HEAD~1"])).toThrow();
       expect((await c.del(`/api/sessions/${g.id}/worktree`)).status).toBe(200);
       expect([existsSync(g.outer), gitOut(root, ["rev-parse", `piayn/kept-${last.slice(0, 12)}`])]).toEqual([false, last]);
+      // (Stage 13.3d) on its branch, a cherry-pick of two stopped at the first: the second is only in its todo
+      const q = await make();
+      hostGit(q.outer, ["checkout", "-q", "--detach"]);
+      const two = ["q1", "q2"].map((t) => { writeFileSync(join(q.outer, `${t}.txt`), `${t}\n`); hostGit(q.outer, ["add", "-A"]); hostGit(q.outer, ["commit", "-q", "-m", t]); return gitOut(q.outer, ["rev-parse", "HEAD"]); });
+      hostGit(q.outer, ["checkout", "-q", `piayn/${q.id}`]);
+      writeFileSync(join(q.outer, "q1.txt"), "other\n"); hostGit(q.outer, ["add", "-A"]); hostGit(q.outer, ["commit", "-q", "-m", "conflict"]);
+      expect(() => hostGit(q.outer, ["cherry-pick", ...two])).toThrow();
+      expect((await c.del(`/api/sessions/${q.id}/worktree`)).status).toBe(200);
+      expect([existsSync(q.outer), gitOut(root, ["rev-parse", `piayn/kept-${two[1]!.slice(0, 12)}`])]).toEqual([false, two[1]]);
       // a dirty inner one: 409, then {nested: "discard"} removes it all
       const d = await make();
       const inner = join(d.outer, ".worktrees", "x");

@@ -9,7 +9,7 @@
  * - POST {action: "commit", paths, message, head, tree, acks?, author?} -> 200 {ok, commit: {sha, short, branch, subject,
  *   files}, indexStale?}; POST {action: "undo", sha} -> 200 {ok, undone: {sha, branch}}. Both under the session lock,
  *   refused while the session works (409 session_busy) or another session working in the same folder does (409
- *   sessions_busy {busy, title, project, archived, more}: src/live-folders.ts namedWorkers; (Stage 13.2t) only its
+ *   sessions_busy {busy, title, project, archived, more}: src/live-folders.ts refuseBusy; (Stage 13.2t) only its
  *   own subagents: 409 subagents_busy {busy}), as the revert
  *   (src/features/changes.ts); (Stage 13.2i) of any project (one opened in a session's worktree folder, and that session
  *   seen from it). An idle one holds nothing back (the folder stays), nor one that cannot be read (only logged). Each leaves a transcript entry (piayn.commit) whose
@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { context, getSession, SessionGone, SessionMeta, sessionOccupied, withSessionLock, type Agent } from "../agent.ts";
 import { ChangesError } from "../changes.ts";
 import { COMMIT_BODY_MAX, COMMIT_ENTRY_KIND, commitInfo, CommitError, commitNoteText, LastCommitDoc, makeCommit, previewCommit, undoCommit, undoNoteText, type CommitTarget, type LastCommit } from "../commit.ts";
-import { liveFolders, namedWorkers, unreadText, workerText, workersIn } from "../live-folders.ts";
+import { liveFolders, refuseBusy, unreadText, workersIn } from "../live-folders.ts";
 import { errLine, maskAll, maskDeep } from "../mask.ts";
 import { POSIX_PATHS } from "../path-flavor.ts";
 import type { ProjectStore } from "../projects.ts";
@@ -84,7 +84,7 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
   const setLast = (conv: any, last: LastCommit | undefined) => conv.commit(async (tx: any) => { const d = await tx.doc(LastCommitDoc, conv.id); if (last) d.last = last; else delete d.last; }, context);
 
   /** 409 sessions_busy while another session works in the folder `f` (the head comment). */
-  const refuseBusy = async (f: BranchFolder, cid: string, id: string) => {
+  const refuseOthersBusy = async (f: BranchFolder, cid: string, id: string) => {
     const live = await liveFolders(agent, projects), P = f.runner.path ?? POSIX_PATHS, at = { host: f.host, P, except: cid };
     if (live.unread.length) log(`session ${id}: commit: not every session's folder was read (${unreadText(live.unread)})`);
     // (the worktrees of sessions below it are checkouts of their own, as features/branches.ts rootSessions has it)
@@ -93,11 +93,7 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
     for (const x of workersIn(live, f.cwd, at).ids) if (!apart.has(x) && !convs.has(x)) { const c = await getSession(agent, x); if (c) convs.set(x, c); }
     const busy: string[] = [];
     for (const [x, c] of convs) if (await sessionOccupied(c)) busy.push(x);
-    if (!busy.length) return;
-    const n = await namedWorkers(agent, projects, busy, undefined, cid);
-    if (n.own) throw refuse(ChangesError, "subagents_busy", "this session's subagents are working in this folder: stop them first", { status: 409, params: { busy: busy.length } });
-    const named = n.named ?? { title: `#${busy[0]}`, project: "?", archived: 0 as const, more: busy.length - 1 };
-    throw refuse(ChangesError, "sessions_busy", `another session working in this folder is busy (${workerText(named)}): stop it first`, { status: 409, params: { busy: n.count || busy.length, ...named } });
+    await refuseBusy(ChangesError, agent, projects, busy, cid);
   };
 
   sessionRoute("commit", {}, async ({ req, srv, len, smallJson, conv, id, gone }) => {
@@ -119,7 +115,7 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
       const done = await withSessionLock(cid, async () => {
         if (await sessionOccupied(conv)) throw refuse(ChangesError, "session_busy", "the session is working: stop it first", { status: 409 });
         const f = await folderOf(conv);
-        await refuseBusy(f, cid, id);
+        await refuseOthersBusy(f, cid, id);
         if (body.action === "commit") {
           const c = await makeCommit(targetOf(f), body);
           await setLast(conv, { sha: c.sha, parent: c.parent, ref: c.ref, at: Date.now() });

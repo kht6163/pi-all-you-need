@@ -61,8 +61,5 @@ export function commitErrorText(code: any, message?: any, params?: any): string 
   flat.path = typeof p.path === "string" ? p.path.slice(0, 300) : "";
   flat.paths = list(p.paths, 10).join(", ");
   flat.kinds = list(p.kinds, 5).map((k) => (has(`commit.warn.${k}`) ? t(`commit.warn.${k}`) : k)).join(", ");
-  // (Stage 13.2i) sessions_busy: which session works in the folder
-  for (const k of ["title", "project"]) flat[k] = typeof p[k] === "string" ? p[k].slice(0, 200) : "";
-  for (const k of ["archived", "more"]) flat[k] = Number(p[k]) || 0;
   return t(`commit.err.${code}`, flat);
 }

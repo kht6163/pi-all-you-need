@@ -14,7 +14,8 @@
  *   first (one switch at a time per folder), then the session's and every other session's working in that folder (the
  *   project root's; a worktree's owner and its subagents there), in numeric id order, held across the checks, the switch
  *   and every note. Refused while the session works (409 session_busy) and while another session working in that folder
- *   runs (409 sessions_busy {busy}), and in a worktree while a session of another project works there, idle too (Stage
+ *   runs (409 sessions_busy {busy, title, project, archived, more}; (Stage 13.3d) only its own subagents: subagents_busy
+ *   {busy}; src/live-folders.ts refuseBusy), and in a worktree while a session of another project works there, idle too (Stage
  *   13.1d: 409 sessions_in_folder {count}, sessions_unread; refuseOthers); "works" is agent.ts sessionOccupied (Stage 3.3a): an answer running, messages
  *   waiting or a send gate's own work, a "!" command (Stage 3.2i); the rest of the refusals are src/branches.ts BranchError's. A switch writes a
  *   transcript note with a model message (agent.ts noteBranch) into the session and into every other session working
@@ -35,7 +36,7 @@
  */
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
 import { BranchError, fetchFolder, headLabel, listBranches, switchBranch } from "../branches.ts";
-import { refuseOthersIn } from "../live-folders.ts";
+import { refuseBusy, refuseOthersIn } from "../live-folders.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ProjectBackend } from "../backend.ts";
@@ -205,9 +206,9 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           if (await sessionOccupied(conv)) throw refuse(BranchError, "session_busy", "the session is working: stop it first", { status: 409 });
           const others: any[] = [];
           for (const c of shared.sessions) if (await getSession(agent, String(c.id))) others.push(c);
-          let busy = 0;
-          for (const c of others) if (await sessionOccupied(c)) busy++;
-          if (busy) throw refuse(BranchError, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { status: 409, params: { busy } });
+          const busy: string[] = [];
+          for (const c of others) if (await sessionOccupied(c)) busy.push(String(c.id));
+          await refuseBusy(BranchError, agent, projects, busy, sid);
           await refuseOthers(BranchError, agent, projects, f, sid);
           const r = await switchBranch(f.runner, f.root, f.cwd, body.track !== undefined ? { track: body.track } : { name: body.name, create: body.create === true });
           let notified = 0, owner: any;

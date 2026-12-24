@@ -151,6 +151,18 @@ export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "l
   } catch { /* (its project is gone) */ }
   return { count: shown.size, named: { title: maskAll(m.title || `#${id}`), project: maskAll(project), archived: m.archivedAt ? 1 : 0, more: shown.size - 1 }, unread };
 }
+/**
+ * (Stage 13.2i, 13.2t; 13.3d: one for a commit, a revert and a branch switch) Refuses (`Cls`) a change of a folder where
+ * the sessions `busy` are at work, asked by session `self`: 409 sessions_busy {busy, title, project, archived, more} names
+ * one (namedWorkers); only its own subagents: 409 subagents_busy {busy}. None: nothing.
+ */
+export async function refuseBusy(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "lookupFor">, busy: readonly string[], self: string): Promise<void> {
+  if (!busy.length) return;
+  const n = await namedWorkers(agent, projects, busy, undefined, self);
+  if (n.own) throw refuse(Cls, "subagents_busy", "this session's subagents are working in this folder: stop them first", { status: 409, params: { busy: busy.length } });
+  const named = n.named ?? { title: `#${busy[0]}`, project: "?", archived: 0 as const, more: busy.length - 1 };
+  throw refuse(Cls, "sessions_busy", `another session working in this folder is busy (${workerText(named)}): stop it first`, { status: 409, params: { busy: n.count || busy.length, ...named } });
+}
 /** A refusal's English words for it. */
 export const workerText = (n: NamedWorker): string => `"${n.title}", project ${n.project}${n.archived ? ", archived" : ""}${n.more ? `, and ${n.more} more` : ""}`;
 

@@ -327,13 +327,14 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     writeFileSync(join(B, "new.txt"), "new\n");
     return B;
   };
-  test.skipIf(!hasGit)("revert is refused while another session working in the same folder runs (409 sessions_busy {busy}); not for a worktree session", async () => {
+  test.skipIf(!hasGit)("revert is refused while another session working in the same folder runs (409 sessions_busy, naming it); not for a worktree session", async () => {
     const B = busyRepo("busy-others");
     const a = await session(B), b = await session(B), w = await session(B, true);
     expect((await post(`/api/sessions/${b}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202);
     await until(b, (st) => st.busy);
     const r = await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" });
-    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    // (Stage 13.3d) it says which
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1, title: expect.stringContaining("STUB_BASH:sleep 30."), project: "busy-others", archived: 0, more: 0 }]);
     expect(existsSync(join(B, "new.txt"))).toBe(true);
     // a worktree session's folder is its own: the root's work does not hold it back
     writeFileSync(join(B, ".piayn/worktrees", w, "w.txt"), "w\n");
@@ -355,7 +356,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     await until(a, (st) => st.shell);
     expect((await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" })).j.code).toBe("session_busy");
     const r = await post(`/api/sessions/${b}/changes/revert`, { path: "new.txt" });
-    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1, title: expect.any(String), project: "busy-shell", archived: 0, more: 0 }]);
     expect(existsSync(join(B, "new.txt"))).toBe(true);
     expect((await post(`/api/sessions/${a}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
     await until(a, (st) => !st.shell);

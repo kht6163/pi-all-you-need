@@ -8,7 +8,7 @@
 // Run: bun test tests/branches.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -220,9 +220,10 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
       const own = await sw(A, { name: "main" });
       expect([own.status, own.j.code]).toEqual([409, "session_busy"]);
       const other = await sw(B, { name: "main" });
-      expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+      expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1, title: "At work", project: basename(G), archived: 0, more: 0 }]); // (Stage 13.3d: which one)
       expect(headOfRepo(G)).toBe("dev");
     };
+    expect((await c.post(`/api/sessions/${A}/rename`, { title: "At work" })).status).toBe(200);
     expect((await c.post(`/api/sessions/${A}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202);
     for (let i = 0; i < 200 && !(await state(A)).busy; i++) await Bun.sleep(20);
     await refusedBoth();

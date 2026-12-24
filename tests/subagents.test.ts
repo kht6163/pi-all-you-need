@@ -591,14 +591,17 @@ describe("over HTTP (stub server)", () => {
     for (const id of [parent, child]) expect((await c.get(`/api/sessions/${id}/branches`)).j).toMatchObject({ folder: "worktree", shared: 1, head: { branch } });
     // either side busy refuses the other's switch, and its Changes revert there (Stage 3.3a)
     writeFileSync(join(wtPath, "rv.txt"), "x\n");
-    for (const [busy, other] of [[child, parent], [parent, child]]) {
+    // (Stage 13.3d) to the parent the child is its own subagent, not another session; to the child the parent is named
+    expect((await c.post(`/api/sessions/${parent}/rename`, { title: "The parent" })).status).toBe(200);
+    const named = { busy: 1, title: "The parent", project: "gitproj", archived: 0, more: 0 };
+    for (const [busy, other, code, params] of [[child, parent, "subagents_busy", { busy: 1 }], [parent, child, "sessions_busy", named]] as const) {
       await send(c, busy, `STUB_BASH:sleep 30.${TAG}`);
       await until(busy, (s) => s.busy);
       const refused = await sw(other, { name: "p-topic", create: true });
-      expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+      expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, code, params]);
       expect(headAt(wtPath)).toBe(branch);
       const rv = await c.post(`/api/sessions/${other}/changes/revert`, { path: "rv.txt" });
-      expect([rv.status, rv.j.code, rv.j.params, existsSync(join(wtPath, "rv.txt"))]).toEqual([409, "sessions_busy", { busy: 1 }, true]);
+      expect([rv.status, rv.j.code, rv.j.params, existsSync(join(wtPath, "rv.txt"))]).toEqual([409, code, params, true]);
       expect((await c.post(`/api/sessions/${busy}/abort`, {})).status).toBe(200);
       await until(busy, (s) => !s.busy);
     }
