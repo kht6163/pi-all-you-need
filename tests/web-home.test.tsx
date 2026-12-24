@@ -5,7 +5,7 @@
 // own (no new server API). Nothing when there is no session. Chrome: tests/e2e.d/home.ts.
 // Run: bun test tests/web-home.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { setPage } from "../web/core/page-ref.ts";
+import { pageOwn, setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -134,8 +134,19 @@ describe("the home (Stage 10.0b, D469)", () => {
     const btn = card().querySelector<HTMLElement>(".hm-compact")!;
     expect([btn.textContent, btn.className.includes("btn-outline"), btn.className.includes("btn-primary")]).toEqual([tt("runfail.compactRetry"), true, false]);
     posts.length = 0;
-    await click(btn);
-    await W.waitFor(() => expect(posts.map((p) => p[0])).toEqual(["/api/sessions/2/compact", "/api/sessions/2/continue"]));
+    // (Stage 13.1v) over plain http there is no crypto.randomUUID: the page's uuid makes the request's id
+    const { uuid } = await import("../web/core/page-head.ts");
+    const own = pageOwn(), rnd = Object.getOwnPropertyDescriptor(crypto, "randomUUID");
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    setPage({ ...own, uuid });
+    try {
+      await click(btn);
+      await W.waitFor(() => expect(posts.map((p) => p[0])).toEqual(["/api/sessions/2/compact", "/api/sessions/2/continue"]));
+      expect(posts[1]![1]).toEqual({ requestId: expect.stringMatching(/^continue:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) });
+    } finally {
+      setPage(own);
+      if (rnd) Object.defineProperty(crypto, "randomUUID", rnd); else delete (crypto as any).randomUUID;
+    }
     // a failure that is not the context's: Send again only (POST /continue)
     const other = document.querySelector<HTMLElement>('.hm-fail[data-for="8"]')!;
     expect([other.querySelector(".hm-compact"), other.querySelector(".hm-retry")!.textContent, other.querySelector(".hm-fail-l")!.textContent]).toEqual([null, tt("runfail.continue"), "the provider answered 500"]);

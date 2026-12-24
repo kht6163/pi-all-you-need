@@ -137,7 +137,7 @@ export function FailCard({ s, p, brief }: { s: any; p: Proj; brief?: boolean }):
         if (r.outcome === "started") { page.notice(() => t("ctx.compacting"), "info"); return; }
         if (r.outcome !== "done" && r.outcome !== "nothing") { const error = String(r.error || ""); page.notice(() => t("ctx.compactFailed", { error })); return; }
       }
-      await post(s.id, "continue", { requestId: `continue:${crypto.randomUUID()}` });
+      await post(s.id, "continue", { requestId: `continue:${page.uuid() ?? crypto.randomUUID()}` });
     } catch (e) { say(e); } finally { setBusy(false); }
   };
   const tokens = f.used && f.max ? t("home.tokens", { used: f.used.toLocaleString(), max: f.max.toLocaleString() }) : "";

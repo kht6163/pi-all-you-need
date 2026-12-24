@@ -560,8 +560,8 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
 
   test("a run failure: its reason and detail as text, Continue posts once; a PR watch's card; an @agent call", async () => {
     act(() => { stores().session.setState({ sid: "5" }); });
-    const posted: string[] = [];
-    W.fakeApi({ "/api/sessions/5/continue": () => { posted.push("c"); return {}; } });
+    const posted: [string, string | undefined, any][] = [];
+    (await import("../web/core/api.ts")).setApi(async (path, init) => { posted.push([path, init?.method, JSON.parse(String(init?.body))]); return {}; });
     // (Stage 11.7u) the card's chunk comes with the transcript's lazy stylesheet (withCss): the first stylesheet names it
     // on :root; the card draws only once its <link> has loaded (happy-dom's own load / error events held back here)
     const hold = (e: Event) => { if (!(e as any).byTest) e.stopImmediatePropagation(); };
@@ -592,8 +592,18 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     // (Stage 10.1c, mock d2's failure card) a card: one sentence (no italics), the cause in mono, one button in the band
     expect([r!.className, r!.querySelector(".rf-detail code")!.textContent, !!r!.querySelector("b"), r!.querySelectorAll("button").length, !!r!.querySelector(".card-f > .rf-continue")]).toEqual(["run-failure rf-card", "<b>x</b>", false, 1, true]);
     expect(r!.querySelector(".rf-continue")!.textContent).toBe(W.I18N.t("runfail.continue"));
-    await act(async () => { (r!.querySelector(".rf-continue") as HTMLButtonElement).click(); await Promise.resolve(); });
-    expect(posted).toEqual(["c"]);
+    // (Stage 13.1v) over plain http there is no crypto.randomUUID: the page's uuid makes the request's id
+    const { uuid } = await import("../web/core/page-head.ts");
+    const rnd = Object.getOwnPropertyDescriptor(crypto, "randomUUID");
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    setPage({ ...legacy, uuid });
+    try {
+      await act(async () => { (r!.querySelector(".rf-continue") as HTMLButtonElement).click(); await Promise.resolve(); });
+      expect(posted).toEqual([["/api/sessions/5/continue", "POST", { requestId: expect.stringMatching(/^continue:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) }]]);
+    } finally {
+      setPage(legacy);
+      if (rnd) Object.defineProperty(crypto, "randomUUID", rnd); else delete (crypto as any).randomUUID;
+    }
     expect([p!.tagName, p!.className, p!.querySelector(".prw-card-chip")!.getAttribute("data-kind"), p!.querySelector(".prw-card-link")!.getAttribute("rel")]).toEqual(["DETAILS", "tool prw-card", "failed", "noopener noreferrer"]);
     // a bad address is no link; an Enterprise host's PR links there; clipped: said so
     d.again([["p", { type: "pr-event", number: 1, url: "javascript:alert(1)", failed: [], text: "x", clipped: true }], ["q", { type: "pr-event", number: 2, url: "https://ghe.example.com/o/n/pull/2", failed: [], text: "y" }]]);

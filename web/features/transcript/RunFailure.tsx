@@ -28,7 +28,7 @@ async function runContinue(id: string | null, here: () => boolean, compact = fal
       if (r.outcome === "started") { page.notice(() => t("ctx.compacting"), "info"); return; }
       if (r.outcome !== "done" && r.outcome !== "nothing") { const error = String(r.error || ""); page.notice(() => t("ctx.compactFailed", { error })); return; }
     }
-    await api(url("continue"), { method: "POST", body: JSON.stringify({ requestId: `continue:${crypto.randomUUID()}` }) });
+    await api(url("continue"), { method: "POST", body: JSON.stringify({ requestId: `continue:${page.uuid() ?? crypto.randomUUID()}` }) });
   } catch (err) {
     const e = err as ApiError;
     if (!loggedOut(e) && here()) page.notice(() => t("runfail.failed", { error: requestErrorText(e.code, e.message, e.params) }));
