@@ -1786,7 +1786,8 @@ export async function serve(opts: ServeOptions) {
       const route = m ? sessionRoutes.get(m[2]) : undefined;
       const sub = m?.[3];
       if (!m || !route || (sub === undefined ? route.subRequired : !route.sub?.test(sub))) return json(404, { error: "not found" });
-      const conv = await getSession(agent, m[1]);
+      // (Stage 13.2w) a read error is a 500, not "no such session": a tab believes that one and says the session was deleted
+      const conv = await getSession(agent, m[1], true);
       if (!conv) return json(404, { error: "no such session" });
       await projects.freshen(); // (Stage 3.9o: a remote folder made again is usable from this request; at once when none is marked)
       const id = m[1];

@@ -5,7 +5,7 @@
 // has one (a globalThis key). The actions themselves: web/core/composer.ts and attachments.ts (D427); the box and the
 // chips: web/features/composer. env: app.js's functions (new session, lists: P2b's), read when called.
 import { pageStores } from "../stores.ts";
-import { draftKey } from "../../lib/core-composer.ts";
+import { draftKey, pastesKey } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { rawTitle } from "../../lib/core-sessions.ts";
 import { pageComposer, type Composer } from "../composer.ts";
@@ -101,7 +101,10 @@ function makeComposer(env: PageComposerEnv) {
   const { sync: syncComposer, setBusyMode, notice, clearNotice, flushDraft, stop, hideEscHint } = COMPOSER;
   const noticeNow = () => stores.composer.getState().notice as any;
   addEventListener("pagehide", flushDraft);
-  addEventListener("storage", (e) => { if (e.key === draftKey(null) && e.newValue === null) COMPOSER.newTaken(e.oldValue ?? ""); }); // (another tab's)
+  addEventListener("storage", (e) => { // (another tab's; the pastes go after the words, in an event of their own)
+    if (e.newValue !== null) return;
+    if (e.key === draftKey(null)) COMPOSER.newTaken(e.oldValue ?? ""); else if (e.key === pastesKey(null)) COMPOSER.keepNew();
+  });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
   /** The form's submit: a "submit" hook's (slash commands, !cmd) or the message (web/core/composer.ts submit). */
   $("form").onsubmit = (e: Event) => { e.preventDefault(); return COMPOSER.submit(); };

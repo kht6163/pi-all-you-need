@@ -209,6 +209,13 @@ export default [
         await page.eval(`(() => { const f = document.createElement("iframe"); f.id = "e2e-tab"; document.body.append(f); const s = f.contentWindow.localStorage;
           s.setItem("piayn.draft.${made[1]}", "taken there"); s.removeItem("piayn.draft.new"); })()`);
         await page.until(`${BOX} === "" && document.getElementById("notice").textContent.includes(${JSON.stringify(await tr(page, "composer.draftMoved"))})`, "the words gone from this box, the notice");
+        // (Stage 13.2w) other words sent there: this box's stay and are stored again, once (a write is not answered)
+        await page.eval(setValue("#text", "kept here"));
+        await page.until(`${stored("piayn.draft.new")} === "kept here"`, "the words stored");
+        await page.eval(`(() => { const w = document.getElementById("e2e-tab").contentWindow; w.seen = []; w.addEventListener("storage", (e) => { if (e.key === "piayn.draft.new") w.seen.push(e.newValue); });
+          w.localStorage.setItem("piayn.draft.new", "other"); w.localStorage.removeItem("piayn.draft.new"); })()`);
+        await page.until(`document.getElementById("e2e-tab").contentWindow.seen.length`, "this page's write heard there");
+        expect(await page.eval<unknown[]>(`new Promise((r) => setTimeout(() => r([${BOX}, ${stored("piayn.draft.new")}, document.getElementById("e2e-tab").contentWindow.seen]), 100))`)).toEqual(["kept here", "kept here", ["kept here"]]);
       } finally {
         // (the drafts of the step's sessions go: the open one's box is empty)
         await page.eval(`(() => { document.getElementById("e2e-tab")?.remove(); for (const id of ${JSON.stringify([a, "new", ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);

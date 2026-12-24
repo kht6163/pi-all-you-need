@@ -3,6 +3,7 @@
 // Run: bun test tests/unit-sessions.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
@@ -512,10 +513,27 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
       expect((await A.listSessionPage(agent, { archived: true })).more).toBe(false);
       expect((await A.listSessions(agent)).map((r: any) => r.id)).toEqual(page.rows.map((r: any) => r.id));
     } finally { await h.close(A.context).catch(() => {}); }
-    const s = await startServer({ home: join(tmp, "s50b-srv"), host: "127.0.0.1", seedProject: true });
+    const home = join(tmp, "s50b-srv");
+    let s = await startServer({ home, host: "127.0.0.1", seedProject: true });
+    const ids: string[] = [];
     try {
       const r = await fetch(`${s.base}/api/sessions`).then((x) => x.json());
       expect(r.more).toBe(false);
+      for (let i = 0; i < 2; i++) ids.push((await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: { origin: s.base, ...J }, body: PJ })).json()).id);
+    } finally { await s.stop(); }
+    // (Stage 13.2w) a storage that cannot be read (its table away; a new server: nothing cached) is no deleted session: a
+    // 500, which the tab's question takes for an error; an unknown id is "no such session" as before. (pi-durable then
+    // refuses every read until it is opened again: one error made every session look deleted)
+    s = await startServer({ home, host: "127.0.0.1" });
+    try {
+      const db = new Database(join(home, "data", "piayn.sqlite"));
+      const { name } = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%conversations'").get() as { name: string };
+      const { probeSession } = await import("../web/lib/core-sessions.ts");
+      const ask = async (x: string) => [(await fetch(`${s.base}/api/sessions/${x}/state`)).status, (await fetch(`${s.base}/api/sessions/${x}/events`, { signal: AbortSignal.timeout(20_000) }).then((r) => { void r.body?.cancel(); return r.status; })), await probeSession(x, (p: string) => fetch(s.base + p))];
+      expect([await ask(ids[0]!), await ask("999")]).toEqual([[200, 200, "ok"], [404, 404, "missing"]]);
+      db.run(`ALTER TABLE "${name}" RENAME TO away`);
+      try { expect(await ask(ids[1]!)).toEqual([500, 500, "error"]); } finally { db.run(`ALTER TABLE away RENAME TO "${name}"`); db.close(); }
+      expect((await ask(ids[0]!))[2]).toBe("error");
     } finally { await s.stop(); }
   }, 60000);
 

@@ -461,6 +461,14 @@ describe("drafts and the history", () => {
       await act(async () => { p.c.newTaken(was); });
     };
     const start = async () => { storage = new MemStorage(); document.body.replaceChildren(); const p = page(); await pasteIn(p, LONG); runTimers(); return p; };
+    /** What a page made anew over the same storage shows at its home. */
+    const reloaded = () => {
+      runTimers();
+      document.body.replaceChildren();
+      const n = page();
+      act(() => { stores().session.setState({ sid: null }); n.c.showNewDraft(); });
+      return [n.text().value, n.c.pastesOf(null)];
+    };
     let p = await start();
     const words = p.text().value;
     await taken(p, "7");
@@ -472,11 +480,35 @@ describe("drafts and the history", () => {
       p = await start();
       await taken(p, "7", o);
       expect([p.text().value, p.c.pastesOf(null)]).toEqual([words, { 1: LONG }]);
+      expect(reloaded()).toEqual([words, { 1: LONG }]);
     }
     p = await start();
     await p.type(`${words} and more`);
     await taken(p, "7");
     expect([p.text().value, p.c.pastesOf(null)]).toEqual([`${words} and more`, { 1: LONG }]);
+    expect(reloaded()).toEqual([`${words} and more`, { 1: LONG }]);
+    // (Stage 13.2w) the words stored again here before the event, the pastes gone after it (an event of its own)
+    p = await start();
+    await p.type(`${words} and more`);
+    runTimers();
+    storage.removeItem("piayn.pastes.new");
+    await act(async () => { p.c.keepNew(); });
+    expect(reloaded()).toEqual([`${words} and more`, { 1: LONG }]);
+    // other words written over these there, then sent: these are stored again; ones just written there stay
+    p = await start();
+    storage.setItem("piayn.draft.new", "other"); storage.removeItem("piayn.pastes.new");
+    await taken(p, "7", { draft: false });
+    expect(reloaded()).toEqual([words, { 1: LONG }]);
+    p = await start();
+    storage.setItem("piayn.draft.new", "newer");
+    await act(async () => { p.c.newTaken("other"); });
+    expect([storage.getItem("piayn.draft.new"), p.text().value]).toEqual(["newer", words]);
+    // waiting ones, not taken: stored again too
+    p = await start();
+    storage.setItem("piayn.draft.1", "mine");
+    open(p, "1");
+    await taken(p, "7", { draft: false });
+    expect([p.text().value, reloaded()]).toEqual(["mine", [words, { 1: LONG }]]);
     // waiting while a session with its own draft shows: that one's words stay, nothing comes back at the home
     p = await start();
     storage.setItem("piayn.draft.1", "mine");

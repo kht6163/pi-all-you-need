@@ -212,10 +212,11 @@ export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "s
  */
 export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m) ? legacy ?? "" : m.projectId);
 
-export async function getSession(agent: Agent, id: string) {
+/** `strict` (Stage 13.2w): a storage that cannot be read throws; else the session counts as none, as an unknown id does. */
+export async function getSession(agent: Agent, id: string, strict = false) {
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n <= 0) return undefined;
-  const conv = await agent.harness.conversation(n as any, context).catch(() => undefined);
+  const conv = await agent.harness.conversation(n as any, context).catch((e) => { if (strict) throw e; return undefined; });
   if (!conv) return undefined;
   const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
   // Only sessions created through piayn and not deleted: the single predicate, so every per-session route answers 404

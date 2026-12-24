@@ -8,7 +8,7 @@
 // 8.7b-c, the provider's gate, the new session) and the page's attachments (web/core/attachments.ts). A test makes its own with createComposer.
 import type { StoreApi } from "zustand/vanilla";
 import type { ComposerState, SessionState } from "./stores";
-import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
+import { DRAFT_MAX, browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
 import { TOKEN_RE, renameTokens, tokensIn } from "./att-tokens.ts";
@@ -283,15 +283,15 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     /**
      * (Stage 13.2m) Another tab took the "new" draft `was` out of the storage (the page's "storage" event). Its session
      * has the same words and pastes in its stored draft: this tab's copy goes, so they are not sent twice. In any other
-     * case (cleared there, more typed here, a copy cut short or not stored) this tab's stay.
+     * case (cleared there, other words, more typed here, a copy cut short or not stored) this tab's stay: keepNew.
      */
     newTaken(was: string) {
       const el = box(), s = env.storage(), home = !sid() && !homeSend && !get().browsing && !!el && el.value === was;
-      if (!s || !was.trim() || (!home && newKept !== was)) return;
+      if (!s || !was.trim() || (!home && newKept !== was)) { c.keepNew(); return; }
       const mine = pastesOf(null), ids: string[] = [];
-      try { for (let i = 0; i < s.length; i++) { const id = /^piayn\.draft\.(\d+)$/.exec(s.key(i) ?? "")?.[1]; if (id) ids.push(id); } } catch { return; }
+      try { for (let i = 0; i < s.length; i++) { const id = /^piayn\.draft\.(\d+)$/.exec(s.key(i) ?? "")?.[1]; if (id) ids.push(id); } } catch {}
       const has = (id: string) => { const p = readPastes(s, id); return readDraft(s, id) === was && Object.keys(keptPastes(mine, was)).every((n) => p[n] === mine[n]); };
-      if (!ids.some(has)) return;
+      if (!ids.some(has)) { c.keepNew(); return; }
       pastes.set(null, {});
       if (newKept === was) keptBack();
       if (!home) return;
@@ -299,6 +299,19 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       el!.value = "";
       c.autosize(); c.sync();
       c.notice(() => env.t("composer.draftMoved"), "info");
+    },
+    /**
+     * (Stage 13.2w) Another tab took the "new" draft or its pastes out of the storage, and this tab keeps its own
+     * no-session words: they are stored again, for a reload (nothing else writes them until the next key). Called for a
+     * removal only, never for a write, so two tabs do not answer each other; words another tab stored since stay.
+     */
+    keepNew() {
+      const s = env.storage(), mine = newKept || (sid() ? "" : c.draft());
+      if (!s || !mine.trim()) return;
+      const there = readDraft(s, null), p = keptPastes(pastesOf(null), mine);
+      if (there && there !== mine.slice(0, DRAFT_MAX)) return;
+      if (!there) writeDraft(s, null, mine);
+      if (Object.keys(p).length) c.setPastes(null, p);
     },
     /**
      * (Stage 13.1h) The open session left for the home (web/core/page/sessions.ts sessionClosed; not a deleted one): the
