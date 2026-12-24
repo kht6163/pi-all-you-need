@@ -454,6 +454,12 @@ describe("drafts and the history", () => {
   });
   // (Stage 13.3f) several tabs: each its own box, stores and sessionStorage over the one `storage`
   const clone = (s: MemStorage) => { const n = new MemStorage(); for (const [k, v] of s.m) n.m.set(k, v); return n; };
+  /** No write fits in `s` any more; brim: none that makes it larger than it is now. */
+  const full = (s: MemStorage) => { s.setItem = () => { throw new Error("full"); }; };
+  const brim = (s: MemStorage) => {
+    const size = () => [...s.m].reduce((n, [k, v]) => n + k.length + v.length, 0), cap = size();
+    s.setItem = (k, v) => { const had = s.m.get(k); if (size() - (had === undefined ? 0 : k.length + had.length) + k.length + v.length > cap) throw new Error("full"); s.m.set(k, v); };
+  };
   const tabs = (env: Env) => {
     /** A tab loaded at the home over its sessionStorage `own` (null: the browser has none; a used one: a reload, a duplicate, a restored tab). */
     const load = (own: MemStorage | null = new MemStorage()) => {
@@ -497,6 +503,13 @@ describe("drafts and the history", () => {
     c.type("");
     b!.c.hide(); // (closed: nothing else is stored since)
     expect(load().has()).toEqual(own("b"));
+    // (Stage 13.3q) two that read the same, each a paste of its own: the later one, its tab closed, stays when the other is sent
+    storage = new MemStorage();
+    const p = load(), q = load(), other = LONG.replaceAll("line", "row");
+    p.paste(LONG); q.paste(other); q.c.hide();
+    expect(p.el.value).toBe(q.el.value);
+    await p.c.submit();
+    expect([sent().at(-1)![1].text, load().has()]).toEqual([LONG, [q.el.value, { 1: other }]]);
   });
   test("(Stage 13.3f) words that went into a session are nowhere else: a tab showing the same ones, a duplicated tab (its notice says so), one that waits, one restored later; more typed there, words that only read the same and a session's copy not whole take nothing away", async () => {
     const load = tabs(page().env);
@@ -536,6 +549,15 @@ describe("drafts and the history", () => {
     a.type("ok"); c.type("ok"); c.newSession("6");
     a.c.newGone();
     expect([a.el.value, a.said(), a.reload().el.value]).toEqual(["ok", "", "ok"]);
+    // (Stage 13.3q) sent with the storage full to the brim: the room its copy leaves is enough to say so to the other tab
+    storage = new MemStorage();
+    storage.setItem("piayn.draft.9", "mine");
+    a = load(); a.type("hello");
+    const twin = load(clone(a.own!));
+    brim(storage);
+    await a.c.submit();
+    twin.c.newGone();
+    expect([a.el.value, twin.el.value]).toEqual(["mine", ""]);
     // the session's copy lost the paste (the storage is full): the other tab keeps its own
     storage = new MemStorage();
     a = load();
@@ -552,7 +574,6 @@ describe("drafts and the history", () => {
     t.type("see "); t.el.setSelectionRange(4, 4); t.paste(LONG);
     expect(t.reload().has()).toEqual(["see [Pasted #1: 300 lines]", { 1: LONG }]);
     storage = new MemStorage();
-    const full = (s: MemStorage) => { s.setItem = () => { throw new Error("full"); }; };
     t = load(); t.type("one");
     full(t.own!);
     t.type("one two");
@@ -575,6 +596,35 @@ describe("drafts and the history", () => {
       await t.c.submit();
       expect([how, sent().at(-1)![1].text, storage.getItem("piayn.draft.new"), t.reload().el.value]).toEqual([how, "hello world", ...(how === "another tab's since" ? ["theirs", "theirs"] : [null, ""])]);
     }
+    // (Stage 13.3q) moved into a session whose copy does not fit in the browser's storage: this tab keeps it, that session's
+    // after a reload (not the home's), until it is sent; the send refused, or none yet, a long paste too
+    for (const refused of [true, false]) {
+      storage = new MemStorage();
+      t = load(); t.type("hello");
+      full(storage);
+      t.type("hello world "); t.el.setSelectionRange(12, 12); t.paste(LONG);
+      const [words] = t.has();
+      if (refused) { answer = () => new Error("down"); await t.c.submit(); answer = () => ({}); } else t.open("9");
+      t = t.reload();
+      expect([refused, t.el.value]).toEqual([refused, ""]);
+      t.open("9");
+      expect([t.el.value, t.c.pastesOf("9"), t.said()]).toEqual([words, { 1: LONG }, ""]);
+      t.type(`${words} more`);
+      t = t.reload(); t.open("9");
+      expect(t.el.value).toBe(`${words} more`);
+      await t.c.submit();
+      expect(sent().at(-1)![1].text).toBe(`hello world ${LONG} more`);
+      t = t.reload();
+      expect([t.el.value, [...t.own!.m.keys()]]).toEqual(["", []]);
+      t.open("9");
+      expect([t.el.value, t.c.pastesOf("9")]).toEqual(["", {}]);
+    }
+    // the room the home's copy leaves is enough: the session's is in the browser's storage, not in the tab's
+    storage = new MemStorage();
+    t = load(); t.type("hello");
+    brim(storage);
+    t.type("hello world"); t.open("9");
+    expect([...storage.m, ...t.own!.m].filter(([k]) => /draft/.test(k))).toEqual([["piayn.draft.9", "hello world"]]);
   });
   test("(Stage 13.3f) a command run at the home leaves no draft", async () => {
     const p = page();

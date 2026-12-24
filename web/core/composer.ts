@@ -8,12 +8,12 @@
 // 8.7b-c, the provider's gate, the new session) and the page's attachments (web/core/attachments.ts). A test makes its own with createComposer.
 import type { StoreApi } from "zustand/vanilla";
 import type { ComposerState, SessionState } from "./stores";
-import { DRAFT_MAX, browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
+import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
 import { TOKEN_RE, renameTokens, tokensIn } from "./att-tokens.ts";
 import { chunk } from "./chunk.ts";
-import { clearHome, dropHome, homeOf, isGone, keepHome, readHome, setGone, storeHome, type Home } from "./home-draft.ts";
+import { clearHome, dropHome, holds, homeOf, isGone, keepHome, readHome, setGone, storeHome, withTab, type Home } from "./home-draft.ts";
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
@@ -117,7 +117,8 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
   let newKept = ""; // (Stage 13.1h) words typed with no session that wait while a session shows (park); "" once the box has them
   // (Stage 13.3f, web/core/home-draft.ts) the no-session words this tab holds, as last stored: in its box, or waiting
   let home: Home | null = null;
-  const tab = () => env.tab?.() ?? null;
+  const tab = () => env.tab?.() ?? null, browser = env.storage;
+  env = { ...env, storage: () => withTab(tab(), browser()) }; // (Stage 13.3q)
   /** The no-session words to show: this tab's, else the browser's, which are this tab's own from now on. */
   const newDraft = (): string => {
     if (newKept || home) return newKept || home!.text;
@@ -136,14 +137,21 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
   };
   /** The no-session words `v` are in a session (`whole`: its stored copy, or they were sent): no other tab's copy of them stays. */
   const leftNew = (v: string, whole: boolean) => {
-    if (whole && home?.text === v) setGone(env.storage(), home.id);
-    dropNew();
+    const h = home;
+    dropNew(); // (first: a full storage has room for the id then)
     pastes.set(null, {});
+    if (whole && h?.text === v) setGone(env.storage(), h.id);
   };
-  /** They go into session `id`, as its draft. */
+  /**
+   * They go into session `id`, as its draft. (Stage 13.3q) The home's copies first, for the room: what does not fit in the
+   * browser's storage goes into this tab's (withTab), in the very place its copy of them had.
+   */
   const moveNew = (id: string, v: string) => {
-    const words = writeDraft(env.storage(), id, v) && v.length <= DRAFT_MAX;
-    leftNew(v, c.setPastes(id, pastesOf(null)) && words);
+    const h = home, p = pastesOf(null);
+    leftNew(v, false);
+    writeDraft(env.storage(), id, v);
+    c.setPastes(id, p);
+    if (h?.text === v && holds(browser(), id, h)) setGone(env.storage(), h.id);
   };
   const keptSay = () => env.t("composer.draftKept"); // (Stage 13.1q) the notice that they wait, and where they come back
   /** The waiting words are in a box again (or sent): nothing waits, the notice that said so goes. */
@@ -162,8 +170,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     store,
     texts,
     pastesOf,
-    /** false: not stored. */
-    setPastes(id: string | null | undefined, obj: Record<string, string>): boolean {
+    setPastes(id: string | null | undefined, obj: Record<string, string>) {
       const k = id || null;
       pastes.set(k, obj);
       // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
@@ -171,7 +178,6 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       if (!k) storeNew(newKept || (sid() ? "" : c.draft())); // (with its words; it says so itself)
       if (!kept && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
       if (k === (sid() || null)) c.sync();
-      return kept;
     },
     /** Drop session `id`'s pastes whose token is no longer in `v` (that session's composer text). */
     keepPastes(id: string | null, v: string) {
