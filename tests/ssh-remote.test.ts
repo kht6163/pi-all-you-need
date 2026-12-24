@@ -85,16 +85,25 @@ const reportAnswered = (s: string, head: string) => poll(`session ${s}: its run'
   const at = items.findIndex((x) => x.type === "subagent-report" && String(x.text).includes(head));
   return !st.busy && at >= 0 && items.slice(at + 1).some((x) => x.type === "assistant" && !x.live);
 }, { ms: 30_000 });
-/** (Stage 10.8l) The fs-mode channels opened since `t` (any helper's: a project's or the host's own). */
-const fsChans = (t: number) => f.calls().filter((x) => x.mode === "channel" && x.command?.endsWith(" fs'") && x.t >= t);
+/**
+ * (Stage 10.8l) The fs-mode channels opened since `t` for the marked projects' looks: the host's own helper's (root /) and
+ * those of the projects at `gone`. (Stage 13.1s) Not another project's: when the host's channels are all in use the app
+ * ends an idle helper of any of its projects, and that project's next call (a recount after a run) starts one again — a
+ * right one, that lives on, and was counted here as a second look helper. A channel whose root is not logged yet counts.
+ */
+const fsChans = (t: number, gone: string[]) => {
+  const calls = f.calls(), roots = new Map(calls.filter((x) => x.mode === "fs-root").map((x) => [x.pid, x.root!]));
+  return calls.filter((x) => x.mode === "channel" && x.command?.endsWith(" fs'") && x.t >= t)
+    .map((x) => ({ pid: x.pid, root: roots.get(x.pid) })).filter((x) => x.root === undefined || x.root === "/" || gone.includes(x.root));
+};
 /** Whether a channel's fake ssh client is still running (its helper there with it). */
 const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
-/** The fs channels opened since `t` that still run, once there are `n` of them (a refused helper's channel ends soon). */
-const liveFs = async (t: number, n: number) => {
-  let live: number[] = [];
-  await poll(`${n} live fs channel(s)`, () => (live = fsChans(t).map((x) => x.pid).filter(alive)).length === n, { ms: 5000 }).catch(() => undefined);
-  expect(live.length).toBe(n);
-  return live;
+/** The one fs channel of those (fsChans) that still runs: the host's own helper's (a refused helper's channel ends soon). */
+const liveFs = async (t: number, gone: string[]) => {
+  let live: ReturnType<typeof fsChans> = [];
+  await poll("the host's own helper alone", () => (live = fsChans(t, gone).filter((x) => alive(x.pid))).length === 1 && live[0]!.root === "/", { ms: 5000 }).catch(() => undefined);
+  expect(live.map((x) => x.root)).toEqual(["/"]);
+  return live.map((x) => x.pid);
 };
 
 beforeAll(async () => {
@@ -531,8 +540,8 @@ describe("a remote project", () => {
       await Bun.sleep(320); // (past MISSING_FRESHEN_MS: the list's freshen looks again)
       expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
     }
-    expect(fsChans(t0).length).toBeLessThanOrEqual(1);
-    const hostPids = await liveFs(tRm, 1);
+    await poll("at most one helper started for the looks", () => fsChans(t0, [pc]).length <= 1, { ms: 5000 });
+    const hostPids = await liveFs(tRm, [pc]);
     expect((await c.post(`/api/sessions/${sc}/shell`, { command: "echo never" })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_missing" } });
     mkdirSync(pc);
     expect(await hostState()).toBe("ready");
@@ -589,14 +598,16 @@ describe("a remote project", () => {
     const tRm = Date.now();
     expect([await failed(sd2), await failed(se)]).toEqual(["failed", "failed"]);
     expect(await rows()).toEqual(["project_missing", "project_missing"]);
+    // (Stage 13.1s) another project's calls meanwhile, more at once than its idle helpers: it starts one more
+    expect((await Promise.all(Array.from({ length: 6 }, () => c.get(`/api/sessions/${sid}/view?path=a.txt`)))).map((r) => r.status)).toEqual(Array(6).fill(200));
     const t0 = Date.now();
     for (let k = 0; k < 2; k++) {
       await Bun.sleep(320); // (past MISSING_FRESHEN_MS: the list's freshen looks at both again)
       expect(await rows()).toEqual(["project_missing", "project_missing"]);
     }
     // four looks: at most one helper started for them, and one runs (the host's own: the projects' refused and ended)
-    expect(fsChans(t0).length).toBeLessThanOrEqual(1);
-    const hostPids = await liveFs(tRm, 1);
+    await poll("at most one helper started for the looks", () => fsChans(t0, [pd, pe]).length <= 1, { ms: 5000 });
+    const hostPids = await liveFs(tRm, [pd, pe]);
     // proje back by a look: projd is still marked, the helper stays
     mkdirSync(pe);
     await Bun.sleep(320);

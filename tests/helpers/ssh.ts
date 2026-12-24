@@ -40,7 +40,7 @@ export type FakeSshOptions = {
 /** (Stage 10.6r, D527) A call of the host's fake security (tests/fixtures/fake-security): its argv and its connection. */
 export type FakeSecurityCall = { argv: string[]; conn: string };
 
-export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string; answered?: boolean };
+export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string; answered?: boolean; root?: string };
 
 export type FakeSsh = {
   kind: "fake";

@@ -364,7 +364,18 @@ function runRemote(st, cmd, sock) {
     pipe(child.stdout, process.stdout);
     pipe(child.stderr, process.stderr);
     child.stdin.on("error", () => {});
-    process.stdin.on("data", (d) => child.stdin.write(d));
+    // (Stage 13.1s) an fs-mode helper's start line names its root: logged (mode fs-root, this client's pid), as every
+    // helper of the host has the same command — a test can tell whose a channel is
+    let first = cmd.endsWith(" fs'") ? "" : null;
+    process.stdin.on("data", (d) => {
+      child.stdin.write(d);
+      if (first === null) return;
+      first += d;
+      const nl = first.indexOf("\n");
+      if (nl < 0) return;
+      try { log("fs-root", { root: JSON.parse(first.slice(0, nl)).root }); } catch {}
+      first = null;
+    });
     process.stdin.on("end", () => child.stdin.end());
     child.on("exit", (c, sig) => { code = sig ? 255 : c ?? 255; if (ended === 2) finish(code); });
     sock?.on("close", () => {
