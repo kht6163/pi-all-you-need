@@ -13,7 +13,7 @@ import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
 import { TOKEN_RE, renameTokens, tokensIn } from "./att-tokens.ts";
 import { chunk } from "./chunk.ts";
-import { clearHome, dropHome, homeOf, isGone, readHome, setGone, writeHome, type Home } from "./home-draft.ts";
+import { clearHome, dropHome, homeOf, isGone, keepHome, readHome, setGone, storeHome, type Home } from "./home-draft.ts";
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
@@ -123,18 +123,16 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     if (newKept || home) return newKept || home!.text;
     home = readHome(tab(), env.storage(), env.uuid);
     pastes.set(null, home?.pastes ?? {});
-    if (!home || !writeHome(tab(), home)) clearHome(tab()); // (none: one that went into a session, in a tab restored later)
+    if (home) keepHome(tab(), home); else clearHome(tab()); // (none: one that went into a session, in a tab restored later)
     return home?.text ?? "";
   };
   const dropNew = () => { dropHome(tab(), env.storage(), home); home = null; };
-  /** The no-session words are `v` now, with their pastes: this tab's copy (none that lags: out when it does not fit) and the browser's. */
+  /** The no-session words are `v` now, with their pastes: the browser's copy and this tab's. */
   const storeNew = (v: string) => {
     if (!v.trim()) { dropNew(); return; }
     const p = pastesOf(null), said = home?.pastes === p;
-    if (home?.text !== v || !said) home = homeOf(env.uuid(), v, p);
-    const own = writeHome(tab(), home!);
-    if (!own) clearHome(tab());
-    if (!writeHome(env.storage(), home!) && !own && !said && Object.keys(p).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
+    if (home?.text !== v || !said) home = homeOf(env.uuid(), v, p, home?.shared);
+    if (!storeHome(tab(), env.storage(), home!) && !said && Object.keys(p).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
   };
   /** The no-session words `v` are in a session (`whole`: its stored copy, or they were sent): no other tab's copy of them stays. */
   const leftNew = (v: string, whole: boolean) => {

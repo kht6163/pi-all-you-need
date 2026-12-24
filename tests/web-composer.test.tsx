@@ -515,6 +515,10 @@ describe("drafts and the history", () => {
     more.type("");
     wait.newSession("8");
     expect(wait.el.value).toBe("");
+    // the same version in two tabs, only cleared in one: the other's stay
+    const one = load(); one.type("both");
+    const two = load(clone(one.own!)); one.type(""); two.c.newGone();
+    expect([two.el.value, two.reload().el.value]).toEqual(["both", "both"]);
     // taken by New session in a tab that shows the browser's: gone here, with the paste; the same words typed here: not
     storage = new MemStorage();
     a = load();
@@ -557,6 +561,20 @@ describe("drafts and the history", () => {
     expect([t.said(), t.reload().has()]).toEqual(["", ["[Pasted #1: 300 lines]", { 1: LONG }]]);
     full(t.own!); t.type(""); t.paste(`${LONG}\n2`);
     expect(t.said()).toBe(T("composer.pasteNotKept"));
+    // (Stage 13.3o) the browser's copy is an older version, what was typed since did not fit: it goes with the words sent,
+    // after a reload, with no sessionStorage and in a tab that had it from there too; what another tab stored since stays
+    for (const how of ["typed", "reloaded", "no sessionStorage", "shown", "another tab's since"]) {
+      storage = new MemStorage();
+      t = load(how === "no sessionStorage" ? null : new MemStorage()); t.type("hello");
+      if (how === "shown") t = load();
+      if (how === "another tab's since") load().type("theirs");
+      full(storage);
+      t.type("hello world");
+      if (how === "reloaded") t = t.reload();
+      expect([how, t.el.value, storage.getItem("piayn.draft.new")]).toEqual([how, "hello world", how === "another tab's since" ? "theirs" : "hello"]);
+      await t.c.submit();
+      expect([how, sent().at(-1)![1].text, storage.getItem("piayn.draft.new"), t.reload().el.value]).toEqual([how, "hello world", ...(how === "another tab's since" ? ["theirs", "theirs"] : [null, ""])]);
+    }
   });
   test("(Stage 13.3f) a command run at the home leaves no draft", async () => {
     const p = page();
