@@ -177,7 +177,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   /** Why a session of a run stays (its id's outcome), from what the removal threw. */
   const why = (e: unknown): string => {
     if (e instanceof SessionGone) return "gone";
-    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : e.code === "subagents_in_worktree" ? "in_use" : e.code === "no_worktree" ? "no_worktree" : e.code === "nested_worktrees" ? "nested" : "failed"; // (nested: Stage 11.9p, D596)
+    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : ["subagents_in_worktree", "sessions_in_folder", "sessions_unread"].includes(e.code) ? "in_use" : e.code === "no_worktree" ? "no_worktree" : e.code === "nested_worktrees" ? "nested" : "failed"; // (nested: Stage 11.9p, D596)
     if (e instanceof ProjectError) return "project_unavailable";
     return "failed";
   };

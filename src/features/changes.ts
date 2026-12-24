@@ -10,7 +10,7 @@ import { maskAll, maskAllClipped } from "../mask.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { refusalReply, refuse } from "../refusal.ts";
 import type { EditsSeen } from "../session-folder.ts";
-import type { BranchFolder } from "./branches.ts";
+import { refuseOthers, type BranchFolder } from "./branches.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
 /** Sessions whose edits are remembered between looks (registerChangesRoutes' editsSeen). */
@@ -131,7 +131,8 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
   // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
   // session lock, refused while the session works (409 session_busy; an answer, queued messages or a "!" command:
   // agent.ts sessionOccupied, Stage 3.3a) and while another session working in the same folder does (409 sessions_busy
-  // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing).
+  // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing);
+  // (Stage 13.1d) in a worktree, 409 sessions_in_folder {count} / sessions_unread for any other session there (refuseOthers).
   // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
   // work right after the check, as it could right after the revert. A transcript note tells the agent.
   // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed (Stage 6.6v,
@@ -158,6 +159,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
         let busy = 0;
         for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
         if (busy) throw refuse(ChangesError, "sessions_busy", "another session working in this folder is busy: stop it first", { status: 409, params: { busy } });
+        await refuseOthers(ChangesError, agent, projects, f, String(conv.id)); // (Stage 13.1d)
         const kind = await revertFile({ runner: f.runner, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
         await noteRevert(conv, path, kind);
         return kind;

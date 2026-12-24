@@ -14,7 +14,8 @@
  *   first (one switch at a time per folder), then the session's and every other session's working in that folder (the
  *   project root's; a worktree's owner and its subagents there), in numeric id order, held across the checks, the switch
  *   and every note. Refused while the session works (409 session_busy) and while another session working in that folder
- *   runs (409 sessions_busy {busy}); "works" is agent.ts sessionOccupied (Stage 3.3a): an answer running, messages
+ *   runs (409 sessions_busy {busy}), and in a worktree while a session of another project works there, idle too (Stage
+ *   13.1d: 409 sessions_in_folder {count}, sessions_unread; refuseOthers); "works" is agent.ts sessionOccupied (Stage 3.3a): an answer running, messages
  *   waiting or a send gate's own work, a "!" command (Stage 3.2i); the rest of the refusals are src/branches.ts BranchError's. A switch writes a
  *   transcript note with a model message (agent.ts noteBranch) into the session and into every other session working
  *   there (`notified`), so each model's next request knows; the cached heads of every project involved go and every open
@@ -34,7 +35,9 @@
  */
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
 import { BranchError, fetchFolder, headLabel, listBranches, switchBranch } from "../branches.ts";
+import { refuseOthersIn } from "../live-folders.ts";
 import { maskAll, maskClip } from "../mask.ts";
+import type { ProjectStore } from "../projects.ts";
 import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "../refusal.ts";
@@ -42,12 +45,15 @@ import { isJsonObject, OBJECT_REQUIRED, Refusal, refusalReply, refuse } from "..
 /** A session's folder: its project (id, backend, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
   pid: string; runner: ProjectBackend; root: string; cwd: string; worktree: boolean;
+  /** Its project's SSH host (none: this computer). */
+  host?: string;
   /** A worktree the session shares (a subagent in its parent's, Stage 3.2h): the session that owns it. */
   owner?: string;
 };
 
 export type BranchRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
+  projects: Pick<ProjectStore, "resolveFor">;
   /** The session's folder (throws ProjectError 409 project_unavailable). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   /** src/server.ts headsChanged: the project's cached heads go and every open stream reads its head again. */
@@ -101,7 +107,16 @@ export function folderSharing(agent: Agent, sharedProjects: BranchRouteDeps["sha
   return (f, except) => f.worktree ? worktreeSessions(f, except) : rootSessions(f, except);
 }
 
-export function registerBranchRoutes({ sessionRoute, json, log, agent, codedError, folderOf, headsChanged, sharedProjects }: BranchRouteDeps): void {
+/**
+ * (Stage 13.1d) In a worktree: refused (src/live-folders.ts refuseOthersIn) while a session outside the owner and its
+ * linked ones works there (folderSharing's worktreeSessions knows only those): one a person opened in that folder as
+ * another project. The project root's other sessions are folderSharing's.
+ */
+export async function refuseOthers(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor">, f: BranchFolder, sid: string): Promise<void> {
+  if (f.worktree) await refuseOthersIn(Cls, agent, projects, f.cwd, f.owner ?? sid, { host: f.host, P: f.runner.path });
+}
+
+export function registerBranchRoutes({ sessionRoute, json, log, agent, codedError, projects, folderOf, headsChanged, sharedProjects }: BranchRouteDeps): void {
   const sharing = folderSharing(agent, sharedProjects);
   // one switch at a time per folder (two sessions of the project root, or two tabs)
   const folderLocks = new Map<string, Promise<unknown>>();
@@ -193,6 +208,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           let busy = 0;
           for (const c of others) if (await sessionOccupied(c)) busy++;
           if (busy) throw refuse(BranchError, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { status: 409, params: { busy } });
+          await refuseOthers(BranchError, agent, projects, f, sid);
           const r = await switchBranch(f.runner, f.root, f.cwd, body.track !== undefined ? { track: body.track } : { name: body.name, create: body.create === true });
           let notified = 0, owner: any;
           if (r.changed) {

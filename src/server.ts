@@ -1243,7 +1243,7 @@ export async function serve(opts: ServeOptions) {
   const folderOf = async (conv: any): Promise<BranchFolder> => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     const wt = await sessionWorktree(agent, conv);
-    return { pid: p.id, runner: backends.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
+    return { pid: p.id, runner: backends.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(p.host ? { host: p.host } : {}), ...(wt?.owner ? { owner: wt.owner } : {}) };
   };
   const folderSessions = folderSharing(agent, sharedProjects);
   registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, hostLive: (h) => ssh.transport.live(h), folderOf, folderSessions }); // the Changes view (Stage 5.7s12: src/features/changes.ts)
@@ -1380,7 +1380,7 @@ export async function serve(opts: ServeOptions) {
   registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, quiet: quietBackend, registerState: sessionState.register, refreshState }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts); a gone one's state, remake and detach (Stage 11.9w)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
-  registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects, folderOf });
+  registerBranchRoutes({ sessionRoute, json, log, agent, codedError, projects, headsChanged, sharedProjects, folderOf });
   registerForkRoutes({ sessionRoute, json, log, agent, codedError, modelGate, projects, backends, quietBackend, directory, expandFor, uploadsFor, closeStreamsOf, MAX_REQUEST_BODY }); // fork and resend (Stage 5.7s14: src/features/fork.ts)
   // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState, extensions });

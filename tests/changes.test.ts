@@ -337,6 +337,11 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(existsSync(join(B, "new.txt"))).toBe(true);
     // a worktree session's folder is its own: the root's work does not hold it back
     writeFileSync(join(B, ".piayn/worktrees", w, "w.txt"), "w\n");
+    // (Stage 13.1d) a session opened in the worktree's folder as another project holds it back, idle too, until deleted
+    const o = await session(join(B, ".piayn/worktrees", w));
+    const held = await post(`/api/sessions/${w}/changes/revert`, { path: "w.txt" });
+    expect([held.status, held.j.code, held.j.params, existsSync(join(B, ".piayn/worktrees", w, "w.txt"))]).toEqual([409, "sessions_in_folder", { count: 1 }, true]);
+    expect((await post(`/api/sessions/${o}/delete`, {})).status).toBe(200);
     expect((await post(`/api/sessions/${w}/changes/revert`, { path: "w.txt" })).j).toEqual({ ok: true, path: "w.txt", kind: "deleted" });
     expect((await post(`/api/sessions/${b}/abort`, {})).status).toBe(200);
     await idle(b);

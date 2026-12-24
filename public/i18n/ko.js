@@ -692,6 +692,8 @@
     "err.branch_in_use": "그 브랜치는 다른 worktree에서 체크아웃되어 있어요",
     "err.uncommitted_changes": "커밋하지 않은 변경이 있는 파일 {count}개: 먼저 커밋하거나 되돌리세요",
     "err.sessions_busy": "이 폴더의 다른 세션이 실행 중이에요 ({busy}개): 먼저 중지하세요",
+    "err.sessions_in_folder": "{count, plural, other {다른 프로젝트로 연 세션 #개가}} 이 워크트리 폴더에서 일하고 있어요. 아무것도 바꾸지 않았어요. 그 세션을 먼저 삭제해 주세요",
+    "err.sessions_unread": "이 폴더에서 일하는 다른 세션이 있는지 확인하지 못해서 아무것도 바꾸지 않았어요. 잠시 뒤 다시 시도해 주세요",
     "err.fetch_no_remote": "이 저장소에는 가져올 원격이 없어요",
     "err.fetch_running": "이 저장소에서 이미 가져오는 중이에요: 끝난 뒤에 다시 해 보세요",
     "err.fetch_failed": "원격 {remote}에서 가져오지 못했어요",

@@ -19,6 +19,7 @@ import { within } from "./fs-browse.ts";
 import { errLine } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import type { ProjectStore } from "./projects.ts";
+import { refuse, type Refusal } from "./refusal.ts";
 import { stubEnv } from "./stub-env.ts";
 
 /** A folder of this computer by its real path (symlinks resolved); itself when it cannot be read. */
@@ -95,6 +96,25 @@ export function workersIn(f: LiveFolders, path: string, o: { host?: string; P?: 
     if (r.paths.some((x) => (o.host ? P.within(x, at) : within(x, at)))) ids.push(r.id);
   }
   return { ids, unread: f.unread.filter((x) => x.id !== o.except) };
+}
+
+/**
+ * (Stage 13.1d, D663 widened) Refuses (`Cls`) a change of the worktree `path` of session `owner` under another session's
+ * work: 409 sessions_in_folder {count} while a session not deleted, of any project, works in it (one a person opened
+ * there), 409 sessions_unread while one cannot be read. Not counted: the owner and its linked sessions (meta.parent),
+ * which the callers check themselves (src/session-folder.ts worktreeSharers) — a workflow node's earlier attempt is
+ * hidden and in no such list, so a refusal for it could not be acted on.
+ */
+export async function refuseOthersIn(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor">, path: string, owner: string, o: { host?: string; P?: PathFlavor } = {}): Promise<void> {
+  const w = workersIn(await liveFolders(agent, projects), path, { ...o, except: owner });
+  let count = 0;
+  for (const id of w.ids) {
+    let m: any;
+    try { m = await agent.harness.snapshot(SessionMeta, Number(id) as any, context); } catch (e: any) { w.unread.push({ id, what: "meta", why: errLine(e, 200) }); continue; }
+    if (String(m?.parent?.sessionId) !== owner) count++;
+  }
+  if (count) throw refuse(Cls, "sessions_in_folder", "another session (of another project) works in this worktree's folder: delete it first, nothing changed", { status: 409, params: { count } });
+  if (w.unread.length) throw refuse(Cls, "sessions_unread", `could not check whether another session works in this folder (${unreadText(w.unread)}): nothing changed, try again`, { status: 409 });
 }
 
 /** The log's words for reads that failed. */

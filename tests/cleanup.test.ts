@@ -107,6 +107,12 @@ describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local p
 
   test("worktrees only: the archived one's folder goes (its empty branch too, the session kept), an active one stays (not_archived), one with none stays", async () => {
     const r = await c.post("/api/cleanup", { ids: [id.dirty, id.active, id.plain], mode: "worktrees" });
+    // (Stage 13.1d) a session opened in the clean one's folder as another project: it stays (in_use)
+    const op = await c.post("/api/projects", { path: wt(id.clean!) }), opid = String(op.j.project?.id ?? op.j.id);
+    expect((await c.post("/api/sessions", { projectId: opid })).status).toBe(201);
+    expect((await c.post("/api/cleanup", { ids: [id.clean], mode: "worktrees" })).j).toEqual({ done: [], stayed: [{ id: id.clean, why: "in_use" }] });
+    expect(existsSync(wt(id.clean!))).toBe(true);
+    expect((await c.post(`/api/projects/${opid}/remove`, { sessions: "delete" })).status).toBe(200);
     expect([r.status, r.j]).toEqual([200, { done: [id.dirty], stayed: [{ id: id.active, why: "not_archived" }, { id: id.plain, why: "no_worktree" }] }]);
     expect([existsSync(wt(id.dirty!)), existsSync(wt(id.active!))]).toEqual([false, true]);
     expect(hostGit(P, ["branch", "--list", `piayn/${id.dirty}`]).trim()).toBe(""); // (Stage 11.9t, D601: no commit of its own)

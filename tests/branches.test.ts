@@ -7,7 +7,7 @@
 // the transcript notes and the model's view of them (STUB_NOTES), the branch pill's state over SSE, masking.
 // Run: bun test tests/branches.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
@@ -54,6 +54,7 @@ describe("unit", () => {
 describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
   const home = join(tmp, "home");
   const G = join(tmp, "repo");
+  const READ_FAIL = join(tmp, "live-read-fail"); // (13.1d) the reads its lines name fail while it is there (src/live-folders.ts)
   let s: Srv, c: Client, pid = "";
   let A = "", B = "", W = "";
   afterAll(async () => { await s?.stop(); });
@@ -69,7 +70,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     hostGit(G, ["commit", "-qam", "feature work"], at(1_700_100_000));
     hostGit(G, ["switch", "-q", "main"]);
     hostGit(G, ["branch", `key-${SECRET}`, "dev"]);
-    s = await startServer({ home: maskingOn(home), env: { HOME: testHome, PIAYN_STUB_SECRET: SECRET } });
+    s = await startServer({ home: maskingOn(home), env: { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_LIVE_READ_FAIL: READ_FAIL } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: G });
     pid = p.j.project?.id ?? p.j.id;
@@ -186,6 +187,27 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect(await notes(W)).toEqual([["branch_created", { from: `piayn/${W}`, to: "w-topic" }], ["branch_switched", { from: "w-topic", to: `piayn/${W}` }]]);
     expect(await stubNotes(W)).toContain(`[note] The user made the git branch w-topic from piayn/${W} and switched this session's folder to it.`);
     expect((await notes(A)).length).toBe(2); // the root sessions were not told
+  }, 30000);
+
+  // (Stage 13.1d, D663 widened) before: only the owner's subagents and team members counted, the switch and the removal went on
+  test("a session opened in the worktree's folder as another project: switch and Remove worktree are 409 sessions_in_folder, a read failing 409 sessions_unread, nothing changed; that session deleted, both go on", async () => {
+    const V = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id), wt = join(G, ".piayn", "worktrees", V);
+    const p = await c.post("/api/projects", { path: wt });
+    expect(p.status).toBe(201);
+    const o = String((await c.post("/api/sessions", { projectId: String(p.j.project?.id ?? p.j.id) })).j.id);
+    const refused = async (code: string, params?: unknown) => {
+      for (const r of [await sw(V, { name: "v-topic", create: true }), await c.del(`/api/sessions/${V}/worktree`)]) expect([r.status, r.j.code, r.j.params]).toEqual([409, code, params]);
+      expect([headOfRepo(wt), hostGit(G, ["branch", "--list", "v-topic"])]).toEqual([`piayn/${V}`, ""]);
+    };
+    await refused("sessions_in_folder", { count: 1 });
+    expect((await c.post(`/api/sessions/${o}/delete`, {})).status).toBe(200);
+    writeFileSync(READ_FAIL, `meta ${A}\n`);
+    await refused("sessions_unread");
+    rmSync(READ_FAIL);
+    expect((await sw(V, { name: "v-topic", create: true })).j).toMatchObject({ ok: true, changed: true });
+    expect((await c.del(`/api/sessions/${V}/worktree`)).status).toBe(200);
+    expect(existsSync(wt)).toBe(false);
+    expect((await c.post(`/api/sessions/${V}/delete`, {})).status).toBe(200); // (it works in the root now: not one of the next tests' sessions)
   }, 30000);
 
   test("busy: the session working (an answer, or a \"!\" command) is 409 session_busy, another root session working is 409 sessions_busy; nothing switches", async () => {

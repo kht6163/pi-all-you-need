@@ -10,6 +10,7 @@
  */
 import { attachWorktree, clearWorktreeClaim, deleteSession, deleteSessionLocked, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
+import { refuseOthersIn } from "../live-folders.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
@@ -153,7 +154,8 @@ export async function remakeSessionWorktree(d: Pick<WorktreeRouteDeps, "log" | "
 /**
  * Removes session `conv`'s own worktree (DELETE below; the archived sessions' cleanup, Stage 6.0l): under its lock,
  * refused (WorktreeError) when it has none (404 no_worktree), works (409 session_busy) or its linked sessions work there
- * (409 subagents_in_worktree {count}); the folder goes, the session works in the project root again (a note). 409
+ * (409 subagents_in_worktree {count}) or, its folder there, any other session does (Stage 13.1d: 409 sessions_in_folder
+ * {count}, sessions_unread; src/live-folders.ts refuseOthersIn); the folder goes, the session works in the project root again (a note). 409
  * nested_worktrees {count, changes, env, unknown, locked} (Stage 11.9p, D596): worktrees of the repository inside it
  * have something to lose (src/worktree-life.ts), nothing removed — `discardNested` (Stage 11.9t, D602: the person saw
  * that and chose it) removes them too, forced. (D601) The branch piayn made for it goes when none of its commits is its
@@ -172,9 +174,13 @@ export async function removeSessionWorktree({ log, agent, projects, backends }: 
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     const made = madeBranch(wt, String(conv.id));
     let done: RemoveDone;
-    try { done = await removeWorktree(backends.get(p), p.path, { path: wt.path, ...(made ? { made } : {}) }, o); } catch (e: any) {
+    try {
+      const b = backends.get(p);
+      if (await b.pathKind(wt.path).catch(() => undefined) !== "missing") await refuseOthersIn(WorktreeError, agent, projects, wt.path, String(conv.id), { host: p.host, P: b.path });
+      done = await removeWorktree(b, p.path, { path: wt.path, ...(made ? { made } : {}) }, o);
+    } catch (e: any) {
       log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
-      if (e instanceof WorktreeError && e.code === "nested_worktrees") throw e; // (Stage 11.9p, D596: 409, nothing removed)
+      if (e instanceof WorktreeError) throw e; // (nested_worktrees, Stage 11.9p, D596; the other sessions': 409, nothing removed)
       throw refuse(WorktreeError, "worktree_remove_failed", String(e?.message ?? e), { status: 500 });
     }
     await detachWorktree(conv, p.path, wt, { branchGone: done.branch?.gone === true && done.branch.name === wt.branch, nested: done.nested.length });
@@ -263,7 +269,8 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
   // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
   // "!" command, agent.ts sessionOccupied, Stage 3.3a; its tools would lose their
-  // folder), 409 subagents_in_worktree {count} while linked sessions of it work there (Stage 3.2h), 404 no_worktree, 409
+  // folder), 409 subagents_in_worktree {count} while linked sessions of it work there (Stage 3.2h), 409
+  // sessions_in_folder {count} / sessions_unread for any other session there (Stage 13.1d), 404 no_worktree, 409
   // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; (Stage 11.9t, D601) the branch piayn made for it goes when none of its commits is its own,
   // else it stays. The session works in the project root again, and a note says so.
