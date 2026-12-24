@@ -5207,7 +5207,7 @@
     "hook.eventsAll": "すべてのイベント",
     "hook.eventsOnly": "{list} のみ",
     "hook.ignored": "{count} 件無視",
-    "hook.refused": "サーバー起動後に {count} 件拒否、最後 {when}: {why}",
+    "hook.refused": "{count} 件拒否、最後 {when}: {why}",
     "hook.refused.hour": "1時間に受け取れる件数を使い切りました",
     "hook.refused.queue": "セッションのキューがいっぱいでした",
     "hook.refused.ask": "質問カードが回答を待っていました",

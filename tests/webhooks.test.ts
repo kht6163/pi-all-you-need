@@ -19,13 +19,13 @@
 // Run: bun test tests/webhooks.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { unfence } from "../src/fence.ts";
 import { maskAll } from "../src/mask.ts";
 import {
   actionOf, contentOf, DELIVERED, deliveryKey, hookEdit, hookEvents, hookMessage, hookRequest, InFlight, MAX_EVENTS, MAX_HOOKS, PAYLOAD_CHARS, payloadText,
-  precheck, refusedWhy, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
+  precheck, REFUSED_WRITE_MS, refusedWhy, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate as holdGate } from "./helpers/gate.ts";
@@ -220,6 +220,53 @@ describe("the store and the checks", () => {
     // (Stage 13.2n) why a post was refused, as the owner's card names it: fixed words only
     expect([refusedWhy("queue_full"), refusedWhy("queue_full", true), refusedWhy("spend_session_limit"), refusedWhy("spend_daily_limit"), refusedWhy("spend_loading"), refusedWhy("shell_running"), refusedWhy(undefined)])
       .toEqual(["queue", "ask", "spend", "spend", "other", "other", "other"]);
+  });
+
+  test("(Stage 13.3h) refused posts: counted at once, a flood written once a minute, the rest as the server ends or with the next change; read back; a file from before has none", () => {
+    const file = join(tmp, "refused.json"), waits: { fn: () => void; ms: number; off: boolean }[] = [], logs: string[] = [];
+    const later = (fn: () => void, ms: number) => { const w = { fn, ms, off: false }; waits.push(w); return () => { w.off = true; }; };
+    const old = [{ id: "abcdefgh", secret: "s".repeat(32), name: "a", kind: "generic", session: "3", createdAt: 1, count: 2 }, { id: "abcdefgi", secret: "s".repeat(32), name: "b", kind: "generic", session: "3", createdAt: 1, count: 0 }];
+    writeFileSync(file, JSON.stringify({ version: 1, hooks: old }));
+    const open = () => new WebhookStore({ file, later, log: (l) => logs.push(l) });
+    const kept = () => open().list().map((h) => h.refused);
+    const s = open();
+    expect(kept()).toEqual([undefined, undefined]);
+    for (let i = 1; i <= 500; i++) s.refused("abcdefgh", i, "hour");
+    s.refused("nosuchid", 9, "hour");
+    expect([s.list().map((h) => h.refused), kept(), waits.map((w) => w.ms)]).toEqual([[{ count: 500, at: 500, why: "hour" }, undefined], [undefined, undefined], [REFUSED_WRITE_MS]]);
+    expect(REFUSED_WRITE_MS).toBe(60_000);
+    waits[0]!.fn(); // (a minute later)
+    expect([kept()[0], JSON.parse(readFileSync(file, "utf8")).version]).toEqual([{ count: 500, at: 500, why: "hour" }, 1]);
+    // the next ones wait for their own minute; the server's end writes them, and nothing when none waits
+    s.refused("abcdefgi", 501, "ask");
+    expect([kept()[1], waits.length]).toEqual([undefined, 2]);
+    s.close();
+    expect([kept(), waits[1]!.off]).toEqual([[{ count: 500, at: 500, why: "hour" }, { count: 1, at: 501, why: "ask" }], true]);
+    const ino = statSync(file).ino;
+    s.close();
+    expect(statSync(file).ino).toBe(ino);
+    // any other change takes them with it (no write of their own then); an edit and a new secret keep them
+    s.refused("abcdefgh", 502, "queue");
+    s.delivered("abcdefgh", 503);
+    s.edit("abcdefgh", { name: "c" });
+    s.rotate("abcdefgh");
+    expect([kept()[0], waits.slice(1).map((w) => w.off)]).toEqual([{ count: 501, at: 502, why: "queue" }, [true, true]]);
+    // a write that fails says so and loses nothing: the next refused post waits for another
+    s.refused("abcdefgh", 504, "queue");
+    rmSync(file);
+    mkdirSync(join(file, "in-the-way"), { recursive: true });
+    waits[3]!.fn();
+    expect(logs.some((l) => l.includes("counts were not saved"))).toBe(true);
+    rmSync(file, { recursive: true });
+    s.refused("abcdefgh", 505, "queue");
+    expect(waits.length).toBe(5);
+    waits[4]!.fn();
+    expect(kept()[0]).toEqual({ count: 503, at: 505, why: "queue" });
+    // a count, a time or a reason that is none: never the hook's end
+    for (const [refused, want] of [["x", undefined], [{ count: -1 }, undefined], [{ count: 2, at: "x", why: "<b>" }, { count: 2, at: 0, why: "other" }]] as const) {
+      writeFileSync(file, JSON.stringify({ version: 1, hooks: [{ ...old[0], refused }] }));
+      expect(kept()).toEqual([want]);
+    }
   });
 
   test("InFlight: a copy of a delivery being sent waits for it; told it went only when it did", async () => {
@@ -666,10 +713,17 @@ describe("over HTTP (stub server, auth off)", () => {
     expect([left.includes(gen.id), left.includes(gh.id)]).toEqual([false, false]);
     expect((await hook(rot.j.path, "{}")).status).toBe(404);
     await waitLog(srv, `session ${sid}: its 2 webhook(s) were removed`);
+    // (Stage 13.3h) one more refused: counted, not written yet; the server's end (below) writes it
+    const stored = () => JSON.parse(readFileSync(join(home, "data", "webhooks.json"), "utf8")).hooks[0].refused.count as number;
+    const n = stored();
+    expect((await hook(ratePath, '{"i":"one more"}')).status).toBe(429);
+    expect([(await c.get("/api/webhooks")).j.hooks[0].refused.count, stored()]).toEqual([n + 1, n]);
     // switched off again: every address is 404 (the "rate" hook's right one too), the list still answers
     await sw(false);
     const rate = (await c.get("/api/webhooks")).j;
     expect([rate.enabled, rate.hooks.length]).toEqual([false, 1]);
     expect((await hook(ratePath, '{"i":"off"}')).status).toBe(404);
+    await srv.stop();
+    expect(stored()).toBe(n + 1);
   }, TURNS_MS);
 });

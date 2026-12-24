@@ -5235,7 +5235,7 @@
     "hook.eventsAll": "모든 이벤트",
     "hook.eventsOnly": "{list}만",
     "hook.ignored": "{count}개 무시",
-    "hook.refused": "서버가 시작된 뒤 {count}번 거절, 마지막 {when}: {why}",
+    "hook.refused": "{count}번 거절, 마지막 {when}: {why}",
     "hook.refused.hour": "한 시간에 받을 수 있는 수를 다 썼어요",
     "hook.refused.queue": "세션의 대기열이 가득 찼어요",
     "hook.refused.ask": "질문 카드가 답을 기다리고 있었어요",

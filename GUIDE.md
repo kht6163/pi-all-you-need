@@ -2761,9 +2761,9 @@ Settings > Webhooks creates addresses: `POST /hook/<id>` checked with GitHub's `
 `<event>` / `<event>.<action>` filters), or a generic
 `POST /hook/<id>/<secret>`. A delivery becomes the target session's next message, with the payload fenced as data.
 An address, secret or signature that is not right answers the same 404. A card in Settings > Webhooks also says how many
-posts were refused since the server started, when the last one was and why: 30 posts an hour are used up, the session's
-queue is full, a question card waits for you, or a spend limit is reached. Those posts are not kept: the service has to
-send them again.
+posts were refused, when the last one was and why: 30 posts an hour are used up, the session's queue is full, a question
+card waits for you, or a spend limit is reached. The count is kept across restarts (written at most once a minute, so a
+crash can lose the last minute's). Those posts themselves are not kept: the service has to send them again.
 
 **Incoming automation** (a session's ⋯ menu, or the launcher for the open session) shows on one sheet what can send
 that session a message by itself: its scheduled messages (the next time, how one repeats, Paused; five, then how many

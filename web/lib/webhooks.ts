@@ -64,7 +64,7 @@ export function webhookEvents(text: any) {
 }
 /** The filter as the form shows it to edit: "push, issues.opened" ("" for every event). */
 export const webhookEventsText = (events: any) => (Array.isArray(events) ? events.join(", ") : "");
-/** (Stage 13.2n) The posts a hook's hour or session refused since the server started: how many, when the last, why. */
+/** (Stage 13.2n; stored since 13.3h) The posts a hook's hour or session refused: how many, when the last, why. */
 export const webhookRefused = (r: any, when: any) => t("hook.refused", { count: r.count, when, why: t(REFUSED_WHY.get(r.why)!) });
 /**
  * The line under a hook's name: its kind, its session, how many posts it sent and when the last came; a GitHub hook's

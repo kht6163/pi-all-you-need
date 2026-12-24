@@ -5208,7 +5208,7 @@
     "hook.eventsAll": "所有事件",
     "hook.eventsOnly": "仅 {list}",
     "hook.ignored": "已忽略 {count} 次",
-    "hook.refused": "服务器启动后已拒绝 {count} 次,最近 {when}:{why}",
+    "hook.refused": "已拒绝 {count} 次,最近 {when}:{why}",
     "hook.refused.hour": "一小时内可接收的次数已用完",
     "hook.refused.queue": "会话的队列已满",
     "hook.refused.ask": "有提问卡片在等待你的回答",

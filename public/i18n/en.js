@@ -5212,7 +5212,7 @@
     "hook.eventsAll": "all events",
     "hook.eventsOnly": "only {list}",
     "hook.ignored": "{count, plural, one {# ignored} other {# ignored}}",
-    "hook.refused": "{count, plural, one {# post} other {# posts}} refused since the server started, last {when}: {why}",
+    "hook.refused": "{count, plural, one {# post} other {# posts}} refused, last {when}: {why}",
     "hook.refused.hour": "the hour's posts were used up",
     "hook.refused.queue": "the session's queue was full",
     "hook.refused.ask": "a question card was waiting for your answer",

@@ -87,6 +87,8 @@ export type Hook = {
   createdAt: number;
   /** Posts sent on as messages, and the last one's time. */
   count: number; lastAt?: number;
+  /** (Stage 13.3h) Verified posts not sent (429, 409): how many, the last one's time and reason. Absent: none (a file from before has none). */
+  refused?: { count: number; at: number; why: RefusedWhy };
 };
 /** A hook as the browser sees it: never its secret. */
 export type HookView = Omit<Hook, "secret">;
@@ -131,6 +133,8 @@ function readHook(x: any): Hook | undefined {
     events: [...events],
     createdAt: Number(x.createdAt) || 0, count: Number.isSafeInteger(x.count) && x.count > 0 ? x.count : 0,
     ...(Number(x.lastAt) > 0 ? { lastAt: Number(x.lastAt) } : {}),
+    ...(Number.isSafeInteger(x.refused?.count) && x.refused.count > 0
+      ? { refused: { count: x.refused.count, at: Number(x.refused.at) || 0, why: REFUSED_WHYS.includes(x.refused.why) ? x.refused.why : "other" } } : {}),
   };
 }
 
@@ -208,15 +212,22 @@ export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
   return patch;
 }
 
+/** (Stage 13.3h) How long refused posts may wait in memory for their write. */
+export const REFUSED_WRITE_MS = 60_000;
+const later = (fn: () => void, ms: number): (() => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); };
+
 /**
  * The hooks, kept in `file` and in memory (one server owns its home: piayn.lock). Read once; every change is written
  * whole, atomically, mode 600; a file that was not read whole is kept as .bad first (Stage 13.1g, home.ts keepBad).
+ * Refused posts alone (Stage 13.3h) are written at most once in REFUSED_WRITE_MS and by close(), or with the next change.
  */
 export class WebhookStore {
   private hooks: Hook[] = [];
   /** The file was not read whole (broken, another version, a hook dropped). */
   private bad = false;
-  constructor(private o: { file: string; log?: (l: string) => void; now?: () => number }) {
+  /** (Stage 13.3h) Cancels the write that refused posts wait for; none waits: undefined. */
+  private waiting: (() => void) | undefined;
+  constructor(private o: { file: string; log?: (l: string) => void; now?: () => number; later?: (fn: () => void, ms: number) => () => void }) {
     if (!existsSync(o.file)) return;
     try {
       const text = readFileSync(o.file, "utf8");
@@ -246,6 +257,8 @@ export class WebhookStore {
     writeFileAtomic(this.o.file, `${JSON.stringify({ version: 1, hooks: next }, null, 2)}\n`);
     this.bad = false;
     this.hooks = next;
+    this.waiting?.();
+    this.waiting = undefined;
   }
   private newSecret(): string {
     const s = randomBytes(24).toString("base64url");
@@ -304,6 +317,19 @@ export class WebhookStore {
   delivered(id: string, at: number): void {
     if (!this.get(id)) return;
     this.save(this.hooks.map((h) => (h.id === id ? { ...h, count: h.count + 1, lastAt: at } : h)));
+  }
+  /** (Stage 13.3h) A verified post was not sent: counted now, written later (a flood of them is one write a minute). */
+  refused(id: string, at: number, why: RefusedWhy): void {
+    if (!this.get(id)) return;
+    this.hooks = this.hooks.map((h) => (h.id === id ? { ...h, refused: { count: (h.refused?.count ?? 0) + 1, at, why } } : h));
+    this.waiting ??= (this.o.later ?? later)(() => this.close(), REFUSED_WRITE_MS);
+  }
+  /** (Stage 13.3h) Writes the refused posts that wait (their time came, or the server ends). A failed write: the next refused post tries again. */
+  close(): void {
+    if (!this.waiting) return;
+    try { this.save(this.hooks); } catch (e) { this.o.log?.(`warning: ${this.o.file}: the refused posts' counts were not saved (${errLine(e)})`); }
+    this.waiting?.();
+    this.waiting = undefined;
   }
 }
 
@@ -426,7 +452,8 @@ export type HookAnswer = { status: number; body: Record<string, unknown>; header
  * (Stage 13.2n) Why a verified post was not sent, for its owner's card: the hook's hour is used up, the session's queue is
  * full (behind an ask card that waits, or not), a spend limit is reached, anything else. Never text from outside.
  */
-export type RefusedWhy = "hour" | "queue" | "ask" | "spend" | "other";
+export const REFUSED_WHYS = ["hour", "queue", "ask", "spend", "other"] as const;
+export type RefusedWhy = (typeof REFUSED_WHYS)[number];
 /** A send's refusal (its code; `asking`: QueueFull's param) as RefusedWhy. */
 export const refusedWhy = (code: unknown, asking = false): RefusedWhy =>
   (code === "queue_full" ? (asking ? "ask" : "queue") : code === "spend_session_limit" || code === "spend_daily_limit" ? "spend" : "other");

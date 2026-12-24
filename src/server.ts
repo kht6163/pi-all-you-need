@@ -1498,6 +1498,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeGoals(); // (a goal check the runners' stop kills is cut off: agent.ts GoalCheckTask)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
+    webhooks.store.close(); // (Stage 13.3h) the refused posts' counts not written yet
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     await webRenderer.renderer.close().catch(() => {}); // (Stage 12.5c) renderings and canaries under way: their groups killed, their run folders removed
     await background.close(); // (Stage 3.9v) running background tasks marked lost: the runners' stop below ends them (Stage 9.5i: a kind's with interruptMs get SIGINT first, at most 3 s)
