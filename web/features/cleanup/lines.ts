@@ -7,7 +7,7 @@
 // line that the answer redraws (app.js renderConfirm); a look that failed or a part that could not be checked says so.
 import { api } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
-import { cleanupSessionLines, cleanupTotalLines, nestedKeeps, type Line } from "./plan.ts";
+import { cleanupSessionLines, cleanupTotalLines, type Line } from "./plan.ts";
 import { DELETE_LINES } from "./store.ts";
 import { renderConfirm } from "../frame/confirm.ts";
 
@@ -30,8 +30,6 @@ export function cleanupAsk(path: string, absent?: string): Look {
 export const cleanupSoon = (me: Look): Promise<unknown> => Promise.race([me.done, new Promise((r) => setTimeout(r, CLEANUP_WAIT_MS))]);
 const line = ([cls, key, params]: Line): [string, string] => [cls, t(key, params)];
 
-/** (Stage 13.1n) A deleted row's look, from cleanupDeleteLines for cleanupMadeLine. */
-const looks = new WeakMap<object, Look>();
 /**
  * hook deleteConfirm: a session in its own worktree gets DELETE_LINES line slots (what goes with the folder, the
  * worktrees inside it), each a line or none.
@@ -39,7 +37,6 @@ const looks = new WeakMap<object, Look>();
 export function cleanupDeleteLines(s: { id: string; worktree?: { branch?: string } } | null, add: (p: Promise<() => [string, string] | null>) => void): void {
   if (!(s && s.worktree && s.worktree.branch)) return;
   const me = cleanupAsk(`/api/sessions/${encodeURIComponent(s.id)}/worktree`, "no_worktree"), soon = cleanupSoon(me);
-  looks.set(s, me);
   for (let i = 0; i < DELETE_LINES; i++) add(soon.then(() => () => { const l = cleanupSessionLines(me.r)[i]; return l ? line(l) : null; }));
 }
 /**
@@ -47,11 +44,9 @@ export function cleanupDeleteLines(s: { id: string; worktree?: { branch?: string
  * /api/cleanup/session-worktrees: its own, the ones its commands made, its subagents' and workflow nodes'; its team
  * members' only for the ones GET /team says work in its worktree, inWorktree: the delete's own test) — removed forced,
  * uncommitted changes too (the user's decision Q1, 2026-12-21). One warning line, with the agents' made ones apart;
- * none when there is none or the look failed. (Stage 13.1n) Its own worktree not counted when cleanupDeleteLines' look
- * at the same row says that folder stays, nor the ones it made that stay in it (read at each drawing: it may answer later).
+ * none when there is none or the look failed.
  */
-export async function cleanupMadeLine(s: { id: string }): Promise<(() => [string, string] | null) | null> {
-  const id = s.id, look = looks.get(s);
+export async function cleanupMadeLine(id: string): Promise<(() => [string, string]) | null> {
   const n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : 0);
   try {
     const r = (await api(`/api/cleanup/session-worktrees?id=${encodeURIComponent(id)}`)) as { own?: unknown; made?: unknown; children?: { own?: unknown; made?: unknown }; members?: { id?: unknown; own?: unknown; made?: unknown }[] };
@@ -63,12 +58,7 @@ export async function cleanupMadeLine(s: { id: string }): Promise<(() => [string
       for (const m of members) if (going.has(String(m.id))) { count += n(m.own) + n(m.made); made += n(m.made); }
     }
     if (!count) return null;
-    return () => {
-      const a = look?.r as { loss?: { nested?: { made?: { stay?: unknown } } } } | undefined, keeps = nestedKeeps(a), stay = keeps ? n(a?.loss?.nested?.made?.stay) : 0;
-      const all = count - (keeps ? 1 : 0) - stay, m = made - stay;
-      if (all <= 0) return null;
-      return ["cf-warn", m > 0 ? t("cleanup.deleteWorktreesMade", { count: all, made: m }) : t("cleanup.deleteWorktrees", { count: all })];
-    };
+    return () => ["cf-warn", made ? t("cleanup.deleteWorktreesMade", { count, made }) : t("cleanup.deleteWorktrees", { count })];
   } catch { return null; }
 }
 /** A project delete's look (deleteProject): every session's worktree, added up. */

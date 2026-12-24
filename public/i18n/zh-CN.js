@@ -911,7 +911,7 @@
     "cleanup.wtEnvUnknown": "无法检查被 git 忽略的 env 文件（文件太多或耗时太久）。如有，会一起删除。",
     // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
     "cleanup.wtNested": "其中的 {count, plural, other {# 个工作树}}也会一并删除（没有未提交的更改）。",
-    "cleanup.wtNestedKept": "其中有含未提交更改、被忽略的 env 文件或锁定的工作树（或无法检查）：回收站期限结束后，此工作树文件夹也会保留，不会删除。",
+    "cleanup.wtNestedHeld": "其中的另一个工作树有未提交的更改、被忽略的 env 文件或锁定，或无法检查。如果回收站期限结束时仍是如此，则不删除此文件夹；如果在那之前它被移除或清理，此文件夹也会连同其中的更改一起删除。",
     // (Stage 13.1n) the ones the session itself made inside it (loss.nested.made)
     "cleanup.wtNestedMade": "此会话在其中创建的 {count, plural, other {# 个工作树}}也会一并删除，其中未提交的更改和被忽略的 env 文件（如有）也会丢失。",
     "cleanup.wtUnknown": "无法检查工作树。其中如有未提交的更改或 env 文件，会一起删除。",

@@ -163,7 +163,7 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
     const nested = async (id: string) => (await c.get(`/api/sessions/${id}/worktree`)).j.loss.nested;
     const NONE = { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 };
     const { id, outer } = await withMade("in");
-    expect(await nested(id)).toEqual({ ...NONE, made: { ...NONE, count: 1, changes: 1, stay: 0 } });
+    expect(await nested(id)).toEqual({ ...NONE, made: { ...NONE, count: 1, changes: 1 } });
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
     await poll("both worktrees gone", () => !existsSync(outer), { ms: 20_000 });
@@ -173,7 +173,7 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
     hostGit(root, ["worktree", "add", "-q", "-b", `hand-${s.id}`, join(s.at("hold"), ".worktrees", "hand"), "HEAD"]);
     const hand = join(s.at("hold"), ".worktrees", "hand", "a.txt");
     writeFileSync(hand, "by hand\n");
-    expect(await nested(s.id)).toEqual({ ...NONE, count: 2, changes: 2, made: { ...NONE, count: 1, changes: 1, stay: 1 } });
+    expect(await nested(s.id)).toEqual({ ...NONE, count: 1, changes: 1, made: { ...NONE, count: 2, changes: 2 } });
     expect((await c.post(`/api/sessions/${s.id}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${s.id}/purge`, {})).status).toBe(200);
     await waitLog(srv, new RegExp(`session ${s.id}: its worktree \\S+ (waits|was not removed)`));

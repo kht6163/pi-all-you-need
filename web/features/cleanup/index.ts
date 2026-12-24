@@ -33,7 +33,7 @@ function deleteLines(s: { id: string; worktree?: { branch?: string } } | null, a
 
 /** (Stage 12.9c, D662) hook deleteConfirm 39: ./lines.ts cleanupMadeLine (how many worktrees go at the trash's end), for any session. */
 function madeLine(s: { id: string } | null, add: (p: Promise<unknown>) => void): void {
-  if (s && s.id) add(lines().then((m) => m.cleanupMadeLine(s)).catch(() => null));
+  if (s && s.id) add(lines().then((m) => m.cleanupMadeLine(s.id)).catch(() => null));
 }
 
 part("layers", CleanupSheet, { order: 40 }); // (Stage 8.9g, D438)

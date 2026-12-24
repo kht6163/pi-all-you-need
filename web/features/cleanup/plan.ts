@@ -10,29 +10,18 @@ export type Line = [cls: string, key: string, params?: Record<string, unknown>];
 
 const num = (v: any): number => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 /**
- * (Stage 13.1n) Whether the answer `r` says the session's worktree folder stays at its finish: a worktree inside it, not
- * one the session made (loss.nested.made goes first), has something to lose, is locked or was not checked (D596).
- */
-export function nestedKeeps(r: any): boolean {
-  const n = r?.loss?.gone ? null : r?.loss?.nested;
-  return !!n && !!(num(n.changes) || num(n.env) || num(n.unknown) || num(n.locked));
-}
-
-/**
  * A session's lines from its answer `r`: undefined (still asking: one note), null (the ask failed: one warning),
  * false (it has no worktree of its own: none), else {branch, loss}: a note that the folder goes and the branch stays,
  * then a warning for its uncommitted changes and one for the env files git ignores (each: how many, or that it could
  * not be checked), then the worktrees inside it (Stage 13.1n: the ones the session made with something to lose, then the
- * others) — five at most (./store.ts DELETE_LINES). When the folder stays (nestedKeeps) nothing of its own is lost: that
- * it stays, and the ones the session made inside it, which go all the same. A folder already gone: none.
+ * others) — five at most (./store.ts DELETE_LINES). (Stage 13.1u) The finish looks again, days later: one inside with
+ * something to lose, locked or not checked is said as a condition, and never hides what the folder itself would lose.
+ * A folder already gone: none.
  */
 export function cleanupSessionLines(r: any): Line[] {
   if (r === undefined) return [["cf-note", "cleanup.wtChecking"]];
   if (r === null) return [["cf-warn", "cleanup.wtUnknown"]];
   if (!r || !r.loss || r.loss.gone) return [];
-  const n = r.loss.nested, made = num(n?.made?.count);
-  const madeLine: Line = ["cf-warn", "cleanup.wtNestedMade", { count: made }];
-  if (nestedKeeps(r)) return [["cf-warn", "cleanup.wtNestedKept"], ...(made ? [madeLine] : [])];
   const { changes, env } = r.loss, out: Line[] = [["cf-note", "cleanup.wtNote", { branch: String(r.branch || "") }]];
   if (!changes) out.push(["cf-warn", "cleanup.wtChangesUnknown"]);
   else if (changes.count > 0) out.push(["cf-warn", changes.more ? "cleanup.wtChangesMore" : "cleanup.wtChanges", { count: changes.count }]);
@@ -41,9 +30,12 @@ export function cleanupSessionLines(r: any): Line[] {
     const paths = (Array.isArray(env.paths) ? env.paths : []).map(String);
     out.push(["cf-warn", "cleanup.wtEnv", { count: env.count, paths: paths.join(", ") + (env.count > paths.length ? ", …" : "") }]);
   }
-  const m = n?.made, lost = !!(num(m?.changes) || num(m?.env) || num(m?.unknown)), clean = num(n?.count) + (lost ? 0 : made);
-  if (lost) out.push(madeLine);
+  const n = r.loss.nested, m = n?.made, made = num(m?.count);
+  const lost = num(m?.changes) || num(m?.env) || num(m?.unknown), held = num(n?.changes) || num(n?.env) || num(n?.unknown) || num(n?.locked);
+  const clean = (held ? 0 : num(n?.count)) + (lost ? 0 : made);
+  if (lost) out.push(["cf-warn", "cleanup.wtNestedMade", { count: made }]);
   if (clean) out.push(["cf-note", "cleanup.wtNested", { count: clean }]);
+  if (held) out.push(["cf-warn", "cleanup.wtNestedHeld"]);
   return out;
 }
 /**

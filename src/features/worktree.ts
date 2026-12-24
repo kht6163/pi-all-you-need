@@ -283,7 +283,7 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
   // What deleting the session would lose with its worktree (Stage 6.0k, D333): GET -> 200 {branch, loss}
   // (src/worktree-loss.ts worktreeLoss: its uncommitted changes, the env files git ignores; a part not known: null; a
   // folder already gone: loss.gone; Stage 11.9p, D596: loss.nested {count, changes, env, unknown, locked}, the worktrees
-  // of the repository inside it — with something to lose the folder stays; Stage 13.1n: nested.made {the same, stay}, the
+  // of the repository inside it — with something to lose the folder stays; Stage 13.1n: nested.made {the same}, the
   // ones the session's commands made, which its finish removes first, changes too: not in nested's own numbers); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
   // project_unavailable. No lock: a look, not a change (git with no optional locks, in the project's folder or on its
   // SSH host). The worktree may still stay after a delete (a team member that stays works in it): this says what would go.
