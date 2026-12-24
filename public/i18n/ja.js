@@ -4956,7 +4956,7 @@
     "trash.purged": "セッション {count, plural, other {# 件}}を完全に削除しました。",
     "trash.wtLeft": "削除できなかったワークツリーがあります: {why}",
     "trash.why.in_use": "別のセッションが使用中 (ゴミ箱のセッションも含む)",
-    "trash.why.nested": "中のワークツリーに失うものがあるか確認できない",
+    "trash.why.nested": "中のワークツリーに失うものがある、または確認できない",
     "trash.why.offline": "SSH ホストに未接続",
     "trash.why.unread": "確認できない",
     "trash.why.no_project": "プロジェクトを使えない",
