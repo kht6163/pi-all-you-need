@@ -152,7 +152,7 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
    * Node a at work (its answer held), `say` sends it "one" and a gate holds that; the node cancelled, the gate opened:
    * "one" never goes. Retried: "two", held by a gate too and nothing cancelled, goes once.
    */
-  const run = async (name: string, say: (x: { agent: any; conv: any; text: string }) => Promise<unknown>, blocked: (x: { agent: any; conv: any; said: unknown }) => Promise<void>) => {
+  const run = async (name: string, say: (x: { agent: any; conv: any; text: string }) => Promise<unknown>, blocked: (x: { agent: any; conv: any; said: unknown }) => Promise<void>, noted?: string) => {
     const dir = join(tmp, name);
     mkdirSync(dir, { recursive: true });
     const agent: any = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true });
@@ -184,7 +184,9 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
       g.release();
       await blocked({ agent, conv, said: await said });
       expect([(await node()).state, await got(one, "one"), (await st(one)).busy]).toEqual(["cancelled", 0, false]);
-      await poll("the parent told", async () => { const s = await st(conv.id); return !s.busy && s.items.some((x: any) => x.type === "subagent-report"); });
+      const reports = async () => { const s = await st(conv.id); return s.busy ? [] : s.items.filter((x: any) => x.type === "subagent-report").map((x: any) => String(x.text)); };
+      const first = await poll("the parent told", reports, { ok: (r: string[]) => r.length === 1 });
+      expect(first[0]).not.toContain("feedback"); // (Stage 13.1p: it never went)
       expect((await agent.workflows.retry(conv, "wf1", undefined)).ok).toBe(true);
       const two = await atWork(2);
       expect(two).not.toBe(one);
@@ -193,10 +195,13 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
       await g.asked;
       g.release();
       await said;
+      // (Stage 13.1p) noted for the run's report once it went
+      if (noted) await poll("its note", async () => ((await agent.harness.snapshot(WorkflowDoc, conv.id, A.context)) as any).runs.wf1.notes, { ok: (n: any) => n?.includes(noted) });
       work.open();
       await poll("the node done", node, { ok: (x: any) => x.state === "completed" });
       await poll("it took the message", async () => { const s = await st(two); return !s.busy && (await got(two, "two")) === 1; });
       expect(await got(two, "one")).toBe(0);
+      if (noted) expect((await poll("the parent told again", reports, { ok: (r: string[]) => r.length === 2 }))[1]).toContain(noted);
     } finally { work.open(); for (const off of offs) off(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
   };
 
@@ -216,7 +221,7 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
       async ({ agent, conv }) => {
         const it = await poll("the feedback ended", async () => (await items(agent, conv))[0], { ok: (x: any) => x.state !== "sent" && x.state !== "held" });
         expect([it.state, it.why]).toEqual(["stopped", "the node was cancelled"]);
-      });
+      }, "node a took the user's feedback at work");
   }, 60_000);
 });
 

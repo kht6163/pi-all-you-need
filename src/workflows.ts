@@ -559,6 +559,14 @@ export const nodeLeft = async (tx: any, parentId: any, at: { run: string; node: 
   return anew ? "the node was started again or removed" : undefined;
 };
 
+/** A line its next report carries (what a person did to it). */
+const note = (run: WorkflowRun, line: string) => { run.notes = [...(run.notes ?? []), line].slice(-10); };
+/** (Stage 13.1p) A person's feedback to a node at work went into its session: the run's report says so (inside the follower's commit after the send, src/feedback.ts). */
+export const noteNodeFeedback = async (tx: any, parentId: any, at: { run: string; node: string }): Promise<void> => {
+  const run = own((await tx.doc(WorkflowDoc, parentId) as WorkflowsState).runs, at.run);
+  if (run) note(run, `node ${at.node} took the user's feedback at work`);
+};
+
 /** The node task's input. */
 /** (Stage 12.0g, D615) pid: the project; wt: a worktree node's — the folder its worktree comes from, a retry's earlier session. */
 /** (Stage 12.2e, D623) feedback: the person's feedback this attempt answers (its item id) and its message's entry. */
@@ -1020,8 +1028,6 @@ export function createWorkflows(deps: WorkflowDeps) {
     run.status = "running";
     delete run.cancelled; delete run.pauseWhy; delete run.endedAt;
   };
-  /** A line its next report carries (what a person did to it). */
-  const note = (run: WorkflowRun, line: string) => { run.notes = [...(run.notes ?? []), line].slice(-10); };
   const graphOf = (def: WorkflowDef) => {
     const dependents: Record<string, string[]> = {};
     for (const n of def.nodes) dependents[n.id] = [];
@@ -1258,12 +1264,10 @@ export function createWorkflows(deps: WorkflowDeps) {
         const live: any = await io.snapshot(LiveDoc, Number(n.sessionId));
         if (live?.run !== undefined) {
           if (person) {
-            // a person's: its follower sends it (a steer, or after the current work) and follows the answer (src/feedback.ts)
+            // a person's: its follower sends it (a steer, or after the current work), notes it for the run's report once it went,
+            // and follows the answer (src/feedback.ts)
             const r = await person.steer({ ...person.ask, target: { workflow: rid, node: id, sessionId: n.sessionId }, reopened: false });
             if (!r.ok) return r;
-            if (!r.again && person.ask.tellParent) {
-              await io.commit(async (tx: any) => { const r2 = own((await tx.doc(WorkflowDoc, io.parentId) as WorkflowsState).runs, rid); if (r2) note(r2, `node ${id} took the user's feedback at work`); });
-            }
             return { ...done(`Sent to node ${id} of ${rid}: it takes it ${person.ask.when === "after" ? "after its current work" : "at its next pause"}.`), made: { id: r.item.id, delivery: person.ask.when === "after" ? "followUp" : "steer", ...(r.again ? { again: true as const } : {}) } };
           }
           let left: string | undefined; // (Stage 13.1o)

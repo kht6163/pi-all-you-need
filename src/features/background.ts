@@ -83,6 +83,7 @@ import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
 import { sessionTmpEnv } from "../session-tmp.ts";
 import { writeFileAtomic } from "../home.ts";
+import { SendStale } from "../durable-wait.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import type { LongKill, LongProc } from "../project-runner.ts";
 import type { ProjectBackend } from "../backend.ts";
@@ -183,6 +184,8 @@ export class BackgroundTasks {
   readonly gatherMs: number;
   /** The sessions whose courier is on its way (tellSoon: one per session). */
   private couriers = new Set<string>();
+  /** (Stage 13.1p) The sessions whose message is on its way (tell): wakes its wait for a send gate, for a stop (stopSession). */
+  private telling = new Map<string, () => void>();
   /** A session's tasks changed (state, counts); a task printed (the viewers). Set by the routes. */
   onChange: (sid: string) => void = () => {};
   onOutput: (sid: string, id: string, from: number, to: number, text: string) => void = () => {};
@@ -596,25 +599,30 @@ export class BackgroundTasks {
       try { notify = await this.relayer.open(sid, relay, requestId); }
       catch (e: any) { this.deps.log(`session ${sid} background task(s) ${ids}: no report to session ${relay.to}: ${errLine(e)}`); }
     }
+    // (Stage 13.1p) an agent's stop of the session marks them told (stopSession's hush): not admitted from then on
+    const wanted = () => batch.some((r) => r.told === false);
+    const hushed = Promise.withResolvers<void>();
+    this.telling.set(sid, hushed.resolve);
     let sent = false;
     // (Stage 11.6a, RV2 #5) until it goes, however long a full queue or a refusal lasts: told only once it went, the
     // session is gone, or the send failed otherwise (before: after 60 looks, ten minutes, told without a message)
-    while (!this.closing) {
+    while (!this.closing && wanted()) {
       const conv = await getSession(agent, sid).catch(() => undefined);
       if (!conv) break;
       try {
-        await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry, ...(notify ? { notify } : {}) });
+        await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry, ...(notify ? { notify } : {}), still: async () => wanted() });
         sent = true;
         break;
       } catch (e: any) {
-        if (e instanceof SessionGone) break;
-        if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000)]); continue; }
-        if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
+        if (e instanceof SessionGone || e instanceof SendStale) break;
+        if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000), hushed.promise]); continue; }
+        if (e instanceof SendRefused || e instanceof QueueFull) { await Promise.race([Bun.sleep(10_000), hushed.promise]); continue; }
         this.deps.log(`session ${sid} background task(s) ${ids}: their message was not sent: ${errLine(e)}`);
         break;
       }
     }
-    if (this.closing) return; // (sent after the restart, under the same id)
+    this.telling.delete(sid);
+    if (this.closing && wanted()) return; // (sent after the restart, under the same id)
     if (notify && !sent) await this.relayer!.drop(relay!, notify).catch(() => {}); // (its reporter ends: nothing will settle)
     for (const r of batch) { r.told = true; delete r.tellId; }
     this.prune(sid);
@@ -659,16 +667,17 @@ export class BackgroundTasks {
   /**
    * (Stage 10.9g, D540; after pi-pocket (MIT) 0.33 c7ed30fb #513 / #494) An agent's stop of session `sid` (a lead's
    * team stop, a parent's subagent stop), called before its run is aborted: every running task is stopped as the tool's
-   * stop does (record "stopped", nothing told; a kind's SIGINT first), and an ended task whose message has not started
-   * to go is not told either — a stopped session is not woken by a task that ends a moment later (a new run its lead
-   * never asked for). Resolves once they ended (at most 5 s past the longest SIGINT grace); answers how many ran. A
-   * person's Stop (the session's Stop button) leaves the tasks alone: the person sees them in the panel.
+   * stop does (record "stopped", nothing told; a kind's SIGINT first), and an ended task whose message is not in the
+   * session yet (Stage 13.1p: also one on its way, held by a send gate) is not told either — a stopped session is not
+   * woken by a task that ends a moment later (a new run its lead never asked for). Resolves once they ended (at most
+   * 5 s past the longest SIGINT grace); answers how many ran. A person's Stop (the session's Stop button) leaves the
+   * tasks alone: the person sees them in the panel.
    */
   async stopSession(sid: string): Promise<number> {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid && !l.reason);
     // (Stage 13.1k) those whose spawn has not answered: killed as it does (spawnTask)
     const pre = [...this.spawning.values()].filter((l) => l.rec.sid === sid && !l.reason);
-    const hush = () => { let n = 0; for (const r of this.untold(sid)) if (!r.tellId) { r.told = true; n++; } if (n) this.save(); };
+    const hush = () => { let n = 0; for (const r of this.untold(sid)) { r.told = true; delete r.tellId; n++; } if (n) { this.save(); this.telling.get(sid)?.(); } };
     hush();
     // (Stage 10.9g, D542) its heavy tasks that wait for a slot end too, nothing told
     const waiting = this.queue.filter((q) => q.rec.sid === sid).map((q) => q.rec);

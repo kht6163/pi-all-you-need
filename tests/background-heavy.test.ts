@@ -186,6 +186,22 @@ describe("(Stage 13.1k) a stop while the spawn is on its way", () => {
     }
   }, 40000);
 
+  test("(13.1p) the tool's stop of a spawn slower than its wait: the answer says the stop is asked for, not that it ended; stopped as the spawn answers", async () => {
+    const s = await starting("spawn-slow", "7");
+    const tool: any = BGS.createBackgroundTool(s.t.toolDeps());
+    const stop = async () => (await tool.execute({ action: "stop", id: s.id }, { conversationId: "7" })).output[0].text;
+    const sleep = Bun.sleep;
+    let said = "";
+    try {
+      Bun.sleep = ((ms: any) => sleep(ms === 5000 ? 0 : ms)) as any; // (its wait for the spawn, over at once)
+      said = await stop();
+    } finally { Bun.sleep = sleep; }
+    expect(said).toBe(`${s.id} is still starting: its stop is asked for, and it is stopped as soon as it has started. Check it with action list.`);
+    expect((await s.answer()).status).toBe("stopped");
+    expect([await stop(), s.told]).toEqual([`Stopped ${s.id}.`, []]);
+    await s.t.close();
+  }, 40000);
+
   test("a deleted session's: its process killed, no record and no log left, nothing told", async () => {
     const s = await starting("spawn-drop", "7");
     const dropped = s.t.dropSession("7");

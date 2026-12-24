@@ -405,6 +405,7 @@ describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
     // at work: its follower steers it in (a person's request id, D332); the node's answer is the feedback's
     let r = await fb(parent, { node: "a", text: "also say hi" });
     expect([r.status, r.j.key, r.j.delivery, r.j.target]).toEqual([202, "wf:wf1:a", "steer", { kind: "workflow", name: "a", run: "wf1", sessionId: a }]);
+    await until(a, (s) => s.items.some((x: any) => x.queued)); // (in its queue: noted for the report as it went, Stage 13.1p)
     work.open();
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     expect(wfReports(st)[0]).toContain("(node a took the user's feedback at work)");

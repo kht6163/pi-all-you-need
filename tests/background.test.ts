@@ -246,6 +246,94 @@ describe("the end message to a session whose queue stays full", () => {
   }, 30_000);
 });
 
+// (Stage 13.1p) in-process: a child's task ended and a send gate holds its message as its parent stops it (D540)
+describe("an agent's stop while a send gate holds a task's end message", () => {
+  test("a subagent's stop, a workflow's cancel (a restart after it): the message never goes, its reporter ends; a person's Stop leaves it; a message and a task after the stop go", async () => {
+    const A = await import("../src/agent.ts");
+    const { BackgroundTasks } = await import("../src/features/background.ts");
+    const { SubagentsDoc } = await import("../src/subagents.ts");
+    const { WorkflowDoc } = await import("../src/workflows.ts");
+    const { taskGraphOnce } = await import("../src/durable-views.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
+    const { refuse } = await import("../src/refusal.ts");
+    const { gate } = await import("./helpers/gate.ts");
+    const dir = join(tmp, "inproc-stop");
+    mkdirSync(dir, { recursive: true });
+    let agent: any;
+    const make = (): any => { const t: any = new BackgroundTasks({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true } as any, log: () => {}, dataDir: join(dir, "data"), agent: () => agent }); t.gatherMs = 0; return t; };
+    let bg = make();
+    const work = gate(dir, "stop-work"), offs: (() => void)[] = [];
+    try {
+      agent = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true, background: { ...bg.toolDeps(), stopSession: (id: string) => bg.stopSession(id) } });
+      const h = agent.harness;
+      h.resume();
+      const parent: any = await A.createSession(agent, { id: "p1", path: dir });
+      const conv = (id: unknown) => h.conversation(Number(id), A.context);
+      const st = async (id: unknown) => summarizedState(await conv(id));
+      const idle = (id: unknown) => poll(`session ${id} idle`, () => st(id), { ok: (s: any) => !s.busy });
+      const call = async (args: unknown) => { const { id } = await A.sendMessage(parent, `STUB_TOOL:subagent ${JSON.stringify(args)}`) as any; await (await h.submission(Number(id), A.context)).wait(A.context); };
+      const went = (id: string, task: string) => (async () => (await (await conv(id)).commit((tx: any) => tx.submissionByRequest(Number(id), `background:${task}`), A.context)) !== undefined)();
+      const reporters = async () => Object.values((await taskGraphOnce(h, A.context))?.tasks ?? {}).filter((t: any) => t?.kind === "piayn.subagent-reporter").length;
+      const couriers = () => poll("the courier done", () => bg.couriers.size, { ok: (n: number) => n === 0 });
+      /** Task `task` of session `sid` ended, its message at a send gate; answers what opens the gate. */
+      const held = async (sid: string, task: string, relay?: string) => {
+        const asked = Promise.withResolvers<void>(), until = Promise.withResolvers<void>();
+        const off = A.registerSendGate((cid: string) => { if (cid !== sid) return undefined; asked.resolve(); return refuse(A.SendRefused, "shell_running", "a command runs", { status: 409, extra: { until: until.promise } }); });
+        const open = () => { off(); until.resolve(); };
+        offs.push(open);
+        bg.recs.push({ id: task, sid, command: "echo x", cwd: dir, startedAt: 1, endedAt: 2, status: "exited", code: 0, notify: true, readAt: 0, bytes: 0, told: false, ...(relay ? { relay: { kind: "subagent", to: String(parent.id), name: relay, at: 1 } } : {}) });
+        bg.tellSoon(sid);
+        await asked.promise;
+        return open;
+      };
+
+      await call({ action: "spawn", name: "kid", message: "hi" });
+      const kid: string = ((await h.snapshot(SubagentsDoc, parent.id, A.context)) as any).agents.kid.sessionId;
+      await poll("its report", async () => (await st(parent.id)).items.some((x: any) => x.type === "subagent-report"));
+      await idle(parent.id);
+      let open = await held(kid, "bgheld1", "kid");
+      expect(await reporters()).toBe(1);
+      await call({ action: "stop", name: "kid" });
+      open();
+      await couriers();
+      expect([await went(kid, "bgheld1"), bg.find(kid, "bgheld1").told]).toEqual([false, true]);
+      await poll("its reporter ended", reporters, { ok: (n) => n === 0 });
+      // a message after the stop, and a task that ends after it: they go, a person's Stop while the gate holds it too
+      await idle(parent.id);
+      await call({ action: "message", name: "kid", message: "more" });
+      await poll("the new message", async () => (await st(kid)).items.some((x: any) => x.type === "subagent-message" && x.text === "more"));
+      await idle(kid);
+      open = await held(kid, "bgheld2");
+      await A.stopSession(await conv(kid));
+      open();
+      await couriers();
+      expect(await went(kid, "bgheld2")).toBe(true);
+      expect((await idle(kid)).items.filter((x: any) => x.type === "background").map((x: any) => x.task)).toEqual(["bgheld2"]);
+
+      // a node at work, cancelled; the server starts again before the gate opens
+      await idle(parent.id);
+      await call({ action: "workflow", workflow: { op: "guide" } });
+      await call({ action: "workflow", workflow: { op: "start", nodes: [{ id: "a", brief: work.hold, toolset: "read-only" }] } });
+      const node = await poll("the node", async () => ((await h.snapshot(WorkflowDoc, parent.id, A.context)) as any).runs.wf1.nodes.a, { ok: (n: any) => n.state === "running" });
+      await poll("its answer on", async () => (await st(node.sessionId)).busy);
+      open = await held(node.sessionId, "bgheld3");
+      expect((await agent.workflows.cancel(parent, "wf1", undefined)).ok).toBe(true);
+      await bg.close();
+      bg = make();
+      bg.resume();
+      open();
+      await couriers();
+      expect(await went(node.sessionId, "bgheld3")).toBe(false);
+    } finally {
+      work.open();
+      for (const off of offs) off();
+      await bg.close();
+      await agent?.harness.close(A.context).catch(() => {});
+      await agent?.codemode.close().catch(() => {});
+    }
+  }, 60_000);
+});
+
 describe("background tasks over HTTP (a local project, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");

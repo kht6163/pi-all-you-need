@@ -719,6 +719,8 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
         if (args.action === "stop") {
           const r = await deps.stop(cid, id);
           if (!r) return fail(`There is no background task ${id} in this session.`);
+          // (Stage 13.1p) a slow spawn (or end): its stop is asked for, not done
+          if (bgLive(r.status)) return ok(`${r.id} is still ${r.status}: its stop is asked for, and ${r.status === "starting" ? "it is stopped as soon as it has started" : "its processes are being ended"}. Check it with action list.`);
           return ok(r.status === "stopped" ? `Stopped ${r.id}.` : `${r.id} had already ended: ${bgOutcome(r)}.`);
         }
         const got = await deps.read(cid, id);

@@ -30,7 +30,7 @@ import { unfence } from "./fence.ts";
 import { errLine, maskClip, maskExec } from "./mask.ts";
 import { modelFailure, REPORT_PREFIX, REPORT_TAG, whyUnanswered, type PendingReport } from "./subagents.ts";
 import { LEAD, MESSAGE_ENTRY_KIND, teamAnswerText } from "./teams.ts";
-import { nodeLeft } from "./workflows.ts";
+import { nodeLeft, noteNodeFeedback } from "./workflows.ts";
 
 // (Stage 12.2e) the document, its types and helpers: src/feedback-doc.ts (named here as before)
 export { FEEDBACK_ANSWER, FEEDBACK_ENTRY_KIND, FEEDBACK_KEEP, FEEDBACK_OPEN, FEEDBACK_TEXT, FeedbackDoc, FeedbackGotDoc, feedbackCounts, feedbackModelText, feedbackOpen, noteFeedbackChanged, onFeedbackChanged, targetKind, targetName } from "./feedback-doc.ts";
@@ -178,7 +178,12 @@ export function createFeedback(deps: FeedbackDeps) {
         if (sub === undefined) return finish(runtime, context, input, { state: "failed", why: "its session was deleted" });
         // (queued behind what a failed run left in an idle session: taken back now, as the subagent reporter does)
         await withdrawStranded(deps.harness(), Number(input.sessionId), context, Number(sub)).catch((e) => { if (signal?.aborted) throw e; });
-        await settleNow(runtime, context, input, input.requestId);
+        // (Stage 13.1p) it went: the run's report says a node took it, in the commit that ends this phase (once, a rerun of it too)
+        await runtime.commit(async (tx: any) => {
+          const it = (await tx.doc(FeedbackDoc, runtime.conversationId) as FeedbackDocState).items.find((i) => i.id === input.feedback);
+          if (it?.tellParent && "workflow" in it.target) await noteNodeFeedback(tx, runtime.conversationId, { run: it.target.workflow, node: it.target.node });
+          return settleOn(input.requestId);
+        }, context);
       },
       settle: async (task, runtime, context) => settleNow(runtime, context, task.input, (task.state.checkpoint as { key: string }).key),
       moved: async (task, runtime, context) => afterMove(runtime, context, task.input, (task.state.checkpoint as { key: string }).key),
