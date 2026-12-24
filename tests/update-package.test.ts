@@ -9,7 +9,7 @@
 // Run: bun run t tests/update-package.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes, createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareRestart } from "../src/deps.ts";
 import { RunMark } from "../src/run-mark.ts";
@@ -136,7 +136,7 @@ beforeAll(async () => {
   ghTgz[C1.slice(0, 7)] = ghTgz["v2026.1.1"]!;
   gh = fakeGithub({ repo: REPO, releases: [ghRelease("v2026.1.2", "two", { published_at: new Date(now0 - 2 * HOUR).toISOString() })] });
   gh.answer = (_req, url) => {
-    const t = new RegExp(`^/repos/${REPO}/tarball/(.+)$`).exec(url.pathname);
+    const t = new RegExp(`^/repos/${REPO}/tarball/(.*)$`).exec(url.pathname);
     if (t) { const b = ghTgz[ghServe[decodeURIComponent(t[1]!)] ?? decodeURIComponent(t[1]!)]; return b ? new Response(b, { headers: { "content-type": "application/x-gzip" } }) : Response.json({ message: "Not Found" }, { status: 404 }); }
     // an annotated tag's object
     if (url.pathname === `/repos/${REPO}/git/tags/${T2}`) return Response.json({ sha: T2, object: { sha: C2, type: "commit" } });
@@ -153,9 +153,11 @@ let n = 0;
 async function globalInstall(version: string, spec = `${NAME}@${version}`): Promise<{ bunInstall: string; root: string; G: string }> {
   const bunInstall = join(tmp, `g-${++n}`, "bun");
   mkdirSync(join(tmp, `g-${n}`, "cwd"), { recursive: true });
+  // (Stage 13.3n) its own package.json first, and named to bun: without one bun 1.4.3 takes a project above the folder
+  put(join(bunInstall, "install", "global"), "package.json", "{}");
   const p = Bun.spawn([BUN, "--no-env-file", "add", "--global", "--ignore-scripts", "--no-progress", spec], {
     cwd: join(tmp, `g-${n}`, "cwd"), stdout: "pipe", stderr: "pipe",
-    env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL: bunInstall, BUN_INSTALL_CACHE_DIR: join(tmp, `g-${n}`, "cache"), NPM_CONFIG_REGISTRY: `${reg.url}/`, GITHUB_API_URL: gh.origin, NO_COLOR: "1", ...DEAD_PROXY },
+    env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL: bunInstall, BUN_INSTALL_GLOBAL_DIR: join(bunInstall, "install", "global"), BUN_INSTALL_CACHE_DIR: join(tmp, `g-${n}`, "cache"), NPM_CONFIG_REGISTRY: `${reg.url}/`, GITHUB_API_URL: gh.origin, NO_COLOR: "1", ...DEAD_PROXY },
   });
   const err = await new Response(p.stderr).text();
   if ((await p.exited) !== 0) throw new Error(`install piayn@${version}: ${err}`);
@@ -374,22 +376,40 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     const gone = { ...old, to: { tag: "v2026.1.3", spec: `github:${REPO}#v2026.1.3` } };
     expect(await u.unfinished({ restartNeeded: true, last: gone })).toEqual({ what: "back", commands: [`bun install -g github:${REPO}#v2026.1.1`] });
     // as a person runs it
-    const p = Bun.spawn([BUN, ...commands[0]!.split(" ").slice(1)], { cwd: join(tmp, "home"), stdout: "ignore", stderr: "pipe", env: { ...env(), BUN_INSTALL: g.bunInstall, NPM_CONFIG_REGISTRY: `${reg.url}/` } });
-    const err = await new Response(p.stderr).text();
-    expect([await p.exited, versionIn(g.root), err.includes("error")]).toEqual([0, "2026.1.1", false]);
+    const lockNew = readFileSync(join(g.G, "bun.lock")), manifestNew = readFileSync(join(g.G, "package.json"));
+    const run = async (command: string) => {
+      const p = Bun.spawn([BUN, ...command.split(" ").slice(1)], { cwd: join(tmp, "home"), stdout: "ignore", stderr: "pipe", env: { ...env(), BUN_INSTALL: g.bunInstall, BUN_INSTALL_GLOBAL_DIR: g.G, NPM_CONFIG_REGISTRY: `${reg.url}/` } });
+      const err = await new Response(p.stderr).text();
+      expect([await p.exited, versionIn(g.root), err.includes("error")]).toEqual([0, "2026.1.1", false]);
+    };
+    await run(commands[0]!);
     expect(await u.unfinished({ restartNeeded: false, last })).toBeUndefined();
     // (Stage 13.3e) the server died while bun put the new version there, or the one before again: bun writes the folder,
-    // then G's manifest (what a bun 1.4.3 killed among the files left) — said though this server started with it
+    // then G's manifest and bun.lock (what a bun 1.4.3 killed among the files left) — said though this server started with it
     const cut = { at: 1, ...rec.records[0] };
     expect(cut).toMatchObject({ pending: true, code: "update_installing", from: { spec: "^2026.1.1" } });
-    const left = (folder: string, manifest: string) => {
+    const seen: any[] = [], look = (restartNeeded = false) => u.unfinished({ restartNeeded, last: cut }, (l) => seen.push(l));
+    // (Stage 13.3n) the shown command puts the missing files back: without --force bun leaves a folder of that version as it is
+    rmSync(join(g.root, "src"), { recursive: true });
+    writeFileSync(join(g.G, "bun.lock"), lockNew);
+    writeFileSync(join(g.G, "package.json"), manifestNew);
+    const force = ["bun install -g --force pi-all-you-need@2026.1.1"];
+    expect([await look(), seen]).toEqual([{ what: "back", commands: force }, []]);
+    await run(force[0]!);
+    expect(existsSync(join(g.root, "src", "start-check.ts"))).toBe(true);
+    const { pending: _p, ...done } = cut;
+    expect([await look(), seen.pop()]).toEqual([undefined, { ...done, rolledBack: true }]);
+    // (made by hand from here: the folder's version, bun.lock's) G's manifest does not tell — a range someone wrote stays as it is
+    const left = (folder: string, lock: string, restartNeeded = false) => {
       writeFileSync(join(g.root, "package.json"), JSON.stringify({ name: NAME, version: folder }));
-      writeFileSync(join(g.G, "package.json"), JSON.stringify({ dependencies: { [NAME]: manifest } }));
-      return u.unfinished({ restartNeeded: false, last: cut });
+      writeFileSync(join(g.G, "package.json"), JSON.stringify({ dependencies: { [NAME]: "^2026.1.1" } }));
+      writeFileSync(join(g.G, "bun.lock"), `{\n  "packages": {\n    "${NAME}": ["${NAME}@${lock}", "", {}, "sha512-x"],\n  }\n}\n`);
+      return look(restartNeeded);
     };
-    expect([await left("2026.1.3", "^2026.1.1"), await left("2026.1.1", "2026.1.3")]).toEqual([{ what: "back", commands }, { what: "back", commands }]);
-    // not touched yet, all of it there, installed again by hand
-    expect([await left("2026.1.1", "^2026.1.1"), await left("2026.1.3", "2026.1.3"), await left("2026.1.1", "2026.1.1")]).toEqual([undefined, undefined, undefined]);
+    expect([await left("2026.1.3", "2026.1.1"), seen]).toEqual([{ what: "back", commands: force }, []]);
+    // installed whole since, before and after the restart that runs it
+    for (const restartNeeded of [true, false]) expect([await left("2026.1.3", "2026.1.3", restartNeeded), seen.pop()]).toEqual([undefined, done]);
+    expect(await u.unfinished({ restartNeeded: true, last: done })).toBeUndefined();
   }, 30_000);
 
   test("refused before any install: no provenance (409), not on npm (409), an install's gate that blocks it (500 update_install, nothing changed)", async () => {
@@ -495,6 +515,17 @@ describe("[Update] of a GitHub install (the real bun, the fake GitHub's tarballs
     const asked = gh.requests.slice(before);
     expect(asked.map((r) => r.path)).toEqual([`/repos/${REPO}/git/ref/tags/v2026.1.2`, `/repos/${REPO}/git/tags/${T2}`, `/repos/${REPO}/tarball/v2026.1.2`]);
     expect(asked.filter((r) => r.auth || r.cookie)).toEqual([]);
+    // (Stage 13.3n) that update cut off, piayn installed again whole by a spec without a tag (G's manifest says the same
+    // before and after): nothing is left; the folder of another commit than bun.lock's is
+    ghServe[""] = "v2026.1.2";
+    const own = await globalInstall("2026.1.2", `github:${REPO}`).finally(() => { delete ghServe[""]; });
+    expect([versionIn(own.root), manifestOf(own.G)]).toEqual(["2026.1.2", `github:${REPO}`]);
+    const last = { at: 1, ...records[0], from: { version: "2026.1.1", spec: `github:${REPO}` } }, seen: any[] = [];
+    const look = () => pkgUpdater(own.root).u.unfinished({ restartNeeded: false, last }, (l) => seen.push(l));
+    expect(last).toMatchObject({ pending: true, code: "update_installing", back: `github:${REPO}#${C1.slice(0, 7)}` });
+    expect([await look(), seen.map((l) => l.pending)]).toEqual([undefined, [undefined]]);
+    writeFileSync(join(own.root, ".bun-tag"), `${REPO.replace("/", "-")}-${C1.slice(0, 7)}`);
+    expect([await look(), seen.length]).toEqual([{ what: "back", commands: [`bun install -g --force ${last.back}`] }, 1]);
   }, 30_000);
 
   test("a tarball of another commit than GitHub lists for the tag: back at the commit bun.lock pinned before, 502 update_tag_mismatch; a tag GitHub does not list: nothing installed", async () => {

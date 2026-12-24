@@ -32,7 +32,8 @@ export type UpdateStep = "fetch" | "verify" | "move" | "install" | "deps" | "che
  * (D551) A package install's has `spec` (G's spec of piayn before; the one installed) instead of the commits.
  * (Stage 13.2f) depsRestored false: rolled back, but the old bun.lock's packages could not be installed again. `back`:
  * the spec that installs a package's version before (from.spec may be a range). A record from before has neither.
- * (Stage 13.3e) Once the disk was seen as it was before, by hand too, `rolledBack` is true and `pending` gone.
+ * (Stage 13.3e) Once the disk was seen as it was before, by hand too, `rolledBack` is true and `pending` gone; seen
+ * whole at another version, `pending` alone is gone.
  */
 export type UpdateLast = {
   at: number; ok: boolean; code?: string; pending?: true;

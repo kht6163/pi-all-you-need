@@ -57,9 +57,17 @@ beforeAll(() => {
   release("2026.1.3", "const f = require(\"node:fs\");\nif (f.existsSync(\".git/test-lock\")) f.writeFileSync(\".git/index.lock\", \"\");\nprocess.exit(3);\n");
   gitIn(work, ["checkout", "-q", "-b", "odd", "v2026.1.1"]);
   release("2026.1.4", "process.exit(0);\n", "2026.1.9"); // package.json says another version
+  // (Stage 13.3n) the first files git writes for it are new ones
+  gitIn(work, ["checkout", "-q", "-b", "adds", "v2026.1.1"]);
+  put(work, ".new/a.txt", "a\n");
+  put(work, ".new/b.txt", "b\n");
+  put(work, "package.json", JSON.stringify({ name: "piayn-test", version: "2026.1.5" }));
+  gitIn(work, ["add", "-A"]);
+  gitIn(work, ["commit", "-q", "-m", "release 2026.1.5"]);
+  gitIn(work, ["tag", "-a", "v2026.1.5", "-m", "notes of 2026.1.5"]);
   gitIn(work, ["checkout", "-q", "main"]);
-  gitIn(work, ["push", "-q", bare, "main", "old", "odd", "--tags"]);
-  for (const v of ["2026.1.1", "2026.1.2", "2026.1.3", "2026.1.4"]) {
+  gitIn(work, ["push", "-q", bare, "main", "old", "odd", "adds", "--tags"]);
+  for (const v of ["2026.1.1", "2026.1.2", "2026.1.3", "2026.1.4", "2026.1.5"]) {
     tagObj[v] = gitIn(bare, ["rev-parse", `refs/tags/v${v}`]).trim();
     commitOf[v] = gitIn(bare, ["rev-parse", `refs/tags/v${v}^{commit}`]).trim();
     gh.tagRefs.set(`v${v}`, { sha: tagObj[v]!, type: "tag" });
@@ -395,6 +403,21 @@ describe.skipIf(!have)("apply", () => {
     expect([head(dir), await u.unfinished(status(rec))]).toEqual([commitOf["2026.1.2"]!, undefined]);
   });
 
+  test("(Stage 13.3n) the move stops after new files only: recorded and said, the files go to the stash; a file of the person's at such a path is refused by git before anything moves, and not said", async () => {
+    const dir = at("main");
+    // git ends at the second of the release's new files
+    put(dir, ".git/info/attributes", ".new/b.txt filter=stop\n");
+    for (const [k, v] of [["clean", "cat"], ["smudge", "false"], ["required", "true"]]) gitIn(dir, ["config", `filter.stop.${k}`, v!]);
+    const { u, apply, rec } = updater(dir);
+    expect(await refusal(apply("v2026.1.5"))).toMatchObject({ code: "update_move", params: { rolledBack: false } });
+    expect([head(dir), gitIn(dir, ["status", "--porcelain", "-uall"])]).toEqual([commitOf["2026.1.1"]!, "?? .new/a.txt\n"]);
+    await goBack(dir, u, rec, ["git stash -u"]);
+    put(dir, ".new/a.txt", "mine\n");
+    const mineThere = updater(dir);
+    expect(((await refusal(mineThere.apply("v2026.1.5"))) as any).params.rolledBack).toBeUndefined();
+    expect([mineThere.rec.records, readFileSync(join(dir, ".new", "a.txt"), "utf8")]).toEqual([[], "mine\n"]);
+  });
+
   test("(Stage 13.2q) the move at its time limit: git takes its index.lock away, so the commands work", async () => {
     const dir = at("main"), slow = join(dir, ".git", "slow");
     // a filter that hangs on the file after package.json
@@ -434,6 +457,10 @@ describe.skipIf(!have)("apply", () => {
     writeFileSync(join(dir, "notes.txt"), "release 2026.1.1\n"); // (git writes notes.txt before package.json)
     expect(await u.unfinished(st)).toEqual({ what: "back", commands: ["git stash", `git reset --keep ${from}`, "bun install --frozen-lockfile"] });
     gitIn(dir, ["checkout", "-q", "--", "notes.txt"]);
+    put(dir, "only/2026.1.1.txt", "x\n"); // (Stage 13.3n) a file only the version before has, written already
+    expect(await u.unfinished(st)).toEqual({ what: "back", commands: ["git stash -u", `git reset --keep ${from}`, "bun install --frozen-lockfile"] });
+    rmSync(join(dir, "only/2026.1.1.txt"));
+    put(dir, "mine.txt", "my file\n");
     const seen: any[] = [];
     expect(await u.unfinished(st, (l) => seen.push(l))).toBeUndefined();
     expect(seen).toEqual([{ at: 1, ok: false, code: "update_unchecked", from: st.last.from, to: st.last.to }]);
@@ -613,8 +640,14 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
       expect(() => gitIn(dir, ["stash", "-u"])).toThrow("index.lock");
       rmSync(lock); // (by hand, as the page says)
       expect((await get()).unfinished).toEqual({ what: "back", commands });
+      // (Stage 13.3n) another way than the card's leaves the release's new file: still said, and nothing written down
+      gitIn(dir, ["reset", "-q", "--hard"]);
+      expect(gitIn(dir, ["status", "--porcelain", "-uall"])).toBe("?? only/2026.1.3.txt\n");
+      const still = await get();
+      expect([still.unfinished, still.last.pending]).toEqual([{ what: "back", commands }, true]);
       gitIn(dir, ["stash", "-u"]);
       expect(gitIn(dir, ["status", "--porcelain"])).toBe("");
+      put(dir, "mine.txt", "my file\n"); // (one no release has: not counted)
       // seen as it was before at the next start already (no page asked): then a change of the person's is not that failure
       await s.stop();
       s = await start();

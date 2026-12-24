@@ -399,6 +399,7 @@ export function createUpdater(o: UpdaterOptions) {
     // move
     hooks.step("move");
     const to = { sha: t, tag };
+    const own = await strays(pre.head, t); // (the person's: git refuses to write over them, before it moves anything)
     hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // (the server may end in the middle) the check's result replaces it
     const mv = pre.how === "branch"
       ? await mover(["merge", "--ff-only", "--no-stat", "--quiet", t])
@@ -421,7 +422,7 @@ export function createUpdater(o: UpdaterOptions) {
       // (Stage 13.2q) a git that failed late moved HEAD all the same: undone; one that stopped among the files: recorded
       let left: { rolledBack?: boolean; depsRestored?: false } = {};
       if (now === t) left = await undo("update_move", true);
-      else if (now !== pre.head || !(await clean())) {
+      else if (now !== pre.head || !(await clean()) || (await strays(pre.head, t))?.some((f) => !own?.includes(f))) {
         left = { rolledBack: false };
         hooks.record({ from, to, ok: false, code: "update_move", rolledBack: false });
       } else hooks.record(undefined);
@@ -473,18 +474,24 @@ export function createUpdater(o: UpdaterOptions) {
 
   /** Paths of a git's -z list (undefined: it failed, or the list is longer than 1 MiB). */
   const paths = async (args: string[]) => { const r = await git(args, undefined, 1 << 20); return r.code === 0 && !r.over ? r.out.split("\0").filter(Boolean) : undefined; };
+  /** (Stage 13.3n) The untracked files that lie where the commit `other` has a file and `here` (HEAD) none (undefined: not known). */
+  async function strays(here: string, other: string): Promise<string[] | undefined> {
+    const only = await paths(["diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", here, other, "--"]);
+    return only?.length ? paths(["ls-files", "-z", "--others", "--exclude-standard", "--", ...only.map((f) => `:(literal)${f}`)]) : only;
+  }
   /**
-   * (Stage 13.2q) Whether a git that stopped in the middle left files between the two commits (`mixed`: a changed file
-   * that is one of those they differ in), and the stash that lets a git move again (keeping what the person changed):
-   * -u when a file only one of the commits has lies there untracked, which the move would refuse to overwrite.
+   * (Stage 13.2q) Whether a git that stopped in the middle left files between the two commits, HEAD (`here`) and `other`
+   * (`mixed`: a changed file that is one of those they differ in; Stage 13.3n: or one only `other` has, untracked —
+   * what the person keeps elsewhere does not count), and the stash that lets a git move again (keeping what the person
+   * changed): -u for the untracked ones, which the move would refuse to overwrite. known: every git answered.
    */
-  async function mixture(from: string, to: string): Promise<{ mixed: boolean; stash: string[] }> {
-    const between = await paths(["diff", "-z", "--name-only", "--no-renames", from, to, "--"]);
+  async function mixture(here: string, other: string): Promise<{ mixed: boolean; known: boolean; stash: string[] }> {
+    const between = await paths(["diff", "-z", "--name-only", "--no-renames", here, other, "--"]);
     const changed = await paths(["diff", "-z", "--name-only", "--no-renames", "HEAD", "--"]);
-    const extra = await paths(["ls-files", "-z", "--others", "--exclude-standard"]);
+    const left = await strays(here, other);
     const set = new Set(between);
-    const hit = (l: string[] | undefined) => !l || (l.length > 0 && (!between || l.some((f) => set.has(f))));
-    return { mixed: hit(changed), stash: hit(extra) ? ["git stash -u"] : !changed || changed.length ? ["git stash"] : [] };
+    const mixed = !changed || (changed.length > 0 && (!between || changed.some((f) => set.has(f)))) || !!left?.length;
+    return { mixed, known: !!between && !!left, stash: !left || left.length ? ["git stash -u"] : !changed || changed.length ? ["git stash"] : [] };
   }
 
   /**
@@ -508,7 +515,7 @@ export function createUpdater(o: UpdaterOptions) {
     const last = s.last;
     if (!last || last.ok || s.applying) return undefined;
     const pkg = installKind(o.root).kind !== "checkout";
-    if (!last.from.sha) return pkg ? unfinishedPackage(o.root, last, s.restartNeeded) : undefined;
+    if (!last.from.sha) return pkg ? unfinishedPackage(o.root, last, s.restartNeeded, settled) : undefined;
     if (pkg) return undefined;
     const from = last.from.sha, to = last.to.sha!, install = "bun install --frozen-lockfile";
     if (last.rolledBack ? last.depsRestored !== false : last.rolledBack === undefined && !last.pending) return undefined;
@@ -521,7 +528,7 @@ export function createUpdater(o: UpdaterOptions) {
         if (m?.mixed) return { what: "back", ...(await lockLeft()), commands: [...m.stash, install] };
         if (!checkDeps(o.root).ok) return { what: "deps", commands: [install] };
         const { pending: _p, depsRestored: _d, ...rest } = last;
-        settled?.({ ...rest, rolledBack: true });
+        if (!m || m.known) settled?.({ ...rest, rolledBack: true });
         return undefined;
       }
       if (last.rolledBack) return undefined; // (moved on since: that commit's packages are not this update's)
@@ -530,9 +537,10 @@ export function createUpdater(o: UpdaterOptions) {
       if (!s.restartNeeded && pkgVersion(o.root) !== last.from.version) {
         if (!last.pending) return undefined;
         // (Stage 13.3e) or one the server's end cut off before it came to package.json
-        if (at !== to || !(await mixture(from, to)).mixed) {
+        const m = at === to ? await mixture(to, from) : undefined;
+        if (!m?.mixed) {
           const { pending: _p, ...rest } = last;
-          settled?.(rest);
+          if (!m || m.known) settled?.(rest);
           return undefined;
         }
       }
@@ -541,7 +549,7 @@ export function createUpdater(o: UpdaterOptions) {
       const sym = await git(["symbolic-ref", "-q", "HEAD"]);
       const on = sym.code === 0 ? sym.out.trim() : "";
       if (on !== (last.from.branch ? `refs/heads/${last.from.branch}` : "")) return { what: "back" };
-      return { what: "back", ...(await lockLeft()), commands: [...(await mixture(from, to)).stash, on === "" ? `git checkout --detach ${from}` : `git reset --keep ${from}`, install] };
+      return { what: "back", ...(await lockLeft()), commands: [...(await mixture(to, from)).stash, on === "" ? `git checkout --detach ${from}` : `git reset --keep ${from}`, install] };
     } catch { return last.rolledBack ? undefined : { what: "back" }; } // (no git any more)
   }
 

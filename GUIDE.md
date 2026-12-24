@@ -503,7 +503,20 @@ can use piayn's API (an allowed peer with `--auth off`, the agent) can press it,
 official release. `PIAYN_UPDATE_SOURCE=off` turns the check and the button off. The last update's result is kept in
 `data/update.json` (`last`: from which commit to which tag, whether it was rolled back; `depsRestored: false`: the old
 dependencies were not). It is written before the files move: when the server dies in the middle (a power cut, a kill),
-the card of the next one shows what to run as above. Once the files were seen as they were before, it is not shown again.
+the card of the next one shows what to run. Once the files were seen as they were before, it is not shown again.
+
+**When the server does not start after that**, there is no card. In a terminal, in piayn's folder:
+
+```bash
+ls .git/index.lock                    # is it there, and no git runs in this folder? delete it first
+git stash -u                          # your own changes are kept in it too (git stash list)
+git reset --keep <the commit before>  # detached at a release: git checkout --detach <the commit before>
+bun install --frozen-lockfile
+```
+
+then start piayn again. The commit before is `last.from.sha` in `~/.piayn/data/update.json` (`$PIAYN_HOME/data` when you
+set it). A `bun install -g` install: `bun install -g --force <spec>` with `last.back` of that file as the spec. Without
+`--force`, bun leaves a folder that already names that version as it is, even with files missing.
 
 **Installed with `bun install -g`** ([Install and run](#install-and-run): an npm or GitHub install in bun's global
 folder), the button reinstalls piayn at the release instead, with no git of piayn's own:
@@ -526,8 +539,8 @@ folder), the button reinstalls piayn at the release instead, with no git of piay
    installed are the release's — npm: the integrity bun recorded in `$BUN_INSTALL/install/global/bun.lock` is npm's;
    GitHub: the commit bun recorded is the tag's — and runs the restart's check (piayn's direct packages found, the new
    code loads — nothing installed by piayn itself); if any of that fails, the version before is installed again the
-   same way and the server goes on. If that install fails too, the card says not to restart and shows the
-   `bun install -g <version before>` to run first;
+   same way and the server goes on. If that install fails too, or the server died in the middle, the card says not to
+   restart and shows the `bun install -g <version before>` to run first (`--force` when bun was cut off among the files);
 5. restarts as above.
 
 bun reads, for that `bun add`, your `~/.npmrc` and `~/.bunfig.toml` (a registry; `globalBinDir`, where the `piayn`

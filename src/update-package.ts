@@ -303,6 +303,19 @@ function lockedCommit(G: string): string | undefined {
   const e = lockEntry(G);
   return e ? LOCK_COMMIT_RE.exec(e[0] as string)?.[1] : undefined;
 }
+/**
+ * (Stage 13.3n) Whether piayn's folder is the one G's bun.lock names: bun writes the folder first, bun.lock and G's
+ * manifest last. npm: the version; GitHub: the commit's folder name, which bun writes to the package's .bun-tag too.
+ * undefined: not known (no bun.lock, another kind of spec).
+ */
+function wholeInstall(root: string): boolean | undefined {
+  const e = lockEntry(join(root, "..", ".."));
+  if (!e) return undefined;
+  const at = (e[0] as string).slice(PACKAGE_NAME.length + 1);
+  if (VERSION.test(at)) return at === pkgVersion(root);
+  if (!LOCK_COMMIT_RE.test(e[0] as string)) return undefined;
+  try { return readFileSync(join(root, ".bun-tag"), "utf8").trim() === e[2]; } catch { return false; }
+}
 /** The tag's commit as GitHub's API lists it (an annotated tag: its object's); ApplyError update_tag_mismatch else. */
 async function tagCommit(getJson: (url: string) => Promise<unknown>, api: string, tag: string): Promise<string> {
   const ref: any = await getJson(`${api}/git/ref/tags/${encodeURIComponent(tag)}`);
@@ -376,21 +389,26 @@ export async function rollBackPackage(o: PackageApplyOptions, bunInstall: string
 /**
  * (Stage 13.2f) What the last [Update] of a package left (src/shared/update.ts UpdateUnfinished), as the disk is now.
  * restartNeeded: another version than this server started with (one it started with does start).
- * (Stage 13.3e) `cut`: the server died while bun wrote the folder (its package.json comes first, G's manifest last: a
- * bun killed there leaves the one of the new version, some of its files, the other of the version before; a roll back
- * the other way round). Such a folder is not whole even when this server came up with it. An install since ends it.
+ * (Stage 13.3e, 13.3n) A folder that is not the one G's bun.lock names (wholeInstall): bun was cut off among its files,
+ * so it is not whole even when this server came up with it. `pending` (the server that made the update died, this one
+ * started since): a whole folder is all there is to say, whoever installed it. settled(last): as src/update-apply.ts unfinished's.
  */
-export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded: boolean): UpdateUnfinished | undefined {
+export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded: boolean, settled?: (last: UpdateLast) => void): UpdateUnfinished | undefined {
   if (last.ok || (last.rolledBack !== false && !last.pending)) return undefined;
-  const have = pkgVersion(root), was = last.from.version;
+  const have = pkgVersion(root), was = last.from.version, whole = wholeInstall(root);
   // (another version than either: someone installed it since — unless that is what the install gave)
-  const cut = !!last.pending && manifestSpec(join(root, "..", "..")) === (have === was ? manifestSpecOf(last.to.spec ?? "") : last.from.spec);
-  const bad = cut || (have === was ? !checkPackageDeps(root).ok : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version"));
-  if (!bad) return undefined;
+  const bad = whole === false || (have === was || (last.pending && whole) ? !checkPackageDeps(root).ok
+    : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version"));
+  if (!bad) {
+    const { pending: _p, ...rest } = last;
+    if (whole && (have === was || last.pending)) settled?.({ ...rest, ...(have === was ? { rolledBack: true } : {}) });
+    return undefined;
+  }
   const to = last.to.spec ?? "";
   // (a record from before Stage 13.2f names no `back`: the version before, from where the new one came)
   const back = last.back ?? (VERSION.test(was) ? to.startsWith("github:") ? `${to.replace(/#.*$/, "")}#v${was}` : `${PACKAGE_NAME}@${was}` : "");
-  return { what: "back", ...(SPEC_RE.test(back) ? { commands: [`bun install -g ${back}`] } : {}) };
+  // (--force: bun 1.4.3 leaves a folder whose package.json has the version asked for as it is, files missing or not)
+  return { what: "back", ...(SPEC_RE.test(back) ? { commands: [`bun install -g ${whole === false ? "--force " : ""}${back}`] } : {}) };
 }
 
 /** Whether this bun takes --minimum-release-age. */
