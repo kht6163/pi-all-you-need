@@ -5,7 +5,7 @@
 // session in the same folder works (preview is not); the answers and refusals masked; a session that is gone 404.
 // STUB server (PIAYN_STUB=1) on 127.0.0.1, a temp PIAYN_HOME. Run: bun test tests/commit-http.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pushedShas } from "../src/features/commit.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -20,11 +20,12 @@ mkdirSync(join(tmp, "fake-home"), { recursive: true });
 const hostGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
 const SECRET = "commit-http-stub-secret-0123456789abcdef";
 const home = join(tmp, "home");
+const READ_FAIL = join(tmp, "live-read-fail"); // (13.2i) the reads its lines name fail while it is there (src/live-folders.ts)
 let s: Srv;
 // the system git config the commit reads: the server's GIT_CONFIG_SYSTEM, a file of the test's (never /etc/gitconfig)
 const sysFile = join(tmp, "system.gitconfig");
 writeFileSync(sysFile, "");
-beforeAll(async () => { s = await startServer({ home, env: { PIAYN_STUB_SECRET: SECRET, GIT_CONFIG_SYSTEM: sysFile } }); }, 40_000);
+beforeAll(async () => { s = await startServer({ home, env: { PIAYN_STUB_SECRET: SECRET, PIAYN_LIVE_READ_FAIL: READ_FAIL, GIT_CONFIG_SYSTEM: sysFile } }); }, 40_000);
 afterAll(async () => { await s?.stop(); });
 
 const J = () => ({ "content-type": "application/json", origin: s.base });
@@ -157,7 +158,7 @@ describe("POST /commit", () => {
     const body = { action: "commit", paths: [{ path: "a.txt" }], message: "m", head: pv.j.preview.head, tree: pv.j.preview.tree };
     expect((await post(`/api/sessions/${a}/commit`, body)).j.code).toBe("session_busy");
     const other = await post(`/api/sessions/${b}/commit`, body);
-    expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1, title: expect.stringContaining("STUB_BASH:sleep 30."), project: `repo${n}`, archived: 0, more: 0 }]);
     const wt = join(R, ".piayn/worktrees", w);
     writeFileSync(join(wt, "a.txt"), "in the worktree\n");
     const wc = await commit(w, [{ path: "a.txt" }], "worktree");
@@ -167,6 +168,35 @@ describe("POST /commit", () => {
     await idle(a);
     expect((await post(`/api/sessions/${b}/commit`, body)).status).toBe(200);
     expect(readFileSync(join(R, "a.txt"), "utf8")).toBe("a2\n");
+    // (Stage 13.2i) a session opened in the worktree's folder as another project: only while it works, from either side
+    // (before: neither saw the other); an idle one, or one that cannot be read, holds nothing back
+    const o = await session(wt);
+    writeFileSync(join(wt, "a.txt"), "again\n");
+    const work = async (id: string) => { expect((await post(`/api/sessions/${id}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202); await until(id, (st) => st.busy); };
+    const stop = async (id: string) => { expect((await post(`/api/sessions/${id}/abort`, {})).status).toBe(200); await idle(id); };
+    await work(o);
+    const undo = { action: "undo", sha: wc.j.commit.sha };
+    for (const r of [await commit(w, [{ path: "a.txt" }]), await post(`/api/sessions/${w}/commit`, undo)]) expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1, title: expect.stringContaining("STUB_BASH"), project: w, archived: 0, more: 0 }]);
+    await stop(o);
+    // its subagent at work there: hidden, so it is named, and counted, as the session it works for
+    expect((await post(`/api/sessions/${o}/rename`, { title: "The owner" })).status).toBe(200);
+    expect((await post(`/api/sessions/${o}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "kid", message: `STUB_BASH:sleep 30.${TAG}` })}` })).status).toBe(202);
+    const kid = String((await until(o, (st) => st.subagents?.[0]?.id)).subagents[0].id);
+    await until(kid, (st) => st.busy);
+    await idle(o);
+    expect((await commit(w, [{ path: "a.txt" }])).j.params).toEqual({ busy: 1, title: "The owner", project: w, archived: 0, more: 0 });
+    expect((await post(`/api/sessions/${kid}/abort`, {})).status).toBe(200);
+    await until(o, (st) => !st.busy && (st.items ?? []).some((x: any) => x.type === "subagent-report" && !x.queued)); // (its report wakes the owner)
+    await work(w);
+    const back = await commit(o, [{ path: "a.txt" }]);
+    expect([back.status, back.j.code, back.j.params?.project]).toEqual([409, "sessions_busy", `repo${n}`]);
+    // (the worktree's work is not the project folder's)
+    writeFileSync(join(R, "b.txt"), "b2\n");
+    expect((await commit(b, [{ path: "b.txt" }])).status).toBe(200);
+    await stop(w);
+    writeFileSync(READ_FAIL, `meta ${o}\n`);
+    expect((await commit(w, [{ path: "a.txt" }])).status).toBe(200);
+    rmSync(READ_FAIL);
     // a deleted session: 404
     expect((await post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
     expect((await post(`/api/sessions/${b}/commit`, { action: "preview", paths: [{ path: "a.txt" }] })).status).toBe(404);

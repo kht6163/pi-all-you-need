@@ -199,7 +199,12 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
       for (const r of [await sw(V, { name: "v-topic", create: true }), await c.del(`/api/sessions/${V}/worktree`)]) expect([r.status, r.j.code, r.j.params]).toEqual([409, code, params]);
       expect([headOfRepo(wt), hostGit(G, ["branch", "--list", "v-topic"])]).toEqual([`piayn/${V}`, ""]);
     };
-    await refused("sessions_in_folder", { count: 1 });
+    // (Stage 13.2i) which one: its title and project, archived or not
+    expect((await c.post(`/api/sessions/${o}/rename`, { title: "The other one" })).status).toBe(200);
+    const name = V; // (no name of its own: its folder's)
+    await refused("sessions_in_folder", { count: 1, title: "The other one", project: name, archived: 0, more: 0 });
+    expect((await c.post(`/api/sessions/${o}/archive`, { archived: true })).status).toBe(200);
+    await refused("sessions_in_folder", { count: 1, title: "The other one", project: name, archived: 1, more: 0 });
     expect((await c.post(`/api/sessions/${o}/delete`, {})).status).toBe(200);
     writeFileSync(READ_FAIL, `meta ${A}\n`);
     await refused("sessions_unread");

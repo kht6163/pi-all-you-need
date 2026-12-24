@@ -16,7 +16,8 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { context, SessionMeta, type Agent } from "./agent.ts";
 import { within } from "./fs-browse.ts";
-import { errLine } from "./mask.ts";
+import { hiddenLink } from "./links.ts";
+import { errLine, maskAll } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import type { ProjectStore } from "./projects.ts";
 import { refuse, type Refusal } from "./refusal.ts";
@@ -100,22 +101,49 @@ export function workersIn(f: LiveFolders, path: string, o: { host?: string; P?: 
 
 /**
  * (Stage 13.1d, D663 widened) Refuses (`Cls`) a change of the worktree `path` of session `owner` under another session's
- * work: 409 sessions_in_folder {count} while a session not deleted, of any project, works in it (one a person opened
+ * work: 409 sessions_in_folder {count, title, project, archived, more} while a session not deleted, of any project, works in it (one a person opened
  * there), 409 sessions_unread while one cannot be read. Not counted: the owner and its linked sessions (meta.parent),
  * which the callers check themselves (src/session-folder.ts worktreeSharers) — a workflow node's earlier attempt is
- * hidden and in no such list, so a refusal for it could not be acted on.
+ * hidden and in no such list, so a refusal for it could not be acted on. (Stage 13.2i) The params say which (namedWorkers).
  */
-export async function refuseOthersIn(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor">, path: string, owner: string, o: { host?: string; P?: PathFlavor } = {}): Promise<void> {
+export async function refuseOthersIn(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor" | "lookupFor">, path: string, owner: string, o: { host?: string; P?: PathFlavor } = {}): Promise<void> {
   const w = workersIn(await liveFolders(agent, projects), path, { ...o, except: owner });
-  let count = 0;
-  for (const id of w.ids) {
-    let m: any;
-    try { m = await agent.harness.snapshot(SessionMeta, Number(id) as any, context); } catch (e: any) { w.unread.push({ id, what: "meta", why: errLine(e, 200) }); continue; }
-    if (String(m?.parent?.sessionId) !== owner) count++;
-  }
-  if (count) throw refuse(Cls, "sessions_in_folder", "another session (of another project) works in this worktree's folder: delete it first, nothing changed", { status: 409, params: { count } });
+  const n = await namedWorkers(agent, projects, w.ids, owner);
+  w.unread.push(...n.unread);
+  if (n.count) throw refuse(Cls, "sessions_in_folder", `another session works in this worktree's folder (${workerText(n.named!)}): delete it first, nothing changed`, { status: 409, params: { count: n.count, ...n.named } });
   if (w.unread.length) throw refuse(Cls, "sessions_unread", `could not check whether another session works in this folder (${unreadText(w.unread)}): nothing changed, try again`, { status: 409 });
 }
+
+/** One of the sessions a refusal is about, as its text names it (display-masked): `more` others beside it. */
+export type NamedWorker = { title: string; project: string; archived: 0 | 1; more: number };
+/**
+ * (Stage 13.2i) The sessions `ids` as a person finds them: a hidden one (a subagent, a workflow node) is its owner's work,
+ * counted and named as the owner — itself when the owner is deleted (the cleanup sheet lists it, "Without their parent").
+ * `except`: that session's own and its linked ones' are left out.
+ */
+export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "lookupFor">, ids: readonly string[], except?: string): Promise<{ count: number; named?: NamedWorker; unread: Unread[] }> {
+  const read = (id: string): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context);
+  const shown = new Map<string, any>(), unread: Unread[] = [];
+  for (const id of ids) {
+    try {
+      const m = await read(id), parent = m?.parent ? String(Number(m.parent.sessionId)) : undefined;
+      if (except !== undefined && (id === except || parent === except)) continue;
+      const pm = parent && hiddenLink(m.parent) ? await read(parent) : undefined;
+      if (pm?.createdAt && !pm.deletedAt) shown.set(parent!, pm); else shown.set(id, m);
+    } catch (e: any) { unread.push({ id, what: "meta", why: errLine(e, 200) }); }
+  }
+  const first = [...shown][0];
+  if (!first) return { count: 0, unread };
+  const [id, m] = first;
+  let project = "?";
+  try {
+    const p = projects.lookupFor({ conversationId: Number(id), projectId: agent.projectOf(m) || null });
+    project = p.name || p.path.split(/[\\/]/).filter(Boolean).pop() || p.path; // (no name of its own: its folder's, as the project list)
+  } catch { /* (its project is gone) */ }
+  return { count: shown.size, named: { title: maskAll(m.title || `#${id}`), project: maskAll(project), archived: m.archivedAt ? 1 : 0, more: shown.size - 1 }, unread };
+}
+/** A refusal's English words for it. */
+export const workerText = (n: NamedWorker): string => `"${n.title}", project ${n.project}${n.archived ? ", archived" : ""}${n.more ? `, and ${n.more} more` : ""}`;
 
 /** The log's words for reads that failed. */
 export const unreadText = (unread: readonly Unread[]): string => {

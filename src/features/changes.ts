@@ -18,7 +18,7 @@ const EDITS_KEEP = 64;
 
 export type ChangesRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
-  projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
+  projects: Pick<ProjectStore, "resolveFor" | "lookupFor">; backends: Pick<Backends, "get">;
   /** An SSH host connected now (src/ssh/transport.ts live; false without the SSH feature): a run end's recount only then. */
   hostLive: (hostId: string) => boolean;
   /** src/server.ts folderOf: the session's folder (its worktree, else the project root) and its backend. */

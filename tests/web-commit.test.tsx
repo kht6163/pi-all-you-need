@@ -3,6 +3,8 @@
 // vanilla page (as tests/web-changes.test.tsx). The server: tests/commit*.test.ts. Chrome: tests/e2e.d/changes-tab.ts.
 // Run: bun test tests/web-commit.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { commitErrorText } from "../web/lib/commit.ts";
+import { requestErrorText } from "../web/lib/core-errors.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { setApi } from "../web/core/api.ts";
 import { webEnv } from "./helpers/web.ts";
@@ -110,6 +112,16 @@ async function openView(answers: Record<string, unknown>) {
   await waitFor(() => expect($("cmt-text").textContent).toContain("piayn/4"));
 }
 async function shut() { await act(async () => { closeChanges(); }); }
+
+test("(Stage 13.2i) the refusals under another session's work name it: title, project, archived, how many more", () => {
+  const p = { busy: 1, count: 1, title: "Fix login", project: "site", archived: 0, more: 0 };
+  for (const say of [(x: object) => commitErrorText("sessions_busy", "raw", x), (x: object) => requestErrorText("sessions_in_folder", "raw", x)]) {
+    const one = say(p), two = say({ ...p, busy: 3, count: 3, archived: 1, more: 2 });
+    expect(one).toContain("Fix login"); expect(one).toContain("site");
+    expect(one).not.toMatch(/[{}]|archived|보관|more|외 /);
+    expect(two).toMatch(/archived|보관/); expect(two).toMatch(/2 more|외 2/);
+  }
+});
 
 describe("the rows and the band", () => {
   test("a box before each git change (checked); a masked path, a conflict and a folder: a box that cannot be checked; an agent's file without a change: none; the band counts, its button the primary", async () => {

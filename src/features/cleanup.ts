@@ -60,7 +60,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type CleanupRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError; agent: Agent;
-  projects: Pick<ProjectStore, "get" | "resolveFor" | "list" | "listAll">; backends: Pick<Backends, "get">;
+  projects: Pick<ProjectStore, "get" | "resolveFor" | "lookupFor" | "list" | "listAll">; backends: Pick<Backends, "get">;
   /** (Stage 12.3g) an SSH project's backend once its host is ready, else undefined (src/server.ts quietBackend) */
   quietBackend?: (p: Project) => ProjectBackend | undefined;
   /**

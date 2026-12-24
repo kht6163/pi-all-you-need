@@ -74,7 +74,7 @@ export async function makeSessionWorktree(o: {
 
 export type WorktreeRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
-  projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
+  projects: Pick<ProjectStore, "resolveFor" | "lookupFor">; backends: Pick<Backends, "get">;
   /** (Stage 11.9w) a project's backend that asks nobody (an SSH project's while its host is ready; else undefined) */
   quiet?: (p: Project) => ProjectBackend | undefined;
   /** (Stage 11.9w) the state's worktreeGone (src/features/state.ts) and its refresh */

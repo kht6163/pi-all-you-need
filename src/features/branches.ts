@@ -53,7 +53,7 @@ export type BranchFolder = {
 
 export type BranchRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
-  projects: Pick<ProjectStore, "resolveFor">;
+  projects: Pick<ProjectStore, "resolveFor" | "lookupFor">;
   /** The session's folder (throws ProjectError 409 project_unavailable). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   /** src/server.ts headsChanged: the project's cached heads go and every open stream reads its head again. */
@@ -112,7 +112,7 @@ export function folderSharing(agent: Agent, sharedProjects: BranchRouteDeps["sha
  * linked ones works there (folderSharing's worktreeSessions knows only those): one a person opened in that folder as
  * another project. The project root's other sessions are folderSharing's.
  */
-export async function refuseOthers(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor">, f: BranchFolder, sid: string): Promise<void> {
+export async function refuseOthers(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor" | "lookupFor">, f: BranchFolder, sid: string): Promise<void> {
   if (f.worktree) await refuseOthersIn(Cls, agent, projects, f.cwd, f.owner ?? sid, { host: f.host, P: f.runner.path });
 }
 

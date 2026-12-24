@@ -9,7 +9,9 @@
  * - POST {action: "commit", paths, message, head, tree, acks?, author?} -> 200 {ok, commit: {sha, short, branch, subject,
  *   files}, indexStale?}; POST {action: "undo", sha} -> 200 {ok, undone: {sha, branch}}. Both under the session lock,
  *   refused while the session works (409 session_busy) or another session working in the same folder does (409
- *   sessions_busy {busy}), as the revert (src/features/changes.ts). Each leaves a transcript entry (piayn.commit) whose
+ *   sessions_busy {busy, title, project, archived, more}: src/live-folders.ts namedWorkers), as the revert
+ *   (src/features/changes.ts); (Stage 13.2i) of any project (one opened in a session's worktree folder, and that session
+ *   seen from it). An idle one holds nothing back (the folder stays), nor one that cannot be read (only logged). Each leaves a transcript entry (piayn.commit) whose
  *   model message tells the agent, and a log line with the peer's address; the commit is the session's LastCommitDoc
  *   (the one an undo may take back).
  * - Refusals {error, code, params?} (src/commit.ts CommitError, masked); git's words only in the log (masked). A
@@ -18,10 +20,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { context, SessionGone, SessionMeta, sessionOccupied, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, SessionGone, SessionMeta, sessionOccupied, withSessionLock, type Agent } from "../agent.ts";
 import { ChangesError } from "../changes.ts";
 import { COMMIT_BODY_MAX, COMMIT_ENTRY_KIND, commitInfo, CommitError, commitNoteText, LastCommitDoc, makeCommit, previewCommit, undoCommit, undoNoteText, type CommitTarget, type LastCommit } from "../commit.ts";
+import { liveFolders, namedWorkers, unreadText, workerText, workersIn } from "../live-folders.ts";
 import { errLine, maskAll, maskDeep } from "../mask.ts";
+import { POSIX_PATHS } from "../path-flavor.ts";
 import type { ProjectStore } from "../projects.ts";
 import { isJsonObject, Refusal, refusalReply, refuse } from "../refusal.ts";
 import { SshError } from "../ssh/errors.ts";
@@ -31,7 +35,7 @@ import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
 export type CommitRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
-  projects: Pick<ProjectStore, "resolveFor">;
+  projects: Pick<ProjectStore, "resolveFor" | "lookupFor">;
   /** src/server.ts folderOf / folderSessions (as the revert's). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   folderSessions: (f: BranchFolder, except: string) => Promise<{ pids: string[]; sessions: any[] }>;
@@ -78,6 +82,22 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
   };
   const setLast = (conv: any, last: LastCommit | undefined) => conv.commit(async (tx: any) => { const d = await tx.doc(LastCommitDoc, conv.id); if (last) d.last = last; else delete d.last; }, context);
 
+  /** 409 sessions_busy while another session works in the folder `f` (the head comment). */
+  const refuseBusy = async (f: BranchFolder, cid: string, id: string) => {
+    const live = await liveFolders(agent, projects), P = f.runner.path ?? POSIX_PATHS, at = { host: f.host, P, except: cid };
+    if (live.unread.length) log(`session ${id}: commit: not every session's folder was read (${unreadText(live.unread)})`);
+    // (the worktrees of sessions below it are checkouts of their own, as features/branches.ts rootSessions has it)
+    const apart = new Set(workersIn(live, P.join(f.cwd, ".piayn", "worktrees"), at).ids);
+    const convs = new Map<string, any>((await folderSessions(f, cid)).sessions.map((c) => [String(c.id), c]));
+    for (const x of workersIn(live, f.cwd, at).ids) if (!apart.has(x) && !convs.has(x)) { const c = await getSession(agent, x); if (c) convs.set(x, c); }
+    const busy: string[] = [];
+    for (const [x, c] of convs) if (await sessionOccupied(c)) busy.push(x);
+    if (!busy.length) return;
+    const n = await namedWorkers(agent, projects, busy);
+    const named = n.named ?? { title: `#${busy[0]}`, project: "?", archived: 0 as const, more: busy.length - 1 };
+    throw refuse(ChangesError, "sessions_busy", `another session working in this folder is busy (${workerText(named)}): stop it first`, { status: 409, params: { busy: n.count || busy.length, ...named } });
+  };
+
   sessionRoute("commit", {}, async ({ req, srv, len, smallJson, conv, id, gone }) => {
     if (req.method !== "GET" && req.method !== "POST") return undefined;
     const cid = String(conv.id);
@@ -97,9 +117,7 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
       const done = await withSessionLock(cid, async () => {
         if (await sessionOccupied(conv)) throw refuse(ChangesError, "session_busy", "the session is working: stop it first", { status: 409 });
         const f = await folderOf(conv);
-        let busy = 0;
-        for (const c of (await folderSessions(f, cid)).sessions) if (await sessionOccupied(c)) busy++;
-        if (busy) throw refuse(ChangesError, "sessions_busy", "another session working in this folder is busy: stop it first", { status: 409, params: { busy } });
+        await refuseBusy(f, cid, id);
         if (body.action === "commit") {
           const c = await makeCommit(targetOf(f), body);
           await setLast(conv, { sha: c.sha, parent: c.parent, ref: c.ref, at: Date.now() });
