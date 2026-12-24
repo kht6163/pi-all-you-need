@@ -2762,6 +2762,11 @@
     "esc.hint": "Esc를 한 번 더 누르면 정지",
     "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개는 보류돼요)}}",
     "setup.link": "설정하기", // SHORT
+    // (Stage 13.3g, D675) the setup bar's words while the server's storage is closed; "Hand": no supervisor restarts it
+    "storage.failed": "저장소에 문제가 생겨 세션을 읽거나 저장할 수 없어요. 서버를 다시 시작해야 해요.",
+    "storage.full": "디스크가 가득 차서 세션을 읽거나 저장할 수 없어요. 공간을 비운 뒤 서버를 다시 시작해야 해요.",
+    "storage.failedHand": "저장소에 문제가 생겨 세션을 읽거나 저장할 수 없어요. 서버를 켠 곳에서 piayn을 직접 다시 시작해 주세요.",
+    "storage.fullHand": "디스크가 가득 차서 세션을 읽거나 저장할 수 없어요. 공간을 비운 뒤 서버를 켠 곳에서 piayn을 직접 다시 시작해 주세요.",
 
     // ---- overview
     // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said

@@ -2742,6 +2742,11 @@
     "esc.hint": "Press Esc again to stop",
     "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is held for you to send)} other {Press Esc again to stop (the # queued messages are held for you to send)}}",
     "setup.link": "Set up", // SHORT
+    // (Stage 13.3g, D675) the setup bar's words while the server's storage is closed; "Hand": no supervisor restarts it
+    "storage.failed": "The storage failed: sessions cannot be read or saved. The server has to be restarted.",
+    "storage.full": "The disk is full: sessions cannot be read or saved. Free some space, then restart the server.",
+    "storage.failedHand": "The storage failed: sessions cannot be read or saved. Restart piayn by hand where you started it.",
+    "storage.fullHand": "The disk is full: sessions cannot be read or saved. Free some space, then restart piayn by hand where you started it.",
 
     // ---- overview
     // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said

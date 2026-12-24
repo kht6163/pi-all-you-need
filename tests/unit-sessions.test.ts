@@ -4,8 +4,9 @@
 // builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -499,12 +500,15 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
     const A = await import("../src/agent.ts");
     const dir = join(tmp, "s50b");
     mkdirSync(dir, { recursive: true });
-    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    const failed: unknown[] = [];
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, onStorageFailed: (e) => failed.push(e) });
     const h: any = agent.harness;
     h.resume();
     try {
       const made: any[] = [];
       for (let i = 0; i < 8; i++) made.push(await A.createSession(agent, dir));
+      // (Stage 13.3g, D675) one read the storage refuses fails alone: not closed
+      expect([await made[0].entries({}, 1, "no cursor of its", A.context).then(() => "read", (e: Error) => e.name), failed]).toEqual(["StorageRequestError", []]);
       for (const c of made.slice(3)) await A.archiveSession(c, true); // the newest five take the scan's first slots
       const capped = await A.listSessionPage(agent, { scanMax: 5 });
       expect([capped.rows.length, capped.more]).toEqual([0, true]);
@@ -513,6 +517,11 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
       expect((await A.listSessionPage(agent, { archived: true })).more).toBe(false);
       expect((await A.listSessions(agent)).map((r: any) => r.id)).toEqual(page.rows.map((r: any) => r.id));
     } finally { await h.close(A.context).catch(() => {}); }
+    // (Stage 13.3g) a full disk by SQLite's own error, as node:sqlite throws it, or by the system's in a cause
+    const full = new DatabaseSync(":memory:");
+    full.exec("CREATE TABLE t(x); PRAGMA max_page_count=3");
+    const why = (() => { try { for (;;) full.prepare("INSERT INTO t VALUES (?)").run("x".repeat(3000)); } catch (e) { return e; } finally { full.close(); } })();
+    expect([A.diskFull(why), A.diskFull(new Error("write", { cause: new Error("ENOSPC: no space left on device, write") })), A.diskFull(new Error("disk I/O error")), A.diskFull(undefined), failed]).toEqual([true, true, false, false, []]);
     const home = join(tmp, "s50b-srv");
     let s = await startServer({ home, host: "127.0.0.1", seedProject: true });
     const ids: string[] = [];
@@ -531,8 +540,30 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
       const { probeSession } = await import("../web/lib/core-sessions.ts");
       const ask = async (x: string) => [(await fetch(`${s.base}/api/sessions/${x}/state`)).status, (await fetch(`${s.base}/api/sessions/${x}/events`, { signal: AbortSignal.timeout(20_000) }).then((r) => { void r.body?.cancel(); return r.status; })), await probeSession(x, (p: string) => fetch(s.base + p))];
       expect([await ask(ids[0]!), await ask("999")]).toEqual([[200, 200, "ok"], [404, 404, "missing"]]);
+      // (Stage 13.3g, D675) the images' routes the same; a file one request could not read is a 500 of its own, and the
+      // storage goes on. A run at work and a tab with no session open (the list's feed) as it closes
+      const get = (p: string) => fetch(s.base + p, { signal: AbortSignal.timeout(20_000) });
+      const post = (p: string, body: unknown) => fetch(s.base + p, { method: "POST", headers: { origin: s.base, ...J }, body: JSON.stringify(body) });
+      const images = async (x: string) => Promise.all(["uploads/a.png", "uploads?names=a.png", "image/1/0"].map(async (p) => (await get(`/api/sessions/${x}/${p}`)).status));
+      const me = async () => (await get("/api/me")).json() as Promise<{ boot: string; storage?: string }>;
+      expect((await post(`/api/sessions/${ids[0]}/uploads`, { name: "a.png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" })).status).toBe(201);
+      expect([await images(ids[0]!), await images("999")]).toEqual([[200, 200, 404], [404, 404, 404]]);
+      const png = join(home, "workspace", ".piayn", "uploads", ids[0]!, "a.png");
+      chmodSync(png, 0o000);
+      try { expect(await images(ids[0]!)).toEqual([500, 200, 404]); } finally { chmodSync(png, 0o600); }
+      expect((await post(`/api/sessions/${ids[0]}/messages`, { text: `STUB_HOLD:${join(tmp, "s50b-never")}` })).status).toBe(202);
+      await poll("the run at work", async () => (await (await get("/api/drain")).json()).counts.sessions === 1);
+      const before = await me(), feed = (await fetch(`${s.base}/api/sessions/events`)).text();
+      expect(before.storage).toBeUndefined();
       db.run(`ALTER TABLE "${name}" RENAME TO away`);
-      try { expect(await ask(ids[1]!)).toEqual([500, 500, "error"]); } finally { db.run(`ALTER TABLE away RENAME TO "${name}"`); db.close(); }
+      try {
+        expect(await ask(ids[1]!)).toEqual([500, 500, "error"]);
+        // closed: /api/me says so without it, every stream ended (the tab asks /api/me then), the log says it once, the
+        // same process goes on, and a restart "when idle" waits for no run
+        expect([await me(), await images(ids[1]!), (await (await get("/api/drain")).json()).counts.sessions]).toEqual([{ ...before, storage: "failed" }, [500, 500, 500], 0]);
+        expect(await feed).toContain("event: sessions");
+        expect((await waitLog(s, "the storage is closed")).split("the storage is closed").length).toBe(2);
+      } finally { db.run(`ALTER TABLE away RENAME TO "${name}"`); db.close(); }
       expect((await ask(ids[0]!))[2]).toBe("error");
     } finally { await s.stop(); }
   }, 60000);

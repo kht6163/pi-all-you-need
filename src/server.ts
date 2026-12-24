@@ -159,6 +159,7 @@ import { mcpCardFor } from "./agent.ts"; // (an MCP call's card from its start: 
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
+import { diskFull } from "./agent.ts"; // (why the storage closed: a full disk, Stage 13.3g)
 import { registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j)
 import { addrClass, bindRefusal, hostRules, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
 export { addrClass, bindRefusal, canonicalHost, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
@@ -463,6 +464,16 @@ export async function serve(opts: ServeOptions) {
   let progressChanged = (_id: string, _row: { done: number; total: number; blocked?: number; now?: string } | undefined) => {};
   // the model wrote a session's title (Stage 2.5r): set once the streams exist (below)
   let titleWritten = (_id: string, _title: string) => {};
+  // (Stage 13.3g, D675) pi-durable closes its storage at the first error of it and refuses everything until it is opened
+  // again: said once in the log and in /api/me (`storage`: "full", a full disk, or "failed"). Every event stream ends then,
+  // so each tab asks /api/me and shows it (web/core/page/me.ts). No restart by itself: the cause may still be there.
+  let storage: "failed" | "full" | undefined;
+  let endStreams = () => {};
+  const storageFailed = (e: unknown) => {
+    storage = diskFull(e) ? "full" : "failed";
+    log(`the storage is closed${storage === "full" ? " (the disk is full)" : ""}: no session is read or saved until piayn is restarted${storage === "full" ? "; free some space first" : ""}`);
+    endStreams();
+  };
   // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
   let modelResult = (_r: ModelResult) => {};
   // tests only (PIAYN_STUB=1): the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
@@ -558,6 +569,7 @@ export async function serve(opts: ServeOptions) {
     onModelResult: (r) => modelResult(r),
     onProgress: (id, row) => progressChanged(id, row), // a session's plan progress changed (Stage 5.2d, D274)
     onSchedule: (id) => schedulesChanged(id),
+    onStorageFailed: storageFailed, // (Stage 13.3g, D675)
     onSubagents: (id) => subagentsChanged(id),
     onTeams: (id) => teamsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
@@ -766,6 +778,7 @@ export async function serve(opts: ServeOptions) {
   // (ProviderDirectory.onSignInChange; names and a count only), so every open tab shows the expiry and its badge at once.
   type Stream = { valid: () => boolean; close: (ev?: string | null) => void; sessionId?: string; notify?: (data: string, ev?: string) => void };
   const streams = new Set<Stream>();
+  endStreams = () => { for (const st of [...streams]) st.close(null); }; // (Stage 13.3g)
   agent.activity.onChange((e) => { const d = JSON.stringify(maskDeep(e)); for (const st of streams) st.notify?.(d); });
   directory.onSignInChange((c) => {
     log(`provider ${c.providerId}: ${c.needsSignIn ? "sign-in expired (needs sign-in)" : "sign-in mark cleared"}`);
@@ -1158,10 +1171,10 @@ export async function serve(opts: ServeOptions) {
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   const restartGate = createRestartGate(); // (Stage 10.9o) one restart's check or one update at a time
   // (Stage 11.2a, D565) [Update] / [Restart] "when idle": what a restart would cut off now, its state to every stream as `event: drain`
-  const drain = createDrain({ gate: restartGate, log, counts: () => ({ sessions: agent.activity.working(), background: background.tasks.running().length, skills: skillJobRunning() ? 1 : 0 }), onChange: (v) => { const d = JSON.stringify(v); for (const st of streams) st.notify?.(d, "drain"); } });
+  const drain = createDrain({ gate: restartGate, log, counts: () => ({ sessions: storage ? 0 : agent.activity.working() /* (Stage 13.3g: none ends or goes on once the storage is closed) */, background: background.tasks.running().length, skills: skillJobRunning() ? 1 : 0 }), onChange: (v) => { const d = JSON.stringify(v); for (const st of streams) st.notify?.(d, "drain"); } });
   registerDrainRoutes({ route, json, drain }); // GET / POST /api/drain
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), webMain: () => web.bundle?.main, update: () => update.badge(), gate: restartGate, drain }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), webMain: () => web.bundle?.main, update: () => update.badge(), storage: () => storage, gate: restartGate, drain }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o), storage (Stage 13.3g)
   // (Stage 10.9o, D549) [Update]: the checkout's own git (src/update-apply.ts), only with a source and a checkout to move
   const uRoot = update.root, uSource = update.source;
   const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
@@ -1714,7 +1727,7 @@ export async function serve(opts: ServeOptions) {
       // the generic route below; behind the Host, peer, Origin, 415 and auth checks like every /api route.
       const up = /^\/api\/sessions\/(\d+)\/uploads(?:\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}))?$/.exec(url.pathname);
       if (up) {
-        const conv = await getSession(agent, up[1]);
+        const conv = await getSession(agent, up[1], true); // (Stage 13.3g: a read error is a 500 here too, 13.2w)
         if (!conv) return json(404, { error: "no such session" });
         let uploads: Uploads;
         try { uploads = await uploadsFor(conv); } catch (e) { return codedError(e); }
@@ -1773,7 +1786,7 @@ export async function serve(opts: ServeOptions) {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
         const sfs = req.headers.get("sec-fetch-site");
         if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
-        const conv = await getSession(agent, ti[1]);
+        const conv = await getSession(agent, ti[1], true); // (Stage 13.3g)
         if (!conv) return json(404, { error: "no such session" });
         const img = await toolResultImage(conv, Number(ti[2]), Number(ti[3]), (l) => log(`session ${ti[1]}: ${l}`));
         if (!img) return json(404, { error: "no such image" });

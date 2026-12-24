@@ -2740,6 +2740,11 @@
     "esc.hint": "再按一次 Esc 停止",
     "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息会被保留）}}",
     "setup.link": "去设置", // SHORT
+    // (Stage 13.3g, D675) the setup bar's words while the server's storage is closed; "Hand": no supervisor restarts it
+    "storage.failed": "存储出现问题，无法读取或保存会话。需要重启服务器。",
+    "storage.full": "磁盘已满，无法读取或保存会话。请先腾出空间，然后重启服务器。",
+    "storage.failedHand": "存储出现问题，无法读取或保存会话。请在启动 piayn 的地方手动重启它。",
+    "storage.fullHand": "磁盘已满，无法读取或保存会话。请先腾出空间，然后在启动 piayn 的地方手动重启它。",
 
     // ---- overview
     // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said

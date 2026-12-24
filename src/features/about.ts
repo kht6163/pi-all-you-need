@@ -61,13 +61,15 @@ export type AboutRouteDeps = {
   webMain: () => string | undefined;
   /** (Stage 10.9o, D548) /api/me's `update`: a newer release is out (src/update.ts badge; the settings button's dot), else absent. */
   update?: () => MeUpdate | undefined;
+  /** (Stage 13.3g, D675) /api/me's `storage`: closed after an error of it ("full": the disk is), until a restart; else absent. */
+  storage?: () => "failed" | "full" | undefined;
   /** (Stage 10.9o) The gate shared with POST /api/update/apply (default: one of its own). */
   gate?: RestartGate;
   /** (Stage 11.2a, D565) "when idle" (src/drain.ts; its gate is `gate`): absent, ?when=idle restarts at once. */
   drain?: Drain;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, webMain, update, gate = createRestartGate(), drain }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, webMain, update, storage, gate = createRestartGate(), drain }: AboutRouteDeps): void {
   // (Stage 9.7a) one restart's check at a time; (Stage 10.9o) and not while an update runs
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
@@ -87,7 +89,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     const sum = await directory.summary();
     const configured = stub || sum.configured > 0;
     const st = await refState(ref);
-    const upd = update?.(), web = webMain();
+    const upd = update?.(), web = webMain(), closed = storage?.();
     return json(200, maskDeep({
       ok: true, auth, supervised, service, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
       provider: {
@@ -99,6 +101,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       webBuild: webBuild(),
       ...(web ? { web } : {}),
       ...(upd ? { update: upd } : {}),
+      ...(closed ? { storage: closed } : {}),
     }));
   });
   // Restart (Stage 2.5g): only when supervised (serve's default since Stage 10.9l, D547; else, --no-supervise: 409

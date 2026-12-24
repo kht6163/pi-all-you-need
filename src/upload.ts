@@ -184,6 +184,13 @@ export type UploadsOptions = {
   path?: PathFlavor;
 };
 
+/**
+ * (Stage 13.3g) A stored file that is not there: the path check refused it (a link, another place), or no plain file has
+ * that name. Any other failure (no permission, an I/O error, a file helper or an SSH host away) is one of reading.
+ */
+const notThere = (e: any): boolean => /^(path outside|invalid path)/.test(String(e?.message)) || /^(ENOENT|ENOTDIR|ELOOP|not_found|not_directory|is_directory|invalid|file_too_large)$/.test(String(e?.code));
+const unread = (e: any) => refuse(UploadError, "fs", maskAll(`cannot read the file: ${e?.message ?? "unknown"}`), { status: 500 });
+
 export class Uploads {
   private conf: { rootReal: string; safe: (p: string) => Promise<string> };
   private chains = new Map<string, Promise<unknown>>();
@@ -225,15 +232,18 @@ export class Uploads {
     if (!this.same(abs, want)) throw refuse(UploadError, "not_plain", "uploads directory is not a plain directory", { status: 409 });
     return abs;
   }
-  /** The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere). */
-  private async file(id: string, name: string): Promise<string | undefined> {
+  /**
+   * The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere).
+   * `strict` (Stage 13.3g, the GET routes): a place that could not be looked at throws; else it counts as none.
+   */
+  private async file(id: string, name: string, strict = false): Promise<string | undefined> {
     if (!/^\d+$/.test(id) || !STORED_NAME.test(name)) return undefined;
     // the project's own place first; the legacy place only for a file that exists there and not in the own place
     let first: string | undefined;
     for (const prefix of [this.prefix, ...(this.o.legacyPrefix !== undefined ? [this.o.legacyPrefix] : [])]) {
       const want = this.join(this.conf.rootReal, prefix, id, name);
       let ok = false;
-      try { ok = this.same(await this.conf.safe(`${prefix}/${id}/${name}`), want); } catch {}
+      try { ok = this.same(await this.conf.safe(`${prefix}/${id}/${name}`), want); } catch (e) { if (strict && !notThere(e)) throw unread(e); }
       if (!ok) continue;
       if (await this.exists(want)) return want;
       first ??= want;
@@ -345,9 +355,11 @@ export class Uploads {
 
   /** A stored image for a thumbnail, sniffed again on every request (the agent may have replaced the file). */
   async readImage(id: string, name: string): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
-    const abs = await this.file(id, name);
+    const abs = await this.file(id, name, true);
     if (!abs) return undefined;
-    const bytes = await this.readBytes(abs);
+    const r = await this.o.fs.call("readBinaryFile", [abs]);
+    if (!r?.ok && !notThere(r?.error)) throw unread(r?.error);
+    const bytes = r?.ok ? b64Bytes(r.value) : undefined;
     const mime = bytes && sniffImage(bytes);
     if (!bytes || !mime) return undefined;
     // the same known-secret check forMessage does on these bytes: anything that writes into uploads/<id>/ (the agent's
@@ -483,8 +495,9 @@ export class Uploads {
     const out: { name: string; size: number }[] = [];
     for (const name of new Set(names)) {
       if (typeof name !== "string" || !STORED_NAME.test(name) || unsafeName(name)) continue;
-      const abs = await this.file(id, name);
+      const abs = await this.file(id, name, true);
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
+      if (info && !info.ok && !notThere(info.error)) throw unread(info.error);
       if (info?.ok && info.value?.kind === "file") out.push({ name, size: Number(info.value.size) || 0 });
     }
     return out;

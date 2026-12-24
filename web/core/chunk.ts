@@ -74,15 +74,17 @@ export function unsavedInput(): boolean {
  * 200 with JSON naming `web` (no bundle; a server still starting, CB2d's 503) compares nothing and marks nothing: the
  * next reconnect asks again. One question at a time (reconnects close together share it). (Stage 13.1i) With input a
  * reload would lose (unsavedInput): the notice instead, nothing marked — a later check without any reloads, one with
- * some says it again when it was cleared meanwhile (Stage 13.1q: a message sent clears the line).
+ * some says it again when it was cleared meanwhile (Stage 13.1q: a message sent clears the line). (Stage 13.3g) `onMe`
+ * gets the answer first.
  */
-export function newWeb(): Promise<void> {
-  return (asking ??= askWeb().finally(() => { asking = null; }));
+export function newWeb(onMe?: (me: unknown) => void): Promise<void> {
+  return (asking ??= askWeb(onMe).finally(() => { asking = null; }));
 }
-async function askWeb(): Promise<void> {
+async function askWeb(onMe?: (me: unknown) => void): Promise<void> {
   const own = document.querySelector('script[type="module"][src*="/assets/web/main-"]')?.getAttribute("src")?.split("/").pop();
   if (!own || reloading || document.hidden) return;
   const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (me) onMe?.(me);
   const web = me?.web;
   if (typeof web !== "string" || web === own || document.hidden) return;
   if (unsavedInput()) await Promise.all([...unsavedAsk].map((f) => f()));

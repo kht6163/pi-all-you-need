@@ -2739,6 +2739,11 @@
     "esc.hint": "もう一度 Esc を押すと停止",
     "esc.hintQueue": "{count, plural, other {もう一度 Esc で停止(待機中のメッセージ#件は保留されます)}}",
     "setup.link": "設定する", // SHORT
+    // (Stage 13.3g, D675) the setup bar's words while the server's storage is closed; "Hand": no supervisor restarts it
+    "storage.failed": "ストレージに問題が起きたため、セッションの読み込みも保存もできません。サーバーの再起動が必要です。",
+    "storage.full": "ディスクがいっぱいのため、セッションの読み込みも保存もできません。空き容量を作ってからサーバーを再起動してください。",
+    "storage.failedHand": "ストレージに問題が起きたため、セッションの読み込みも保存もできません。piayn を起動した場所で手動で再起動してください。",
+    "storage.fullHand": "ディスクがいっぱいのため、セッションの読み込みも保存もできません。空き容量を作ってから、piayn を起動した場所で手動で再起動してください。",
 
     // ---- overview
     // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said

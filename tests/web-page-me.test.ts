@@ -114,6 +114,35 @@ describe("pageMe", () => {
     me.applyMe({ provider: { configured: true, modelState: "ok" } });
   });
 
+  test("(Stage 13.3g, D675) the storage closed: the setup bar says why and what to do before anything else, its link opens General's restart (none without a supervisor); a later answer without it takes it away", () => {
+    const el = (id: string) => document.getElementById(id)!;
+    const bar = () => [el("setup-bar").hidden, el("setup-text").textContent, el("setup-link").hidden, el("setup-link").textContent];
+    const ok = { supervised: true, provider: { configured: true, modelState: "ok" } };
+    me.applyMe(ok);
+    expect(bar().slice(0, 2)).toEqual([true, ""]);
+    const seq = g.meSeq;
+    me.followMe({ ...ok }); // (the same about the storage: not taken)
+    me.followMe(null);
+    expect(g.meSeq).toBe(seq);
+    me.followMe({ ...ok, storage: "failed" });
+    expect(bar()).toEqual([false, t("storage.failed"), false, t("settings.restart.button")]);
+    expect(g.providerReady).toBe(true);
+    log.length = 0;
+    el("setup-link").click();
+    expect(log).toEqual([["settings", "general"]]);
+    me.followMe({ ...ok, storage: "full" });
+    expect(bar()[1]).toBe(t("storage.full"));
+    me.applyMe({ provider: { configured: false }, storage: "failed" });
+    expect(bar().slice(0, 3)).toEqual([false, t("storage.failedHand"), true]);
+    me.followMe({ provider: { configured: false }, storage: "full" });
+    expect(bar()[1]).toBe(t("storage.fullHand"));
+    me.followMe({ provider: { configured: false } }); // (restarted: what else is missing shows again)
+    expect(bar()).toEqual([false, me.blockText(), false, t("setup.link")]);
+    me.followMe({ ...ok, storage: "failed" });
+    me.followMe(ok);
+    expect(bar().slice(0, 2)).toEqual([true, ""]);
+  });
+
   test("(Stage 10.9o, D548) a newer release: the gear's dot (not the providers tab's), the gear opens General; the SSE event sets and clears it, the me store's update with it", () => {
     const dot = (id: string) => document.getElementById(id)!.hasAttribute("data-unread");
     const U = { available: true, version: "2026.12.11" };

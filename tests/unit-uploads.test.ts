@@ -193,6 +193,14 @@ describe("Feature 3: uploads", () => {
       expect((await up.readImage("7", "a.png"))?.mime).toBe("image/png");
       expect(await up.readImage("7", "notes.md")).toBeUndefined();
       expect(await up.readImage("7", "../x")).toBeUndefined();
+      // (Stage 13.3g) not there (no file, a folder) is none; what could not be read or looked at is an error
+      mkdirSync(join(w, "uploads/7/dir.png"));
+      expect([await up.readImage("7", "gone.png"), await up.readImage("7", "dir.png")]).toEqual([undefined, undefined]);
+      rmSync(join(w, "uploads/7/dir.png"), { recursive: true });
+      const away = { call: async () => ({ ok: false, error: { code: "unknown", message: "file helper is gone" } }) };
+      const lost = new Uploads({ fs: away as any, workspace: w, images: images as any });
+      const far = new Uploads({ fs: h, workspace: w, images: images as any, confiner: { rootReal: w, safe: async () => { throw new Error("the host is away"); } } });
+      expect(await Promise.all([lost, far].flatMap((u) => [code(u.readImage("7", "a.png")), code(u.present("7", ["a.png"]))]))).toEqual(["fs", "fs", "fs", "fs"]);
       // forMessage: vision -> image part, note lists paths; no vision -> no part, the note says why
       const lim = { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 };
       // (Stage 12.4p, D639) a line starts with the file's token in the text; anything not a token is dropped

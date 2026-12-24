@@ -30,6 +30,8 @@ export type PageHeadEnv = {
   probe(id: string): Promise<string>;
   /** The drawer (web/features/frame, through the bridge). */
   setDrawer(open: boolean): void;
+  /** (Stage 13.3g) An /api/me answer a page stream's end or return, or the tab's show, asked for. */
+  me?(me: unknown): void;
 };
 
 export type PageHead = ReturnType<typeof makeHead>;
@@ -156,9 +158,9 @@ function makeHead(env: PageHeadEnv) {
     appHidden: () => $app().hidden, current: () => env.current(),
     resume: (id: string) => env.resume(id), // (Stage 4.5c: what this tab kept, so the stream starts with only what is new; web/core/device-cache.ts)
     state: (s: unknown) => env.render(s), down: () => env.setStatus("status.reconnecting", false),
-    authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) env.showLogin(); },
+    authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) env.showLogin(); else if (r && r.ok) env.me?.(await r.json().catch(() => null)); },
     probe: (id: string) => env.probe(id),
-    reconnected: () => void newWeb(), // (Stage 11.9i, D593: new web code on the server reloads the tab)
+    reconnected: () => void newWeb(env.me), // (Stage 11.9i, D593: new web code on the server reloads the tab)
   });
   Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });
   Object.defineProperty(window, "listEvents", { get: () => hub.list, configurable: true });
@@ -186,7 +188,7 @@ function makeHead(env: PageHeadEnv) {
   App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);
   App.auxList = () => hub.aux.auxList();
   // (the session's rest, the watches, the aux streams; a phone's home-screen app back after a long rest: new web code, D593)
-  document.addEventListener("visibilitychange", () => { hub.visibility(); void newWeb(); });
+  document.addEventListener("visibilitychange", () => { hub.visibility(); void newWeb(env.me); });
   addEventListener("online", () => hub.online());
   const api = pageApi(() => env.showLogin());
   /** A Lucide icon from the sprite file (web/icons.svg, Stage 8.8h: lib icon()). */

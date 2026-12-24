@@ -127,6 +127,13 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     expect([card().hidden, document.getElementById("sg-restart-hint")!.textContent]).toEqual([false, W.I18N.t("settings.restart.hintService")]);
     act(() => stores().me.setState({ me: { boot: "b1", supervised: true } as any }));
     expect(document.getElementById("sg-restart-hint")!.textContent).toBe(W.I18N.t("settings.restart.hint"));
+    // (Stage 13.3g, D675) the storage closed: the card comes first (the setup bar's link opens the tab for it), the same one
+    const was = card(), place = () => [...was.parentElement!.children].indexOf(card());
+    const last = place();
+    act(() => stores().me.setState({ me: { boot: "b1", supervised: true, storage: "failed" } as any }));
+    expect([place(), card() === was]).toEqual([1, true]);
+    act(() => stores().me.setState({ me: { boot: "b1", supervised: true } as any }));
+    expect([place(), card() === was, last > 5]).toEqual([last, true, true]);
     // (Stage 10.9u) a restart made by the supervisor keeps the environment of the start; a service's reads .env again
     expect([W.I18N.t("settings.restart.hint"), W.I18N.t("settings.restart.hintService")].map((s: string) => s.includes(".env"))).toEqual([true, true]);
     // no: nothing sent

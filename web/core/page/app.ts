@@ -127,6 +127,7 @@ function makeApp(): PageApp {
   const { $, I18N, backStack, App: AppAny, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack } = pageHead({
     current: () => P.current, resume: (id) => DC.stream(id), render: (s) => render(s), setStatus: (key, working) => setStatus(key, working),
     showLogin: () => showLogin(), probe: (id) => probeSession(id, fetchState), setDrawer: (open) => setDrawer(open),
+    me: (me) => meMade()?.followMe(me),
   }) as any;
   const App = AppAny as Hub;
   App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)

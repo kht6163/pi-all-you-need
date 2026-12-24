@@ -347,6 +347,8 @@ export type AgentOptions = {
   autoTitles?: () => boolean;
   /** Called after the model's title replaced a session's first-message title (the server pushes `event: title`). */
   onTitle?: (conversationId: string, title: string) => void;
+  /** (Stage 13.3g, D675) The storage failed and is closed: every read and write is refused until the server starts again. Once; never for one request's own error. */
+  onStorageFailed?: (error: unknown) => void;
   /** (Stage 5.2d, D274) A session's plan progress changed (src/progress.ts): its row's numbers now (undefined: none). */
   onProgress?: (conversationId: string, row: ProgressRow | undefined) => void;
 };
@@ -1616,7 +1618,7 @@ export async function openAgent(opts: AgentOptions) {
     // The default selection leaves code mode out: "off" is a session without a stored selection.
     settings: durableSettings(defaultExtensions, opts.compaction ? compactionNow : undefined) as any,
     // (pi-durable 1.5: one Report, its kind and error)
-    onReport: (r: any) => { opts.log("pi-durable:", reportLine(r)); },
+    onReport: (r: any) => { opts.log("pi-durable:", reportLine(r)); if (r?.kind === "storage_failed") opts.onStorageFailed?.(r.error); },
     ...(opts.now ? { now: opts.now } : {}),
   }, context);
   harnessRef = harness;
@@ -2102,6 +2104,12 @@ export function reportLine(r: any): string {
   const why = typeof r?.reason === "string" ? ` (${r.reason}${typeof r.restarts === "number" ? `, cut off ${r.restarts} time${r.restarts === 1 ? "" : "s"}` : ""})` : "";
   const msg = e === undefined || e === null ? "" : String(e?.message ?? e);
   return maskAll(`${r?.kind ? `${r.kind}:` : ""}${about}${why}${msg ? `${about || why ? ": " : r?.kind ? " " : ""}${msg}` : ""}`);
+}
+
+/** (Stage 13.3g, D675) Whether a storage failure is a full disk: SQLite's words for it (SQLITE_FULL) or the system's, in it or a cause. */
+export function diskFull(e: unknown): boolean {
+  for (let x: any = e, i = 0; x && i < 5; x = x.cause, i++) if (/\bdisk is full\b|\bENOSPC\b/.test(String(x.message ?? x))) return true;
+  return false;
 }
 
 /** The generation tasks recorded as stopped (stopSession), for summarize's opts.stopped. */

@@ -20,6 +20,7 @@ const env = {
   current: () => "s1", resume: (id: string) => { log.push(["resume", id]); return null; }, render: (s: unknown) => log.push(["render", s]),
   setStatus: (k: string, w: boolean) => log.push(["status", k, w]), showLogin: () => log.push(["login"]),
   probe: async (id: string) => { log.push(["probe", id]); return "ok"; }, setDrawer: (open: boolean) => log.push(["drawer", open]),
+  me: (me: unknown) => log.push(["me", me]),
 };
 H.resetPageHead();
 const head = H.pageHead(env);
@@ -116,6 +117,7 @@ describe("pageHead", () => {
     document.head.append(script!);
     document.body.append(app!);
     const ticks = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+    log.length = 0;
     try {
       document.dispatchEvent(new Event("visibilitychange"));
       await ticks();
@@ -128,6 +130,7 @@ describe("pageHead", () => {
       l.onopen();
       await ticks();
       expect(asked).toEqual(["/api/me", "/api/me", "/api/me"]); // (the error's sign-in check, then the open's)
+      expect(log).toEqual([["me", { ok: true }], ["me", { ok: true }], ["me", { ok: true }]]); // (Stage 13.3g) each answer to the page (the storage closed, or open again)
     } finally { head.hub.closeList(); g.EventSource = was; g.fetch = fetch0; script!.remove(); app!.remove(); }
   });
 

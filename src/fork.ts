@@ -210,7 +210,7 @@ const FORK_WALK_MAX = 64;
 export async function isForkAncestor(agent: Agent, conv: any, id: string): Promise<boolean> {
   let at = String(conv.id);
   for (let i = 0; i < FORK_WALK_MAX; i++) {
-    const meta: any = await agent.harness.snapshot(SessionMeta, Number(at) as any, context).catch(() => undefined);
+    const meta: any = await agent.harness.snapshot(SessionMeta, Number(at) as any, context); // (Stage 13.3g: a storage that cannot be read throws; a session no longer stored has none)
     const f = forkedField(meta).forkedFrom;
     if (!f || !/^\d+$/.test(f.sessionId)) return false;
     if (f.sessionId === id) return true;

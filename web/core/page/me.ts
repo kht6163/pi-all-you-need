@@ -118,6 +118,11 @@ function makeMe(env: PageMeEnv) {
       if (s.anyConfigured) loadModels().then(renderChip).catch(() => {}); // model names for the chip (cached 30 s)
     }
   }
+  /**
+   * (Stage 13.3g, D675) An /api/me answer asked for when a page stream ended or came back, or the tab shows again: taken
+   * when it says otherwise about the storage (closed, or open again after a restart). The setup bar says it (syncReady).
+   */
+  function followMe(me: any) { if (me && me.storage !== s.lastMe?.storage) applyMe(me); }
   async function refreshMe() {
     const r = await fetch("/api/me", { credentials: "same-origin" });
     if (r.status === 401) { env.showLogin(); return; }
@@ -145,9 +150,12 @@ function makeMe(env: PageMeEnv) {
     // (the unread dot: web/styles/parts.css [data-unread]; Stage 10.9o, D548: a newer release too — General's tab has its own)
     $("settings-btn").toggleAttribute("data-unread", attention || !!s.lastMe?.update);
     $("st-tab-providers").toggleAttribute("data-unread", attention);
-    $("setup-bar").hidden = s.providerReady;
-    $("setup-text").textContent = s.providerReady ? "" : blockText();
-    $("setup-link").textContent = t(st === "needs_sign_in" ? "model.sign_in_link" : needsChoice() ? "model.choose_link" : "setup.link");
+    // (Stage 13.3g, D675) the storage closed: that first, with the way to Settings > General's restart (none without a supervisor)
+    const closed = s.lastMe?.storage, hand = !s.lastMe?.supervised;
+    $("setup-bar").hidden = s.providerReady && !closed;
+    $("setup-text").textContent = closed ? t(closed === "full" ? (hand ? "storage.fullHand" : "storage.full") : hand ? "storage.failedHand" : "storage.failed") : s.providerReady ? "" : blockText();
+    $("setup-link").hidden = !!closed && hand;
+    $("setup-link").textContent = t(closed ? "settings.restart.button" : st === "needs_sign_in" ? "model.sign_in_link" : needsChoice() ? "model.choose_link" : "setup.link");
     $("setup-cta").hidden = s.anyConfigured;
     $("empty-sub").textContent = s.providerReady ? env.readyModelText() : s.anyConfigured ? blockText() : t("empty.noModel");
     // images: the open session's model once known (it may differ from the default), else the default's (/api/me)
@@ -225,10 +233,10 @@ function makeMe(env: PageMeEnv) {
   $("settings-btn").onclick = () => openSettings(!s.anyConfigured || s.meNeedsSignIn > 0 ? "providers" : s.lastMe?.update ? "general" : ui().settingsTab);
   $("setup-cta").onclick = () => openSettings("providers");
   // the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
-  $("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
+  $("setup-link").onclick = () => { if (s.lastMe?.storage) openSettings("general"); else if (needsChoice()) openModelMenu(); else openSettings("providers"); };
 
   return {
-    s, applyMe, refreshMe, blockState, blockText, syncReady, refreshSessionModel,
+    s, applyMe, followMe, refreshMe, blockState, blockText, syncReady, refreshSessionModel,
     chipRef, findModel, renderChip, loadModels, openModelMenu, closeModelMenu, keepNotice, onSignInChange, onUpdate, afterProviderChange,
     showSettings, hideSettings, syncHash, openSettings, closeSettings, leaveSettings,
   };

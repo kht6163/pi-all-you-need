@@ -171,6 +171,8 @@ function RestartCard({ t }: { t: T }) {
 
 export default function GeneralPane() {
   const t = useT();
+  // (Stage 13.3g, D675) the storage closed: the restart card first, as the setup bar's link opens this tab for it (the key keeps it the same card)
+  const closed = useStore(stores().me, (s) => !!s.me?.storage), restart = <RestartCard key="restart" t={t} />;
   const ui = stores().ui;
   const theme = useStore(ui, (s) => s.themePref);
   const look = useStore(ui, (s) => s.appearance);
@@ -186,6 +188,7 @@ export default function GeneralPane() {
   return (
     <div className="pv-col">
       <p className="pv-lede">{t("settings.general.lede")}</p>
+      {closed ? restart : null}
       {/* (Stage 10.2b, D483; sheet s5 Settings) each section a group of rows: the name (and its hint) at the left, the
           control at the right; no card on the glass panel (web/features/settings/settings.css, ./general.css) */}
       <section className="card st-card">
@@ -232,7 +235,7 @@ export default function GeneralPane() {
           <p className="field-hint">{t("sysfiles.hint")}</p>
           <Suspense fallback={null}><SystemFilesLines tab="general" /></Suspense></div></div>
       </section>
-      <RestartCard t={t} />
+      {closed ? null : restart}
       {/* GET /api/version: piayn's version, the git commit of this checkout, Bun's version */}
       <Suspense fallback={null}><section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section></Suspense>
     </div>
