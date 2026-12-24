@@ -20,7 +20,7 @@ export type ProjectRouteDeps = {
   /** src/server.ts refState: whether a default reference can be sent ("ok" or the send gate's code; /api/me uses it too). */
   refState: (ref: { provider: string; modelId: string } | undefined) => Promise<string>;
   /** src/server.ts purgeSessions: deletes every session of a project (remove {sessions: "delete"}); returns their ids. */
-  purgeSessions: (pid: string, expect?: { active: number; archived: number }) => Promise<string[]>;
+  purgeSessions: (pid: string, expect?: { active: number; archived: number; trash?: number }) => Promise<string[]>;
   /** The removed project's cached Uploads and its runner (src/server.ts uploadsCache, runners). */
   uploadsCache: { delete(id: string): unknown };
   runners: { release(id: string): Promise<unknown> };
@@ -162,7 +162,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const deleted = await projects.remove(id, count, async (pid) => {
         if (b.sessions === "delete") return purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived, ...(ex.trash !== undefined ? { trash: ex.trash } : {}) });
         const c = await count(); // (some: refused by the store's own count, right after)
-        return c.active || c.archived ? [] : purgeSessions(pid, c);
+        return c.active || c.archived ? [] : purgeSessions(pid, { ...c, trash: (await trashByProject(agent)).get(pid)?.trash.length ?? 0 });
       });
       uploadsCache.delete(id);
       await runners.release(id); // (Stage 10.5l: its reap off the event loop; the answer after it)

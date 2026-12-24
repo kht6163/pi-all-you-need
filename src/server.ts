@@ -55,6 +55,7 @@ import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { toolCallArgs } from "./transcript.ts"; // a cut tool card's whole arguments (RV6 #2)
 import "./mask-switch.ts"; // the switch "secret-masking" (Stage 13.0g, D669)
+import { owes } from "./deleted-doc.ts";
 import { errLine, maskAll, maskDeep, MASKING_EXTENSION, maskingOn, registerSecret, MIN_SECRET_LENGTH, savedMasking, setMasking, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
 import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
@@ -870,7 +871,7 @@ export async function serve(opts: ServeOptions) {
    * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
    * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
    * longer match them (one created, unarchived or deleted elsewhere while the dialog was open), 409 project_changed with
-   * the fresh {active, archived, trash} and nothing is deleted (`trash`, Stage 13.1e: checked when it is given); without it every session goes (API compatibility). Then every
+   * the fresh {active, archived, trash} and nothing is deleted (`trash`, Stage 13.1e; not given — a page of before it: 0, Stage 13.1r); without it every session goes (API compatibility). Then every
    * session is checked: one working (a run, queued messages or a "!" command: agent.ts sessionOccupied, Stage 3.3a)
    * refuses the whole delete
    * (409 project_busy {busy}) before anything is deleted. Then each goes the way POST /api/sessions/:id/delete goes
@@ -881,14 +882,19 @@ export async function serve(opts: ServeOptions) {
    * goes): they are finished before the project goes, their worktree folders and uploads gone (Stage 11.4m, AU2 #3: all
    * at once after the deletes, settleDeleted — one at a time walked every conversation twice a session). (Stage 13.1e, D672) The project's sessions
    * in the trash are finished with them: without the project they could not be restored, and their worktrees and uploads
-   * would stay on disk. Not after a failure (the project stays, and they stay restorable). Returns the deleted ids.
+   * would stay on disk. Not after a failure (the project stays, and they stay restorable). (Stage 13.1r) What they left is
+   * looked at: a finishing that threw, or a step tried again later (deleted-doc.ts owes), would never go on without the
+   * project — it stays (500 project_delete_failed), and its delete asked again goes on from there. At most
+   * PURGE_REFUSALS times in a row for a project, so one that never works does not hold it for good. Returns the deleted ids.
    */
+  const PURGE_REFUSALS = 4; // (its made worktrees' and then its own removal, 3 tries each, end by the fifth)
+  const purgeRefused = new Map<string, number>();
   const purgeSessions = async (pid: string, expect?: { active: number; archived: number; trash?: number }): Promise<string[]> => {
     const all = await projectSessions(agent, pid);
     if (expect) {
       const archived = all.filter((x) => x.archived).length, active = all.length - archived;
       const trash = (await trashByProject(agent)).get(pid)?.trash.length ?? 0;
-      if (active !== expect.active || archived !== expect.archived || (expect.trash ?? trash) !== trash) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived, trash } });
+      if (active !== expect.active || archived !== expect.archived || (expect.trash ?? 0) !== trash) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived, trash } });
     }
     const convs = [];
     for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
@@ -910,10 +916,20 @@ export async function serve(opts: ServeOptions) {
         deleted.push(sid);
         log(`session ${sid} deleted (project ${pid})`);
       }
-      const rest = (await trashByProject(agent)).get(pid)?.open.filter((x) => !mine.includes(x)) ?? [];
+      const rest = (await trashByProject(agent)).get(pid)?.open.map(([x]) => x).filter((x) => !mine.includes(x)) ?? [];
       if (rest.length) log(`project ${pid}: ${rest.length} session(s) in the trash go with it`);
       ends = [...mine, ...rest];
-    } finally { await settleDeleted(ends); }
+    } finally { await settleDeleted(ends, (e) => log(`project ${pid}: finishing its deleted sessions failed: ${errLine(e)}`)); }
+    const p = projects.get(pid), offline = !!p?.host && !quietBackend(p);
+    const left = ((await trashByProject(agent)).get(pid)?.open ?? []).filter(([, it]) => owes(it, offline)).map(([x]) => x);
+    const n = purgeRefused.get(pid) ?? 0;
+    if (left.length && n < PURGE_REFUSALS) {
+      purgeRefused.set(pid, n + 1);
+      log(`project ${pid}: session(s) ${left.join(", ")} not all deleted (see their lines above); the project stays, its delete can be asked again (${n + 1} of ${PURGE_REFUSALS})`);
+      throw refuse(ProjectError, "project_delete_failed", "could not delete every session; the project was kept, try again", { status: 500, params: { deleted: Math.max(0, ends.length - left.length), total: Math.max(ends.length, left.length) } });
+    }
+    if (left.length) log(`project ${pid}: session(s) ${left.join(", ")} still not all deleted; the project goes, what they left stays on disk`);
+    purgeRefused.delete(pid);
     return deleted;
   };
   /**

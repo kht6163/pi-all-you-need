@@ -97,6 +97,18 @@ export function dueOf(items: Record<string, Deleted>, now: number): string[] {
 export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || stepEnded(it.wt)) && (it.mw === undefined || stepEnded(it.mw)) && (it.up === "kept" || stepEnded(it.up, 1));
 
 /**
+ * (Stage 13.1r, D672) Whether finishing it again may still do something its project's delete must wait for: not begun or
+ * cut short (its hooks, a step never reached or waiting for a read), or a removal that failed and is tried again. Not one
+ * that ended, was given up or is kept (a session works there); `offline` (its SSH host not ready): only its begin.
+ */
+export function owes(it: Deleted, offline: boolean): boolean {
+  if (it.final === undefined || it.hooks === undefined) return true;
+  if (offline) return false;
+  const again = (s: StepEnd | undefined) => s === undefined || (s !== "kept" && !stepEnded(s));
+  return again(it.mw) || (!!it.worktree && !it.worktree.shared && again(it.wt)) || it.up === undefined;
+}
+
+/**
  * A test server's halt in the middle of a delete (PIAYN_DELETE_HALT=<point>, read only with PIAYN_STUB): the process
  * kills itself there, as a crash would, so a test sees the next start go on (#34).
  */

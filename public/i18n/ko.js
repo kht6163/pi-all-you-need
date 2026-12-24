@@ -3240,7 +3240,7 @@
     "err.project_required": "세션을 만들 프로젝트를 고르세요",
     "err.projects_unreadable": "프로젝트 목록 파일을 읽을 수 없어요 (서버 로그 확인)",
     "err.project_busy": "실행 중인 세션이 있어 삭제할 수 없어요 ({busy}개). 먼저 중지하세요",
-    "err.project_delete_failed": "세션을 모두 삭제하지 못해 프로젝트를 남겼어요 ({total}개 중 {deleted}개 삭제됨)",
+    "err.project_delete_failed": "일부를 지우지 못해 프로젝트를 남겼어요 (세션 {total}개 중 {deleted}개 삭제됨). 다시 시도하세요",
     "err.bad_remove_mode": "잘못된 삭제 요청이에요",
     "err.project_changed": "확인하는 사이 세션 수가 바뀌었어요 (활성 {active}, 보관 {archived}{trash, plural, =0 {} other {, 휴지통 #}})",
     "err.text_too_long": "너무 길어요 (최대 {max}자)",

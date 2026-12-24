@@ -3220,7 +3220,7 @@
     "err.project_required": "Choose a project for the new session",
     "err.projects_unreadable": "The project list file can't be read (see the server log)",
     "err.project_busy": "Can't delete: sessions are still working ({busy}). Stop them first",
-    "err.project_delete_failed": "Not every session could be deleted ({deleted} of {total} deleted); the project was kept",
+    "err.project_delete_failed": "Not everything could be deleted ({deleted} of {total} sessions done); the project was kept. Try again",
     "err.bad_remove_mode": "Invalid delete request",
     "err.project_changed": "Its sessions changed while you were confirming ({active} active, {archived} archived{trash, plural, =0 {} other {, # in the trash}})",
     "err.text_too_long": "Too long (at most {max} characters)",

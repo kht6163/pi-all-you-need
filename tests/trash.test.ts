@@ -431,6 +431,9 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect([no.status, no.j.code, no.j.params]).toEqual([409, "project_changed", { active: active - 1, archived, trash: 1 }]);
     expect([existsSync(wtPath(g)), existsSync(wtPath(t)), (await item(t)).restorable]).toEqual([true, true, true]);
     expect((await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: 0, archived, trash: -1 } })).j.code).toBe("bad_remove_mode");
+    // (Stage 13.1r) no `trash` in it (a page of before it), some there: refused the same way, not deleted unsaid
+    const old = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: active - 1, archived } });
+    expect([old.status, old.j.code, existsSync(wtPath(g)), (await item(t)).restorable]).toEqual([409, "project_changed", true, true]);
     // without `sessions`: still refused while it has live ones, its trash as it was
     expect([(await c.post(`/api/projects/${pid}/remove`, {})).j.code, (await item(t)).restorable]).toEqual(["project_in_use", true]);
     const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: active - 1, archived, trash: 1 } });
@@ -445,4 +448,58 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect((await c.post(`/api/projects/${other}/remove`, {})).j).toEqual({ ok: true, deleted: [] });
     expect(await item(o)).toMatchObject({ state: "purging", restorable: false });
   }, 60000);
+
+  // (Stage 13.1r, D672) what the finishing left is looked at before the project goes (before: a finishing that threw or
+  // was to be tried again was not seen, the project went and nothing went on from there)
+  test("a project stays while the finishing of its deleted sessions threw, failed or waits; asked again it goes on; never for good", async () => {
+    const make = async (name: string) => {
+      const dir = tmpDir(name);
+      hostGit(dir, ["init", "-q"]);
+      hostGit(dir, ["commit", "-q", "--allow-empty", "-m", "init"]);
+      return { dir, id: String((await c.post("/api/projects", { path: dir })).j.id) };
+    };
+    const inList = async (id: string) => (await c.get("/api/projects")).j.projects.some((x: any) => x.id === id);
+    const fails = (line: string) => writeFileSync(READ_FAIL, `${line}\n`);
+    const remove = (id: string, expectN?: object) => c.post(`/api/projects/${id}/remove`, { sessions: "delete", ...(expectN ? { expect: expectN } : {}) });
+    await s.stop();
+    await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
+    try {
+      // it throws: the project stays, its session in the trash restorable; then deleted, `trash` not needed when none is there
+      const A = await make("fail-throw");
+      const t = String((await c.post("/api/sessions", { projectId: A.id, worktree: true })).j.id), folder = join(A.dir, ".piayn", "worktrees", t);
+      expect((await c.post(`/api/sessions/${t}/delete`, {})).status).toBe(200);
+      fails(`finish ${t}`);
+      let r = await remove(A.id, { active: 0, archived: 0, trash: 1 });
+      expect([r.status, r.j.code, r.j.params]).toEqual([500, "project_delete_failed", { deleted: 0, total: 1 }]);
+      await waitLog(s, `project ${A.id}: finishing its deleted sessions failed: no finish read`);
+      expect([await inList(A.id), existsSync(folder), (await item(t)).restorable]).toEqual([true, true, true]);
+      rmSync(READ_FAIL);
+      expect((await c.post(`/api/trash/${t}/restore`, {})).status).toBe(200);
+      r = await remove(A.id, { active: 1, archived: 0 });
+      expect([r.status, r.j.deleted, existsSync(folder), await inList(A.id)]).toEqual([200, [t], false, false]);
+
+      // a worktree its bash made not removed: the project stays; working again, asked again: gone
+      const madeBy = async (P: { dir: string; id: string }, name: string) => {
+        const id = String((await c.post("/api/sessions", { projectId: P.id })).j.id), path = join(tmp, name);
+        for (const cmd of ["git status", `git worktree add -q -b made/${name} ${path}`]) { expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, id); }
+        await waitLog(s, `session ${id} made worktree ${name}`);
+        return { id, path };
+      };
+      const B = await make("fail-once"), b1 = await madeBy(B, "made-once");
+      fails(`remove ${b1.id}`);
+      r = await remove(B.id);
+      expect([r.status, r.j.code, await inList(B.id), existsSync(b1.path)]).toEqual([500, "project_delete_failed", true, true]);
+      rmSync(READ_FAIL);
+      expect([(await remove(B.id)).status, existsSync(b1.path), await inList(B.id)]).toEqual([200, false, false]);
+
+      // never removed: given up at its third try; waiting for a read that never works: the fifth ask
+      for (const [what, name, asks] of [["remove", "made-never", 3], ["own", "made-unread", 5]] as const) {
+        const N = await make(`fail-${name}`), m = await madeBy(N, name), got: number[] = [];
+        fails(`${what} ${m.id}`);
+        for (let i = 0; i < 8 && got.at(-1) !== 200; i++) got.push((await remove(N.id)).status);
+        expect([what, got, existsSync(m.path), await inList(N.id)]).toEqual([what, [...Array(asks - 1).fill(500), 200], true, false]);
+        rmSync(READ_FAIL);
+      }
+    } finally { rmSync(READ_FAIL, { force: true }); }
+  }, 90000);
 });

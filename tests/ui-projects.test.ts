@@ -229,7 +229,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   test("error texts and the new keys in every locale", () => {
     withLocale("en", () => {
       expect(UI.requestErrorText("project_busy", "", { busy: 2 })).toBe("Can't delete: sessions are still working (2). Stop them first");
-      expect(UI.requestErrorText("project_delete_failed", "", { deleted: 1, total: 3 })).toBe("Not every session could be deleted (1 of 3 deleted); the project was kept");
+      expect(UI.requestErrorText("project_delete_failed", "", { deleted: 1, total: 3 })).toBe("Not everything could be deleted (1 of 3 sessions done); the project was kept. Try again");
       expect(UI.requestErrorText("project_changed", "", { active: 2, archived: 1, trash: 0 })).toBe("Its sessions changed while you were confirming (2 active, 1 archived)");
       expect(UI.requestErrorText("project_changed", "", { active: 2, archived: 1, trash: 3 })).toBe("Its sessions changed while you were confirming (2 active, 1 archived, 3 in the trash)"); // (Stage 13.1e)
       expect(I18N.t("project.deleteKeeps")).toBe("The project folder and its files on disk are kept; the sessions' uploaded files are deleted."); // (Stage 9.5g3: the uploads go with the sessions, D449)

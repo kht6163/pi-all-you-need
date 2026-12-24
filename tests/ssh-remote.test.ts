@@ -696,6 +696,29 @@ describe("a remote project", () => {
     await poll("the last server's task killed by the sweep", () => procsWith(M).length === 0 && keepers().length === 0, { ms: 10_000 });
   }, 120_000);
 
+  // (Stage 13.1r, D672) what its deleted sessions left there cannot be tried now: the project is not held for it
+  test("a project deleted while its host is down goes, its live session and the one in the trash with it; their worktrees stay on the host", async () => {
+    await poll("the host ready", async () => (await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status?.state === "ready", { ms: 30_000 });
+    const dir = join(rhome, "going");
+    mkdirSync(dir);
+    git(dir, "init", "-q");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "init");
+    const p2 = (await c.post("/api/projects", { host: hostId, path: dir })).j.id;
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) { const r = await c.post("/api/sessions", { projectId: p2, worktree: true }); expect(r.status).toBe(201); ids.push(String(r.j.id)); }
+    expect((await c.post(`/api/sessions/${ids[1]}/delete`, {})).status).toBe(200);
+    f.fail("unreachable");
+    try {
+      expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+      const r = await c.post(`/api/projects/${p2}/remove`, { sessions: "delete", expect: { active: 1, archived: 0, trash: 1 } });
+      expect([r.status, r.j]).toEqual([200, { ok: true, deleted: [ids[0]] }]);
+      expect((await c.get("/api/projects")).j.projects.some((p: any) => p.id === p2)).toBe(false);
+      const items = (await c.get("/api/trash")).j.items;
+      expect(ids.map((id) => items.find((x: any) => x.id === id)?.state)).toEqual(["purging", "purging"]);
+      expect(ids.map((id) => existsSync(join(dir, ".piayn", "worktrees", id)))).toEqual([true, true]);
+    } finally { f.fail(""); }
+  }, 60_000);
+
   test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {
     expect((await c.post("/api/extensions", { id: "ssh", on: false })).status).toBe(200);
     expect(await row()).toMatchObject({ available: false, reason: "ssh_off" });

@@ -3217,7 +3217,7 @@
     "err.project_required": "请为新会话选择一个项目",
     "err.projects_unreadable": "无法读取项目列表文件（请查看服务器日志）",
     "err.project_busy": "有会话仍在运行，无法删除（{busy} 个）。请先停止",
-    "err.project_delete_failed": "未能删除全部会话，项目已保留（已删除 {deleted}/{total} 个）",
+    "err.project_delete_failed": "部分内容未能删除，项目已保留（{total} 个会话中已删除 {deleted} 个）。请重试",
     "err.bad_remove_mode": "删除请求无效",
     "err.project_changed": "确认期间会话数量已变化（活动 {active}，归档 {archived}{trash, plural, =0 {} other {，回收站 #}}）",
     "err.text_too_long": "太长了（最多 {max} 个字符）",

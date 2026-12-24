@@ -58,8 +58,8 @@ const cascade = new AsyncLocalStorage<string>();
 /** src/features/deleted.ts: a delete that skips the trash is finished at once (its worktree, its uploads). */
 let settle: ((ids: string[]) => Promise<void>) | undefined;
 export function setDeleteSettler(fn: ((ids: string[]) => Promise<void>) | undefined): void { settle = fn; }
-/** (Stage 11.4m, AU2 #3) Sessions deleted with `settle: false` (a project's), finished in one go. Never throws. */
-export async function settleDeleted(ids: string[]): Promise<void> { if (ids.length) await settle?.(ids).catch(() => {}); }
+/** (Stage 11.4m, AU2 #3) Sessions deleted with `settle: false` (a project's), finished in one go. Never throws (what it threw: `failed`, Stage 13.1r). */
+export async function settleDeleted(ids: string[], failed: (e: unknown) => void = () => {}): Promise<void> { if (ids.length) await settle?.(ids).catch(failed); }
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
@@ -175,15 +175,16 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
 }
 /**
  * (Stage 13.1e, D672) The deleted sessions of each project: `trash`, those in the trash (restorable: what a project's
- * delete says and checks), and `open`, every one not finished (those too: what it finishes). A read that failed throws.
+ * delete says and checks), and `open`, every one not finished (those too: what it finishes; Stage 13.1r: one whose made
+ * worktrees' step waits, `mw` not written, too). A read that failed throws.
  */
-export async function trashByProject(agent: Agent): Promise<Map<string, { trash: string[]; open: string[] }>> {
-  const out = new Map<string, { trash: string[]; open: string[] }>(), now = Date.now();
+export async function trashByProject(agent: Agent): Promise<Map<string, { trash: string[]; open: [string, Deleted][] }>> {
+  const out = new Map<string, { trash: string[]; open: [string, Deleted][] }>(), now = Date.now();
   const items = ((await agent.harness.snapshot(DeletedDoc, context)) as any)?.items as Record<string, Deleted> | undefined;
   for (const [id, it] of Object.entries(items ?? {})) {
-    if (finished(it)) continue;
+    if (finished(it) && it.mw !== undefined) continue;
     const k = agent.projectOf({ projectId: it.projectId }), e = out.get(k) ?? { trash: [], open: [] };
-    e.open.push(id);
+    e.open.push([id, it]);
     if (trashState(it, now) === "trash") e.trash.push(id);
     out.set(k, e);
   }

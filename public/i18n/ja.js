@@ -3216,7 +3216,7 @@
     "err.project_required": "新しいセッションのプロジェクトを選んでください",
     "err.projects_unreadable": "プロジェクト一覧ファイルを読み込めません (サーバーログを確認してください)",
     "err.project_busy": "作業中のセッションがあるため削除できません ({busy} 件)。先に停止してください",
-    "err.project_delete_failed": "すべてのセッションを削除できなかったため、プロジェクトは残しました ({total} 件中 {deleted} 件削除済み)",
+    "err.project_delete_failed": "一部を削除できなかったため、プロジェクトは残しました (セッション {total} 件中 {deleted} 件削除済み)。もう一度お試しください",
     "err.bad_remove_mode": "削除リクエストが正しくありません",
     "err.project_changed": "確認中にセッション数が変わりました (アクティブ {active}、アーカイブ {archived}{trash, plural, =0 {} other {、ゴミ箱 #}})",
     "err.text_too_long": "長すぎます (最大 {max} 文字)",

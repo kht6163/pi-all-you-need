@@ -290,6 +290,7 @@ export function registerDeleted(d: DeletedDeps) {
   const finishOne = async (id: string, readers: () => Promise<Set<string>>, folders: () => Promise<LiveFolders>): Promise<void> => {
     let it = (await read())[id];
     if (!it) return;
+    failingRead("finish", id); // (Stage 13.1r: a test's finishing that throws)
     if (it.final === undefined) {
       await write(id, (x) => { x.final ??= Date.now(); });
       log(`session ${id}: deleted for good${Date.now() >= it.at + TRASH_MS ? ` (in the trash ${TRASH_DAYS} days)` : ""}`);
