@@ -23,7 +23,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import { mayName, parsed } from "./helpers/ast-cache.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 // (names without PIAYN_: tests/helpers.test.ts holds the tests that name a pin, e.g. PIAYN_LAUNCHCTL, to a few files)
 const OPS: Record<string, string> = {
@@ -108,14 +109,30 @@ function constsOf(sf: ts.SourceFile, exported: boolean): Map<string, Val> {
   else for (const s of sf.statements) if (ts.isVariableStatement(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) s.declarationList.declarations.forEach(scan);
   return out;
 }
+/**
+ * (Stage 13.1s) The exported constants of a file others import, once per file and text: before, every import line parsed
+ * its file again (2,202 parses for the tree's 401 files, 6.4 of the check's 8.9 CPU-s; 31 s of wall at load 38 on 12
+ * cores). A file without a PIAYN_ name exports none that counts (only values that start with PIAYN_ are judged).
+ */
+const exportsSeen = new Map<string, { text: string; consts: Map<string, Val> }>();
+function exportsOf(file: string, text: string): Map<string, Val> {
+  const hit = exportsSeen.get(file);
+  if (hit && hit.text === text) return hit.consts;
+  const consts = mayName(text, NAMED) ? constsOf(parsed(file, text), true) : new Map<string, Val>();
+  exportsSeen.set(file, { text, consts });
+  return consts;
+}
+/** A text with none of these spells no PIAYN_ name (an escape may). */
+const NAMED = ["PIAYN_", "\\x"];
 /** Written or deleted, not read. */
 const written = (n: ts.Node) => { const p = n.parent; return !!p && (ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken || ts.isDeleteExpression(p)); };
 const fromRoot = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : undefined; };
 
 /** The PIAYN_<X> reads of one file not allowed above (`file:line name`); `known` gets the KNOWN keys it met. `read`: another file's text (by path from the root). */
 export function unguarded(file: string, text: string, known = new Set<string>(), read: (f: string) => string | undefined = fromRoot): string[] {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const sf = parsed(file, text);
   const consts = constsOf(sf, false);
+  let theirNames = false; // a constant came from an import that may name one
   for (const s of sf.statements) {
     if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier) || !s.moduleSpecifier.text.startsWith(".")) continue;
     const b = s.importClause?.namedBindings;
@@ -123,9 +140,10 @@ export function unguarded(file: string, text: string, known = new Set<string>(),
     const f = normalize(join(dirname(file), s.moduleSpecifier.text));
     const t = read(f);
     if (t === undefined) continue;
-    const theirs = constsOf(ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true), true);
-    for (const e of b.elements) { const v = theirs.get((e.propertyName ?? e.name).text); if (v !== undefined && !consts.has(e.name.text)) consts.set(e.name.text, v); }
+    const theirs = exportsOf(f, t);
+    for (const e of b.elements) { const v = theirs.get((e.propertyName ?? e.name).text); if (v !== undefined && !consts.has(e.name.text)) { consts.set(e.name.text, v); theirNames = true; } }
   }
+  if (!theirNames && !mayName(text, NAMED)) return []; // (no PIAYN_ name here or from an import: no read to judge)
   const table = (n: ts.Expression) => { const v = ts.isIdentifier(n) ? consts.get(n.text) : undefined; return typeof v === "object" ? v : undefined; };
   /** The names a key may be. */
   const namesOf = (k: ts.Expression): string[] => {
@@ -241,5 +259,5 @@ describe("Stage 11.8m: a tests' PIAYN_<X> knob is read with PIAYN_STUB=1 only (F
     if (bad.length) throw new Error(`A PIAYN_<X> variable read without PIAYN_STUB=1: a tests' knob is read with stubEnv (src/stub-env.ts) or under a PIAYN_STUB guard; a setting the owner sets, or a pin, goes in OPS (tests/lint-env-knobs.test.ts) with why.\n${bad.join("\n")}`);
     // every KNOWN line still names a read (a gone one leaves)
     expect(Object.keys(KNOWN).filter((k) => !known.has(k))).toEqual([]);
-  }, 30_000);
+  }, TREE_LINT_MS);
 });

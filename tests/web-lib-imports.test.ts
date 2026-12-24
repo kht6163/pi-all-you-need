@@ -65,7 +65,7 @@ describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
     }
     expect(seen).toEqual([]);
     expect(n).toBeGreaterThan(900);
-  });
+  }, TREE_LINT_MS);
   test("the registries and factories are one object each, imported or on the tests' object", async () => {
     const { libObject } = await import("./helpers/web-lib.ts");
     const lib = libObject(), core = await coreAll();

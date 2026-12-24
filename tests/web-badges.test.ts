@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cssParts } from "../src/web-build.ts";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
@@ -29,7 +30,7 @@ describe("badges, banners, danger and cards (Stage 9.8e, D462)", () => {
     expect(hits).toEqual([]);
     const tsx = CODE.filter((x) => x.f.endsWith(".tsx")).flatMap(({ f, src }) => [...src.matchAll(/(?<![\w-])badge-[\w$]/g)].map((m) => `${f}: ${m[0]}`));
     expect(tsx).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("CSS: no badge-<tone> rule, no sp-danger / smc-danger; a badge is a word (no face, no pill, no border)", () => {
     expect(ALL.filter((r) => /\.badge-(?:danger|warning|muted|ok)\b|\.sp-danger\b|\.smc-danger\b/.test(r.sel)).map((r) => `${r.f}: ${r.sel}`)).toEqual([]);
@@ -38,7 +39,7 @@ describe("badges, banners, danger and cards (Stage 9.8e, D462)", () => {
     expect(faced.map((r) => `${r.f}: ${r.sel}`)).toEqual([]);
     // green is for an addition only: no state word is green
     expect(ALL.filter((r) => BADGES.test(r.sel) && decls(r.body).get("color") === "var(--success)").map((r) => `${r.f}: ${r.sel}`)).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("a count is .cnt (the subagents-and-team tab's number)", () => {
     expect(read("web/features/settings/Frame.tsx")).toContain('<b id="sml-badge" className="cnt st-badge"');

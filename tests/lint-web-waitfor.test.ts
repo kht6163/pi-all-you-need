@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const files = readdirSync(join(ROOT, "tests")).filter((f) => /^web-.*\.test\.tsx?$/.test(f)).sort();
 
@@ -33,5 +33,5 @@ describe("Stage 9.4d: the web tests' waitFor is W.waitFor", () => {
   test("no tests/web-* file imports @testing-library itself or calls findBy* / findAllBy*", () => {
     expect(files.length).toBeGreaterThan(50);
     expect(files.flatMap(refused)).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

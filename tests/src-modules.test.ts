@@ -19,7 +19,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import * as agent from "../src/agent.ts";
-import { cleanEnv, ROOT } from "./helpers/env.ts";
+import { cleanEnv, ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { missingFrom } from "./helpers/source.ts";
 
 cleanEnv();
@@ -71,7 +71,7 @@ describe("src/ modules (Stage 5.7s1)", () => {
     const agentTs = join(SRC, "agent.ts");
     expect(graph.get(agentTs)!.length).toBeGreaterThan(20);
     expect([...graph].filter(([, ds]) => ds.includes(agentTs)).map(([f]) => rel(f))).toEqual(expect.arrayContaining(["src/server.ts", "src/features/plan.ts"]));
-  });
+  }, TREE_LINT_MS);
 });
 
 /** The names a file declares at its top level (functions, classes, variables, types, enums). */

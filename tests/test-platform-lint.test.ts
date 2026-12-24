@@ -25,7 +25,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { codeOf, scriptCodeOf } from "./helpers/code-of.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const SELF = "tests/test-platform-lint.test.ts";
 
@@ -232,7 +232,7 @@ describe("the tests assume no Linux (L1-L3)", () => {
     // where-present: the same file finds out whether the machine has it
     const unguarded = Object.entries(EXCEPTIONS).filter(([f, e]) => e.kind === "where-present" && !/\bexistsSync\(|\bBun\.which\(|\bcatch\b/.test(code.get(f) ?? ""));
     expect(unguarded.map(([f]) => f)).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("L2: a linux-only file skips elsewhere in the one shape and says so; no other file skips on Linux alone", () => {
     const only = Object.entries(EXCEPTIONS).filter(([, e]) => e.kind === "linux-only").map(([f]) => f);
@@ -243,7 +243,7 @@ describe("the tests assume no Linux (L1-L3)", () => {
     expect(hidden).toEqual([]); // list the file as linux-only (with its reason) or make the test portable
     const probe = "const LINUX_ONLY = process.platform === \"linux\";\ndescribe.skipIf(!LINUX_ONLY)(\"x\", () => {});\ntest(\"y\", () => { if (process.platform !== \"linux\") return; });\n";
     expect([linuxSkips("x.test.ts", probe, probe).length, linuxSkips("x.test.ts", "test.skipIf(!psBin())(\"z\", () => {});", "test.skipIf(!psBin())").length]).toEqual([2, 0]);
-  });
+  }, TREE_LINT_MS);
 
   test("L3: a test that runs the service CLI or a service runner names the fake launchctl and systemctl (or its own program)", () => {
     const bad = [...code].filter(([f, c]) => f.startsWith("tests/") && runsService(c)
@@ -251,5 +251,5 @@ describe("the tests assume no Linux (L1-L3)", () => {
     expect(bad).toEqual([]);
     expect([runsService("Bun.spawn([bun, join(ROOT, \"bin/piayn.ts\"), \"service\", \"install\"])"), runsService("await launchdSupervision({ run })"), runsService("serviceArgs()")])
       .toEqual([true, true, false]);
-  });
+  }, TREE_LINT_MS);
 });

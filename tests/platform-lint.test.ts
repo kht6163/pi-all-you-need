@@ -13,7 +13,7 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { cached } from "./helpers/ast-cache.ts";
 import { CODE_OF_VERSION, codeOf, codeOfSource, codeSource } from "./helpers/code-of.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 /** Every code file under src/ and bin/ (relative to the root). */
 function codeFiles(): string[] {
@@ -106,7 +106,7 @@ describe("no Linux-only dependency in the server's code", () => {
     expect(found.filter((x) => !listed.includes(x))).toEqual([]); // a new use: take it out (src/platform/proc.ts) or list it here with its reason
     expect(listed.filter((x) => !found.includes(x))).toEqual([]); // a stale exception: remove it
     expect(files.length).toBeGreaterThan(300);
-  });
+  }, TREE_LINT_MS);
 
   test("a synchronous ps is imported only where no request waits on it", () => {
     const importers = new Map<string, string[]>();
@@ -119,5 +119,5 @@ describe("no Linux-only dependency in the server's code", () => {
     }
     expect([...importers.keys()].filter((f) => !(f in SYNC_OK)).map((f) => `${f}: ${importers.get(f)!.join(", ")}`)).toEqual([]); // use the Async twin
     expect(Object.keys(SYNC_OK).filter((f) => f !== "src/platform/proc.ts" && !importers.has(f) && !/\bpsRun\b|\bpsTable\(/.test(code.get(f) ?? ""))).toEqual([]); // stale
-  });
+  }, TREE_LINT_MS);
 });

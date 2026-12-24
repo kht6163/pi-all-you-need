@@ -5,7 +5,7 @@
 // page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
 // or style on the page) and the first stylesheet and dictionary part the page carries (no size limit on the first
 // screen's JS since Stage 12.4r, nor on the first stylesheet and dictionary part since 12.4t, D640).
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { brotliCompressSync, constants as zc, gunzipSync } from "node:zlib";
@@ -20,6 +20,19 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const write = (root: string, rel: string, s: string) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), s); };
+
+/**
+ * The checkout's bundle and the one with the test feature, from the test cache (built here when it is cold: a file run
+ * alone, `bun run related`). (Stage 13.1s) Once, in the set-up, their compressed forms awaited: each test called
+ * webBundle itself, and every call without its .br files left another brotli at quality 11 behind on this process's
+ * threads — 2.4-2.8 CPU-s of it ran while "a server"'s tests waited for a server that needs 0.9 (past 5 s at load 53).
+ */
+let ours: Awaited<ReturnType<typeof webBundle>>, withFeature: typeof ours;
+beforeAll(async () => {
+  ours = await webBundle({ root: ROOT, brQuality: 5, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+  withFeature = await webBundle({ root: ROOT, brQuality: 5, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE });
+  await Promise.all([ours.compressed, withFeature.compressed]);
+}, 60_000);
 
 /** A checkout with web/ only (node_modules linked to the real one's). */
 function fixture(root: string): string {
@@ -77,7 +90,7 @@ describe("buildWeb", () => {
   // the tests; webBundle builds it with buildWeb when that cache is cold): a second production build here took 1.7-6.1 s
   // on macOS CI under the suite's load (run 48033203509: past its 5 s), the same bytes
   test("no eval or new Function in the output (React's production build with it; web/lib, the i18n runtime and the page in the entry since Stage 8.8o)", async () => {
-    const w = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const w = ours;
     console.log(`web-build: the checkout's bundle from the ${w.from} in ${w.ms} ms`);
     expect([w.ok, w.from === "cache" || w.from === "build"]).toEqual([true, true]);
     const own = w.bundle!;
@@ -102,14 +115,14 @@ describe("buildWeb", () => {
 
 // (Stage 12.1e, TC#23) A fixture's webBundle here writes its compressed forms at brotli quality 5 (the test run's,
 // scripts/test-run.ts): quality 11 took about 0.3 CPU-s per fixture bundle (React's chunk), most of this file's CPU and
-// asserted only by "built once" (its first bundle keeps the default 11); a fixture's Bun.build takes about 0.03
+// asserted only by "built once" (Stage 13.1s: on 4 KB of each file, not React's chunk twice: 5-8 s at load 33-60); a fixture's Bun.build takes about 0.03
 describe("webBundle: the cache", () => {
   const base = tmpHome("piayn-web-cache-");
   const fx = fixture(join(base, "fx"));
   const cache = join(base, "cache");
   test("built once, then read from the cache with its gzip and br written next to each file; the `last` file names it", async () => {
     const lines: string[] = [];
-    const r1 = await webBundle({ root: fx, cacheRoot: cache, log: (l) => lines.push(l) });
+    const r1 = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, log: (l) => lines.push(l) });
     expect([r1.ok, r1.from, lines.some((l) => l.startsWith(`web: built ${r1.bundle!.hash} in `))]).toEqual([true, "build", true]);
     await r1.compressed;
     const dir = join(cache, r1.bundle!.hash);
@@ -119,12 +132,13 @@ describe("webBundle: the cache", () => {
     }
     expect(readFileSync(join(cache, "last"), "utf8")).toBe(r1.bundle!.hash);
     // (Stage 11.8c) br at quality 11 when not given (the server's, src/server.ts); the test run's (brQuality 5) its own
-    const main = r1.bundle!.files.find((f) => f.name === r1.bundle!.main)!;
-    const br = (q: number) => new Uint8Array(brotliCompressSync(main.body, { params: { [zc.BROTLI_PARAM_QUALITY]: q } }));
-    expect(new Uint8Array(readFileSync(join(dir, `${main.name}.br`)))).toEqual(br(11));
-    const low = await webBundle({ root: fx, cacheRoot: join(base, "cache-q5"), brQuality: 5, build: async () => ({ ...r1.bundle!, files: r1.bundle!.files.map((f) => ({ name: f.name, body: f.body })), icons: undefined }) });
-    await low.compressed;
-    expect(new Uint8Array(readFileSync(join(base, "cache-q5", r1.bundle!.hash, `${main.name}.br`)))).toEqual(br(5));
+    const main = r1.bundle!.files.find((f) => f.name === r1.bundle!.main)!, short = main.body.slice(0, 4096);
+    const br = (body: Uint8Array, q: number) => new Uint8Array(brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: q } }));
+    expect(new Uint8Array(readFileSync(join(dir, `${main.name}.br`)))).toEqual(br(main.body, 5));
+    const best = await webBundle({ root: fx, cacheRoot: join(base, "cache-q11"), build: async () => ({ ...r1.bundle!, files: r1.bundle!.files.map((f) => ({ name: f.name, body: f.body.slice(0, 4096) })), icons: undefined }) });
+    await best.compressed;
+    expect(new Uint8Array(readFileSync(join(base, "cache-q11", r1.bundle!.hash, `${main.name}.br`)))).toEqual(br(short, 11));
+    expect(br(short, 11)).not.toEqual(br(short, 5));
     const r2 = await webBundle({ root: fx, brQuality: 5, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
     expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.files[0]!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
@@ -228,15 +242,13 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
   });
   test("the checkout: the production bundle has nothing of the test feature; with it (the e2e's), its registrations and stylesheet", async () => {
     const has = (b: WebBundle) => b.files.some((f) => /e2e launcher entry|--e2e-fragment|e2eFragment/.test(text(f.body)));
-    const prod = (await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE })).bundle!;
+    const prod = ours.bundle!;
     expect([has(prod), typeof prod.css.first]).toEqual([false, "string"]);
-    // (Stage 10.6q) the bundle with the test feature is built here when its cache is cold: on macOS CI always (the e2e
-    // files, which fill that cache, do not run there) — 1.3-5.5 s there under the suite's load (a build, not the cache)
-    const w = await webBundle({ root: ROOT, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE });
+    const w = withFeature;
     console.log(`web-build: the bundle with the test feature from the ${w.from} in ${w.ms} ms`);
     const e2e = w.bundle!;
     expect([has(e2e), e2e.css.first === prod.css.first, e2e.css.features["web-feature"] === e2e.css.first, e2e.hash === prod.hash]).toEqual([true, false, true, false]);
-  }, 30_000);
+  });
 });
 
 describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f>.css)", () => {
@@ -304,7 +316,7 @@ describe("Stage 8.8w (D432): a feature's lazy stylesheet", () => {
     expect([again.from, again.bundle!.css]).toEqual(["cache", b.css]);
   });
   test("the checkout: the first stylesheet holds no lazy rule's class a pane or sheet body draws; each lazy file is in the manifest, named on :root, served under /assets/web/", async () => {
-    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const r = ours;
     const b = r.bundle!;
     const first = text(b.files.find((f) => f.name === b.css.first)!.body);
     const lazy = Object.entries(b.css.features).filter(([, n]) => n !== b.css.first);
@@ -415,7 +427,7 @@ describe("lints", () => {
     for (const f of files) expect([f, forbiddenIn(f, readFileSync(f, "utf8"))]).toEqual([f, []]);
   }, TREE_LINT_MS);
   test("the pages: every <script> loads a file (no inline script), no <style>, no style attribute", async () => {
-    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const r = ours;
     const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
     for (const lang of ["ko", "en", "ja", "zh-CN"]) {
       const page = await serve(new Request("http://x/", { headers: { cookie: `piayn-lang=${lang}` } }), "/")!.text();
@@ -427,6 +439,9 @@ describe("lints", () => {
   });
 });
 
+// (Stage 13.1s) A start is about 0.9 CPU-s: with every core taken (load 53-62 on 12) 3-5 s, past bun's default 5 s. What
+// these wait for is the server's "listening" line, and startServer gives up on it itself (30 s, with the output so far):
+// the test's limit is over that one, not a second, shorter clock beside it.
 describe("a server", () => {
   const home = tmpHome("piayn-web-srv-");
   test("serves the checkout's build (the test cache's), names it on the page; /api/me says webBuild ok", async () => {
@@ -449,7 +464,7 @@ describe("a server", () => {
     } finally {
       await s.stop();
     }
-  });
+  }, 40_000);
   test("(Stage 8.8b) PIAYN_WEB_EXTRA when it starts: the test feature's stylesheet named on the page, its code in the entry", async () => {
     const s = await startServer({ home: join(home, "extra"), env: E2E_FEATURE_ENV });
     try {
@@ -461,12 +476,12 @@ describe("a server", () => {
     } finally {
       await s.stop();
     }
-  });
+  }, 40_000);
 });
 
 describe("the first stylesheet and dictionary part", () => {
   test("(Stage 8.8x) every language: the page links one stylesheet and carries one first dictionary part, its language's (no size limit since Stage 12.4t, D640)", async () => {
-    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const r = ours;
     expect(r.ok).toBe(true);
     const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
     for (const lang of ["ko", "en", "ja", "zh-CN"]) {
@@ -477,7 +492,7 @@ describe("the first stylesheet and dictionary part", () => {
     }
   });
   test("(Stage 10.3z) the switches' texts (ext.<id>.title / .desc: only Settings > Extensions, a lazy pane, draws them) are in the rest, not the first part", async () => {
-    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const r = ours;
     const text = (re: RegExp) => new TextDecoder().decode(r.bundle!.files.find((f) => re.test(f.name))!.body);
     const [first, rest] = [text(/^dict-ko-[0-9a-f]+\.js$/), text(/^dict-ko-rest-[0-9a-f]+\.js$/)];
     expect([first.includes('"ext.push.title"'), first.includes('"ext.lsp.desc"'), rest.includes('"ext.push.title"'), rest.includes('"ext.lsp.desc"')]).toEqual([false, false, true, true]);

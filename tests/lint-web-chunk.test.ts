@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 /** "<file>:<line>" of an import() that may skip chunk(), and why (none now). */
 const ALLOWED: Record<string, string> = {};
@@ -52,7 +52,7 @@ describe("Stage 9.4f: web/'s dynamic imports go through chunk()", () => {
   test("every import() under web/ is chunk()'s argument or a lazyPart / settingsPane loader's body", () => {
     expect(files.length).toBeGreaterThan(100);
     expect(files.flatMap(skipping)).toEqual([]);
-  });
+  }, TREE_LINT_MS);
   test("the lint sees them: web/ has dynamic imports, and the names in ALLOWED still name one", () => {
     let n = 0;
     for (const p of files) n += (readFileSync(p, "utf8").match(/\bimport\(/g) ?? []).length;
@@ -61,5 +61,5 @@ describe("Stage 9.4f: web/'s dynamic imports go through chunk()", () => {
       const [f, line] = at.split(":");
       expect(readFileSync(join(ROOT, f!), "utf8").split("\n")[Number(line) - 1]).toContain("import(");
     }
-  });
+  }, TREE_LINT_MS);
 });

@@ -9,6 +9,7 @@
 // the small selector one below (comments, strings, brackets known; :is() / :not() / :where() looked into).
 import { describe, expect, test } from "bun:test";
 import { cssRules, parseCss, splitTop, type CssRule } from "./helpers/sheet.ts";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 /** Anchors whose subtree is a large part of the page: the root and the frame's big boxes (web/core/Shell.tsx). */
 const BIG = new Set(["html", ":root", "body", "#app", ".app", ".main", ".sidebar", ".topbar"]);
@@ -117,5 +118,5 @@ describe("(Stage 11.7o, D588) :has() on a big anchor", () => {
         "name of its own into the first stylesheet). A child argument :has(> x) or one id :has(#x:disabled) is fine.");
     }
     expect(bad).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

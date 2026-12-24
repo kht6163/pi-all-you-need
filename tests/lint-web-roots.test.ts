@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { code, tsFiles } from "./helpers/code-ast.ts";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 
 const web = tsFiles("web");
 const per = (files: string[]) => files.map((f) => ({ f, c: code([f]) }));
@@ -24,21 +24,21 @@ describe("Stage 8.9i: one React root", () => {
     const gone = ["registerIsland", "sheetIsland", "mount", "mountNow", "mountById", "mountComponent", "mountComponentNow", "unmountAll", "resetBridge", "provide", "providedFn", "bridgeCall", "bridged"];
     const all = code(web);
     expect(gone.filter((n) => all.names.has(n))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("createRoot only in web/core/app-root.tsx (the app) and web/core/dom-root.ts (the log cards' small roots), once each", () => {
     const at = webPer.flatMap(({ f, c }) => c.calls.filter((x) => x.name === "createRoot").map(() => f));
     expect(at).toEqual(["web/core/app-root.tsx", "web/core/dom-root.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("window.PiaynBridge: only web/core/test-window-late.ts names it (its { provided }: the exposed names)", () => {
     expect(webPer.filter(({ c }) => c.names.has("PiaynBridge")).map(({ f }) => f)).toEqual(["web/core/test-window-late.ts"]);
-  });
+  }, TREE_LINT_MS);
 
   test("the ports: only web/core calls them (a feature imports another feature); fill only in web/features", () => {
     expect(calling(webPer, /^(callPort|port)$/).filter((f) => !f.startsWith("web/core/"))).toEqual([]);
     expect(calling(webPer, /^fill$/).filter((f) => !f.startsWith("web/features/") && f !== "web/core/ports.ts")).toEqual([]); // (the callee `fill` itself, not COMPOSER.fill)
-  });
+  }, TREE_LINT_MS);
 
   test("every Ports member is filled by exactly one feature, and nothing else is filled", () => {
     const src = readFileSync(join(ROOT, "web/core/ports.ts"), "utf8");
@@ -64,7 +64,7 @@ describe("Stage 8.9i: one React root", () => {
     delete filled.name;
     expect(members.filter((m) => (filled[m] ?? []).length !== 1).map((m) => [m, filled[m] ?? []])).toEqual([]);
     expect(Object.keys(filled).filter((k) => !members.includes(k))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("(Stage 9.0b) a feature imports another feature's names: lent never forwards a name to the port of that name, and the six names it lent until 9.0b are not in PageApi, lent or Ports", () => {
     const members = (file: string, alias: string): string[] => {
@@ -100,11 +100,11 @@ describe("Stage 8.9i: one React root", () => {
     // no web file reads them off the page (page.extSwitches, page.has("pnlNote"), ...)
     const off = webPer.filter(({ c }) => c.calls.some((x) => six.some((n) => x.callee === `page.${n}` || (x.callee === "page.has" && x.args[0] === n)))).map(({ f }) => f);
     expect(off).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("tests/helpers: no island stand-ins left (W.partsKept, W.partsIn, W.shell draw parts)", () => {
     expect(existsSync(join(ROOT, "tests", "helpers", "web-kept.ts"))).toBe(false);
     const helper = code(["tests/helpers/web.ts"]);
     expect(["resetBridge", "mountComponent", "unmountAll", "islands"].filter((n) => helper.names.has(n))).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

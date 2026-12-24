@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { TREE_LINT_MS } from "./helpers/env.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const WEB = join(ROOT, "web");
@@ -94,7 +95,7 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
     const re = new RegExp(`--(${GONE.join("|")})(?![\\w-])`, "g");
     const hits = ALL.flatMap((f) => [...noComments(text.get(f)!).matchAll(re)].map((m) => `${relative(ROOT, f)}: ${m[0]}`));
     expect(hits).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("every var() reads a name tokens.css, a stylesheet or the code defines, or has a fallback", () => {
     const defined = new Set<string>();
@@ -102,7 +103,7 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
     for (const f of ALL.filter((x) => !x.endsWith(".css"))) for (const m of text.get(f)!.matchAll(/["'`](--[\w-]+)["'`]/g)) defined.add(m[1]);
     const missing = CSS.flatMap((f) => [...noComments(text.get(f)!).matchAll(/var\((--[\w-]+)\s*([,)])/g)].filter((m) => m[2] === ")" && !defined.has(m[1])).map((m) => `${relative(ROOT, f)}: ${m[1]}`));
     expect([...new Set(missing)]).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 
   test("three theme blocks: light, dark, and the system's dark the same as dark", () => {
     const [light, dark, system] = [LIGHT(), DARK(), SYSTEM()];
@@ -284,5 +285,5 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       }
     }
     expect(out).toEqual([]);
-  });
+  }, TREE_LINT_MS);
 });

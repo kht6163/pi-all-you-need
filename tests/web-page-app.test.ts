@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
+import { ROOT, TREE_LINT_MS } from "./helpers/env.ts";
 import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -196,7 +196,7 @@ describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)",
     const web = (readdirSync(join(ROOT, "web"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/${f}`);
     const by = (re: RegExp) => web.filter((f) => imports(f).some((p) => re.test(p))).sort();
     expect([by(/i18n-page(\.ts)?$/), by(/\/early(\.ts)?$/)]).toEqual([["web/core/boot.ts"], []]);
-  });
+  }, TREE_LINT_MS);
   test("window.PiaynLib has every name the e2e steps read (test-window-late.ts E2E_LIB)", async () => {
     const { E2E_LIB } = await import("../web/core/test-window-late.ts");
     for (const n of E2E_LIB) expect([n, g.PiaynLib[n] !== undefined]).toEqual([n, true]);
