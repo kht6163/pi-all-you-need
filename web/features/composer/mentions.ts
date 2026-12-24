@@ -96,8 +96,8 @@ export function pick(i: number): void {
   el.value = r.text;
   el.focus();
   el.setSelectionRange(r.caret, r.caret);
-  const c = (globalThis as { __piaynPageComposer?: { autosize(): void; sync(): void } }).__piaynPageComposer;
-  c?.autosize(); c?.sync();
+  const c = (globalThis as { __piaynPageComposer?: { autosize(): void; sync(): void; scheduleDraft(): void } }).__piaynPageComposer;
+  c?.autosize(); c?.sync(); c?.scheduleDraft(); // (no input event: a pick is stored as typed words are)
   close();
   update();
 }

@@ -200,10 +200,20 @@ export default [
           .toEqual([words, 300, null, "A's own", false]);
         made.push(await newSession(ctx));
         expect(await page.eval<string>(BOX)).toBe("");
+        // (Stage 13.2m) another document's session (a frame's writes: the browser's own storage event here, as from another
+        // tab) takes the home's words: they leave this box, and the notice says so
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await page.until(`document.documentElement.dataset.view === "empty"`, "the home again", 15_000);
+        await page.eval(setValue("#text", "taken there"));
+        await page.until(`${stored("piayn.draft.new")} === "taken there"`, "the words stored");
+        await page.eval(`(() => { const f = document.createElement("iframe"); f.id = "e2e-tab"; document.body.append(f); const s = f.contentWindow.localStorage;
+          s.setItem("piayn.draft.${made[1]}", "taken there"); s.removeItem("piayn.draft.new"); })()`);
+        await page.until(`${BOX} === "" && document.getElementById("notice").textContent.includes(${JSON.stringify(await tr(page, "composer.draftMoved"))})`, "the words gone from this box, the notice");
       } finally {
         // (the drafts of the step's sessions go: the open one's box is empty)
-        await page.eval(`(() => { for (const id of ${JSON.stringify([a, "new", ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
-        if (!made[1]) await page.eval(setValue("#text", ""));
+        await page.eval(`(() => { document.getElementById("e2e-tab")?.remove(); for (const id of ${JSON.stringify([a, "new", ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
+        await page.eval(setValue("#text", ""));
+        if (await page.eval<boolean>(`__piayn.current == null`)) await page.eval(`__piayn.openSession(${JSON.stringify(a)})`);
       }
     },
   },

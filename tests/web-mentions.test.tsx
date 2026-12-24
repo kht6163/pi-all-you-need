@@ -16,6 +16,7 @@ const { act, render } = W;
 const g = globalThis as any;
 const { stores } = await import("../web/core/store.ts");
 const M = await import("../web/features/composer/mentions.ts");
+const { setPageComposer } = await import("../web/core/composer.ts");
 const AG = await import("../web/features/agent-defs/mentions.ts");
 const { MentionPopup } = await import("../web/features/composer/Popups.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
@@ -71,7 +72,10 @@ describe("the @ popup", () => {
     expect(await p.key("ArrowDown")).toBe(true);
     expect(p.ta.getAttribute("aria-activedescendant")).toBe("mn-0");
     const name = first[0]!.slice(1);
-    expect(await p.key("Enter")).toBe(true);
+    let stored = 0; // (Stage 13.2m) a pick is stored as typed words are
+    setPageComposer({ autosize() {}, sync() {}, scheduleDraft: () => { stored++; } } as never);
+    try { expect(await p.key("Enter")).toBe(true); } finally { setPageComposer(undefined); }
+    expect(stored).toBe(1);
     expect([p.ta.value.startsWith(`see @`), p.ta.value.includes(name), p.box().hidden, p.ta.getAttribute("aria-expanded")]).toEqual([true, true, true, "false"]);
     // another @ soon after: the same list; after a while: asked again with ?since=
     await p.type(`${p.ta.value}@REA`);

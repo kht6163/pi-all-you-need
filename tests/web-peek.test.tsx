@@ -310,6 +310,17 @@ describe("the preview (web/features/peek)", () => {
     expect(S.drafts.size).toBe(0);
     await act(async () => { S.peekClose(false); });
     expect(unsavedInput()).toBe(false);
+    // (Stage 13.2m) deleted elsewhere: only the server's own word lets them go (a subagent's is in no list; an error, a proxy's 404: kept)
+    const answers: Record<string, () => Response> = {
+      "30": () => Response.json({ error: "no such session" }, { status: 404 }), "31": () => Response.json({ items: [] }),
+      "32": () => new Response("<h1>404</h1>", { status: 404 }), "33": () => { throw new TypeError("network"); },
+    };
+    for (const id of Object.keys(answers)) { await write(id); await act(async () => { S.peekClose(false); }); }
+    const { unsavedAsk } = await import("../web/core/chunk.ts"), fetch0 = g.fetch;
+    g.fetch = async (u: string) => answers[/^\/api\/sessions\/(\d+)\/state$/.exec(u)![1]!]!();
+    try { for (const f of unsavedAsk) await f(); } finally { g.fetch = fetch0; }
+    expect([...S.drafts.keys()]).toEqual(["31", "32", "33"]);
+    S.drafts.clear();
   });
 
   test("over another sheet (a board): that one stays, inert behind it, the preview after it; closed, #app stays inert while it shows; Go to session closes the layer first, then the route", async () => {

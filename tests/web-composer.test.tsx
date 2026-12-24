@@ -451,6 +451,42 @@ describe("drafts and the history", () => {
       expect([p.text().value, p.c.pastesOf("n2"), storage.getItem("piayn.draft.n1")]).toEqual(["", {}, kept]);
     }
   });
+  test("(Stage 13.2m) another tab's session took the words at this tab's home: they leave the box (a notice says so), only when that session's stored draft has them all; waiting ones too", async () => {
+    /** Another tab at the home does as takeNew: session `id` gets the stored words and pastes, "new" goes; then this tab's event. */
+    const taken = async (p: ReturnType<typeof page>, id: string, o: { pastes?: boolean; draft?: boolean } = {}) => {
+      const was = storage.getItem("piayn.draft.new")!, pastes = storage.getItem("piayn.pastes.new");
+      if (o.draft !== false) storage.setItem(`piayn.draft.${id}`, was);
+      if (pastes && o.pastes !== false) storage.setItem(`piayn.pastes.${id}`, pastes);
+      storage.removeItem("piayn.draft.new"); storage.removeItem("piayn.pastes.new");
+      await act(async () => { p.c.newTaken(was); });
+    };
+    const start = async () => { storage = new MemStorage(); document.body.replaceChildren(); const p = page(); await pasteIn(p, LONG); runTimers(); return p; };
+    let p = await start();
+    const words = p.text().value;
+    await taken(p, "7");
+    expect([p.text().value, p.c.pastesOf(null), said()]).toEqual(["", {}, [T("composer.draftMoved"), "info"]]);
+    runTimers();
+    expect([storage.getItem("piayn.draft.new"), storage.getItem("piayn.draft.7")]).toEqual([null, words]);
+    // kept: cleared or sent there (no session has them), the long paste not stored there, more typed here
+    for (const o of [{ draft: false }, { pastes: false }]) {
+      p = await start();
+      await taken(p, "7", o);
+      expect([p.text().value, p.c.pastesOf(null)]).toEqual([words, { 1: LONG }]);
+    }
+    p = await start();
+    await p.type(`${words} and more`);
+    await taken(p, "7");
+    expect([p.text().value, p.c.pastesOf(null)]).toEqual([`${words} and more`, { 1: LONG }]);
+    // waiting while a session with its own draft shows: that one's words stay, nothing comes back at the home
+    p = await start();
+    storage.setItem("piayn.draft.1", "mine");
+    open(p, "1");
+    expect(said()).toEqual(KEPT());
+    await taken(p, "7");
+    expect([p.text().value, said()[0]]).toEqual(["mine", ""]);
+    await pressNew(p, "8");
+    expect(p.text().value).toBe("");
+  });
   test("(Stage 13.1q) words on their way from the home do not go into a session made meanwhile too; a missing #id does not add the home's words to themselves, nor lose their paste", async () => {
     let made!: (id: string) => void;
     const p = page({ ensureSession: () => new Promise((r) => { made = r; }) });

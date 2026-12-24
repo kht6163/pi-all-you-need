@@ -5,7 +5,7 @@
 // show stay, inert behind it, its box moves after them (it shows above), and #app stays inert when it closes while one of
 // them still shows.
 import { createStore } from "zustand/vanilla";
-import { unsaved } from "../../core/chunk.ts";
+import { unsaved, unsavedAsk } from "../../core/chunk.ts";
 import { OPEN_MODALS } from "../../core/host-modal.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -53,6 +53,20 @@ export function forgetDrafts(id: string): void {
   for (const k of [...drafts.keys()]) if (k === id || parents.get(k) === id) { drafts.delete(k); parents.delete(k); }
 }
 unsaved.add(() => [...drafts.values()].some((v) => v.trim())); // (Stage 13.1i) a closed preview's too
+/**
+ * (Stage 13.2m) The words of a session deleted elsewhere (another tab, with its team's lead) go: the server says so. Not
+ * read from the lists: a subagent's, an archived one's or one past the list's cap is in none and still there. Any other
+ * answer (none in 5 s, an error, a proxy's 404) keeps them.
+ */
+export async function forgetGone(): Promise<void> {
+  await Promise.all([...drafts].filter(([, v]) => v.trim()).map(async ([id]) => {
+    try {
+      const r = await fetch(`/api/sessions/${id}/state`, { credentials: "same-origin", signal: AbortSignal.timeout(5000) });
+      if (r.status === 404 && (await r.json()).error === "no such session") forgetDrafts(id);
+    } catch { /* kept */ }
+  }));
+}
+unsavedAsk.add(forgetGone);
 const set = (p: Partial<PeekState>) => peekStore.setState(p);
 const get = () => peekStore.getState();
 

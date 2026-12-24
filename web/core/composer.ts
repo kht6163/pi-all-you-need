@@ -281,6 +281,26 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       c.autosize(); c.sync();
     },
     /**
+     * (Stage 13.2m) Another tab took the "new" draft `was` out of the storage (the page's "storage" event). Its session
+     * has the same words and pastes in its stored draft: this tab's copy goes, so they are not sent twice. In any other
+     * case (cleared there, more typed here, a copy cut short or not stored) this tab's stay.
+     */
+    newTaken(was: string) {
+      const el = box(), s = env.storage(), home = !sid() && !homeSend && !get().browsing && !!el && el.value === was;
+      if (!s || !was.trim() || (!home && newKept !== was)) return;
+      const mine = pastesOf(null), ids: string[] = [];
+      try { for (let i = 0; i < s.length; i++) { const id = /^piayn\.draft\.(\d+)$/.exec(s.key(i) ?? "")?.[1]; if (id) ids.push(id); } } catch { return; }
+      const has = (id: string) => { const p = readPastes(s, id); return readDraft(s, id) === was && Object.keys(keptPastes(mine, was)).every((n) => p[n] === mine[n]); };
+      if (!ids.some(has)) return;
+      pastes.set(null, {});
+      if (newKept === was) keptBack();
+      if (!home) return;
+      if (draftFor === null) { clear(draftTimer); draftFor = undefined; }
+      el!.value = "";
+      c.autosize(); c.sync();
+      c.notice(() => env.t("composer.draftMoved"), "info");
+    },
+    /**
      * (Stage 13.1h) The open session left for the home (web/core/page/sessions.ts sessionClosed; not a deleted one): the
      * no-session words that waited come back, the session's stay its draft. None waiting: its words stay in the box.
      */

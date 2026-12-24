@@ -2193,7 +2193,8 @@ session and kept in this browser's `localStorage`: a reload shows the typed text
 pastes and the uploaded attachments again (those whose file is still in the project and not sent yet); a file still
 uploading, or whose upload failed, has to be attached again. (Text typed with no session open moves into the session that
 opens next, unless that one has a draft of its own: then both stay, a notice says so, and the text is back in the box of
-the next session you make with New session, or when no session is open.)
+the next session you make with New session, or when no session is open. When another tab's session took the same text,
+it leaves this tab's box and a notice says so.)
 The draft also survives a failed send; a message sent while the first attachment is still creating the session
 waits for that session instead of creating a second one; removing a chip leaves the file in the project. A message may be
 attachments only. The agent gets the paths in a note (with the original names); images also as images when the

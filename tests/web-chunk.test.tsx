@@ -140,8 +140,10 @@ describe("Stage 11.9i (D593): the server's web bundle is not this tab's", () => 
         page.notice(""); // (Stage 13.1q) a message sent cleared it: the next check says it again
         await C.newWeb();
         expect([reloads(), said.length, said[1]]).toEqual([0, 2, said[0]!]);
-        C.unsaved.delete(more);
-        await C.newWeb();
+        // (Stage 13.2m) asked first: what is no longer there to lose goes, and the tab reloads
+        const ask = async () => { C.unsaved.delete(more); };
+        C.unsavedAsk.add(ask);
+        try { await C.newWeb(); } finally { C.unsavedAsk.delete(ask); }
         expect([reloads(), said.length]).toEqual([1, 2]);
       });
     } finally { C.unsaved.delete(more); box.remove(); }

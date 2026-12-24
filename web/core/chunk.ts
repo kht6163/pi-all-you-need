@@ -51,6 +51,8 @@ export function reloadPage(): void {
 /** (Stage 13.1i) What only this page's memory holds and no field on the screen shows (a closed sheet's words, an upload
  *  on its way): each `() => boolean`, added beside its store. */
 export const unsaved = new Set<() => boolean>();
+/** (Stage 13.2m) Asked right before `unsaved`: each lets go of what is no longer there to lose (a deleted session's words). */
+export const unsavedAsk = new Set<() => Promise<unknown>>();
 /** The fields whose words a reload keeps (the composer's, PiP's and an Ask card's drafts are stored) or that hold none (a search). */
 const KEPT = '#text, #pip-text, [data-ui-key^="ask-other-"], [type="search"], [role="combobox"]';
 /** A field the person edited -> its value before the first edit (React writes a controlled field's defaultValue too: no telling by that). */
@@ -83,6 +85,8 @@ async function askWeb(): Promise<void> {
   const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const web = me?.web;
   if (typeof web !== "string" || web === own || document.hidden) return;
+  if (unsavedInput()) await Promise.all([...unsavedAsk].map((f) => f()));
+  if (document.hidden) return;
   if (unsavedInput()) { staleTab(true); return; }
   try {
     if (sessionStorage.getItem("piayn.reloadFor") === web) { staleTab(); return; }
