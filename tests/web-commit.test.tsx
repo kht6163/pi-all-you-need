@@ -121,6 +121,7 @@ test("(Stage 13.2i) the refusals under another session's work name it: title, pr
     expect(one).not.toMatch(/[{}]|archived|보관|more|외 /);
     expect(two).toMatch(/archived|보관/); expect(two).toMatch(/2 more|외 2/);
   }
+  expect(commitErrorText("subagents_busy", "raw", { busy: 2 })).toMatch(/This session's subagents|이 세션의 서브에이전트/); // (13.2t)
 });
 
 describe("the rows and the band", () => {

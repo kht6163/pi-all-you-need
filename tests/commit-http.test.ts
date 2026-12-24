@@ -185,6 +185,12 @@ describe("POST /commit", () => {
     await until(kid, (st) => st.busy);
     await idle(o);
     expect((await commit(w, [{ path: "a.txt" }])).j.params).toEqual({ busy: 1, title: "The owner", project: w, archived: 0, more: 0 });
+    // (Stage 13.2t) the owner's own commit: its subagent, not "another session"; beside another one at work, that one
+    const mine = await commit(o, [{ path: "a.txt" }]);
+    expect([mine.status, mine.j.code, mine.j.params]).toEqual([409, "subagents_busy", { busy: 1 }]);
+    await work(w);
+    expect((await commit(o, [{ path: "a.txt" }])).j).toMatchObject({ code: "sessions_busy", params: { busy: 1, project: `repo${n}`, more: 0 } });
+    await stop(w);
     expect((await post(`/api/sessions/${kid}/abort`, {})).status).toBe(200);
     await until(o, (st) => !st.busy && (st.items ?? []).some((x: any) => x.type === "subagent-report" && !x.queued)); // (its report wakes the owner)
     await work(w);

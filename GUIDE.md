@@ -1707,7 +1707,7 @@ the author (the repository's `user.name` / `user.email`, or one you type, kept i
 edit. The server commits only those files with its own git, from a temporary index (your staged changes stay as they
 are): **no hooks run** (the sheet names the ones a `git commit` would have run: `pre-commit`, a
 `.pre-commit-config.yaml`; run them in a terminal or ask the agent) and **nothing is signed** — a repository with
-`commit.gpgSign` set is refused. Refused too while the session works, or another session in the same folder does (one of
+`commit.gpgSign` set is refused. Refused too while the session or a subagent of it works, or another session in the same folder does (one of
 another project too; the refusal names it), on a detached HEAD, during a merge or rebase, and for a subagent's or team member's session; if the files or HEAD changed
 since the sheet showed them, it asks again. The transcript gets a note the agent reads; **되돌리기** takes the last
 commit back (not once piayn pushed it). No switch: like a revert, it changes only the folder's own repository.

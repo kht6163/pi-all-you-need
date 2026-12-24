@@ -670,6 +670,7 @@
     "err.branch_in_use": "该分支已在另一个 worktree 中检出",
     "err.uncommitted_changes": "有 {count} 个文件有未提交的更改：请先提交或撤销",
     "err.sessions_busy": "在此文件夹中工作的另一个会话正在工作（{busy} 个）：请先停止它",
+    "err.subagents_busy": "此会话的子代理正在此文件夹中工作（{busy} 个）。请先停止它们",
     "err.sessions_in_folder": "有其他会话正在使用此工作树的文件夹：“{title}”（项目 {project}{archived, plural, =0 {} other {，已归档}}）{more, plural, =0 {} other {等另外 # 个}}。未做任何更改：请先删除这些会话",
     "err.sessions_unread": "无法确认是否有其他会话在此文件夹中工作，因此未做任何更改。请稍后重试",
     "err.fetch_no_remote": "此仓库没有可获取的远程",

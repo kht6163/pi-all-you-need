@@ -16,7 +16,7 @@
 // Before 11.9t: settleBranch, branchVerdict and the discard did not exist, every branch stayed. Run:
 //   bun run t tests/worktree-life.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
 import { claimPath, discardWorktree, dropClaim, newClaim, removeWorktree } from "../src/worktrees.ts";
@@ -197,12 +197,13 @@ describe("removeWorktree: the branches of what it removes", () => {
   // (Stage 13.2j) before: only the commits up to the HEAD (c2, or what the rebase had made) were kept
   const five = (at: string) => { hostGit(at, ["checkout", "-q", "--detach"]); return [1, 2, 3, 4, 5].map((i) => { writeFileSync(join(at, `c${i}.txt`), `${i}\n`); hostGit(at, ["add", "-A"]); hostGit(at, ["commit", "-q", "-m", `c${i}`]); return gitOut(at, ["rev-parse", "HEAD"]); }); };
   const held = (root: string, sha: string) => gitOut(root, ["for-each-ref", "--contains", sha, "--format=%(refname:short)", "refs/heads"]).split("\n").filter(Boolean);
-  for (const how of ["bisect", "bisect past its start", "rebase --merge", "rebase --apply", "merge"] as const) {
+  for (const how of ["bisect", "bisect past its start", "bisect with a bad one before its start", "rebase --merge", "rebase --apply", "merge"] as const) {
     test(`(D671) a detached HEAD in the middle of a ${how}: the commits it points to are kept too`, async () => {
       const root = fresh(), outer = outerAt(root, "30"), c = five(outer), tip = c[4]!;
       const fails = (args: string[]) => expect(() => hostGit(outer, args)).toThrow();
       if (how === "bisect") hostGit(outer, ["bisect", "start", tip, "main"]);
       else if (how === "bisect past its start") { hostGit(outer, ["checkout", "-q", c[0]!]); hostGit(outer, ["bisect", "start", tip, "main"]); }
+      else if (how === "bisect with a bad one before its start") hostGit(outer, ["bisect", "start", c[2]!, "main"]);
       else {
         writeFileSync(join(root, "c3.txt"), "other\n"); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "conflict"]);
         if (how === "merge") hostGit(outer, ["checkout", "-q", "--detach", "main"]);
@@ -212,7 +213,8 @@ describe("removeWorktree: the branches of what it removes", () => {
       const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/30" });
       expect(out.kept).toContain(`piayn/kept-${tip.slice(0, 12)}`);
       expect([existsSync(outer), gitOut(root, ["rev-parse", `piayn/kept-${tip.slice(0, 12)}`])]).toEqual([false, tip]);
-      if (how.startsWith("bisect")) expect(out.kept).toHaveLength(1); // (the HEAD's are among them)
+      if (how.startsWith("bisect")) expect(out.kept).toHaveLength(1); // (the HEAD's, and (13.2t) the bad one's, are among them)
+      if (how.startsWith("rebase")) expect(out.kept).toHaveLength(2); // (what the rebase made is in no other tip)
     });
   }
 
@@ -225,6 +227,39 @@ describe("removeWorktree: the branches of what it removes", () => {
       await expect(removeWorktree(failing, root, { path: outer, made: "piayn/31" })).rejects.toThrow(`no ${bad}`);
       expect([bad, existsSync(outer)]).toEqual([bad, true]);
     }
+  });
+
+  // (Stage 13.2t) before: look_failed at every try, the folder could not be removed in the app
+  test("(D671) an operation's file that is empty names no commit; one that cannot be read keeps the folder", async () => {
+    const root = fresh(), outer = outerAt(root, "34"), tip = five(outer)[4]!;
+    const at = (f: string) => gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", f]);
+    for (const f of ["BISECT_START", "MERGE_HEAD", "CHERRY_PICK_HEAD"]) writeFileSync(at(f), "");
+    chmodSync(at("MERGE_HEAD"), 0o000);
+    await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/34" })).rejects.toThrow("the read of MERGE_HEAD");
+    expect(existsSync(outer)).toBe(true);
+    chmodSync(at("MERGE_HEAD"), 0o644);
+    expect((await removeWorktree(host.runner, root, { path: outer, made: "piayn/34" })).kept).toEqual([`piayn/kept-${tip.slice(0, 12)}`]);
+    expect(existsSync(outer)).toBe(false);
+  });
+  test("(D671) a rebase in progress whose orig-head is empty: its commits are not known, the folder stays", async () => {
+    const root = fresh(), outer = outerAt(root, "36"); five(outer);
+    writeFileSync(join(root, "c3.txt"), "other\n"); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "conflict"]);
+    for (const how of ["merge", "apply"]) {
+      expect(() => hostGit(outer, ["rebase", `--${how}`, "main"])).toThrow();
+      const file = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", `rebase-${how}/orig-head`]), was = readFileSync(file);
+      writeFileSync(file, "");
+      await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/36" })).rejects.toThrow(`the read of rebase-${how}/orig-head`);
+      expect([existsSync(outer), branches(root).filter((b) => b.startsWith("piayn/kept-"))]).toEqual([true, []]);
+      writeFileSync(file, was);
+      hostGit(outer, ["rebase", "--abort"]);
+    }
+  });
+  for (const attr of ["* binary", "* -diff"]) test(`(D671) a repository whose .gitattributes say "${attr}": the operation's files are read all the same`, async () => {
+    const root = fresh();
+    writeFileSync(join(root, ".gitattributes"), `${attr}\n`); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "attributes"]);
+    const outer = outerAt(root, "35"), tip = five(outer)[4]!;
+    hostGit(outer, ["bisect", "start", tip, "main"]);
+    expect((await removeWorktree(host.runner, root, { path: outer, made: "piayn/35" })).kept).toEqual([`piayn/kept-${tip.slice(0, 12)}`]);
   });
 
   test("(Stage 13.2j) discardWorktree: a branch with a commit of its own (a setup command's) stays, one without goes", async () => {

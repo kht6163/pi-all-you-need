@@ -669,6 +669,7 @@
     "err.branch_in_use": "そのブランチは別の worktree でチェックアウトされています",
     "err.uncommitted_changes": "未コミットの変更があるファイルが {count} 個あります: 先にコミットするか元に戻してください",
     "err.sessions_busy": "このフォルダで作業する別のセッションが作業中です ({busy} 個): 先に停止してください",
+    "err.subagents_busy": "このセッションのサブエージェントがこのフォルダで作業中です（{busy} 個）。先に停止してください",
     "err.sessions_in_folder": "このワークツリーのフォルダを使う別のセッションがあります：「{title}」（プロジェクト {project}{archived, plural, =0 {} other {、アーカイブ済み}}）{more, plural, =0 {} other {ほか # 件}}。何も変更していません。先にそのセッションを削除してください",
     "err.sessions_unread": "このフォルダで作業している別のセッションがあるか確認できなかったため、何も変更していません。しばらくしてからもう一度お試しください",
     "err.fetch_no_remote": "このリポジトリには取得するリモートがありません",

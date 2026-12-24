@@ -9,7 +9,8 @@
  * - POST {action: "commit", paths, message, head, tree, acks?, author?} -> 200 {ok, commit: {sha, short, branch, subject,
  *   files}, indexStale?}; POST {action: "undo", sha} -> 200 {ok, undone: {sha, branch}}. Both under the session lock,
  *   refused while the session works (409 session_busy) or another session working in the same folder does (409
- *   sessions_busy {busy, title, project, archived, more}: src/live-folders.ts namedWorkers), as the revert
+ *   sessions_busy {busy, title, project, archived, more}: src/live-folders.ts namedWorkers; (Stage 13.2t) only its
+ *   own subagents: 409 subagents_busy {busy}), as the revert
  *   (src/features/changes.ts); (Stage 13.2i) of any project (one opened in a session's worktree folder, and that session
  *   seen from it). An idle one holds nothing back (the folder stays), nor one that cannot be read (only logged). Each leaves a transcript entry (piayn.commit) whose
  *   model message tells the agent, and a log line with the peer's address; the commit is the session's LastCommitDoc
@@ -93,7 +94,8 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
     const busy: string[] = [];
     for (const [x, c] of convs) if (await sessionOccupied(c)) busy.push(x);
     if (!busy.length) return;
-    const n = await namedWorkers(agent, projects, busy);
+    const n = await namedWorkers(agent, projects, busy, undefined, cid);
+    if (n.own) throw refuse(ChangesError, "subagents_busy", "this session's subagents are working in this folder: stop them first", { status: 409, params: { busy: busy.length } });
     const named = n.named ?? { title: `#${busy[0]}`, project: "?", archived: 0 as const, more: busy.length - 1 };
     throw refuse(ChangesError, "sessions_busy", `another session working in this folder is busy (${workerText(named)}): stop it first`, { status: 409, params: { busy: n.count || busy.length, ...named } });
   };

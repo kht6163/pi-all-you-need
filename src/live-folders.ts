@@ -119,9 +119,10 @@ export type NamedWorker = { title: string; project: string; archived: 0 | 1; mor
 /**
  * (Stage 13.2i) The sessions `ids` as a person finds them: a hidden one (a subagent, a workflow node) is its owner's work,
  * counted and named as the owner — itself when the owner is deleted (the cleanup sheet lists it, "Without their parent").
- * `except`: that session's own and its linked ones' are left out.
+ * `except`: that session's own and its linked ones' are left out. (Stage 13.2t) `self`: the session that asks; its hidden
+ * ones are left out beside another session's, and with nothing else `own` says so (nobody else to name).
  */
-export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "lookupFor">, ids: readonly string[], except?: string): Promise<{ count: number; named?: NamedWorker; unread: Unread[] }> {
+export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "lookupFor">, ids: readonly string[], except?: string, self?: string): Promise<{ count: number; own?: true; named?: NamedWorker; unread: Unread[] }> {
   const read = (id: string): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context);
   const shown = new Map<string, any>(), unread: Unread[] = [];
   for (const id of ids) {
@@ -131,6 +132,10 @@ export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "l
       const pm = parent && hiddenLink(m.parent) ? await read(parent) : undefined;
       if (pm?.createdAt && !pm.deletedAt) shown.set(parent!, pm); else shown.set(id, m);
     } catch (e: any) { unread.push({ id, what: "meta", why: errLine(e, 200) }); }
+  }
+  if (self !== undefined && shown.has(self)) {
+    if (shown.size === 1 && !unread.length) return { count: 1, own: true, unread };
+    if (shown.size > 1) shown.delete(self);
   }
   const first = [...shown][0];
   if (!first) return { count: 0, unread };

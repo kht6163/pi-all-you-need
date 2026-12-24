@@ -672,6 +672,7 @@
     "err.branch_in_use": "That branch is checked out in another worktree",
     "err.uncommitted_changes": "{count} file(s) have uncommitted changes: commit or undo them first",
     "err.sessions_busy": "Another session working in this folder is busy ({busy}): stop it first",
+    "err.subagents_busy": "This session's subagents are working in this folder ({busy}). Stop them first",
     "err.sessions_in_folder": "Another session uses this worktree's folder: “{title}” (project {project}{archived, plural, =0 {} other {, archived}}){more, plural, =0 {} other { and # more}}. Nothing was changed: delete what uses it first",
     "err.sessions_unread": "Could not check whether another session works in this folder, so nothing was changed. Try again in a moment",
     "err.fetch_no_remote": "This repository has no remote to fetch from",

@@ -234,7 +234,8 @@ const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/ori
 /**
  * The commits the operations in progress in the worktree at `path` name. The files are read with git (`diff --no-index`,
  * as src/changes.ts reads a new file): rev-parse does not read rebase-merge/orig-head, and the backend's fs reads inside
- * the project's folder only, where a repository's git folder need not be.
+ * the project's folder only, where a repository's git folder need not be. `--text`: a repository's .gitattributes
+ * (`* binary`) would leave the content out.
  */
 async function inProgress(r: WtBackend, root: string, path: string): Promise<{ tips: string[] } | { what: string; res: { stderr: string; stdout: string; code: number | null } }> {
   const refs = await git(r, root, ["-C", path, "for-each-ref", "--format=%(objectname)", "refs/bisect"]);
@@ -247,8 +248,11 @@ async function inProgress(r: WtBackend, root: string, path: string): Promise<{ t
   for (const [i, name] of IN_PROGRESS.entries()) {
     const file = P.resolve(path, files[i]!);
     if (await r.pathKind(file).catch(() => "other") === "missing") continue;
-    const res = await git(r, root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", file]);
+    const res = await git(r, root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--", "/dev/null", file]);
     const lines = res.stdout.split("\n");
+    // (Stage 13.2t) an empty file names no commit: git read it (exit 1; 128 when it cannot) and says a new file, no content;
+    // a rebase's orig-head is never empty: which commits it was to take is then not known, the folder stays (below)
+    if (!name.endsWith("/orig-head") && res.code === 1 && lines[1]?.startsWith("new file mode ") && !lines.some((l) => /^(?:@@|\+\+\+|Binary files) /.test(l))) continue;
     const said = lines.slice(lines.findIndex((l) => l.startsWith("@@")) + 1).filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim());
     const shas = said.filter((l) => SHA.test(l));
     // (a bisect started on a branch names the branch: its commits are the branch's)
@@ -262,8 +266,8 @@ async function inProgress(r: WtBackend, root: string, path: string): Promise<{ t
  * (Stage 13.1c, D671) Before the worktree at `path` goes: when its HEAD is detached and has commits no branch,
  * remote-tracking branch or tag has, a new branch piayn/kept-<the commit's first 12 digits> on it (never a session's
  * piayn/<id>); (Stage 13.2j) so do the commits an operation in progress there names (inProgress: a bisect's or a stopped
- * rebase's HEAD is not the work's end), those first — the HEAD's are often among them. `kept`: the names; `unknown`:
- * not looked at or not made — the folder must stay.
+ * rebase's HEAD is not the work's end); (Stage 13.2t) one that is an ancestor of another gets no branch of its own.
+ * `kept`: the names; `unknown`: not looked at or not made — the folder must stay.
  */
 async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ kept: string[] } | { unknown: string }> {
   const sym = await git(r, root, ["-C", path, "symbolic-ref", "-q", "HEAD"]);
@@ -276,10 +280,19 @@ async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ 
   const op = await inProgress(r, root, path);
   if ("what" in op) return no(op.what, op.res);
   const kept: string[] = [];
+  let own: string[] = [];
   for (const sha of new Set([...op.tips, tip])) {
     const count = await git(r, root, ["rev-list", "--count", sha, "--not", "--branches", "--remotes", "--tags"]);
     if (count.code !== 0 || !/^\d+$/.test(count.stdout.trim())) return no("the look for commits on no branch", count);
-    if (Number(count.stdout.trim()) === 0) continue;
+    if (Number(count.stdout.trim()) > 0) own.push(sha);
+  }
+  if (own.length > 1) {
+    const ends = await git(r, root, ["merge-base", "--independent", ...own]);
+    const left = ends.stdout.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (ends.code !== 0 || !left.length || !left.every((x) => own.includes(x))) return no("the look for the last commits", ends);
+    own = left;
+  }
+  for (const sha of own) {
     const name = `piayn/kept-${sha.slice(0, 12)}`;
     const made = await git(r, root, ["update-ref", `refs/heads/${name}`, sha, ""]); // ("": it must not exist)
     if (made.code !== 0) return no(`making the branch ${name} for the commits on no branch`, made);
