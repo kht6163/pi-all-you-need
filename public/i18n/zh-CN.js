@@ -1237,6 +1237,7 @@
     "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
     "composer.busyInterrupt": "运行中 · 发送后将立即停止当前任务再发送",
     "composer.pasteHint": "粘贴的长文本会以全文替换 [Pasted #…] 占位符后发送",
+    "composer.draftKept": "你正在写的内容已保留，打开新会话时会再次出现。",
     "composer.pasteNotKept": "浏览器空间不足，粘贴的文本在刷新后会丢失",
     "chat.showMore": "展开",
     "chat.showLess": "收起",

@@ -19,9 +19,10 @@ document.body.append(app);
 const rec = {
   overlays: [] as [string, () => void, Record<string, number>][], aux: [] as [string, any][], opened: [] as string[], closedAux: [] as string[],
   stack: [] as string[], occasions: [] as string[], focused: [] as unknown[], copied: [] as string[], full: false, h: null as any,
+  forget: null as null | ((id: string) => void),
 };
 const V: Record<string, any> = {
-  on: () => {},
+  on: (name: string, fn: (id: string) => void) => { if (name === "sessionForget") rec.forget = fn; },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => rec.overlays.push([name, o.close, o.closeOn]),
   auxStream: (kind: string, h: any) => rec.aux.push([kind, h]),
   openAux: (kind: string, id: string) => {
@@ -289,6 +290,26 @@ describe("the preview (web/features/peek)", () => {
     expect([$("peek-line").textContent, ta.value, posts.at(-1)![1].whenBusy]).toEqual([T("send.failed", { error: "nope" }), "bad", "steer"]);
     await act(async () => { S.peekClose(false); });
     expect(unsavedInput()).toBe(true);
+    // (Stage 13.1q) the session deleted: its words go; a subagent's with the session it came from; one found gone too
+    const write = async (id: string, last?: unknown) => {
+      await act(async () => { S.peekOpen(id); });
+      if (last) await act(async () => { handlers().state(last, handle()); });
+      await act(async () => { S.setText("words"); });
+    };
+    await act(async () => { rec.forget!("15"); });
+    expect(unsavedInput()).toBe(true);
+    await act(async () => { rec.forget!("16"); });
+    expect(unsavedInput()).toBe(false);
+    await write("17", { items: [], subagentOf: { sessionId: "3", name: "a" } });
+    await act(async () => { S.peekClose(false); });
+    expect(unsavedInput()).toBe(true);
+    await act(async () => { rec.forget!("3"); });
+    expect([unsavedInput(), S.drafts.size]).toEqual([false, 0]);
+    await write("18");
+    await act(async () => { handlers().closed(handle(), "gone"); });
+    expect(S.drafts.size).toBe(0);
+    await act(async () => { S.peekClose(false); });
+    expect(unsavedInput()).toBe(false);
   });
 
   test("over another sheet (a board): that one stays, inert behind it, the preview after it; closed, #app stays inert while it shows; Go to session closes the layer first, then the route", async () => {

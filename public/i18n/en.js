@@ -1239,6 +1239,7 @@
     "composer.busyFollowUp": "Working · a message now runs when this one ends",
     "composer.busyInterrupt": "Working · a message now stops the work, then goes",
     "composer.pasteHint": "Pasted text goes out in full where its [Pasted #…] placeholder is",
+    "composer.draftKept": "What you were writing is kept. It comes back when you open a new session.",
     "composer.pasteNotKept": "This browser has no room to keep the pasted text after a reload",
     "chat.showMore": "Show more",
     "chat.showLess": "Show less",

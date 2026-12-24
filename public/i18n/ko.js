@@ -1259,6 +1259,7 @@
     "composer.busyFollowUp": "실행 중 · 보내면 끝난 뒤 전달돼요",
     "composer.busyInterrupt": "실행 중 · 보내면 작업을 멈추고 바로 보내요",
     "composer.pasteHint": "붙여 넣은 긴 글은 [Pasted #…] 자리에 원문 그대로 들어가 전송돼요",
+    "composer.draftKept": "쓰던 글은 남겨 뒀어요. 새 세션을 열면 다시 나와요.",
     "composer.pasteNotKept": "이 브라우저에 공간이 없어 붙여 넣은 글은 새로고침하면 사라져요",
     "chat.showMore": "더 보기",
     "chat.showLess": "접기",

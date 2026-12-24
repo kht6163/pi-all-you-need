@@ -7,6 +7,7 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { pageComposerOf } from "../../core/composer.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
@@ -190,6 +191,7 @@ async function make(pid: string, opts?: WtOpts, before?: () => void): Promise<st
   page.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
   page.setDrawer(false);
   page.openSessionAs(String(r.id), t("session.new"));
+  pageComposerOf()?.takeNew(String(r.id)); // (Stage 13.1q) the words that waited for a new session
   madeNotes(r);
   void page.refreshSessions();
   if (!matchMedia("(max-width: 899px)").matches) $("text")?.focus(); // (app.js mobile)

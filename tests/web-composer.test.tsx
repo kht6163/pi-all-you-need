@@ -17,6 +17,9 @@ const { act, render } = W;
 const { stores } = await import("../web/core/store.ts");
 const C = await import("../web/core/composer.ts");
 const { SEND_IDS_KEY, sendFingerprint } = await import("../web/lib/send-id.ts");
+const { setPage } = await import("../web/core/page-ref.ts");
+const { setApi } = await import("../web/core/api.ts");
+const { newSession } = await import("../web/features/new-session/model.ts");
 const { ComposerBox, EscHint, NoticeLine, SendStop } = await import("../web/features/composer/Composer.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
@@ -419,6 +422,57 @@ describe("drafts and the history", () => {
     expect([p.text().value, p.c.pastesOf("s2"), p.c.pastesOf(null), storage.getItem("piayn.draft.s2"), storage.getItem("piayn.draft.new")]).toEqual([kept, { 1: LONG }, {}, kept, null]);
   });
 
+  const KEPT = () => [T("composer.draftKept"), "info"];
+  const said = () => { const n = stores().composer.getState().notice, m = n.msg as unknown; return [typeof m === "function" ? m() : m, n.kind]; };
+  /** The person's New session (web/features/new-session): the server makes `id`, the page opens it. */
+  const pressNew = async (p: ReturnType<typeof page>, id: string) => {
+    setApi((async () => ({ id })) as never);
+    setPage({ leaveSettings() {}, closeProjectMenu() {}, emit() {}, setDrawer() {}, refreshSessions: async () => {}, currentSession: () => stores().session.getState().sid, currentProjectId: () => "", notice: p.c.notice, sessionProjects: {}, openSessionAs: (x: string) => open(p, x) });
+    try { await act(async () => { expect(await newSession("p1")).toBe(id); }); } finally { setPage(null); }
+  };
+  test("(Stage 13.1q) words that wait (said when they are kept) come into the session New session makes, their long paste too, a reload between or not; the one it was pressed in keeps its own; the next one is empty; no other session takes them", async () => {
+    for (const reload of [false, true]) {
+      storage = new MemStorage();
+      let p = page();
+      storage.setItem("piayn.draft.s1", "mine");
+      await pasteIn(p, LONG);
+      const kept = p.text().value;
+      open(p, "s1");
+      expect(said()).toEqual(KEPT());
+      if (reload) { document.body.replaceChildren(); p = page(); open(p, "s1"); }
+      open(p, "s2"); // (an empty one that was there, a fork: not theirs)
+      expect([p.text().value, storage.getItem("piayn.draft.new")]).toEqual(["", kept]);
+      open(p, "s1");
+      await p.type("mine, more");
+      await pressNew(p, "n1");
+      expect([p.text().value, p.c.pastesOf("n1"), storage.getItem("piayn.draft.n1"), JSON.parse(storage.getItem("piayn.pastes.n1")!)]).toEqual([kept, { 1: LONG }, kept, { 1: LONG }]);
+      expect([storage.getItem("piayn.draft.new"), storage.getItem("piayn.pastes.new"), storage.getItem("piayn.draft.s1"), said()[0]]).toEqual([null, null, "mine, more", ""]);
+      await pressNew(p, "n2");
+      expect([p.text().value, p.c.pastesOf("n2"), storage.getItem("piayn.draft.n1")]).toEqual(["", {}, kept]);
+    }
+  });
+  test("(Stage 13.1q) words on their way from the home do not go into a session made meanwhile too; a missing #id does not add the home's words to themselves, nor lose their paste", async () => {
+    let made!: (id: string) => void;
+    const p = page({ ensureSession: () => new Promise((r) => { made = r; }) });
+    storage.setItem("piayn.draft.s1", "mine");
+    await p.type("go");
+    await act(async () => { p.form.requestSubmit(); });
+    open(p, "s1");
+    await pressNew(p, "n1");
+    expect(p.text().value).toBe("");
+    await act(async () => { made("s1"); });
+    await p.settle();
+    expect([sent().map(([, b]) => b.text), storage.getItem("piayn.draft.new"), storage.getItem("piayn.draft.n1")]).toEqual([["go"], null, null]);
+    // signed out at the home, the address edited to a session that is not there: signed in, the refresh drops it
+    act(() => { stores().session.setState({ sid: null }); p.c.closed(); });
+    await pasteIn(p, LONG);
+    runTimers();
+    const words = p.text().value;
+    act(() => { stores().session.setState({ sid: "999" }); });
+    act(() => { stores().session.setState({ sid: null }); p.c.missing("999"); });
+    expect([p.text().value, storage.getItem("piayn.draft.new"), p.c.pastesOf(null)]).toEqual([words, words, { 1: LONG }]);
+  });
+
   test("(Stage 13.1h) the session written in is deleted and another with a draft opens by itself: both stay; words kept already join them, their pastes renumbered; nothing waiting: a left session's words stay in the box as before", async () => {
     const p = page();
     storage.setItem("piayn.draft.s2", "two's"); storage.setItem("piayn.draft.s3", "three's");
@@ -428,6 +482,7 @@ describe("drafts and the history", () => {
     remove(p, "s1");
     open(p, "s2");
     expect([p.text().value, storage.getItem("piayn.draft.s2"), storage.getItem("piayn.draft.new"), p.c.pastesOf(null)]).toEqual(["two's", "two's", one, { 1: LONG }]);
+    expect(said()).toEqual(KEPT()); // (Stage 13.1q)
     await p.type("");
     await pasteIn(p, `${LONG}\ntwo`);
     remove(p, "s2");
@@ -469,8 +524,10 @@ describe("drafts and the history", () => {
     await p.type("again");
     await act(async () => { p.form.requestSubmit(); });
     open(p, "s2");
+    act(() => { p.c.notice(""); });
     await act(async () => { made("s2"); });
     await p.settle();
+    expect(said()).toEqual(KEPT()); // (Stage 13.1q) not sent: said
     expect([sent().length, p.text().value, storage.getItem("piayn.draft.new")]).toEqual([1, "two's", "again"]);
   });
 

@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, serverSteps, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, newSession, postFromPage, serverSteps, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
@@ -169,6 +169,41 @@ export default [
         g.open();
         rmSync(tmp, { recursive: true, force: true });
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
+      }
+    },
+  },
+  {
+    // (Stage 13.1q) the words' whole way in a real browser: a real paste event, a row's click, New session's click.
+    name: "home (Stage 13.1q): words and a long paste written at the home wait when a session with its own draft is opened (a notice says so), and come into the next New session; the one after is empty",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await laterSession(ctx), made: string[] = [];
+      const BOX = `document.getElementById("text").value`, stored = (k: string) => `localStorage.getItem(${JSON.stringify(k)})`;
+      try {
+        await page.eval(setValue("#text", "A's own"));
+        await page.until(`${stored(`piayn.draft.${a}`)} === "A's own"`, "A's draft stored");
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await page.until(`document.documentElement.dataset.view === "empty"`, "the home", 15_000);
+        await page.eval(setValue("#text", "home words "));
+        await page.eval(`(() => { const t = document.getElementById("text"), d = new DataTransfer(); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+          d.setData("text/plain", Array.from({ length: 300 }, (_, i) => "line " + i).join("\\n")); t.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+        const words = await page.eval<string>(BOX);
+        expect(words).toMatch(/^home words \[Pasted #1: 300 /);
+        await page.until(`${stored("piayn.draft.new")} === ${JSON.stringify(words)}`, "the home's words stored");
+        await page.eval(`document.querySelector('#sessions .s-row[data-id="${a}"] .session').click()`);
+        await page.until(`__piayn.current === ${JSON.stringify(a)} && ${BOX} === "A's own"`, "A with its own draft");
+        const says = JSON.stringify(await tr(page, "composer.draftKept"));
+        expect(await page.eval<boolean>(`document.getElementById("notice").textContent.includes(${says})`)).toBe(true);
+        made.push(await newSession(ctx));
+        expect(await page.eval<unknown[]>(`[${BOX}, JSON.parse(${stored(`piayn.pastes.${made[0]}`)})[1].split("\\n").length, ${stored("piayn.draft.new")}, ${stored(`piayn.draft.${a}`)}, document.getElementById("notice").textContent.includes(${says})]`))
+          .toEqual([words, 300, null, "A's own", false]);
+        made.push(await newSession(ctx));
+        expect(await page.eval<string>(BOX)).toBe("");
+      } finally {
+        // (the drafts of the step's sessions go: the open one's box is empty)
+        await page.eval(`(() => { for (const id of ${JSON.stringify([a, "new", ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
+        if (!made[1]) await page.eval(setValue("#text", ""));
       }
     },
   },

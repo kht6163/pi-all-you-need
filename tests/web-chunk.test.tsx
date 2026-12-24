@@ -2,7 +2,7 @@
 // bundle pruned since) is not an error: the notice line says "a new version" with a Reload button, once; a part in a
 // lazy chunk (web/core/lazy-part.tsx) draws nothing until its chunk is there. Run: bun test tests/web-chunk.test.tsx
 import { describe, expect, test } from "bun:test";
-import { setPage } from "../web/core/page-ref.ts";
+import { page, setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -15,7 +15,8 @@ type Said = [string, string | undefined, string];
 /** Runs `f` with a page whose notice() is recorded. */
 async function withNotice(f: (said: Said[]) => Promise<void>): Promise<void> {
   const said: Said[] = [];
-  setPage({ notice: (msg: () => string, kind?: string, action?: { label: () => string; run: () => void }) => { said.push([msg(), kind, action ? action.label() : ""]); } });
+  const p = { noticeMsg: "" as unknown, notice: (msg: "" | (() => string), kind?: string, action?: { label: () => string; run: () => void }) => { p.noticeMsg = msg; if (msg) said.push([msg(), kind, action ? action.label() : ""]); } };
+  setPage(p);
   C.resetStaleTab();
   try { await f(said); } finally { setPage(null); C.resetStaleTab(); }
 }
@@ -135,10 +136,13 @@ describe("Stage 11.9i (D593): the server's web bundle is not this tab's", () => 
         type("#mine", "a title"); // (as it was)
         C.unsaved.add(more);
         await C.newWeb();
-        expect([reloads(), said.length]).toEqual([0, 1]);
+        expect([reloads(), said.length]).toEqual([0, 1]); // (it shows: left as it is)
+        page.notice(""); // (Stage 13.1q) a message sent cleared it: the next check says it again
+        await C.newWeb();
+        expect([reloads(), said.length, said[1]]).toEqual([0, 2, said[0]!]);
         C.unsaved.delete(more);
         await C.newWeb();
-        expect([reloads(), said.length]).toEqual([1, 1]);
+        expect([reloads(), said.length]).toEqual([1, 2]);
       });
     } finally { C.unsaved.delete(more); box.remove(); }
   });

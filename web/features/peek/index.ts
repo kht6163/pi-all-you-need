@@ -7,13 +7,14 @@
 // back to the link. Over another sheet (a board) it is one layer more (store.ts).
 // The first chunk has this, store.ts and Host.tsx (the sheet's frame, always in the page: #peek hidden); what it shows
 // (Body.tsx) is a lazy chunk. Registered: the overlay's occasions (orders ending in 9, as before), the aux kind "peek",
-// the page's click delegate; window.__piayn.peekOpen (exposed). The sheet is a part of place "layers" (Stage 8.9h, D438).
+// sessionForget 79 (Stage 13.1q), the page's click delegate; window.__piayn.peekOpen (exposed). The sheet is a part of place "layers" (Stage 8.9h, D438).
 import { overlay } from "../../core/layers.ts";
+import { onForget } from "../../core/lifecycle.ts";
 import { part } from "../../core/places.tsx";
 import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
 import { PeekSheet } from "./Host.tsx";
-import { linkClick, onClosed, onConn, onState, peekClose, peekOpen, peekStore } from "./store.ts";
+import { forgetDrafts, linkClick, onClosed, onConn, onState, peekClose, peekOpen, peekStore } from "./store.ts";
 
 part("layers", PeekSheet, { order: 90 }); // (the layers' order: the sheets' old import order, 10 apart)
 expose("peek", { store: peekStore, open: peekOpen });
@@ -22,4 +23,5 @@ if (page.has("on")) {
   overlay("peek", () => peekClose(false), { login: 49, hashchange: 49, "open:overlay": 49, "open:launcher": 49, "open:settings": 49, settings: 59 });
   page.auxStream("peek", { state: onState, open: () => onConn(""), down: () => onConn("reconnecting"), closed: onClosed });
   document.addEventListener("click", linkClick);
+  onForget(79, forgetDrafts);
 }

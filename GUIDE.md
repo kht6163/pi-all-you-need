@@ -1767,8 +1767,10 @@ model name under the status opens the models tab.
 - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
   the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
   When supervised (`serve`'s default; `/api/me` `supervised`) a **서버 다시 시작** card: after a confirmation it calls
-  `POST /api/restart`, waits for a new process (`/api/me` `boot` changes; 60 s at most) and reloads that page (other
-  open tabs and devices only reconnect; reload them by hand). An **정보** (About) card shows piayn's version, the git
+  `POST /api/restart`, waits for a new process (`/api/me` `boot` changes; 60 s at most) and reloads that page. Other
+  open tabs and devices reconnect and, when the web code changed, reload by themselves (a hidden tab once it shows);
+  one with input a reload would lose (a preview's message, a commit message, an upload) shows a notice with a Reload
+  button instead, until that input is gone. An **정보** (About) card shows piayn's version, the git
   commit and Bun's version (`GET /api/version`).
 
 **Nothing configured**: the UI opens settings > providers on load (the URL is replaced, so Back never lands on a view
@@ -2176,7 +2178,8 @@ page (a drop outside the composer never opens the file). Each file is uploaded a
 업로드 중 N% / the size and a server thumbnail for images, or the error (by its code, in the UI language) with 다시 시도
 (network, busy) and 첨부 빼기. Send is disabled while an upload runs or one failed. The draft (attachments and the typed text) is per
 session (in memory: a reload drops it, the files stay; text typed with no session open moves into the session that
-opens next, unless that one has a draft of its own: then both stay, and the text is back in the box when no session is open)
+opens next, unless that one has a draft of its own: then both stay, a notice says so, and the text is back in the box of
+the next session you make with New session, or when no session is open)
 and survives a failed send; a message sent while the first attachment is still creating the session
 waits for that session instead of creating a second one; removing a chip leaves the file in the project. A message may be
 attachments only. The agent gets the paths in a note (with the original names); images also as images when the

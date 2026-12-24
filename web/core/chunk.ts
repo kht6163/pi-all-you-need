@@ -13,11 +13,12 @@ import { page } from "./page-ref.ts";
 
 let told = false;
 
-/** Says once that this tab is older than the server's code (the notice line, a Reload button). */
-export function staleTab(): void {
-  if (told) return;
+const newVersion = () => t("settings.newVersion");
+/** Says once that this tab is older than the server's code (the notice line, a Reload button); `again`: each time it does not show. */
+export function staleTab(again = false): void {
+  if (again ? page.noticeMsg === newVersion : told) return;
   told = true;
-  page.notice(() => t("settings.newVersion"), "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
+  page.notice(newVersion, "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
 }
 
 /**
@@ -70,7 +71,8 @@ export function unsavedInput(): boolean {
  * same bundle in this tab (the server still serves the old one): the notice instead, no loop. An answer that is not a
  * 200 with JSON naming `web` (no bundle; a server still starting, CB2d's 503) compares nothing and marks nothing: the
  * next reconnect asks again. One question at a time (reconnects close together share it). (Stage 13.1i) With input a
- * reload would lose (unsavedInput): the notice instead, nothing marked — a later check without any reloads.
+ * reload would lose (unsavedInput): the notice instead, nothing marked — a later check without any reloads, one with
+ * some says it again when it was cleared meanwhile (Stage 13.1q: a message sent clears the line).
  */
 export function newWeb(): Promise<void> {
   return (asking ??= askWeb().finally(() => { asking = null; }));
@@ -81,7 +83,7 @@ async function askWeb(): Promise<void> {
   const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const web = me?.web;
   if (typeof web !== "string" || web === own || document.hidden) return;
-  if (unsavedInput()) { staleTab(); return; }
+  if (unsavedInput()) { staleTab(true); return; }
   try {
     if (sessionStorage.getItem("piayn.reloadFor") === web) { staleTab(); return; }
     sessionStorage.setItem("piayn.reloadFor", web);

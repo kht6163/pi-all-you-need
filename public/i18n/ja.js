@@ -1236,6 +1236,7 @@
     "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
     "composer.busyInterrupt": "作業中 · 送信すると作業を止めてすぐ送ります",
     "composer.pasteHint": "貼り付けた長いテキストは [Pasted #…] の位置に全文が入って送信されます",
+    "composer.draftKept": "書いていた文章は残してあります。新しいセッションを開くと戻ります。",
     "composer.pasteNotKept": "ブラウザーに空きがないため、貼り付けたテキストは再読み込みで消えます",
     "chat.showMore": "もっと見る",
     "chat.showLess": "折りたたむ",

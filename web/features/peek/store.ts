@@ -46,6 +46,12 @@ const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "
 export const peekStore = createStore<PeekState>(() => initial());
 /** session id -> the box's unsent words (this page). */
 export const drafts = new Map<string, string>();
+/** (Stage 13.1q) A subagent's session -> the one it came from (deleted with it), for the drafts above. */
+const parents = new Map<string, string>();
+/** Session `id` deleted: its words go, its subagents' too (a reload does not wait for them). */
+export function forgetDrafts(id: string): void {
+  for (const k of [...drafts.keys()]) if (k === id || parents.get(k) === id) { drafts.delete(k); parents.delete(k); }
+}
 unsaved.add(() => [...drafts.values()].some((v) => v.trim())); // (Stage 13.1i) a closed preview's too
 const set = (p: Partial<PeekState>) => peekStore.setState(p);
 const get = () => peekStore.getState();
@@ -117,6 +123,7 @@ export function onConn(k: string): void { if (get().open) set({ conn: k }); }
 export function onClosed(h: Aux, why: string): void {
   const s = get();
   if (!s.open || h !== s.h) return;
+  if (why === "gone") forgetDrafts(s.id);
   set({ h: null, conn: "", ...(why === "gone" ? { gone: true } : {}) });
 }
 
@@ -125,6 +132,8 @@ export function setText(v: string): void {
   const s = get();
   if (!s.open) return;
   drafts.set(s.id, v);
+  const up = s.last?.subagentOf?.sessionId;
+  if (up) parents.set(s.id, String(up));
   set({ text: v });
   let st: Storage | null = null;
   try { st = localStorage; } catch {}
