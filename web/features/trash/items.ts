@@ -45,7 +45,7 @@ export function daysLeft(it: TrashItem, now = Date.now()): number | null {
 /** (Stage 13.2k) The server's reasons a worktree was not removed (src/deleted-doc.ts LeftWhy); one it does not know: failed. */
 const WHY_KEY: Record<string, string> = {
   in_use: "trash.why.in_use", nested: "trash.why.nested", offline: "trash.why.offline", unread: "trash.why.unread",
-  no_project: "trash.why.no_project", failed: "trash.why.failed",
+  no_project: "trash.why.no_project", failed: "trash.why.failed", project: "trash.why.project",
 };
 /** "A worktree was not removed: why, why" ("" for none). */
 export function leftText(left: unknown, t: (key: string, params?: Record<string, unknown>) => string): string {

@@ -718,6 +718,19 @@ describe("a remote project", () => {
     const ids: string[] = [];
     for (let i = 0; i < 2; i++) { const r = await c.post("/api/sessions", { projectId: p2, worktree: true }); expect(r.status).toBe(201); ids.push(String(r.j.id)); }
     expect((await c.post(`/api/sessions/${ids[1]}/delete`, {})).status).toBe(200);
+    // (Stage 13.3a, D674) a worktree there that is another project's folder stays when its session's project goes, and when
+    // that project goes with its own session (its window says the folder stays)
+    const dir3 = join(rhome, "used-there");
+    mkdirSync(dir3);
+    git(dir3, "init", "-q");
+    git(dir3, "commit", "-q", "--allow-empty", "-m", "init");
+    const p4 = (await c.post("/api/projects", { host: hostId, path: dir3 })).j.id, o4 = await c.post("/api/sessions", { projectId: p4, worktree: true });
+    expect(o4.status).toBe(201);
+    const wt4 = join(dir3, ".piayn", "worktrees", String(o4.j.id)), p5 = (await c.post("/api/projects", { host: hostId, path: wt4 })).j.id, u4 = await c.post("/api/sessions", { projectId: p5 });
+    expect(u4.status).toBe(201);
+    expect([(await c.post(`/api/projects/${p4}/remove`, { sessions: "delete" })).j, existsSync(wt4)]).toEqual([{ ok: true, deleted: [String(o4.j.id)], left: 1 }, true]);
+    expect((await c.get("/api/trash")).j.items.find((x: any) => x.id === String(o4.j.id)).worktree).toEqual({ left: ["project"] });
+    expect([(await c.post(`/api/projects/${p5}/remove`, { sessions: "delete" })).j.deleted, existsSync(wt4)]).toEqual([[String(u4.j.id)], true]);
     f.fail("unreachable");
     try {
       expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);

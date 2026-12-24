@@ -20,9 +20,10 @@ export const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
 export type StepEnd = "done" | "kept" | { left: string; tries?: number; kept?: true; why?: LeftWhy };
 /**
  * (Stage 13.2k) Why a deleted session's worktree was not removed, all the trash says of it: a session works in it, one
- * inside it has something to lose, its SSH host is not connected, a read failed, its project cannot be used, the removal failed.
+ * inside it has something to lose, its SSH host is not connected, a read failed, its project cannot be used, the removal
+ * failed, (Stage 13.3a) it is (or holds) a project's folder.
  */
-export type LeftWhy = "in_use" | "nested" | "offline" | "unread" | "no_project" | "failed";
+export type LeftWhy = "in_use" | "nested" | "offline" | "unread" | "no_project" | "failed" | "project";
 
 export type Deleted = {
   /** the tombstone's time: in the trash until at + TRASH_MS */
@@ -73,8 +74,12 @@ export type Deleted = {
  * (parent: its hidden link's session, a subagent's; lead + team: a team member's), its link's name, PiP's.
  */
 export type GoneSpend = { t: string; p?: string; parent?: string; lead?: string; team?: true; name?: string; pip?: true };
-/** `backfilled` (Stage 9.5g2): when the tombstones of before the trash got their items (once). */
-export type DeletedState = { v: 1; items: Record<string, Deleted>; backfilled?: number };
+/**
+ * `backfilled` (Stage 9.5g2): when the tombstones of before the trash got their items (once). `removed` (Stage 13.3a, D674):
+ * the projects taken off the list while deleted sessions were not finished (src/session-meta.ts noteRemoved): their
+ * folders stay, as that window said, also where one is a worktree of a session deleted before (src/features/deleted.ts).
+ */
+export type DeletedState = { v: 1; items: Record<string, Deleted>; backfilled?: number; removed?: { path: string; host?: string; at: number }[] };
 
 export const DeletedDoc = defineDoc<DeletedState>({
   kind: "piayn.deleted",

@@ -4,13 +4,15 @@
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DeletedDoc, dueOf, finished, mayLeave, restorable, stepEnded, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
+import { namedTrashed, refuseOthersIn } from "../src/live-folders.ts";
+import { WorktreeError } from "../src/worktrees.ts";
 import { SessionMeta } from "../src/session-base.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
-import { client, pollState, type Client } from "./helpers/http.ts";
+import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { storedMeta } from "./helpers/stored-doc.ts";
@@ -53,9 +55,36 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     const items = { 1: it, 2: { ...it, by: "1", link: "1" }, 3: { ...it, by: "2" }, 4: { ...it, link: "1" }, 5: it, 6: { ...it, link: "9" }, 7: { ...it, final: 1_500 }, 8: { ...it, link: "7" } };
     const of = (...going: string[]) => Object.keys(items).filter((id) => restorable(items, id, new Set(going), now));
     expect([of(), of("1"), of("5")]).toEqual([["1", "2", "3", "4", "5", "6"], ["5", "6"], ["1", "2", "3", "4", "6"]]);
+    // (Stage 13.3a) named as the trash lists them: one deleted with another is under that one; a session's own subagents (hidden) are its work
+    const P = { lookupFor: () => ({ name: "", path: "/x/proj" }) } as any, T = { ...items, 5: { ...it, spend: { t: "s", parent: "20" } } };
+    expect([namedTrashed(T, P, ["3", "2"]), namedTrashed(T, P, ["5", "4"], "20"), namedTrashed(T, P, ["5"], "20")]).toEqual([{ count: 1, title: "x", project: "proj", more: 0 }, { count: 1, title: "x", project: "proj", more: 0 }, undefined]);
     // (the lead's time up a moment before its members')
     expect([restorable({ ...items, 1: { ...it, at: 0 } }, "2", new Set(), TRASH_MS), restorable({}, "1", new Set(), now)]).toEqual([false, false]);
   });
+});
+
+// (Stage 13.3a) deleted at the scan, restored before the trash was read (no item any more): a session there, not nobody
+test("a session restored while a folder's sessions are looked at still counts as one that works there", async () => {
+  let reads = 0, back: (() => object) = () => live;
+  const live = { createdAt: 1, title: "Back again", projectId: "p" };
+  const harness = {
+    commit: async (fn: (t: unknown) => unknown) => fn({ scanConversations: async () => ({ items: [{ id: 7 }] }) }),
+    snapshot: async (D: unknown) => (D === DeletedDoc ? { items: {} } : reads++ ? back() : { ...live, deletedAt: 5 }),
+    conversation: async () => ({ agent: async () => ({ cwd: "/w/7" }) }),
+  };
+  const P = { id: "p", name: "", path: "/w/7" }, projects = { resolveFor: () => P, lookupFor: () => P } as any;
+  const ask = async () => {
+    reads = 0;
+    const e: any = await refuseOthersIn(WorktreeError, { harness, projectOf: (m: any) => m.projectId } as any, projects, "/w/7", "1", { trash: true }).then(() => undefined, (x) => x);
+    return [e?.code, e?.params];
+  };
+  expect(await ask()).toEqual(["sessions_in_folder", { count: 1, title: "Back again", project: "7", archived: 0, more: 0 }]);
+  // still deleted, never given an item (an older piayn's, a backfill that could not read it): in no list, nobody can delete
+  // it, so it holds nothing; not read again: not known
+  back = () => ({ ...live, deletedAt: 5 });
+  expect(await ask()).toEqual([undefined, undefined]);
+  back = () => { throw new Error("no read"); };
+  expect(await ask()).toEqual(["sessions_unread", undefined]);
 });
 
 describe("finishing many (src/features/deleted.ts)", () => {
@@ -132,8 +161,21 @@ describe("finishing many (src/features/deleted.ts)", () => {
 
 describe.skipIf(!hasGit)("the trash over HTTP", () => {
   const home = join(tmp, "home");
-  const R = join(tmp, "repo");
-  let s: Srv, c: Client, pid = "", b = "", a = "", f = "";
+  const CODE = join(tmp, "code"), R = join(CODE, "repo");
+  let s: Srv, c: Client, pid = "", b = "", a = "", f = "", lead = "";
+  /** A session at work in `dir` that no project in the list is the folder of: a team member, its lead's project CODE around it. */
+  const worker = async (dir: string, name: string) => {
+    if (!lead) {
+      expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+      lead = String((await c.post("/api/sessions", { projectId: (await c.post("/api/projects", { path: CODE })).j.id })).j.id);
+    }
+    const [t] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "start", name, message: "hi", cwd: relative(CODE, dir) })}`);
+    const id = /\(session (\d+)\)/.exec(String(t.output))?.[1] ?? "";
+    expect([String(t.output).slice(0, 300), id !== ""]).toEqual([expect.any(String), true]);
+    await idleState(c, id);
+    return id;
+  };
+  const forGood = async (id: string) => { for (const x of [`sessions/${id}/delete`, `trash/${id}/purge`]) expect((await c.post(`/api/${x}`, {})).status).toBe(200); };
   const wtPath = (id: string) => join(R, ".piayn", "worktrees", id);
   const upPath = (id: string) => join(R, ".piayn", "uploads", id);
   const branches = () => hostGit(R, ["branch", "--list", "--format=%(refname:short)"]);
@@ -280,7 +322,9 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     hostGit(R, ["worktree", "remove", W("gone")]);
     mkdirSync(W("gone"));
     writeFileSync(join(W("gone"), "keep.txt"), "someone's\n");
-    // (Stage 12.9d) a session no link ties to m works in `used`: a person added that folder as a project and opened one
+    // (Stage 12.9d) a session no link ties to m works in `used`: a person added that folder as a project and opened one.
+    // (Stage 13.3a, D674) That folder is the person's now: the finish lets go of it for good (before: only kept while that
+    // session was there, then removed — in the very request that deletes the project, whose window says its folder stays)
     const up = await c.post("/api/projects", { path: W("used") });
     expect(up.status).toBe(201);
     const upid = up.j.project?.id ?? up.j.id;
@@ -289,7 +333,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     const u = String(us.j.id);
     // (Stage 12.9e) fail closed: while a session's meta, its agent (cwd) or the scan of them all cannot be read, none of
     // the worktrees m made goes (any session may work in one); another session finished with it goes on (its uploads).
-    // Read again (the file gone), the next finish's look again finds `used` kept by u and removes the others.
+    // Read again (the file gone), the next finish's look again leaves `used` and removes the others.
     const x = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     await upload(x);
     expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
@@ -311,8 +355,8 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     rmSync(READ_FAIL);
     expect((await c.post("/api/trash/purge", {})).status).toBe(200);
     expect(existsSync(W("used"))).toBe(true);
-    await waitLog(s, `session ${m}: the worktree ${W("used")} it made kept: 1 session(s) still work in it`);
-    expect((await item(m)).worktree).toEqual({ left: ["in_use"] });
+    await waitLog(s, `session ${m}: the worktree ${W("used")} it made left where it is: a project's folder`);
+    expect((await item(m)).worktree).toEqual({ left: ["project"] });
     expect(["clean", "work", "old"].map((n) => existsSync(W(n)))).toEqual([false, false, false]);
     expect([existsSync(W("again")), existsSync(join(W("gone"), "keep.txt"))]).toEqual([true, true]);
     const left = branches().split("\n");
@@ -322,15 +366,16 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await waitLog(s, "(branch made/work kept: 1 commit(s) only there)");
     await waitLog(s, "it made left alone: another worktree is there now");
     await waitLog(s, "it made left alone: git has no such worktree any more");
-    // that session gone (its project deleted with it, finished at once): the next finish's look again removes `used`
+    // its project deleted with its session: the folder stays, as that window says
+    writeFileSync(join(W("used"), "mine.txt"), "not committed\n");
     expect((await c.post(`/api/projects/${upid}/remove`, { sessions: "delete" })).status).toBe(200);
-    await poll("the kept worktree gone", () => !existsSync(W("used")), { ms: 15_000 });
-    expect(branches().split("\n")).not.toContain("made/used");
-    hostGit(R, ["worktree", "remove", "--force", W("again")]);
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200);
+    expect(existsSync(join(W("used"), "mine.txt"))).toBe(true);
+    for (const n of ["again", "used"]) hostGit(R, ["worktree", "remove", "--force", W(n)]);
   }, 90000);
 
   // (Stage 12.9f, D663) its own piayn worktree stays while any session works in it — one of another project with no link
-  // to it (a person added the folder as a project), as a worktree it made does (before: its linked sessions only) — and
+  // to it (a member of a lead in the folder around it), as a worktree it made does (before: its linked sessions only) — and
   // while a worktree it made inside it stays (kept or waiting), so that one is not taken with it; both wait while a
   // session, or its own meta, cannot be read (fail closed). Kept, it is not finished: its rows and its meta's records stay
   // over a restart (before: purged at the next start, the record lost). Those sessions gone, the next look again removes.
@@ -341,14 +386,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await run("git status"); // (the repository's first look: a baseline)
     await run(`git worktree add -q -b made/in-${k} ${inner}`);
     await waitLog(s, `session ${k} made worktree in`);
-    const open = async (dir: string) => {
-      const p = await c.post("/api/projects", { path: dir });
-      expect(p.status).toBe(201);
-      const q = String(p.j.project?.id ?? p.j.id), r = await c.post("/api/sessions", { projectId: q });
-      expect(r.status).toBe(201);
-      return { q, id: String(r.j.id) };
-    };
-    const U = await open(outer), V = await open(inner);
+    const U = await worker(outer, `outer-${k}`), V = await worker(inner, `inner-${k}`);
     const both = () => [existsSync(outer), existsSync(inner)];
     const purge = async () => expect((await c.post("/api/trash/purge", {})).status).toBe(200);
     expect((await c.post(`/api/sessions/${k}/delete`, {})).status).toBe(200);
@@ -371,19 +409,19 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect(both()).toEqual([true, true]);
     // V gone: the inner one goes; U (another project, no link) still works in its own: it stays
     rmSync(READ_FAIL);
-    expect((await c.post(`/api/projects/${V.q}/remove`, { sessions: "delete" })).status).toBe(200);
+    await forGood(V);
     await poll("the inner worktree gone", () => !existsSync(inner), { ms: 15_000 });
     await purge();
     expect(both()).toEqual([true, false]);
     expect(storedMeta(home, k)?.madeWorktrees?.map((x: any) => typeof x.gone)).toEqual(["number"]);
     // U not read: its own waits
-    writeFileSync(READ_FAIL, `agent ${U.id}\n`);
+    writeFileSync(READ_FAIL, `agent ${U}\n`);
     await purge();
-    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits, not removed: session ${U.id}'s agent not read`));
+    await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits, not removed: session ${U}'s agent not read`));
     expect(existsSync(outer)).toBe(true);
     rmSync(READ_FAIL);
     // U gone: the look again removes it and its empty branch
-    expect((await c.post(`/api/projects/${U.q}/remove`, { sessions: "delete" })).status).toBe(200);
+    await forGood(U);
     await poll("its own worktree gone", () => !existsSync(outer), { ms: 15_000 });
     expect(branches().split("\n").filter((x) => x.endsWith(`/${k}`) || x.endsWith(`-${k}`))).toEqual([]);
   }, 90000);
@@ -417,15 +455,10 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
   // (Stage 13.2v) before: a session in the trash was no worker, so the folder it worked in went with its changes while the
   // trash still offered to restore it. Its own worktree and one it made; all in the trash emptied at once: nothing held
   test("the folders of a session finished stay while one in the trash that worked there can be restored; gone when that one is", async () => {
-    const a = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id), own = wtPath(a), made = join(tmp, "worked-in");
+    const a = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id), own = wtPath(a), made = join(CODE, "worked-in");
     for (const cmd of ["git status", `git worktree add -q -b made/worked ${made}`]) { expect((await c.post(`/api/sessions/${a}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, a); }
     await waitLog(s, `session ${a} made worktree worked-in`);
-    const open = async (dir: string) => {
-      const q = String((await c.post("/api/projects", { path: dir })).j.id), r = await c.post("/api/sessions", { projectId: q });
-      expect(r.status).toBe(201);
-      writeFileSync(join(dir, "new.txt"), "not committed\n");
-      return String(r.j.id);
-    };
+    const open = async (dir: string) => { const id = await worker(dir, `in-${dir.split("/").pop()}`); writeFileSync(join(dir, "new.txt"), "not committed\n"); return id; };
     const m = await open(made), o = await open(own);
     const there = () => [made, own].map((x) => existsSync(join(x, "new.txt")));
     const gone = async (id: string) => { for (const x of ["sessions", "trash"]) expect((await c.post(`/api/${x}/${id}/${x === "trash" ? "purge" : "delete"}`, {})).status).toBe(200); };
@@ -602,12 +635,44 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
       expect((await c.post(`/api/sessions/${k1.id}/messages`, { text: `STUB_BASH:git worktree add -q -b made/used2 ${used}` })).status).toBe(202);
       await idleState(c, k1.id);
       await waitLog(s, `session ${k1.id} made worktree made-used`);
-      const op = String((await c.post("/api/projects", { path: used })).j.id);
-      expect((await c.post("/api/sessions", { projectId: op })).status).toBe(201);
+      const ownId = String((await c.post("/api/sessions", { projectId: K.id, worktree: true })).j.id), own = join(K.dir, ".piayn", "worktrees", ownId);
+      const openIn = async (dir: string) => {
+        const p = String((await c.post("/api/projects", { path: dir })).j.id), u = await c.post("/api/sessions", { projectId: p });
+        expect(u.status).toBe(201);
+        writeFileSync(join(dir, "mine.txt"), "not committed\n");
+        return { p, u: String(u.j.id) };
+      };
+      const mine = (dir: string) => existsSync(join(dir, "mine.txt")), why = async (id: string) => (await item(id)).worktree?.left;
+      const X = await openIn(used), Y = await openIn(own);
       fails(`remove ${k1.id}`);
       expect([(await remove(K.id)).status, existsSync(k1.path), existsSync(used)]).toEqual([500, true, true]);
       rmSync(READ_FAIL);
-      expect([(await remove(K.id)).j, existsSync(k1.path), existsSync(used)]).toEqual([{ ok: true, deleted: [], left: 1 }, false, true]);
+      expect([(await remove(K.id)).j, existsSync(k1.path), existsSync(used), existsSync(own)]).toEqual([{ ok: true, deleted: [], left: 2 }, false, true, true]);
+      // (Stage 13.3a, D674) both are folders of projects in the list: the person's, let go of for good. The session there
+      // deleted for good, its project staying; the project deleted with its session (its window: its folder stays)
+      expect([await why(k1.id), await why(ownId)]).toEqual([["project"], ["project"]]);
+      await forGood(X.u);
+      expect((await remove(Y.p)).j).toMatchObject({ ok: true, deleted: [Y.u] });
+      expect((await remove(X.p)).status).toBe(200);
+      await s.stop();
+      await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
+      expect([(await c.post("/api/trash/purge", {})).status, mine(used), mine(own)]).toEqual([200, true, true]);
+
+      // a project there deleted before the finish came to the folder (its session in the trash, or waiting for a read):
+      // it stays all the same; one deleted while the session was live: its own delete says what goes, and it goes
+      const L = await make("later"), at = (id: string) => join(L.dir, ".piayn", "worktrees", id);
+      const wts: string[] = [];
+      for (let i = 0; i < 3; i++) { const o = await c.post("/api/sessions", { projectId: L.id, worktree: true }); expect(o.status).toBe(201); wts.push(String(o.j.id)); }
+      const [inTrash, unread, live] = wts as [string, string, string];
+      for (const id of [inTrash, unread]) expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+      fails(`own ${unread}`);
+      expect((await c.post(`/api/trash/${unread}/purge`, {})).j.left).toEqual(["unread"]);
+      for (const id of wts) { const o = await openIn(at(id)); expect([(await remove(o.p)).status, mine(at(id))]).toEqual([200, true]); }
+      rmSync(READ_FAIL);
+      expect((await c.post(`/api/trash/${inTrash}/purge`, {})).j).toEqual({ ok: true, purged: [inTrash], left: ["project"] });
+      expect([await why(unread), mine(at(inTrash)), mine(at(unread))]).toEqual([["project"], true, true]);
+      await forGood(live);
+      expect(existsSync(at(live))).toBe(false);
 
       // (Stage 13.2b) a session's worktree holding one another session of the project made there, both changed: the made one
       // goes first, then the folder (before: the folder was refused for the changes in it and stayed for good). One nobody

@@ -143,7 +143,7 @@ describe("the trash (React)", () => {
     let gone = false;
     W.fakeApi({
       // (Stage 13.2k) worktrees that stayed: said in the result, the row and under it, a reason it does not know as failed
-      "/api/trash": () => (gone ? { ok: true, days: 7, items: [it("5"), it("9", { state: "purging", restorable: false, worktree: { left: ["in_use"] } }), it("10", { by: "9", state: "purging", restorable: false, worktree: { left: ["nested", "new_one"] } })] } : LIST),
+      "/api/trash": () => (gone ? { ok: true, days: 7, items: [it("5"), it("9", { state: "purging", restorable: false, worktree: { left: ["in_use"] } }), it("10", { by: "9", state: "purging", restorable: false, worktree: { left: ["nested", "new_one", "project"] } })] } : LIST),
       "/api/trash/9/purge": () => { gone = true; return { ok: true, purged: ["9", "10", "11"], left: ["in_use", "nested"] }; },
     });
     await act(async () => openTrash());
@@ -160,7 +160,7 @@ describe("the trash (React)", () => {
     const said = (...why: string[]) => tt("trash.wtLeft", { why: why.map((w) => tt(`trash.why.${w}`)).join(", ") });
     expect(notes()[0]).toBe(`${tt("trash.purged", { count: 3 })} ${said("in_use", "nested")}`);
     expect(document.querySelector('#tr-body .tr-row[data-id="9"] .tr-meta')!.textContent!.endsWith(` · ${tt("trash.purging")} · ${said("in_use")}`)).toBe(true);
-    expect(document.querySelector('#tr-body .tr-kid[data-id="10"]')!.textContent).toBe(`t10 · ${said("nested", "failed")}`);
+    expect(document.querySelector('#tr-body .tr-kid[data-id="10"]')!.textContent).toBe(`t10 · ${said("nested", "failed", "project")}`);
     expect(document.querySelector('#tr-body .tr-row[data-id="5"]')!.textContent).not.toContain(tt("trash.why.failed"));
     expect(W.calls.filter((p) => p === "/api/trash/9/purge").length).toBe(1);
     close();

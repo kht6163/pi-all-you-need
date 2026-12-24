@@ -109,7 +109,11 @@ describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local p
     const r = await c.post("/api/cleanup", { ids: [id.dirty, id.active, id.plain], mode: "worktrees" });
     // (Stage 13.1d) a session opened in the clean one's folder as another project: it stays (in_use)
     const op = await c.post("/api/projects", { path: wt(id.clean!) }), opid = String(op.j.project?.id ?? op.j.id);
-    expect((await c.post("/api/sessions", { projectId: opid })).status).toBe(201);
+    const os = await c.post("/api/sessions", { projectId: opid });
+    expect(os.status).toBe(201);
+    expect((await c.post("/api/cleanup", { ids: [id.clean], mode: "worktrees" })).j).toEqual({ done: [], stayed: [{ id: id.clean, why: "in_use" }] });
+    // (Stage 13.3a, D674) in the trash, still restorable: the same
+    expect((await c.post(`/api/sessions/${os.j.id}/delete`, {})).status).toBe(200);
     expect((await c.post("/api/cleanup", { ids: [id.clean], mode: "worktrees" })).j).toEqual({ done: [], stayed: [{ id: id.clean, why: "in_use" }] });
     expect(existsSync(wt(id.clean!))).toBe(true);
     expect((await c.post(`/api/projects/${opid}/remove`, { sessions: "delete" })).status).toBe(200);

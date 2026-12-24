@@ -15,6 +15,7 @@
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { context, SessionMeta, type Agent } from "./agent.ts";
+import { type Deleted, DeletedDoc, restorable } from "./deleted-doc.ts";
 import { within } from "./fs-browse.ts";
 import { hiddenLink } from "./links.ts";
 import { errLine, maskAll } from "./mask.ts";
@@ -49,10 +50,7 @@ export const failingRead = (what: string, id: unknown): void => {
   if (failingReads().has(`${what} ${id}`)) throw new Error(`no ${what} read (PIAYN_LIVE_READ_FAIL)`);
 };
 
-/**
- * Every session not deleted with its folders (above). `deleted` (Stage 13.2v): the deleted ones too, marked — the trash's
- * finish counts those that may still be restored (src/features/deleted.ts finishMany).
- */
+/** Every session not deleted with its folders (above). `deleted` (Stage 13.2v): the deleted ones too, marked (keptFolders). */
 export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "resolveFor">, o: { deleted?: boolean } = {}): Promise<LiveFolders> {
   const h = agent.harness;
   const rows: LiveFolder[] = [], unread: Unread[] = [];
@@ -88,6 +86,26 @@ export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "re
 }
 
 /**
+ * (Stage 13.2v; here since 13.3a) Of a scan with the deleted ones: the live ones and those in the trash (`items`, read
+ * after the scan: one deleted meanwhile was scanned as live, or is in it) that may still be restored while `going` are
+ * finished. (Stage 13.3a) One scanned as deleted and not in it is read again: restored meanwhile (live now: no `deleted`),
+ * or a tombstone that never got an item (deleted by an older piayn, not read by the backfill), which holds nothing.
+ */
+export async function keptFolders(agent: Agent, f: LiveFolders, items: Record<string, Deleted>, going: ReadonlySet<string> = new Set()): Promise<LiveFolders> {
+  const now = Date.now(), out: LiveFolders = { rows: [], unread: [] };
+  const keep = async <T extends { id: string; deleted?: true }>(x: T, to: T[]): Promise<void> => {
+    if (!x.deleted || items[x.id]) { if (!x.deleted || restorable(items, x.id, going, now)) to.push(x); return; }
+    try {
+      const m: any = await agent.harness.snapshot(SessionMeta, Number(x.id) as any, context);
+      if (m?.createdAt && !m.deletedAt) to.push({ ...x, deleted: undefined });
+    } catch (e: any) { out.unread.push({ id: x.id, what: "meta", why: errLine(e, 200) }); }
+  };
+  for (const r of f.rows) await keep(r, out.rows);
+  for (const u of f.unread) await keep(u, out.unread);
+  return out;
+}
+
+/**
  * The sessions that work in `path` (a folder of `host`'s — undefined: this computer): their ids (one whose folder is it
  * or inside it), and the reads that failed (fail closed: any of them may). `except`: sessions not counted (the one being
  * finished; its own failed reads are not the others').
@@ -109,13 +127,52 @@ export function workersIn(f: LiveFolders, path: string, o: { host?: string; P?: 
  * there), 409 sessions_unread while one cannot be read. Not counted: the owner and its linked sessions (meta.parent),
  * which the callers check themselves (src/session-folder.ts worktreeSharers) — a workflow node's earlier attempt is
  * hidden and in no such list, so a refusal for it could not be acted on. (Stage 13.2i) The params say which (namedWorkers).
+ * (Stage 13.3a, D674) `trash` (a removal, not a change): 409 trash_in_folder {count, title, project, more} too while one in
+ * the trash that can still be restored worked there — the person restores it, or deletes it for good (namedTrashed).
  */
-export async function refuseOthersIn(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor" | "lookupFor">, path: string, owner: string, o: { host?: string; P?: PathFlavor } = {}): Promise<void> {
-  const w = workersIn(await liveFolders(agent, projects), path, { ...o, except: owner });
-  const n = await namedWorkers(agent, projects, w.ids, owner);
+export async function refuseOthersIn(Cls: typeof Refusal, agent: Agent, projects: Pick<ProjectStore, "resolveFor" | "lookupFor">, path: string, owner: string, o: { host?: string; P?: PathFlavor; trash?: boolean } = {}): Promise<void> {
+  const all = await liveFolders(agent, projects, { deleted: !!o.trash });
+  const items = o.trash ? ((await agent.harness.snapshot(DeletedDoc, context)) as any)?.items ?? {} : {};
+  const f = await keptFolders(agent, all, items), trashed = new Set(f.rows.filter((r) => r.deleted).map((r) => r.id));
+  const w = workersIn(f, path, { ...o, except: owner });
+  const n = await namedWorkers(agent, projects, w.ids.filter((x) => !trashed.has(x)), owner);
   w.unread.push(...n.unread);
   if (n.count) throw refuse(Cls, "sessions_in_folder", `another session works in this worktree's folder (${workerText(n.named!)}): delete it first, nothing changed`, { status: 409, params: { count: n.count, ...n.named } });
   if (w.unread.length) throw refuse(Cls, "sessions_unread", `could not check whether another session works in this folder (${unreadText(w.unread)}): nothing changed, try again`, { status: 409 });
+  const t = namedTrashed(items, projects, w.ids.filter((x) => trashed.has(x)), owner);
+  if (t) throw refuse(Cls, "trash_in_folder", `a session in the trash worked in this worktree's folder (${workerText({ ...t, archived: 0 })}): restore it to keep its work, or delete it for good, nothing changed`, { status: 409, params: { ...t } });
+}
+
+/** The sessions in the trash something is about, as its list shows them (display-masked): how many, the first one, `more` beside it. */
+export type NamedTrashed = { count: number; title: string; project: string; more: number };
+/**
+ * (Stage 13.3a, D674) `ids` of the trash as its list shows them: one deleted with another (`by`) is under that one, which
+ * brings it back or takes it along. `except`: that session's hidden ones (its subagents) are its own work, not counted.
+ */
+export function namedTrashed(items: Record<string, Deleted>, projects: Pick<ProjectStore, "lookupFor">, ids: readonly string[], except?: string): NamedTrashed | undefined {
+  const shown = new Set<string>();
+  for (const id of ids) {
+    if (except !== undefined && items[id]?.spend?.parent === except) continue;
+    let top = id;
+    for (let i = 0, by = items[id]?.by; by !== undefined && items[by] && i < 64; i++, by = items[by]!.by) top = by;
+    shown.add(top);
+  }
+  const first = [...shown][0];
+  if (first === undefined) return undefined;
+  const it = items[first];
+  return { count: shown.size, title: maskAll(it?.spend?.t || "") || "(untitled)", project: projectName(projects, first, it?.projectId), more: shown.size - 1 };
+}
+/** A session's project as the project list names it ("?" when it is gone). */
+function projectName(projects: Pick<ProjectStore, "lookupFor">, id: string, projectId: string | undefined): string {
+  try { return shownName(projects.lookupFor({ conversationId: Number(id), projectId: projectId || null })); } catch { return "?"; }
+}
+/** A project's name, display-masked (no name of its own: its folder's). */
+export const shownName = (p: { name: string; path: string }): string => maskAll(p.name || p.path.split(/[\\/]/).filter(Boolean).pop() || p.path);
+
+/** (Stage 13.3a, D674) The one of `places` (projects' folders, each on its host) that is the folder `path` of `host`'s, or is in it. */
+export function placeIn<T extends { path: string; host?: string }>(places: readonly T[], path: string, o: { host?: string; P?: PathFlavor } = {}): T | undefined {
+  const P = o.P ?? POSIX_PATHS, at = o.host ? path : realOf(path);
+  return places.find((p) => (p.host || undefined) === (o.host || undefined) && (o.host ? P.within(p.path, at) : within(realOf(p.path), at)));
 }
 
 /** One of the sessions a refusal is about, as its text names it (display-masked): `more` others beside it. */
@@ -144,12 +201,7 @@ export async function namedWorkers(agent: Agent, projects: Pick<ProjectStore, "l
   const first = [...shown][0];
   if (!first) return { count: 0, unread };
   const [id, m] = first;
-  let project = "?";
-  try {
-    const p = projects.lookupFor({ conversationId: Number(id), projectId: agent.projectOf(m) || null });
-    project = p.name || p.path.split(/[\\/]/).filter(Boolean).pop() || p.path; // (no name of its own: its folder's, as the project list)
-  } catch { /* (its project is gone) */ }
-  return { count: shown.size, named: { title: maskAll(m.title || `#${id}`), project: maskAll(project), archived: m.archivedAt ? 1 : 0, more: shown.size - 1 }, unread };
+  return { count: shown.size, named: { title: maskAll(m.title || `#${id}`), project: projectName(projects, id, agent.projectOf(m)), archived: m.archivedAt ? 1 : 0, more: shown.size - 1 }, unread };
 }
 /**
  * (Stage 13.2i, 13.2t; 13.3d: one for a commit, a revert and a branch switch) Refuses (`Cls`) a change of a folder where

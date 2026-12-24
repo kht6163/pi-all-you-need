@@ -27,7 +27,7 @@
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, trashByProject, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, type Deleted, stepEnded, trashState } from "../deleted-doc.ts";
-import { failingRead, liveFolders, workersIn } from "../live-folders.ts";
+import { failingRead, keptFolders, liveFolders, namedTrashed, placeIn, shownName, workersIn } from "../live-folders.ts";
 import type { PathFlavor } from "../path-flavor.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
@@ -100,10 +100,10 @@ export function gitPick(body: any): GitPick | undefined {
   const { worktrees = [], branches = [], prune, force } = body;
   if (!Array.isArray(worktrees) || !Array.isArray(branches) || worktrees.length > GIT_ITEMS_MAX || branches.length > GIT_ITEMS_MAX) return undefined;
   if ((prune !== undefined && typeof prune !== "boolean") || (force !== undefined && typeof force !== "boolean")) return undefined;
-  if (!worktrees.every((w: any) => w && typeof w.key === "string" && KEY.test(w.key) && typeof w.head === "string" && TIP.test(w.head))) return undefined;
+  if (!worktrees.every((w: any) => w && typeof w.key === "string" && KEY.test(w.key) && typeof w.head === "string" && TIP.test(w.head) && (w.loss === undefined || typeof w.loss === "boolean"))) return undefined;
   if (!branches.every((x: any) => x && typeof x.name === "string" && x.name.length > 0 && x.name.length <= 255 && typeof x.tip === "string" && TIP.test(x.tip))) return undefined;
   if (!worktrees.length && !branches.length && !prune) return undefined;
-  return { worktrees: worktrees.map((w: any) => ({ key: w.key, head: w.head })), branches: branches.map((x: any) => ({ name: x.name, tip: x.tip })), prune: !!prune, force: !!force };
+  return { worktrees: worktrees.map((w: any) => ({ key: w.key, head: w.head, ...(w.loss ? { loss: true as const } : {}) })), branches: branches.map((x: any) => ({ name: x.name, tip: x.tip })), prune: !!prune, force: !!force };
 }
 
 /** An archived session the cleanup may take: its row and its own worktree's path (a linked session's in its parent's is not its own). */
@@ -195,7 +195,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
   /** Why a session of a run stays (its id's outcome), from what the removal threw. */
   const why = (e: unknown): string => {
     if (e instanceof SessionGone) return "gone";
-    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : ["subagents_in_worktree", "sessions_in_folder", "sessions_unread"].includes(e.code) ? "in_use" : e.code === "no_worktree" ? "no_worktree" : e.code === "nested_worktrees" ? "nested" : "failed"; // (nested: Stage 11.9p, D596)
+    if (e instanceof WorktreeError) return e.code === "session_busy" ? "busy" : ["subagents_in_worktree", "sessions_in_folder", "sessions_unread", "trash_in_folder"].includes(e.code) ? "in_use" : e.code === "no_worktree" ? "no_worktree" : e.code === "nested_worktrees" ? "nested" : "failed"; // (nested: Stage 11.9p, D596)
     if (e instanceof ProjectError) return "project_unavailable";
     return "failed";
   };
@@ -268,11 +268,13 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
    * (Stage 12.9g, D663) A session's meta or the trash's record this look could not read: an owner not known (it may be
    * in the trash, or own a row as another group) — every worktree in_use for this request (fail closed), not one a
    * forced removal may take (before: read as gone — an owner deleted, `confirm`). Test reads that fail: PIAYN_LIVE_READ_FAIL's
-   * `sheet <id>` and `sheet trash` lines.
+   * `sheet <id>` and `sheet trash` lines. (Stage 13.3a, D674) `trashed`: the session in the trash that worked in that
+   * folder and can still be restored (one not read: in_use, as a live one's); `project`: the project in the list whose
+   * folder it is, or that is in it.
    */
   const gitHome = async (pid: string, P?: PathFlavor): Promise<GitHome> => {
     const host = projects.get(pid)?.host || undefined;
-    const live = await liveFolders(agent, projects);
+    const all = await liveFolders(agent, projects, { deleted: true });
     let unread = "";
     const sheetRead = async <T,>(what: string, read: () => Promise<T>): Promise<T | undefined> => {
       try { failingRead("sheet", what); return await read(); } catch (e: any) {
@@ -299,7 +301,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (m.deletedAt) {
           const it = items[id], w = wtOf(it?.worktree ?? m.worktree);
           const inTrash = !!it && trashState(it, now) === "trash";
-          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m), ...(it?.mw && typeof it.mw === "object" && "left" in it.mw && !it.mw.kept ? { left: true as const } : {}) });
+          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m), ...(it?.mw && typeof it.mw === "object" && "left" in it.mw && !it.mw.kept && it.mw.why !== "project" ? { left: true as const } : {}) });
           continue;
         }
         const w = wtOf(m.worktree);
@@ -314,8 +316,12 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       const state = !m.deletedAt ? "live" : items[id] && trashState(items[id], now) === "trash" ? "trash" : "deleted";
       return { id, title: maskAll(m.title || "") || "(untitled)", state };
     };
-    const inUse = (path: string) => { if (unread) return true; const w = workersIn(live, path, { ...(host ? { host } : {}), ...(P ? { P } : {}) }); return w.ids.length > 0 || w.unread.length > 0; };
-    return { sessions, owner, inUse };
+    const kept = await keptFolders(agent, all, items), gone = new Set(kept.rows.filter((r) => r.deleted).map((r) => r.id));
+    const at = { ...(host ? { host } : {}), ...(P ? { P } : {}) }, workers = (path: string) => workersIn(kept, path, at);
+    const project = (path: string) => { const p = placeIn(projects.listAll(), path, at); return p && shownName(p); };
+    const inUse = (path: string) => { if (unread) return true; const w = workers(path); return w.ids.some((x) => !gone.has(x)) || w.unread.length > 0; };
+    const trashed = (path: string) => namedTrashed(items, projects, workers(path).ids.filter((x) => gone.has(x)));
+    return { sessions, owner, inUse, trashed, project };
   };
   /**
    * (Stage 12.9c, D662) How many worktrees a session's delete takes along at its trash's end: its own (piayn's, not one
@@ -435,12 +441,14 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       // root when inside it), group: nested | piayn | agent (12.9c) | outside, owner?: {id, title, state: live | trash | deleted}, branch?,
       // head?, detached?, loss: {changes, env, unknown, inner, locked} | null (its own and every worktree's inside it),
       // bytes | null, locked: {reason?} | null, remove: clean | confirm | manual | in_use, why?: changes | locked | unknown
-      // (manual's), unlock? (a locked one's terminal line)}], records: {prunable, locked: [{path, reason?, unlock}], gone:
+      // (manual's), unlock? (a locked one's terminal line), trash? (13.3a: {count, title, project, more}, a session in the
+      // trash that worked there: never clean), project? (13.3a: the name of the project in the list whose folder it is or
+      // holds: not picked at first)}], records: {prunable, locked: [{path, reason?, unlock}], gone:
       // [{id, title}] (a live session's own folder gone: its banner)}, branches: [{name, tip, unique | null, last: {subject,
       // at} | null, owner?, why: unused | owner_gone | no_worktree, remove: safe | confirm | checked_out | manual, where?,
-      // unlock?, agent? (12.9c: a record's made branch)}], unknown: [why], more} (at most GIT_ITEMS_MAX of each). POST {project, worktrees?: [{key, head}], branches?:
+      // unlock?, agent? (12.9c: a record's made branch)}], unknown: [why], more} (at most GIT_ITEMS_MAX of each). POST {project, worktrees?: [{key, head, loss?: true (13.3a: the person saw that it loses something)}], branches?:
       // [{name, tip}], prune?: true, force?: true} (looked at again: src/cleanup-git.ts actGit) -> {done: [{key} | {name} |
-      // {prune}], stayed: [{key | name | prune, why: moved | in_use | dirty | locked | checked_out | commits | not_offered |
+      // {prune}], stayed: [{key | name | prune, why: moved | in_use | trash (13.3a: not forced) | dirty | locked | checked_out | commits | not_offered |
       // look_failed | failed, message?}]}; 400 bad_cleanup, 404 no_such_project.
       if (url.pathname === "/api/cleanup/git") {
         const t0 = Date.now();

@@ -19,6 +19,7 @@ import { poll } from "./helpers/poll.ts";
 import { storedMeta } from "./helpers/stored-doc.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { gitBodies, gitDefaults, gitLookOf } from "../web/features/cleanup/git.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-cleanup-git-");
@@ -162,8 +163,19 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
       // a removed worktree's branch with no commit of its own goes with it (the D601 rule: inside a session's worktree any
       // name, a piayn folder's piayn/* branch); one outside piayn stays (not piayn's); piayn/4555 went; piayn/4648 stays
       expect(branches(root).filter((b) => ["piayn/9090", `beta-${where}`, `fix/qa-${where}`, "piayn/4555", "piayn/4648"].includes(b))).toEqual([`beta-${where}`, "piayn/4648"]);
-      // force: the trash session's inner one and the branch with 3 commits go; outside piayn with a loss still stays
-      r = await c.post("/api/cleanup/git", { project: pid, worktrees: [key(rel(trash, "in")), key(alpha)], branches: [{ name: "piayn/4648", tip: t4648 }], force: true });
+      // force: the trash session's inner one and the branch with 3 commits go; outside piayn with a loss still stays.
+      // (Stage 13.3a) Only a loss the person saw (`loss`: the row said so): without it one with changes stays, in piayn's
+      // folder too (before: force took whatever the folder held by then)
+      const twin = `.piayn/worktrees/${trash.id}-2`;
+      wtAdd(root, join(root, twin), `twin-${where}`);
+      writeFileSync(join(root, twin, "new.txt"), "new\n");
+      const tw = (await c.get(`/api/cleanup/git?project=${pid}`)).j.worktrees.find((w: any) => w.path === twin);
+      expect([tw.group, tw.owner.state, tw.remove]).toEqual(["piayn", "trash", "confirm"]);
+      r = await c.post("/api/cleanup/git", { project: pid, worktrees: [key(rel(trash, "in")), { key: tw.key, head: tw.head }], force: true });
+      expect([r.j.done, r.j.stayed.map((x: any) => x.why), existsSync(join(trash.outer, ".worktrees", "in", "new.txt")), existsSync(join(root, twin, "new.txt"))]).toEqual([[], ["dirty", "dirty"], true, true]);
+      expect((await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: tw.key, head: tw.head, loss: "yes" }], force: true })).j.code).toBe("bad_cleanup");
+      expect([(await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: tw.key, head: tw.head, loss: true }], force: true })).j.done.length, existsSync(join(root, twin))]).toEqual([1, false]);
+      r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ ...key(rel(trash, "in")), loss: true }, { ...key(alpha), loss: true }], branches: [{ name: "piayn/4648", tip: t4648 }], force: true });
       expect([r.status, r.j.done.length, r.j.stayed.map((x: any) => x.why)]).toEqual([200, 2, ["dirty"]]);
       expect([existsSync(join(trash.outer, ".worktrees", "in")), existsSync(alpha), branches(root).includes("piayn/4648")]).toEqual([false, true, false]);
       const again = (await c.get(`/api/cleanup/git?project=${pid}`)).j;
@@ -206,18 +218,40 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     // (Stage 12.9f, D663) a session of another project working in one (a person added the folder as a project): in_use,
     // its removal refused — the agent's and one outside piayn alike (before: this project's sessions only, both clean);
     // that project gone with its sessions, clean again
-    const opened: string[] = [];
+    const opened: string[] = [], there: string[] = [];
     for (const dir of [made, hand]) {
-      const q = String((await c.post("/api/projects", { path: dir })).j.id);
-      expect((await c.post("/api/sessions", { projectId: q })).status).toBe(201);
+      const q = String((await c.post("/api/projects", { path: dir })).j.id), o = await c.post("/api/sessions", { projectId: q });
+      expect(o.status).toBe(201);
       opened.push(q);
+      there.push(String(o.j.id));
     }
     g = await look();
     expect([rowOf(g, made).remove, rowOf(g, hand).remove]).toEqual(["in_use", "in_use"]);
     const busy = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, hand).key, head: rowOf(g, hand).head }] });
     expect([busy.status, busy.j.done, busy.j.stayed]).toEqual([200, [], [{ key: rowOf(g, hand).key, why: "in_use" }]]);
+    // (Stage 13.3a, D674) those sessions in the trash, still restorable: the row says whose folder it was, is not clean
+    // (before: clean, picked at once), and goes only forced — by a plain remove: with changes, one outside piayn stays
+    expect((await c.post(`/api/sessions/${there[1]}/rename`, { title: "By hand" })).status).toBe(200);
+    for (const o of there) expect((await c.post(`/api/sessions/${o}/delete`, {})).status).toBe(200);
+    g = await look();
+    expect([made, hand].map((p) => [rowOf(g, p).remove, rowOf(g, p).trash])).toEqual([["confirm", { count: 1, title: "(untitled)", project: "agent-proj-made", more: 0 }], ["confirm", { count: 1, title: "By hand", project: "agent-proj-hand", more: 0 }]]);
+    const pickHand = { key: rowOf(g, hand).key, head: rowOf(g, hand).head };
+    expect((await c.post("/api/cleanup/git", { project: pid, worktrees: [pickHand] })).j).toEqual({ done: [], stayed: [{ key: pickHand.key, why: "trash" }] });
+    writeFileSync(join(hand, "new.txt"), "not committed\n");
+    expect((await c.post("/api/cleanup/git", { project: pid, worktrees: [pickHand], force: true })).j).toEqual({ done: [], stayed: [{ key: pickHand.key, why: "dirty" }] });
+    g = await look();
+    expect([rowOf(g, hand).remove, rowOf(g, hand).why, rowOf(g, hand).trash?.title]).toEqual(["manual", "changes", "By hand"]);
+    rmSync(join(hand, "new.txt"));
+    expect([(await c.post("/api/cleanup/git", { project: pid, worktrees: [pickHand], force: true })).j, existsSync(hand)]).toEqual([{ done: [{ key: pickHand.key }], stayed: [] }, false]);
+    hostGit(root, ["worktree", "add", "-q", hand, "by-hand"]);
+    // (Stage 13.3a) those sessions deleted for good, their projects still in the list: said, not picked at first (before: it
+    // was), a plain removal takes it as before
+    for (const o of there) expect((await c.post(`/api/trash/${o}/purge`, {})).status).toBe(200);
+    g = await look();
+    expect([made, hand].map((p) => [rowOf(g, p).remove, rowOf(g, p).project, `w:${rowOf(g, p).key}` in gitDefaults(gitLookOf(g))])).toEqual([["clean", "agent-proj-made", false], ["clean", "agent-proj-hand", false]]);
     for (const q of opened) expect((await c.post(`/api/projects/${q}/remove`, { sessions: "delete" })).status).toBe(200);
     g = await look();
+    expect([rowOf(g, made).project, `w:${rowOf(g, made).key}` in gitDefaults(gitLookOf(g))]).toEqual([undefined, true]);
     expect([rowOf(g, made).remove, rowOf(g, hand).remove, existsSync(hand)]).toEqual(["clean", "clean", true]);
     const br = (x: any, n: string) => x.branches.find((b: any) => b.name === n);
     expect([br(g, "agent/made")?.owner?.id, br(g, "agent/made")?.agent, br(g, "agent/made")?.remove, br(g, "by-hand")]).toEqual([lead, true, "checked_out", undefined]);
@@ -245,6 +279,18 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     const other = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
     expect(await count(other)).toEqual({ own: 1, made: 0, children: { own: 0, made: 0 }, members: [] });
     expect([(await c.get("/api/cleanup/session-worktrees?id=x")).status, (await c.get("/api/cleanup/session-worktrees?id=999999")).status]).toEqual([400, 404]);
+    // (Stage 13.3a) nothing to lose when it was looked at, its owner and a session that worked there in the trash: what the
+    // page sends for it picked, a change made meanwhile: it stays (before: forced, the change gone)
+    const tp = String((await c.post("/api/projects", { path: made })).j.id), ts = String((await c.post("/api/sessions", { projectId: tp })).j.id);
+    for (const x of [ts, lead]) expect((await c.post(`/api/sessions/${x}/delete`, {})).status).toBe(200);
+    g = await look();
+    expect([rowOf(g, made).remove, rowOf(g, made).loss.changes, !!rowOf(g, made).trash]).toEqual(["confirm", 0, true]);
+    writeFileSync(join(made, "meanwhile.txt"), "not committed\n");
+    const sent = gitBodies(pid, gitLookOf(g), { [`w:${rowOf(g, made).key}`]: true });
+    expect([sent.length, (await c.post("/api/cleanup/git", sent[0])).j, existsSync(join(made, "meanwhile.txt"))]).toEqual([1, { done: [], stayed: [{ key: rowOf(g, made).key, why: "dirty" }] }, true]);
+    rmSync(join(made, "meanwhile.txt"));
+    expect((await c.post(`/api/trash/${lead}/restore`, {})).status).toBe(200);
+    expect((await c.post(`/api/projects/${tp}/remove`, { sessions: "delete" })).status).toBe(200);
     // with changes: manual while its owner is live; the owner in the trash: confirm, and a forced removal takes it and
     // its made branch (no commit of its own: D601)
     writeFileSync(join(made, "a.txt"), "changed\n");
@@ -264,7 +310,7 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
     }
     rmSync(READ_FAIL);
     expect(existsSync(made)).toBe(true);
-    const r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: rowOf(g, made).key, head: rowOf(g, made).head }], force: true });
+    const r = await c.post("/api/cleanup/git", gitBodies(pid, gitLookOf(g), { [`w:${rowOf(g, made).key}`]: true })[0]);
     expect([r.status, r.j.done.length, r.j.stayed]).toEqual([200, 1, []]);
     expect([existsSync(made), branches(root).includes("agent/made"), branches(root).includes("by-hand")]).toEqual([false, false, true]);
     // (Stage 12.9e) its owner in the trash: its record marked gone too (its finish has nothing left to look at)

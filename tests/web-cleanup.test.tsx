@@ -550,7 +550,7 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
     await waitFor(() => expect(notes()).toContain(tt("cleanup.gitDone", { count: 5 })));
     expect(posts).toEqual([
       { project: "p", worktrees: [{ key: "k1", head: H("1") }, { key: "k5", head: H("5") }, { key: "k7", head: H("7") }], branches: [{ name: "piayn/4555", tip: H("c") }] },
-      { project: "p", worktrees: [{ key: "k3", head: H("3") }], branches: [{ name: "piayn/4648", tip: H("d") }], force: true },
+      { project: "p", worktrees: [{ key: "k3", head: H("3"), loss: true }], branches: [{ name: "piayn/4648", tip: H("d") }], force: true }, // (Stage 13.3a: its loss was shown)
     ]);
     expect(notes()).toContain(tt("cleanup.gitStayed", { count: 1, why: tt("cleanup.gitWhy.moved") }));
     expect(notes()).toContain(tt("cleanup.gitNone"));
@@ -599,13 +599,21 @@ describe("(Stage 11.9z, D604) the worktrees and branches no session uses (GET/PO
         WT("a3", { path: "/home/u/wt-c", group: "agent", owner: TRASH, branch: "agent/c", loss: { ...L0, changes: 2 }, remove: "confirm" }),
         WT("a4", { path: "/home/u/wt-d", group: "agent", owner: { id: "5", title: "Gone", state: "deleted" }, branch: "agent/d", loss: { ...L0, inner: 1, changes: 1 }, remove: "confirm", left: true }),
         WT("o1", { path: ".pi/wt/beta", group: "outside", branch: "beta" }),
+        // (Stage 13.3a, D674) a session in the trash worked there: it says so, not ticked, removed only forced
+        WT("o2", { path: ".pi/wt/used", group: "outside", branch: "used", remove: "confirm", trash: { count: 2, title: "Tried it", project: "used", more: 1 } }),
+        // (Stage 13.3a) a clean one that is a project's folder: said, not ticked
+        WT("o3", { path: ".pi/wt/own", group: "outside", branch: "own", project: "own" }),
       ],
       branches: [{ name: "agent/a", tip: H("f"), unique: null, last: null, why: "no_worktree", owner: LIVE, agent: true, remove: "checked_out", where: "/home/u/wt-a" }],
     };
     setApi(async (path) => { if (path === "/api/cleanup/git?project=p") return AG; throw new Error("HTTP 404"); });
     page.project = "p";
     await act(async () => openCleanup("git"));
-    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(6));
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-grow").length).toBe(8));
+    expect([box("o3")!.checked, row("o3").querySelector(".cu-gsub")!.textContent]).toEqual([false, `${tt("cleanup.gitOutsideNote")} · ${tt("cleanup.gitIsProject", { name: "own" })}`]);
+    expect([box("o2")!.checked, row("o2").querySelector(".cu-gsub")!.textContent]).toEqual([false, `${tt("cleanup.gitOutsideNote")} · ${tt("cleanup.gitTrashUsed", { title: "Tried it", more: 1 })}`]);
+    const { gitBodies, gitDefaults, gitLookOf, WHY_KEY } = await import("../web/features/cleanup/git.ts"), seen = gitLookOf(AG);
+    expect([gitBodies("p", seen, { ...gitDefaults(seen), "w:o2": true }).map((b: any) => [b.force ?? false, b.worktrees.map((w: any) => [w.key, w.loss])]), tt(WHY_KEY.trash!)]).toEqual([[[false, [["a1", undefined], ["o1", undefined]]], [true, [["o2", undefined]]]], tt("cleanup.gitWhy.trash")]);
     expect(text("#cu-body .cu-ghead-text")).toEqual([tt("cleanup.gitAgent"), tt("cleanup.gitOutside"), tt("cleanup.gitBranches")]);
     expect(["a1", "a2", "a3", "a4", "o1"].map((k) => box(k)?.checked ?? null)).toEqual([true, null, false, false, true]);
     expect(["a1", "a2", "a3", "a4", "o1"].map((k) => row(k).querySelector(".cu-gsub")!.textContent)).toEqual([

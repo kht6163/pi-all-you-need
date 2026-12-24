@@ -191,6 +191,15 @@ export async function trashByProject(agent: Agent): Promise<Map<string, ProjectT
   }
   return out;
 }
+/** (Stage 13.3a, D674) The project at `p` is about to leave the list: its folder in `removed` (deleted-doc.ts), while a session deleted before is not finished. */
+export async function noteRemoved(agent: Agent, p: { path: string; host?: string }): Promise<void> {
+  await agent.harness.commit(async (tx: any) => {
+    const doc = await tx.doc(DeletedDoc), open = Object.values(doc.items as Record<string, Deleted>).filter((it) => !finished(it));
+    const first = open.reduce((n, it) => Math.min(n, it.at), Infinity);
+    const list = [...(doc.removed ?? []), { path: p.path, ...(p.host ? { host: p.host } : {}), at: Date.now() }].filter((x) => x.at >= first);
+    if (list.length || doc.removed) doc.removed = list;
+  }, context);
+}
 /**
  * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A
  * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project. It starts

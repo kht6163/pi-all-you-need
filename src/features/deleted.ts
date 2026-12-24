@@ -36,14 +36,14 @@
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, type LeftWhy, restorable, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, type LeftWhy, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { refusalReply, refuse } from "../refusal.ts";
 import { AUTO_COMPACT_MAX, BACKUP_DAYS, currentNextSeq, databaseStats, purgeStatus, readLast, requestCompact, retryPurge, writeLast, writePlan } from "../purge.ts";
 import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
 import { SpendDoc } from "../spend.ts";
-import { failingRead, liveFolders, type LiveFolders, realOf, type Unread, unreadText, workersIn } from "../live-folders.ts";
+import { failingRead, keptFolders, liveFolders, type LiveFolders, placeIn, realOf, type Unread, unreadText, workersIn } from "../live-folders.ts";
 import { within } from "../fs-browse.ts";
 import { type PathFlavor, POSIX_PATHS } from "../path-flavor.ts";
 import type { Uploads } from "../upload.ts";
@@ -128,6 +128,16 @@ export function registerDeleted(d: DeletedDeps) {
   const projectOf = (id: string, it: Deleted): Project | undefined => {
     try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
   };
+  /**
+   * (Stage 13.3a, D674) Whether its worktree `path` is a project's folder or holds one, on its host: one in the list, or one
+   * taken off it since the session was deleted. It is the person's now, and that project's window says its folder stays: the
+   * finish lets go of it for good (before: removed, forced, once the sessions there were gone — in the very request that
+   * deleted the project).
+   */
+  const holdsProject = async (it: Deleted, path: string, host: string | undefined, P: PathFlavor): Promise<boolean> => {
+    const removed = ((await h.snapshot(DeletedDoc, context)) as DeletedState | undefined)?.removed ?? [];
+    return !!placeIn([...d.projects.listAll(), ...removed.filter((x) => x.at >= it.at)], path, { ...(host ? { host } : {}), P });
+  };
   /** Why projectOf gave none: its SSH host is not connected, or the project is gone or its folder cannot be used. */
   const noProject = (it: Deleted): LeftWhy => (it.projectId && d.projects.get(it.projectId)?.host ? "offline" : "no_project");
   /**
@@ -166,6 +176,7 @@ export function registerDeleted(d: DeletedDeps) {
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
     const P = b.path ?? POSIX_PATHS;
+    if (await holdsProject(it, wt.path, p.host, P)) { log(`session ${id}: its worktree ${maskAll(wt.path)} left where it is: a project's folder`); return { left: "a project's folder", tries: 3, why: "project" }; }
     const holds = helds.filter((x) => x.paths === null || (x.host === (p.host || undefined) && x.paths.some((y) => insideOf(p.host, P, y, wt.path))));
     const held = holds.find((x) => x.end === "wait") ?? holds[0];
     if (held) {
@@ -237,7 +248,7 @@ export function registerDeleted(d: DeletedDeps) {
     const P = b.path ?? POSIX_PATHS;
     recs.sort((x, y) => depth(P, y.path) - depth(P, x.path));
     const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [], failed: string[] = [];
-    let nestedOnly = true, unread: Unread[] = [], waits = false;
+    let nestedOnly = true, theirs = 0, unread: Unread[] = [], waits = false;
     const held: string[] = [];
     for (const [i, rec] of recs.entries()) {
       const look = await lookRecorded(b, !!p.host, rec);
@@ -250,6 +261,12 @@ export function registerDeleted(d: DeletedDeps) {
         log(`session ${id}: the worktree ${maskAll(rec.path)} it made waits: its git record not read (${look.unread}); looked at again at the next finish`);
         waits = true;
         failed.push(rec.path);
+        continue;
+      }
+      if (await holdsProject(it, look.path, p.host, P)) {
+        log(`session ${id}: the worktree ${maskAll(look.path)} it made left where it is: a project's folder`);
+        left.push(`${maskAll(look.path)}: a project's folder`);
+        theirs++;
         continue;
       }
       // (Stage 12.9e) fail closed: a read that failed (not this session's own) holds every removal of this time
@@ -292,7 +309,7 @@ export function registerDeleted(d: DeletedDeps) {
     if (waits) return { end: "wait", held: [...held, ...failed] };
     if (!left.length) return { end: held.length ? "kept" : "done", held };
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
-    return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}), ...(nestedOnly ? { why: "nested" as const } : {}) }, held: [...held, ...failed] };
+    return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}), ...(nestedOnly ? { why: left.length > theirs ? "nested" as const : "project" as const } : {}) }, held: [...held, ...failed] };
   };
   /** Its uploads: the step's end, or undefined to try again later (`readers` null: not read). */
   const dropUploads = async (id: string, it: Deleted, readers: Set<string> | null): Promise<StepEnd | undefined> => {
@@ -409,16 +426,10 @@ export function registerDeleted(d: DeletedDeps) {
     // (Stage 12.9d) the sessions' folders: scanned once for `ids`, once for the look again, only when a worktree (one it
     // made; Stage 12.9f: its own too) is looked at
     // (Stage 13.2v) with those in the trash that may still be restored (before: the folder one worked in went, with its
-    // changes); not the ones finished here or what goes with them. The trash is read after the scan: one deleted
-    // meanwhile was scanned as live, or is in it
+    // changes); not the ones finished here or what goes with them
     let seen: LiveFolders | undefined;
     const going = new Set(ids);
-    const look = async (): Promise<LiveFolders> => {
-      const f = await liveFolders(d.agent, d.projects, { deleted: true }), items = await read(), now = Date.now();
-      const counts = (x: { id: string; deleted?: true }) => !x.deleted || restorable(items, x.id, going, now);
-      return { rows: f.rows.filter(counts), unread: f.unread.filter(counts) };
-    };
-    const folders = async () => (seen ??= await look());
+    const folders = async () => (seen ??= await keptFolders(d.agent, await liveFolders(d.agent, d.projects, { deleted: true }), await read(), going));
     const finishAll = async (l: string[]) => {
       for (const id of l) await finishMade(id, folders);
       for (const id of l) await finishOwn(id, readers, folders);

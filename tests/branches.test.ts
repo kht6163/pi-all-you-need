@@ -209,7 +209,15 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     writeFileSync(READ_FAIL, `meta ${A}\n`);
     await refused("sessions_unread");
     rmSync(READ_FAIL);
+    // (Stage 13.3a, D674) in the trash it can still come back: the folder is not removed under it (before: it went with its
+    // changes), a switch goes on as before; restored it is a session there again; deleted for good, the removal goes on
+    writeFileSync(join(wt, "new.txt"), "not committed\n");
+    const held = async (code: string, params: unknown) => { const r = await c.del(`/api/sessions/${V}/worktree`); expect([r.status, r.j.code, r.j.params, existsSync(join(wt, "new.txt"))]).toEqual([409, code, params, true]); };
+    await held("trash_in_folder", { count: 1, title: "The other one", project: name, more: 0 });
     expect((await sw(V, { name: "v-topic", create: true })).j).toMatchObject({ ok: true, changed: true });
+    expect((await c.post(`/api/trash/${o}/restore`, {})).status).toBe(200);
+    await held("sessions_in_folder", { count: 1, title: "The other one", project: name, archived: 1, more: 0 });
+    for (const x of [`sessions/${o}/delete`, `trash/${o}/purge`]) expect((await c.post(`/api/${x}`, {})).status).toBe(200);
     expect((await c.del(`/api/sessions/${V}/worktree`)).status).toBe(200);
     expect(existsSync(wt)).toBe(false);
     expect((await c.post(`/api/sessions/${V}/delete`, {})).status).toBe(200); // (it works in the root now: not one of the next tests' sessions)

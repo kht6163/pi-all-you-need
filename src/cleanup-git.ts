@@ -32,10 +32,16 @@
 //   `made` branch is a branch row with its owner (`agent`). One that is not recorded stays outside piayn.
 //   (Stage 12.9e) actGit names the records of the `agent` rows it removed (`madeGone`): the caller marks them gone on
 //   their owner's meta, so a removal by hand counts no more (the delete line's `made`, the finish's look).
+// - (Stage 13.3a, D674) A folder a session in the trash worked in (GitHome.trashed: it can still be restored) says which
+//   (`trash`) and is never `clean`: `confirm` at least. One with nothing to lose goes with `force` by plain removes all
+//   the same (git refuses one that changed meanwhile); without `force` it stays, `trash`. `force` takes changes only from a
+//   pick that says the person saw a loss (`loss`): one that had none when it was looked at stays, `dirty`. A row that is or
+//   holds a project's folder says so (`project`: the page does not pick it at first).
 // Paths, branch names and subjects are the repository's text: masked. A path inside the root is shown relative to it.
 import { createHash } from "node:crypto";
 import { maskAll, maskClip } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
+import type { NamedTrashed } from "./live-folders.ts";
 import { projectKeyOs, sameKey, withinKey } from "./platform/path-key.ts";
 import { git } from "./project-runner.ts";
 import { WORKTREES_DIR } from "./worktree-gone.ts";
@@ -60,8 +66,10 @@ export const MADE_LOOK_MAX = 200;
 /**
  * `inUse`: (Stage 12.9f, D663) whether a session works in that folder — any session not deleted, of any project, on
  * this project's host, or one not read (fail closed): src/live-folders.ts workersIn, as the trash's finish asks.
+ * `trashed`: (Stage 13.3a, D674) the session in the trash, still restorable, that worked there; `project`: the name of
+ * the project in the list whose folder that is, or that is in it.
  */
-export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined>; inUse: (path: string) => boolean };
+export type GitHome = { sessions: readonly GitSession[]; owner: (id: string) => Promise<GitOwner | undefined>; inUse: (path: string) => boolean; trashed: (path: string) => NamedTrashed | undefined; project: (path: string) => string | undefined };
 
 export type GitLoss = { changes: number; env: number; unknown: boolean; inner: number; locked: number };
 export type WtRow = {
@@ -70,6 +78,10 @@ export type WtRow = {
   remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string;
   /** (Stage 12.9c) an agent's worktree its owner's finish left (a worktree inside it with something to lose: Deleted.mw left) */
   left?: true;
+  /** (Stage 13.3a, D674) a session in the trash worked there: restored, its folder would be gone */
+  trash?: NamedTrashed;
+  /** (Stage 13.3a) the project in the list whose folder it is, or that is in it */
+  project?: string;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
@@ -128,6 +140,7 @@ const sumLoss = (own: WorktreeLoss | null, n: Awaited<ReturnType<typeof lookNest
   };
 };
 
+const loses = (x: WtRow) => !!x.loss && x.loss.changes + x.loss.env > 0;
 /**
  * One project's look (above). `o.keys`: only these rows are looked at (a removal's); `o.names`: only these branches'
  * verdicts; `o.bytes` false: no sizes.
@@ -196,14 +209,17 @@ export async function lookGit(r: WtBackend, root: string, home: GitHome, o: { bu
   shownRows.forEach((x, i) => {
     const l = looked[i];
     if (l) { x.loss = l.loss; x.bytes = l.bytes; }
-    const inUse = home.inUse(x.abs);
+    const inUse = home.inUse(x.abs), trash = inUse ? undefined : home.trashed(x.abs);
+    if (trash) x.trash = trash;
+    const project = home.project(x.abs);
+    if (project) x.project = project;
     const forceable = x.group !== "outside" && !!x.owner && x.owner.state !== "live";
     delete x.why;
     if (inUse) x.remove = "in_use";
     else if (x.locked) { x.remove = "manual"; x.why = "locked"; x.unlock = unlockLine(P, root, x.abs, false); }
     else if (!x.loss || x.loss.unknown) { x.remove = "manual"; x.why = "unknown"; }
     else if (x.loss.locked) { x.remove = "manual"; x.why = "locked"; }
-    else if (x.loss.changes + x.loss.env === 0) x.remove = "clean";
+    else if (!loses(x)) x.remove = trash ? "confirm" : "clean";
     else if (forceable) x.remove = "confirm";
     else { x.remove = "manual"; x.why = "changes"; }
   });
@@ -253,7 +269,7 @@ async function lookBranches(r: WtBackend, root: string, home: GitHome, entries: 
   return { rows: kept.map(({ look: _l, ...b }) => b), unknown: [], more: rows.length > kept.length };
 }
 
-export type GitPick = { worktrees: { key: string; head: string }[]; branches: { name: string; tip: string }[]; prune: boolean; force: boolean };
+export type GitPick = { worktrees: { key: string; head: string; loss?: true }[]; branches: { name: string; tip: string }[]; prune: boolean; force: boolean };
 export type GitDone = { key: string } | { name: string } | { prune: true };
 export type GitStayed = ({ key: string } | { name: string } | { prune: true }) & { why: string; message?: string };
 
@@ -275,8 +291,9 @@ export async function actGit(r: WtBackend, root: string, home: GitHome, pick: Gi
       if (!x || x.head !== w.head) { stayed.push({ key: w.key, why: "moved" }); continue; }
       if (x.remove === "in_use") { stayed.push({ key: w.key, why: "in_use" }); continue; }
       if (x.remove === "manual") { stayed.push({ key: w.key, why: x.why === "locked" ? "locked" : x.why === "unknown" ? "look_failed" : "dirty" }); continue; }
-      const forced = x.remove === "confirm" && pick.force;
-      if (x.remove === "confirm" && !forced) { stayed.push({ key: w.key, why: "dirty" }); continue; }
+      if (x.remove === "confirm" && !pick.force) { stayed.push({ key: w.key, why: loses(x) ? "dirty" : "trash" }); continue; }
+      const forced = x.remove === "confirm" && loses(x); // (nothing to lose: plain removes, a trashed session's folder too)
+      if (forced && !w.loss) { stayed.push({ key: w.key, why: "dirty" }); continue; } // (none was shown: the changes came since)
       const out = await removeChecked(r, root, { path: x.abs, ...(x.settle ? { made: x.settle } : {}) }, { slowMs: o.slowMs, from: root, ...(forced ? { discardNested: true } : { plainOuter: true }) });
       if (out.removed) { done.push({ key: w.key }); kept.push(...(out.kept ?? [])); if (x.rec) madeGone.push(x.rec); byKey.delete(w.key); continue; }
       stayed.push({ key: w.key, why: out.why === "remove_failed" && !forced ? "dirty" : STAYED_OF[out.why], ...(out.message ? { message: maskClip(out.message, 300) } : {}) });

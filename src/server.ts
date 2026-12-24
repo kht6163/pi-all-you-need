@@ -7,7 +7,7 @@ import { deviceId, ensureDirs, modelsJsonPath, prepareTranspilerCache, resolvePa
 import type { CodeMode } from "./codemode.ts";
 import type { AuthMode } from "./serve-settings.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, settleDeleted, trashByProject, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, noteRemoved, settleDeleted, trashByProject, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { git, ProjectRunners } from "./project-runner.ts";
@@ -945,6 +945,7 @@ export async function serve(opts: ServeOptions) {
       throw refuse(ProjectError, "project_delete_failed", "could not delete every session; the project was kept, try again", { status: 500, params: { deleted: Math.max(0, ends.length - left.length), total: Math.max(ends.length, left.length) } });
     }
     if (left.length) log(`project ${pid}: session(s) ${left.join(", ")} still not all deleted; the project goes, what they left stays on disk`);
+    if (p) await noteRemoved(agent, p); // (Stage 13.3a, D674: before it leaves the list; not written: it stays)
     purgeRefused.delete(pid);
     return { deleted, left: after?.left.length ?? 0 };
   };

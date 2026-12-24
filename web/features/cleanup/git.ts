@@ -11,6 +11,10 @@ export type WtRow = {
   key: string; path: string; group: "nested" | "piayn" | "agent" | "outside"; owner?: GitOwner; branch?: string; head?: string; detached?: true;
   loss: GitLoss | null; bytes: number | null; locked: { reason?: string } | null;
   remove: "clean" | "confirm" | "manual" | "in_use"; why?: "changes" | "locked" | "unknown"; unlock?: string; left?: true;
+  /** (Stage 13.3a) a session in the trash that worked there: never clean */
+  trash?: { count: number; title: string; project: string; more: number };
+  /** (Stage 13.3a) the project in the list whose folder it is, or that is in it: not picked at first */
+  project?: string;
 };
 export type BranchRow = {
   name: string; tip: string; unique: number | null; last: { subject: string; at: number } | null; owner?: GitOwner;
@@ -40,10 +44,10 @@ export const brPick = (b: BranchRow) => `b:${b.name}`;
 export const wtCheckable = (r: WtRow) => r.remove === "clean" || r.remove === "confirm";
 export const brCheckable = (b: BranchRow) => b.remove === "safe" || b.remove === "confirm";
 
-/** The first picks (design §4.9): the clean worktrees and the safe branches only. */
+/** The first picks (design §4.9): the clean worktrees (not a project's folder, Stage 13.3a) and the safe branches only. */
 export function gitDefaults(look: GitLook): Picks {
   const out: Picks = {};
-  for (const r of look.worktrees) if (r.remove === "clean") out[wtPick(r)] = true;
+  for (const r of look.worktrees) if (r.remove === "clean" && !r.project) out[wtPick(r)] = true;
   for (const b of look.branches) if (b.remove === "safe") out[brPick(b)] = true;
   return out;
 }
@@ -63,10 +67,11 @@ export function gitTally(look: GitLook, picks: Picks): { wt: number; br: number;
   return t;
 }
 /** The requests for the picks: the plain ones (clean, safe) first without force, then the confirm ones with it — so a
- *  row that turned confirm since the look is never forced (the server looks again either way, design §4.8). */
+ *  row that turned confirm since the look is never forced (the server looks again either way, design §4.8). (Stage 13.3a)
+ *  `loss`: this one showed what it loses; one that showed nothing keeps the changes made since. */
 export function gitBodies(project: string, look: GitLook, picks: Picks): Record<string, unknown>[] {
   const part = (forced: boolean) => {
-    const worktrees = look.worktrees.filter((r) => picks[wtPick(r)] && wtCheckable(r) && (r.remove === "confirm") === forced).map((r) => ({ key: r.key, head: r.head ?? "" }));
+    const worktrees = look.worktrees.filter((r) => picks[wtPick(r)] && wtCheckable(r) && (r.remove === "confirm") === forced).map((r) => ({ key: r.key, head: r.head ?? "", ...(wtLoss(r).length ? { loss: true } : {}) }));
     const branches = look.branches.filter((b) => picks[brPick(b)] && brCheckable(b) && (b.remove === "confirm") === forced).map((b) => ({ name: b.name, tip: b.tip }));
     if (!worktrees.length && !branches.length) return null;
     return { project, ...(worktrees.length ? { worktrees } : {}), ...(branches.length ? { branches } : {}), ...(forced ? { force: true } : {}) };
@@ -98,11 +103,12 @@ function agentOwner(o: GitOwner | undefined): Word {
   const title = o ? o.title || `#${o.id}` : "";
   return o?.state === "trash" ? ["cleanup.gitAgentTrash", { title }] : o?.state === "deleted" ? ["cleanup.gitAgentDeleted", { title }] : ["cleanup.gitAgentBy", { title }];
 }
-/** The second line's words: an agent's worktree's owner first (Stage 12.9c), then wtSub's (unless that is the owner). */
+/** The second line's words: an agent's worktree's owner first (Stage 12.9c), then wtSub's (unless that is the owner); (Stage 13.3a) the project whose folder it is, a session in the trash that worked there. */
 export function wtSubs(r: WtRow): Word[] {
-  if (r.group !== "agent") return [wtSub(r)];
+  const trash: Word[] = [...(r.project ? [["cleanup.gitIsProject", { name: r.project }] as Word] : []), ...(r.trash ? [["cleanup.gitTrashUsed", { title: r.trash.title, more: r.trash.more }] as Word] : [])];
+  if (r.group !== "agent") return [wtSub(r), ...trash];
   const w = wtSub(r), left: Word[] = r.left ? [["cleanup.gitAgentLeft"]] : []; // (its owner's finish left it: Stage 12.9b's mw.left)
-  return r.remove === "manual" || r.remove === "in_use" ? [agentOwner(r.owner), ...left, w] : [w, ...left];
+  return r.remove === "manual" || r.remove === "in_use" ? [agentOwner(r.owner), ...left, w, ...trash] : [w, ...left, ...trash];
 }
 /** The second line: why it cannot be ticked, or whose it is. */
 export function wtSub(r: WtRow): Word {
@@ -152,7 +158,7 @@ export function dayOf(at: number): string {
 }
 /** A stayed row's why, as the dictionary's key (an unknown one: failed). */
 export const WHY_KEY: Record<string, string> = {
-  moved: "cleanup.gitWhy.moved", in_use: "cleanup.gitWhy.in_use", dirty: "cleanup.gitWhy.dirty", locked: "cleanup.gitWhy.locked",
+  moved: "cleanup.gitWhy.moved", in_use: "cleanup.gitWhy.in_use", trash: "cleanup.gitWhy.trash", dirty: "cleanup.gitWhy.dirty", locked: "cleanup.gitWhy.locked",
   checked_out: "cleanup.gitWhy.checked_out", commits: "cleanup.gitWhy.commits", not_offered: "cleanup.gitWhy.not_offered",
   look_failed: "cleanup.gitWhy.look_failed", failed: "cleanup.gitWhy.failed",
 };
