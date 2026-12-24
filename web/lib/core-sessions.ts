@@ -229,6 +229,19 @@ export async function checkSession(id: any, list: any, fetchFn: any) {
   return { status: "ok", state };
 }
 /**
+ * (Stage 13.2s) A lost stream's question (the SSE hub's probe): checkSession's status, but "missing" only by the
+ * server's own words (404 {error: "no such session"}); a 404 of a proxy in front of it is an "error": tried again.
+ */
+export async function probeSession(id: any, fetchFn: any): Promise<string> {
+  let own = false;
+  const r = await checkSession(id, [], async (path: string) => {
+    const res = await fetchFn(path);
+    if (res.status === 404) own = (await res.json().catch(() => null))?.error === "no such session";
+    return res;
+  });
+  return r.status === "missing" && !own ? "error" : r.status;
+}
+/**
  * Opening the session a changed #hash names: refresh the list, then check the id. Both steps await the network, and
  * the hash may change again meanwhile (fast back/forward, edited URL): if it no longer names `h` after either step the
  * result is "stale" and the caller does nothing, so an earlier, slower change can never open its session over a

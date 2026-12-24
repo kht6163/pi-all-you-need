@@ -3,8 +3,9 @@
 // is more). "Load earlier messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist,
 // above #col, keyed "h:..." (PiaynLib.earlierView), keeping the reading position. anchor: the live list's oldest entry
 // when the loaded items end; when the live window moves past it (new items, a compaction) the dropped items are fetched
-// back (PiaynLib.mergeEarlier; a line stands for them until then), or the loaded ones are dropped if they are too many.
+// back (PiaynLib.mergeEarlier; a line stands for them once that failed), or the loaded ones are dropped if they are too many.
 // The loaded items are the session store's `earlier` (a new object on each change); Transcript.tsx draws them.
+import { useEffect, useReducer } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -116,14 +117,14 @@ export function dropEarlier(b: EarlierBox, more: () => void = () => {}): void {
   if (Math.abs(mark.n.getBoundingClientRect().top - l.getBoundingClientRect().top - mark.at) >= 1) keepMark(mark, b.land);
 }
 
-/** How long after a gap's request failed the next one may go. */
-const GAP_RETRY_MS = 5000;
+/** How long after a gap's request failed the next one goes: twice as long each time, up to a minute. */
+const GAP_RETRY_MS = 5000, GAP_RETRY_MAX_MS = 60000;
 /**
  * The live window moved past the loaded items' anchor (`liveMin`, the live list's oldest entry, is newer): the items in
  * between are fetched back, or the loaded ones dropped. Called from the log's draw (no flush for its first change).
  * (Stage 13.2h) Mostly a few items: a short page first, the longest only when that one does not reach the loaded ones. A
- * request that failed drops nothing: the gap stays (earlierGap: its line in the log) and the first draw after GAP_RETRY_MS
- * asks again.
+ * request that failed drops nothing: the gap stays, a line in the log says so (gapFailed), and it is asked again after a
+ * wait (useGapRetry).
  */
 export const fillEarlierGap = (liveMin: number): Promise<void> => fillGapIn(mainBox(), liveMin);
 export async function fillGapIn(b: EarlierBox, liveMin: number): Promise<void> {
@@ -139,13 +140,14 @@ export async function fillGapIn(b: EarlierBox, liveMin: number): Promise<void> {
       if (m) break;
     }
   } catch {
-    if (!moved()) b.set({ loading: false, retryAt: Date.now() + GAP_RETRY_MS });
+    const fails = b.get().fails ?? 0;
+    if (!moved()) b.set({ loading: false, retryAt: Date.now() + Math.min(GAP_RETRY_MS * 2 ** fails, GAP_RETRY_MAX_MS), fails: fails + 1 });
     return;
   }
   // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
   const l = b.log(), mark = b.stick() ? null : readingMark(l, b.rows());
-  b.set(m ? { items: m.items, anchor: m.anchor, loading: false, retryAt: undefined } : null);
+  b.set(m ? { items: m.items, anchor: m.anchor, loading: false, retryAt: undefined, fails: undefined } : null);
   if (b.stick()) l.scrollTop = l.scrollHeight; else keepMark(mark!, b.land);
   b.after();
 }
@@ -157,6 +159,30 @@ export function earlierGap(live: any[], e: EarlierState): number | undefined {
   return liveMin !== undefined && liveMin > e.anchor ? liveMin : undefined;
 }
 
+/** (Stage 13.2s) Whether the log says items are missing: once a request for them failed, not while the first is on its way. */
+export const gapFailed = (live: any[], e: EarlierState): boolean => !!e.fails && earlierGap(live, e) !== undefined;
+
+/**
+ * (Stage 13.2s) A gap that waits (its request failed, or the tab was hidden) is asked for without a new state too: the
+ * log that calls this is drawn again when its wait is over and the tab shows (one timer, a little late: never
+ * before retryAt; earlierNext then gives the gap).
+ */
+export function useGapRetry(live: any[], e: EarlierState): void {
+  const [, draw] = useReducer((n: number) => n + 1, 0);
+  const at = e.loading || earlierGap(live, e) === undefined ? undefined : e.retryAt ?? 0;
+  useEffect(() => {
+    if (at === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      if (!document.hidden) timer = setTimeout(draw, Math.max(0, at - Date.now()) + 20);
+    };
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", arm); };
+  }, [at]);
+}
+
 /**
  * What the earlier part needs after a draw of `drawn` (live items `live`): the gap to fill (the live list's oldest entry,
  * newer than the loaded items' anchor) and whether "Load earlier messages" shows — before anything is loaded while the
@@ -164,6 +190,6 @@ export function earlierGap(live: any[], e: EarlierState): number | undefined {
  */
 export function earlierNext(drawn: any, live: any[], e: EarlierState): { gap: number | undefined; more: boolean } {
   const liveMin = oldestEntryId(live);
-  const gap = e.loading || Date.now() < (e.retryAt ?? 0) ? undefined : earlierGap(live, e);
+  const gap = e.loading || document.hidden || Date.now() < (e.retryAt ?? 0) ? undefined : earlierGap(live, e);
   return { gap, more: liveMin !== undefined && (e.items.length ? e.hasMore : !!(drawn && drawn.earlier)) };
 }

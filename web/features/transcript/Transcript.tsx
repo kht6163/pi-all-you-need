@@ -10,7 +10,7 @@
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { earlierGap, earlierNext, fillEarlierGap } from "./earlier.ts";
+import { earlierNext, fillEarlierGap, gapFailed, useGapRetry } from "./earlier.ts";
 import { json, KeyedRows, type Row } from "./rows.tsx";
 import { liveShown, withOpen } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
@@ -36,7 +36,7 @@ export function liveRows(state: any, o: { compacting: boolean; liveActive: boole
 
 /**
  * The loaded earlier rows (earlierView leaves out the live entries; earlier turns are folded unless opened). `gap` (Stage
- * 13.2h): items between them and the live ones are not here (yet): a line says so.
+ * 13.2h): items between them and the live ones could not be fetched yet: a line says so.
  */
 export function histRows(earlier: any[], live: any[], loc: string, gap = false): { rows: Row[]; count: number } {
   if (!earlier.length) return { rows: [], count: 0 };
@@ -80,7 +80,8 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
   // and day change: a streaming tick skips it (3,000 loaded items signed on each state cost several ms a tick)
   const ids = useMemo(() => new Set(earlier.items.map((it: any) => it.entryId).filter((id: unknown) => typeof id === "number")), [earlier.items]);
   const shared = ids.size ? live.filter((it) => ids.has(it.entryId)).map((it) => it.entryId).join(",") : "";
-  const gapped = earlierGap(live, earlier) !== undefined;
+  const gapped = gapFailed(live, earlier);
+  useGapRetry(live, earlier);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const hist = useMemo(() => histRows(earlier.items, live, loc, gapped), [earlier.items, shared, loc, gapped]);
   const histEl = document.getElementById("hist");

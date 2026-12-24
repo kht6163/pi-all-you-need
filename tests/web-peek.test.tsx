@@ -423,30 +423,53 @@ describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
     expect([document.querySelectorAll("#peek-log .hist > [data-key]").length, !!document.querySelector("#peek-log .earlier-btn")]).toEqual([0, true]);
   });
 
-  test("(Stage 13.2h) the live window moved past the loaded items and the request fails: they stay, a line stands for the missing ones, no request on each draw; 5 s later the next state's draw asks again and fills in", async () => {
-    let fail = true;
+  test("(Stage 13.2h, 13.2s) the live window moved past the loaded items: no line while they are asked for; the request failed: they stay, a line stands for the missing ones; asked again after waits that grow, without a new state, never while hidden", async () => {
+    const answer: ((ok: boolean) => void)[] = [];
     const posts = api((path) => (path.includes("before=30") ? { items: [{ type: "user", text: "older", entryId: 12, at: 1 }], hasMore: false }
-      : fail ? new Error("HTTP 502") : { items: [{ type: "user", text: "thirty", entryId: 30, at: 3 }], hasMore: true }));
+      : new Promise((r) => { answer.push((ok) => r(ok ? { items: [{ type: "user", text: "thirty", entryId: 30, at: 3 }], hasMore: true } : new Error("HTTP 502"))); })));
     const live = (...ids: number[]) => ({ busy: false, earlier: true, items: ids.map((n) => ({ type: "user", text: `n${n}`, entryId: n, at: 3 })) });
     const hist = () => [...document.querySelectorAll("#peek-log .hist > [data-key]")].map((n) => n.textContent!.match(/older|thirty|could not be shown yet/)?.[0]);
-    const now = Date.now(), real = Date.now;
+    const LINE = ["older", "could not be shown yet"];
+    // a clock of the test's own; the gap's waits (over 4 s) held, run by hand
+    const real = { now: Date.now, set: g.setTimeout, clear: g.clearTimeout };
+    let now = Date.now(), n = 0;
+    const held = new Map<string, { f: () => void; ms: number }>();
+    const waits = () => [...held.values()].map((x) => Math.floor(x.ms / 1000));
+    const due = async () => { const [[k, x]] = [...held] as [[string, { f: () => void; ms: number }]]; held.delete(k); now += x.ms; await act(async () => { x.f(); }); await flush(); };
+    const hide = async (on: boolean) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => on }); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await flush(); };
+    const reply = async (ok: boolean) => { await act(async () => { answer.shift()!(ok); }); await flush(); };
     try {
       Date.now = () => now;
       await open(live(30, 31));
       await act(async () => { fireEvent.click(document.querySelector("#peek-log .earlier-btn")!); });
       await waitFor(() => expect(hist()).toEqual(["older"]));
+      g.setTimeout = (f: () => void, ms?: number, ...a: unknown[]) => { if (!(ms! > 4000 && ms! < 61_000)) return real.set(f, ms, ...a); const k = `held${n++}`; held.set(k, { f, ms: ms! }); return k; };
+      g.clearTimeout = (k: any) => { if (!held.delete(k)) real.clear(k); };
+      // filled at once: no line at any time
       await act(async () => { handlers().state(live(31, 32), handle()); });
-      await flush();
-      expect([posts.length, hist()]).toEqual([2, ["older", "could not be shown yet"]]);
+      expect([posts.length, hist()]).toEqual([2, ["older"]]);
+      await reply(false);
+      expect([hist(), waits()]).toEqual([LINE, [5]]);
+      // new states meanwhile ask nothing, one timer
       for (let i = 33; i < 36; i++) await act(async () => { handlers().state(live(31, i), handle()); });
-      await flush();
-      expect([posts.length, hist()]).toEqual([2, ["older", "could not be shown yet"]]);
-      fail = false;
-      Date.now = () => now + 5000;
+      expect([posts.length, hist(), waits()]).toEqual([2, LINE, [5]]);
+      // no new state from here on: the wait over, asked again (the line stays), then after a longer wait
+      await due();
+      expect([posts.length, hist(), waits()]).toEqual([3, LINE, []]);
+      await reply(false);
+      expect([hist(), waits()]).toEqual([LINE, [10]]);
+      // hidden: no timer, no request, a new state's draw neither; shown, its wait long over: at once
+      await hide(true);
+      expect(waits()).toEqual([]);
+      now += 3_600_000;
       await act(async () => { handlers().state(live(31, 36), handle()); });
       await flush();
-      expect([posts.map((p) => p[0].split("?")[1]), hist()]).toEqual([["before=30", "before=31&limit=60", "before=31&limit=60"], ["older", "thirty"]]);
-    } finally { Date.now = real; }
+      expect(posts.length).toBe(3);
+      await hide(false);
+      await waitFor(() => expect(posts.length).toBe(4));
+      await reply(true);
+      expect([posts.map((p) => p[0].split("?")[1]), hist(), waits()]).toEqual([["before=30", ...Array(3).fill("before=31&limit=60")], ["older", "thirty"], []]);
+    } finally { Object.assign(Date, { now: real.now }); g.setTimeout = real.set; g.clearTimeout = real.clear; delete (document as any).hidden; }
   });
 
   test("what only the open session can do shows none: Edit / Resend, Retry, Fork, a path's viewer, the parts features add to a card", async () => {

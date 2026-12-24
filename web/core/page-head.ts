@@ -26,7 +26,7 @@ export type PageHeadEnv = {
   setStatus(key: string, working: boolean): void;
   /** Every 401 lands here (the login form). */
   showLogin(): void;
-  /** A watched session stream gone quiet: is the session still there (lib checkSession over app.js fetchState). */
+  /** A lost session stream: is the session still there (lib probeSession over fetchState). */
   probe(id: string): Promise<string>;
   /** The drawer (web/features/frame, through the bridge). */
   setDrawer(open: boolean): void;

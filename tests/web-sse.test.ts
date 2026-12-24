@@ -25,7 +25,7 @@ type Src = {
 const ping = (every: unknown = 1000) => JSON.stringify({ every });
 
 /** A fake page around one hub: sources made, a clock (tick runs due timers in time order), document and app state. */
-function page(opts: { resume?: (id: string) => any } = {}) {
+function page(opts: { resume?: (id: string) => any; probe?: (id: string) => Promise<string> } = {}) {
   const sources: Src[] = [];
   let now = 0, next = 1;
   const timers = new Map<number, { at: number; f: () => void; ms: number }>();
@@ -55,7 +55,7 @@ function page(opts: { resume?: (id: string) => any } = {}) {
     open: open as any, now: () => now, later, clear: (id: any) => { timers.delete(id); },
     hidden: () => p.hidden, appHidden: () => p.appHidden, current: () => p.current,
     resume: opts.resume ?? (() => null), state: (s) => { p.states.push(s); }, down: () => { p.downs++; }, authCheck: () => { p.auth++; }, reconnected: () => { p.back++; },
-    probe: () => new Promise(() => {}),
+    probe: opts.probe ?? (() => new Promise(() => {})),
   });
   const tick = (ms: number) => {
     const end = now + ms;
@@ -247,6 +247,58 @@ describe("the open session's stream and the list's feed", () => {
       else { h.p.current = null; h.hub.closeSession(); h.hub.syncList(); }
       h.tick(5000);
       expect([meanwhile, h.p.sources.length]).toEqual([meanwhile, 2]);
+    }
+  });
+
+  test("(Stage 13.2s) a refused session stream asks whether the session is there: the server's \"missing\" ends it as its gone event does; any other answer, a hidden tab, the login form, another session meanwhile: not", async () => {
+    const asked: { id: string; answer: (s: string) => void }[] = [];
+    const make = () => {
+      asked.length = 0;
+      const h = page({ probe: (id) => new Promise((answer) => { asked.push({ id, answer }); }) });
+      const gone: unknown[] = [];
+      h.hub.on("gone", function (this: any) { gone.push(this.url); h.p.current = null; h.hub.closeSession(); }, { stream: "session" });
+      return { h, gone };
+    };
+    const refuse = (s: Src) => { s.readyState = 2; s.onerror!(); };
+    const said = async (status: string) => { asked.at(-1)!.answer(status); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
+    // rested while hidden, deleted meanwhile: shown, its stream is refused, the server says so: ended, nothing more asked
+    const { h, gone } = make();
+    h.openSession("7");
+    h.vis(true);
+    h.hub.park();
+    h.vis(false);
+    refuse(h.p.sources.at(-1)!);
+    expect(asked.map((a) => a.id)).toEqual(["7"]);
+    await said("missing");
+    const n = h.p.sources.length;
+    h.tick(120_000);
+    expect([gone, h.p.sources.length, asked.length]).toEqual([["/api/sessions/7/events"], n, 1]);
+    // a proxy's answer or none: open, made again, asked at each failure
+    const b = make();
+    b.h.openSession("7");
+    for (const [i, status] of ["error", "ok", "login"].entries()) {
+      refuse(b.h.p.sources.at(-1)!);
+      await said(status);
+      b.h.tick(4000);
+      expect([status, b.gone, asked.length, b.h.p.sources.length]).toEqual([status, [], i + 1, i + 2]);
+    }
+    // an answer that comes once the stream was made again, or another session opened: dropped
+    for (const other of [false, true]) {
+      const c = make();
+      c.h.openSession("7");
+      refuse(c.h.p.sources[0]!);
+      if (other) c.h.openSession("8"); else c.h.tick(1000);
+      await said("missing");
+      expect([other, c.gone]).toEqual([other, []]);
+    }
+    // the browser's own retry, a hidden tab, the login form: not asked
+    for (const why of ["retry", "hidden", "login"]) {
+      const d = make();
+      d.h.openSession("7");
+      if (why === "hidden") d.h.p.hidden = true;
+      if (why === "login") d.h.p.appHidden = true;
+      if (why === "retry") d.h.p.sources[0]!.onerror!(); else refuse(d.h.p.sources[0]!);
+      expect([why, asked.length]).toEqual([why, 0]);
     }
   });
 

@@ -165,6 +165,46 @@ describe("the log's rows (Transcript.tsx)", () => {
     log.remove();
   });
 
+  test("(Stage 13.2s) a gap in the earlier messages: no line while it is asked for, one once that failed; asked again by itself, one timer, gone with the session", async () => {
+    W.stores();
+    const col = document.createElement("div"), hist = document.createElement("div"), log = document.createElement("section");
+    col.id = "col"; hist.id = "hist"; log.id = "log";
+    log.append(hist, col);
+    document.body.append(log);
+    const S = stores().session, realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout, realNow = Date.now;
+    const held = new Map<number, [() => void, number]>(), answers: ((v: unknown) => void)[] = [];
+    let id = 2e6, now = realNow();
+    const GAP = "h:gap", settle = (v: unknown) => act(async () => { answers.shift()!(v); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    (globalThis as any).setTimeout = (f: () => void, ms: number, ...a: unknown[]) => (ms > 4000 && ms < 11_000 ? (held.set(++id, [f, ms]), id) : realSet(f, ms, ...a));
+    (globalThis as any).clearTimeout = (t: number) => (held.delete(t) ? undefined : realClear(t));
+    Date.now = () => now;
+    const fail = Promise.reject(new Error("HTTP 502"));
+    fail.catch(() => {});
+    try {
+      W.fakeApi({ "/api/sessions/1/history?before=31&limit=60": () => new Promise((r) => { answers.push(r); }) });
+      const v = render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
+      act(() => { S.setState({ sid: "1" }); });
+      const old = { ...earlierInitial("1"), items: [{ type: "user", text: "old", entryId: 12 }], anchor: 30, hasMore: false };
+      act(() => { S.setState({ drawn: { items: [{ type: "user", text: "live", entryId: 31 }] }, earlier: old }); });
+      expect([answers.length, keysIn(hist).includes(GAP), held.size]).toEqual([1, false, 0]);
+      await settle(fail);
+      expect([answers.length, keysIn(hist).at(-1), held.size]).toEqual([0, GAP, 1]);
+      const [[k, [f, ms]]] = [...held] as [[number, [() => void, number]]];
+      held.delete(k); now += ms;
+      act(() => { f(); });
+      expect([answers.length, keysIn(hist).at(-1)]).toEqual([1, GAP]);
+      await settle({ items: [{ type: "user", text: "thirty", entryId: 30 }], hasMore: true });
+      expect([keysIn(hist).length, keysIn(hist).includes(GAP), held.size]).toEqual([2, false, 0]);
+      // failed, then another session: its timer goes
+      act(() => { S.setState({ earlier: { ...old } }); });
+      await settle(fail);
+      expect(held.size).toBe(1);
+      act(() => { S.setState({ sid: "2", drawn: null, earlier: earlierInitial("2") }); });
+      expect([held.size, answers.length]).toEqual([0, 0]);
+      v.unmount();
+    } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; Date.now = realNow; log.remove(); act(() => { S.setState({ sid: null, drawn: null }); }); }
+  });
+
   // (Stage 9.1d) at a set clock, not the wall's: it took the timers over 60 s for the day's, and one run at 23:59:57 (the
   // test's local time) had the day's timer at 4 s and failed; now the timer is told apart by its time, at noon and then
   // 3 s before midnight

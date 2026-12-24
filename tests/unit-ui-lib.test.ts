@@ -176,6 +176,10 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(await UI.checkSession("3", list, fake(401))).toEqual({ status: "login" });
     expect(await UI.checkSession("3", list, fake(503))).toEqual({ status: "error", error: "HTTP 503" });
     expect(await UI.checkSession("3", list, async () => { throw new Error("Failed to fetch"); })).toEqual({ status: "error", error: "Failed to fetch" });
+    // (Stage 13.2s) a lost stream's question: missing only by the server's own words, never a proxy's 404
+    const html = async () => ({ status: 404, ok: false, json: async () => { throw new SyntaxError("<html>"); } });
+    const asked = await Promise.all([fake(404, { error: "no such session" }), fake(404, { error: "not found" }), html, fake(502), fake(401), fake(200, st)].map((f) => UI.probeSession("3", f)));
+    expect(asked).toEqual(["missing", "error", "error", "error", "login", "ok"]);
     expect([UI.titleFromState(st), UI.titleFromState({ items: [] }), UI.titleFromState(null)]).toEqual(["오래된 세션 질문", "새 세션", "새 세션"]);
   });
   test("2.0b R1: ')' x 80K after a URL and '[' x 400K render correctly (their time: tests/timing.serial.test.ts)", () => {

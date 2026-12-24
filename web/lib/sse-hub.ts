@@ -15,7 +15,8 @@
 //             turns each message into the state to draw),
 //           state(s) (a state of the session's stream: the page draws it), down() (the session's stream erred: the
 //           page says it is reconnecting), authCheck() (a stream erred: the page asks /api/me, a 401 shows the login),
-//           probe(id) -> Promise<"ok"|"missing"|"login"|"error"> (an aux stream's hard failure),
+//           probe(id) -> Promise<"ok"|"missing"|"login"|"error"> (a session's stream refused: "missing"
+//             ends it as its `gone` event does, by the server's own word only),
 //           report?(what, err) (an aux callback threw), parkMs? (60 s), watch? (a streamWatcher's watch; default lib's),
 //           reconnected?() (Stage 11.9i, D593: a page stream opened after one erred — the server may have restarted) }
 // The streams (EventSource reconnects by itself: the server's `retry: 1000`, Stage 7.9i; an error only says so):
@@ -86,7 +87,8 @@ export function sseHub(env: any) {
   // (Stage 13.2g) An answer that is not a stream (a proxy's 502 while the server restarts) ends an EventSource for good:
   // no retry by the browser. The page's stream is then made again after the next wait (STREAM_BACKOFF), or at once when
   // the tab shows or is online again; never while the tab is hidden or the login form shows. A 404 too: some proxies
-  // answer so while the server is away, and a deleted session's tab must not lose it by their word.
+  // answer so while the server is away. (Stage 13.2s) Whether the session was deleted meanwhile (its `gone` came while
+  // the stream rested) is asked of the server (probe): only its own word ends the session here, as that event does.
   let dead: any = null; // the page's stream the browser gave up on
   let step = 0, againTimer: any = null;
   function failed(source: any): void {
@@ -95,6 +97,12 @@ export function sseHub(env: any) {
     dead = source;
     if (againTimer != null) env.clear(againTimer);
     againTimer = env.later(again, STREAM_BACKOFF[Math.min(step++, STREAM_BACKOFF.length - 1)]);
+    const id = env.current();
+    if (source !== session || !id || env.hidden() || env.appHidden()) return;
+    Promise.resolve(env.probe(id)).then((status: string) => {
+      if (status !== "missing" || source !== session || id !== env.current()) return; // (made again meanwhile: its own failure asks)
+      for (const h of handlers("session")) if (h.event === "gone") h.fn.call(source, { type: "gone" });
+    }, () => {});
   }
   function again(): void {
     if (!dead || env.hidden() || env.appHidden()) return; // (kept: the tab's show asks again)

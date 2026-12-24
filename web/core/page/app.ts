@@ -25,7 +25,7 @@ import { pageLent } from "./lent.ts";
 import { meMade, pageMe } from "./me.ts";
 import { callPort } from "../ports.ts";
 import { pageSessions } from "./sessions.ts";
-import { checkSession, projectLabel } from "../../lib/core-sessions.ts";
+import { probeSession, projectLabel } from "../../lib/core-sessions.ts";
 
 const KEY = "__piaynPage";
 const g = () => globalThis as unknown as Record<string, any>;
@@ -126,7 +126,7 @@ function makeApp(): PageApp {
   // and the helpers. What it calls here runs only once the page does.
   const { $, I18N, backStack, App: AppAny, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack } = pageHead({
     current: () => P.current, resume: (id) => DC.stream(id), render: (s) => render(s), setStatus: (key, working) => setStatus(key, working),
-    showLogin: () => showLogin(), probe: (id) => checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"), setDrawer: (open) => setDrawer(open),
+    showLogin: () => showLogin(), probe: (id) => probeSession(id, fetchState), setDrawer: (open) => setDrawer(open),
   }) as any;
   const App = AppAny as Hub;
   App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)

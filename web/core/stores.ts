@@ -119,7 +119,7 @@ export type ListState = {
 };
 
 /** The loaded earlier history above the live window [earlier] (Stage 2.3d; replaced on each change, never changed in place). */
-export type EarlierState = { sid: string | null; items: any[]; hasMore: boolean; loading: boolean; anchor: number | undefined; /** (Stage 13.2h) A gap's fill failed: not asked again before (ms). */ retryAt?: number };
+export type EarlierState = { sid: string | null; items: any[]; hasMore: boolean; loading: boolean; anchor: number | undefined; /** (Stage 13.2h) A gap's fill failed, `fails` times in a row: not asked again before retryAt (ms). */ retryAt?: number; fails?: number };
 
 /**
  * (Stage 8.5a, D421; Stage 8.6a, D424) The open session. The vanilla names in brackets are app.js's store-backed globals
