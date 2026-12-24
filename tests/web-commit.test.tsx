@@ -162,7 +162,11 @@ describe("the sheet", () => {
     // the warning first; a message
     expect(($("cmt-go") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { (document.querySelector(".cmt-warn input") as HTMLInputElement).click(); });
+    // (Stage 13.1i) a typed message is what a reload would lose (not the title it starts with), the sheet closed or not
+    const { unsavedInput } = await import("../web/core/chunk.ts");
+    expect(unsavedInput()).toBe(false);
     await act(async () => { val($("cmt-message") as HTMLTextAreaElement, "Fix it"); });
+    expect(unsavedInput()).toBe(true);
     expect(($("cmt-go") as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { $("cmt-go").click(); });
     // commit_changed: previewed again (said so), then the commit
@@ -170,6 +174,7 @@ describe("the sheet", () => {
     await waitFor(() => expect($("cmt-body").textContent).toContain(tt("commit.again")));
     await act(async () => { $("cmt-go").click(); });
     await waitFor(() => expect($("cmt-sheet").hidden).toBe(true));
+    expect(unsavedInput()).toBe(false); // (committed)
     const commit = { action: "commit", paths: [{ path: "src/a.ts" }, { path: "notes.txt" }], message: "Fix it", head: PREVIEW.head, tree: PREVIEW.tree, acks: ["secret_like"] };
     expect(posts().map((b) => b.action)).toEqual(["preview", "commit", "preview", "commit"]);
     expect([posts()[1], posts()[3]]).toEqual([commit, commit]);

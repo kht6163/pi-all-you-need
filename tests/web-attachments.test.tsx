@@ -19,6 +19,7 @@ const { stores } = await import("../web/core/store.ts");
 const AT = await import("../web/core/attachments.ts");
 const { AttCard, TokenMirror, TokenText } = await import("../web/features/att-tokens/AttTokens.tsx");
 const { useStore } = await import("../web/core/store.ts");
+const { unsaved, unsavedInput } = await import("../web/core/chunk.ts");
 const { createRef } = await import("react");
 
 /** The draft's cards (what each token's popover shows) as a list: the old chips' place in these tests. */
@@ -101,6 +102,22 @@ describe("the upload queue and the chips", () => {
     expect([p.chips()[0], p.ul.querySelector("img.att-preview")!.getAttribute("src"), p.xhrs.length]).toEqual([`done:a.png:${L().formatBytes(70)} · PNG`, L().uploadUrl("11", "a-1.png"), 2]);
     // (the composer's Send follows: a done chip)
     expect(stores().composer.getState().atts.map((v) => v.status)).toEqual(["done", "uploading"]);
+  });
+
+  test("(Stage 13.1i) a file on its way or failed is what a reload would lose (web/core/chunk.ts unsaved); uploaded or taken off, not", async () => {
+    unsaved.clear(); // (the earlier tests' pages)
+    const p = page();
+    expect(unsavedInput()).toBe(false);
+    await act(async () => { await p.a.add([file("a.txt"), file("b.txt")], false); });
+    expect(unsavedInput()).toBe(true);
+    await p.settle(1);
+    await act(async () => { p.xhrs[0]!.answer(201, { name: "a-1.txt", display: "a.txt", size: 10 }); });
+    await p.settle(2);
+    expect(unsavedInput()).toBe(true); // (the second)
+    await act(async () => { p.xhrs[1]!.onerror!(); });
+    expect(unsavedInput()).toBe(true); // (its Retry has the file)
+    act(() => { p.a.remove(stores().composer.getState().atts[1]!.key); });
+    expect(unsavedInput()).toBe(false);
   });
 
   test("over the size limit: an error chip, nothing sent; at most MAX_ATTACH, then why; no provider: why, no chip", async () => {

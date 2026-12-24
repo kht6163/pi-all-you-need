@@ -47,13 +47,30 @@ export function reloadPage(): void {
   location.reload();
 }
 
+/** (Stage 13.1i) What only this page's memory holds and no field on the screen shows (a closed sheet's words, an upload
+ *  on its way): each `() => boolean`, added beside its store. */
+export const unsaved = new Set<() => boolean>();
+/** The fields whose words a reload keeps (the composer's, PiP's and an Ask card's drafts are stored) or that hold none (a search). */
+const KEPT = '#text, #pip-text, [data-ui-key^="ask-other-"], [type="search"], [role="combobox"]';
+/** A field the person edited -> its value before the first edit (React writes a controlled field's defaultValue too: no telling by that). */
+const edited = new WeakMap<Element, string>();
+/** Whether a reload now would lose what the person typed: a shown field they changed, or one of `unsaved`. */
+export function unsavedInput(): boolean {
+  for (const f of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")) {
+    const was = edited.get(f);
+    if (was !== undefined && f.value !== was && f.value.trim() && !f.matches(KEPT) && !f.closest("[hidden]")) return true;
+  }
+  return [...unsaved].some((f) => f());
+}
+
 /**
  * (Stage 11.9i, D593) A page stream came back after an error, or the tab shows again: when /api/me's `web` (the server's
  * bundle entry; absent without a bundle) is not this tab's module script, the tab reloads (the composer's draft is
  * written on pagehide, web/core/page/composer.ts); hidden, it waits for the check when it shows. A second reload for the
  * same bundle in this tab (the server still serves the old one): the notice instead, no loop. An answer that is not a
  * 200 with JSON naming `web` (no bundle; a server still starting, CB2d's 503) compares nothing and marks nothing: the
- * next reconnect asks again. One question at a time (reconnects close together share it).
+ * next reconnect asks again. One question at a time (reconnects close together share it). (Stage 13.1i) With input a
+ * reload would lose (unsavedInput): the notice instead, nothing marked — a later check without any reloads.
  */
 export function newWeb(): Promise<void> {
   return (asking ??= askWeb().finally(() => { asking = null; }));
@@ -64,6 +81,7 @@ async function askWeb(): Promise<void> {
   const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const web = me?.web;
   if (typeof web !== "string" || web === own || document.hidden) return;
+  if (unsavedInput()) { staleTab(); return; }
   try {
     if (sessionStorage.getItem("piayn.reloadFor") === web) { staleTab(); return; }
     sessionStorage.setItem("piayn.reloadFor", web);
@@ -75,5 +93,6 @@ async function askWeb(): Promise<void> {
 export function resetStaleTab(): void { told = false; reloading = false; }
 
 if (typeof addEventListener === "function") {
+  addEventListener("beforeinput", (e) => { const f = e.target as HTMLInputElement | null; if (f && typeof f.value === "string" && !edited.has(f)) edited.set(f, f.value); }, true);
   addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => { if (importFailed(e.reason)) { e.preventDefault(); staleTab(); } });
 }

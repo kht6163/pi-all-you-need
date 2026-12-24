@@ -270,6 +270,9 @@ describe("the preview (web/features/peek)", () => {
     expect(($("peek-send") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { fireEvent.change(ta, { target: { value: "hello" } }); });
     expect([($("peek-send") as HTMLButtonElement).disabled, S.drafts.get("16")]).toEqual([false, "hello"]);
+    // (Stage 13.1i) what a reload would lose, until it is sent; words left in a closed preview too
+    const { unsavedInput } = await import("../web/core/chunk.ts");
+    expect(unsavedInput()).toBe(true);
     // ⌘/Ctrl+Shift+Enter: the other mode
     await act(async () => { const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent); fireEvent.keyDown(ta, { key: "Enter", ctrlKey: !mac, metaKey: mac, shiftKey: true }); });
     await waitFor(() => expect(posts.length).toBe(1));
@@ -278,11 +281,14 @@ describe("the preview (web/features/peek)", () => {
     await act(async () => { hold({}); });
     await waitFor(() => expect(ta.value).toBe(""));
     expect([ta.readOnly, S.drafts.has("16"), JSON.parse(localStorage.getItem("piayn.sendIds") || "{}")["16"]]).toEqual([false, false, undefined]);
+    expect(unsavedInput()).toBe(false);
     // a failure: its line, the words kept
     await act(async () => { fireEvent.change(ta, { target: { value: "bad" } }); });
     await act(async () => { fireEvent.submit($("peek-form")); });
     await waitFor(() => expect($("peek-line").hidden).toBe(false));
     expect([$("peek-line").textContent, ta.value, posts.at(-1)![1].whenBusy]).toEqual([T("send.failed", { error: "nope" }), "bad", "steer"]);
+    await act(async () => { S.peekClose(false); });
+    expect(unsavedInput()).toBe(true);
   });
 
   test("over another sheet (a board): that one stays, inert behind it, the preview after it; closed, #app stays inert while it shows; Go to session closes the layer first, then the route", async () => {

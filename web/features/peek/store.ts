@@ -5,6 +5,7 @@
 // show stay, inert behind it, its box moves after them (it shows above), and #app stays inert when it closes while one of
 // them still shows.
 import { createStore } from "zustand/vanilla";
+import { unsaved } from "../../core/chunk.ts";
 import { OPEN_MODALS } from "../../core/host-modal.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -45,6 +46,7 @@ const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "
 export const peekStore = createStore<PeekState>(() => initial());
 /** session id -> the box's unsent words (this page). */
 export const drafts = new Map<string, string>();
+unsaved.add(() => [...drafts.values()].some((v) => v.trim())); // (Stage 13.1i) a closed preview's too
 const set = (p: Partial<PeekState>) => peekStore.setState(p);
 const get = () => peekStore.getState();
 

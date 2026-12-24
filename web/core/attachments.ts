@@ -15,7 +15,7 @@ import type { AttView, ComposerState, SessionState } from "./stores";
 import { readAttached, writeAttached } from "../lib/core-composer.ts";
 import { RETRYABLE, formatBytes, pasteName, requestErrorText, uploadErrorText } from "../lib/core-errors.ts";
 import { kindOfType, nextNumber, tokenOf, type TokenKind } from "./att-tokens.ts";
-import { chunk } from "./chunk.ts";
+import { chunk, unsaved } from "./chunk.ts";
 
 /** (Stage 12.4p, D639) What put() made of the tokens of the files it put back: renamed (one the draft had), new (none). */
 export type PutTokens = { renames: Record<string, string>; added: string[] };
@@ -74,6 +74,8 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
   // brings them back (they hold their numbers until the draft is sent)
   const gone = new Map<string, Att[]>();
   let attKey = 0, chain: Promise<unknown> = Promise.resolve();
+  const queued = new Set<Att>(); // (Stage 13.1i) every file given to the queue until it is uploaded or taken off (a failed one waits for its Retry)
+  unsaved.add(() => { for (const a of queued) if (a.removed || a.status === "done") queued.delete(a); return queued.size > 0; });
   const listOf = (id: string) => { let l = drafts.get(id); if (!l) drafts.set(id, (l = [])); return l; };
   const view = (a: Att): AttView => ({
     key: a.key, sid: a.sid, display: a.display, size: a.size, status: a.status, progress: a.progress, name: a.name, image: a.image,
@@ -218,6 +220,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
     /** Uploads `a` after the ones before it (one at a time per tab; PiP's images too: `after` follows its changes). */
     // (Stage 12.4p) the upload's code is a lazy chunk (./att-later.ts), fetched with the first file
     enqueue(id: string, a: Att, after: () => void = () => c.touched(id)) {
+      queued.add(a);
       chain = chain.then(() => chunk(import("./att-later.ts")).then((m) => m.upload(id, a, after, { env, show: () => { if (id === sid()) c.show(); } }))).catch(() => {});
     },
     /** The paperclip, the file input and drag and drop anywhere in the window (a drop that misses the composer must never navigate to the file). */

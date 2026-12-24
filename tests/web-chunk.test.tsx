@@ -118,6 +118,30 @@ describe("Stage 11.9i (D593): the server's web bundle is not this tab's", () => 
       expect(reloads()).toBe(1);
     });
   });
+  test("(Stage 13.1i) words typed into a shown field, or what a feature says is unsaved: the notice, no reload, nothing marked; without any the next check reloads; the stored drafts' fields, a search, an untouched or a closed field do not count", async () => {
+    const box = document.createElement("div");
+    box.innerHTML = `<textarea id="text"></textarea><input type="search"><input data-ui-key="ask-other-0"><textarea id="prefilled">a title</textarea><div hidden><textarea id="closed"></textarea></div><textarea id="mine">a title</textarea>`;
+    document.body.append(box);
+    /** As a person's edit: beforeinput with the old value, the new one, input. */
+    const type = (sel: string, v: string) => { const f = box.querySelector(sel) as HTMLTextAreaElement; f.dispatchEvent(new Event("beforeinput", { bubbles: true })); f.value = v; f.dispatchEvent(new Event("input", { bubbles: true })); };
+    const more = () => true;
+    try {
+      await tab(async ({ said, reloads, me }) => {
+        me("main-bbb.js");
+        for (const s of ["#text", '[type="search"]', '[data-ui-key="ask-other-0"]', "#closed"]) type(s, "words");
+        type("#mine", "a title, and why");
+        await C.newWeb();
+        expect([reloads(), said, sessionStorage.getItem("piayn.reloadFor")]).toEqual([0, [[W.I18N.t("settings.newVersion"), "info", W.I18N.t("settings.newVersionReload")]], null]);
+        type("#mine", "a title"); // (as it was)
+        C.unsaved.add(more);
+        await C.newWeb();
+        expect([reloads(), said.length]).toEqual([0, 1]);
+        C.unsaved.delete(more);
+        await C.newWeb();
+        expect([reloads(), said.length]).toEqual([1, 1]);
+      });
+    } finally { C.unsaved.delete(more); box.remove(); }
+  });
   test("the reloaded page still older than the same bundle (the server serves the old one): the notice, no second reload", async () => {
     await tab(async ({ said, reloads, me }) => {
       me("main-bbb.js");

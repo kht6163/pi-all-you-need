@@ -7,6 +7,7 @@
 // is read again (web/features/changes/store.ts loadChanges).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
+import { unsaved } from "../../core/chunk.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
@@ -115,7 +116,10 @@ export async function previewCommit(again = false): Promise<void> {
   }
 }
 
-export const setMessage = (message: string): void => commit.setState({ message });
+/** (Stage 13.1i) The message as the person last typed it: kept after the sheet closed, so a reload would lose it. */
+let typed = "";
+unsaved.add(() => !!typed.trim() && commit.getState().message === typed);
+export const setMessage = (message: string): void => { typed = message; commit.setState({ message }); };
 export const setAuthor = (k: "name" | "email", v: string): void => commit.setState((s) => ({ author: { ...s.author, [k]: v } }));
 export function setAck(kind: string, on: boolean): void {
   const acks = new Set(commit.getState().acks);
