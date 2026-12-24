@@ -63,10 +63,11 @@ export async function makeSessionWorktree(o: {
   } catch (e: any) {
     // (a session deleted meanwhile never had it: folder and branch go, then its claim)
     const m = made;
-    if (m) await discardWorktree(b, root, m.worktree).then(() => releaseClaim(b, root, sid, m.worktree)).then(() => { dropped = true; }, () => {});
+    let kept = "";
+    if (m) await discardWorktree(b, root, m.worktree).then((k) => { kept = k; return releaseClaim(b, root, sid, m.worktree); }).then(() => { dropped = true; }, () => {});
     await deleteSessionLocked(conv, { trash: false }).catch(() => {});
     if (dropped) await clearWorktreeClaim(conv, o.claim).catch(() => {});
-    log(`session ${o.who}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
+    log(`session ${o.who}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted${kept}`);
     if (e instanceof WorktreeError) throw e;
     throw refuse(WorktreeError, "worktree_failed", String(e?.message ?? e), { status: 500 });
   }

@@ -90,11 +90,12 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
   const undoFork = async (id: string, c: any, pid: string, made?: Made) => {
     await deleteSession(c, { trash: false }).catch(() => {}); // (Stage 9.5g1: never in the trash)
     closeStreamsOf(String(c.id));
+    let kept = "";
     if (made) {
-      try { const p = projects.resolveChecked(pid); await discardWorktree(backends.get(p), p.path, made.worktree); }
+      try { const p = projects.resolveChecked(pid); kept = await discardWorktree(backends.get(p), p.path, made.worktree); }
       catch (e: any) { log(`session ${c.id}: its worktree ${maskAll(made.worktree.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
     }
-    log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted`);
+    log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted${kept}`);
   };
   /** The worktree part of a branch's answer: {worktree: {branch}, skipped?}, masked; nothing without a worktree. */
   const madeJson = (made?: Made) => made ? { worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}), ...(made.setup ? { setup: made.setup } : {}) } : {};

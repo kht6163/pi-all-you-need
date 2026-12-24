@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
-import { claimPath, dropClaim, newClaim, removeWorktree } from "../src/worktrees.ts";
+import { claimPath, discardWorktree, dropClaim, newClaim, removeWorktree } from "../src/worktrees.ts";
 import { branchVerdict, settleBranch } from "../src/worktree-life.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -194,6 +194,48 @@ describe("removeWorktree: the branches of what it removes", () => {
     expect([gitOut(a, ["rev-parse", "HEAD"]), existsSync(outer)]).toEqual([tip, true]);
   });
 
+  // (Stage 13.2j) before: only the commits up to the HEAD (c2, or what the rebase had made) were kept
+  const five = (at: string) => { hostGit(at, ["checkout", "-q", "--detach"]); return [1, 2, 3, 4, 5].map((i) => { writeFileSync(join(at, `c${i}.txt`), `${i}\n`); hostGit(at, ["add", "-A"]); hostGit(at, ["commit", "-q", "-m", `c${i}`]); return gitOut(at, ["rev-parse", "HEAD"]); }); };
+  const held = (root: string, sha: string) => gitOut(root, ["for-each-ref", "--contains", sha, "--format=%(refname:short)", "refs/heads"]).split("\n").filter(Boolean);
+  for (const how of ["bisect", "bisect past its start", "rebase --merge", "rebase --apply", "merge"] as const) {
+    test(`(D671) a detached HEAD in the middle of a ${how}: the commits it points to are kept too`, async () => {
+      const root = fresh(), outer = outerAt(root, "30"), c = five(outer), tip = c[4]!;
+      const fails = (args: string[]) => expect(() => hostGit(outer, args)).toThrow();
+      if (how === "bisect") hostGit(outer, ["bisect", "start", tip, "main"]);
+      else if (how === "bisect past its start") { hostGit(outer, ["checkout", "-q", c[0]!]); hostGit(outer, ["bisect", "start", tip, "main"]); }
+      else {
+        writeFileSync(join(root, "c3.txt"), "other\n"); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "conflict"]);
+        if (how === "merge") hostGit(outer, ["checkout", "-q", "--detach", "main"]);
+        fails(how === "merge" ? ["merge", tip] : ["rebase", how.slice(7), "main"]);
+      }
+      expect(gitOut(outer, ["rev-parse", "HEAD"])).not.toBe(tip);
+      const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/30" });
+      expect(out.kept).toContain(`piayn/kept-${tip.slice(0, 12)}`);
+      expect([existsSync(outer), gitOut(root, ["rev-parse", `piayn/kept-${tip.slice(0, 12)}`])]).toEqual([false, tip]);
+      if (how.startsWith("bisect")) expect(out.kept).toHaveLength(1); // (the HEAD's are among them)
+    });
+  }
+
+  test("(D671) what an operation points to cannot be read: the folder stays", async () => {
+    const root = fresh(), outer = outerAt(root, "31"), c = five(outer);
+    hostGit(outer, ["bisect", "start", c[4]!, "main"]);
+    for (const bad of ["--git-path", "for-each-ref", "--no-index"]) {
+      const failing: any = Object.create(host.runner);
+      failing.run = (argv: string[], o: any) => (argv.includes(bad) ? Promise.resolve({ stdout: "", stderr: `no ${bad}`, code: 128 }) : host.runner.run(argv, o));
+      await expect(removeWorktree(failing, root, { path: outer, made: "piayn/31" })).rejects.toThrow(`no ${bad}`);
+      expect([bad, existsSync(outer)]).toEqual([bad, true]);
+    }
+  });
+
+  test("(Stage 13.2j) discardWorktree: a branch with a commit of its own (a setup command's) stays, one without goes", async () => {
+    const root = fresh(), a = outerAt(root, "32"), b = outerAt(root, "33");
+    hostGit(a, ["commit", "-q", "--allow-empty", "-m", "by the setup command"]);
+    const tip = gitOut(a, ["rev-parse", "HEAD"]);
+    await discardWorktree(host.runner, root, { path: a, branch: "piayn/32", source: root });
+    await discardWorktree(host.runner, root, { path: b, branch: "piayn/33", source: root });
+    expect([existsSync(a), existsSync(b), branches(root), held(root, tip)]).toEqual([false, false, ["main", "piayn/32"], ["piayn/32"]]);
+  });
+
   test("dropClaim (D368): a commit only refs/stash holds is the branch's own, the branch stays", async () => {
     const root = fresh();
     const tip = branchWith(root, "piayn/15", 1);
@@ -254,6 +296,14 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       expect((await c.del(`/api/sessions/${h.id}/worktree`)).status).toBe(200);
       expect([existsSync(h.outer), branches(root).includes(keptOn) && gitOut(root, ["rev-parse", keptOn])]).toEqual([false, tip]);
       await waitLog(srv, `its commits on no branch kept on ${keptOn}`);
+      // (Stage 13.2j) in the middle of a rebase: the commits it has not taken yet too
+      const g = await make();
+      hostGit(g.outer, ["checkout", "-q", "--detach"]);
+      for (const t of ["g1", "g2"]) { writeFileSync(join(g.outer, "g.txt"), `${t}\n`); hostGit(g.outer, ["add", "-A"]); hostGit(g.outer, ["commit", "-q", "-m", t]); }
+      const last = gitOut(g.outer, ["rev-parse", "HEAD"]);
+      expect(() => hostGit(g.outer, ["rebase", "--onto", "main", "HEAD~1"])).toThrow();
+      expect((await c.del(`/api/sessions/${g.id}/worktree`)).status).toBe(200);
+      expect([existsSync(g.outer), gitOut(root, ["rev-parse", `piayn/kept-${last.slice(0, 12)}`])]).toEqual([false, last]);
       // a dirty inner one: 409, then {nested: "discard"} removes it all
       const d = await make();
       const inner = join(d.outer, ".worktrees", "x");

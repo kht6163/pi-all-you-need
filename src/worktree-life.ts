@@ -25,7 +25,8 @@
 // through the project's backend (this computer, or an SSH host's run mode, one step a channel).
 // (Stage 13.1c, D671) A worktree on a detached HEAD: its commits in no branch, remote-tracking branch or tag had only its
 // HEAD, which goes with it. Right before each folder goes (inner or outer, forced too) they get a branch
-// (keepCommits: piayn/kept-<hash>); one that cannot be looked at or made keeps the folder (look_failed).
+// (keepCommits: piayn/kept-<hash>), and so do those a bisect, rebase, merge or cherry-pick in progress there names
+// (Stage 13.2j); one that cannot be looked at or made keeps the folder (look_failed).
 // git 2.17 at least: `--porcelain` (2.7), `-z` only from 2.36 (exit 129 before: asked again without it), the `locked`
 // and `prunable` lines from 2.31 (without them a lock is git's refusal of the plain remove), rev-list --exclude (1.9).
 import type { ProjectBackend } from "./backend.ts";
@@ -211,24 +212,65 @@ const totals = (looks: readonly NestedLook[]): NestedLoss => ({
 export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): NestedLoss => totals(o.nested);
 
 /**
+ * (Stage 13.2j) The files in a worktree's git folder that name the commits an operation in progress there started from or
+ * takes (a finished one's ORIG_HEAD is not among them). A bisect's good and bad ones are its refs/bisect/.
+ */
+const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/orig-head", "MERGE_HEAD", "CHERRY_PICK_HEAD"] as const;
+/**
+ * The commits the operations in progress in the worktree at `path` name. The files are read with git (`diff --no-index`,
+ * as src/changes.ts reads a new file): rev-parse does not read rebase-merge/orig-head, and the backend's fs reads inside
+ * the project's folder only, where a repository's git folder need not be.
+ */
+async function inProgress(r: WtBackend, root: string, path: string): Promise<{ tips: string[] } | { what: string; res: { stderr: string; stdout: string; code: number | null } }> {
+  const refs = await git(r, root, ["-C", path, "for-each-ref", "--format=%(objectname)", "refs/bisect"]);
+  if (refs.code !== 0) return { what: "the look at the bisect", res: refs };
+  const tips = refs.stdout.split("\n").map((x) => x.trim()).filter((x) => SHA.test(x));
+  const at = await git(r, root, ["-C", path, "rev-parse", ...IN_PROGRESS.flatMap((f) => ["--git-path", f])]);
+  const files = at.stdout.split("\n").map((x) => x.replace(/\r$/, "")).filter(Boolean);
+  if (at.code !== 0 || files.length !== IN_PROGRESS.length) return { what: "the look at the git folder", res: at };
+  const P = r.path ?? POSIX_PATHS;
+  for (const [i, name] of IN_PROGRESS.entries()) {
+    const file = P.resolve(path, files[i]!);
+    if (await r.pathKind(file).catch(() => "other") === "missing") continue;
+    const res = await git(r, root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", file]);
+    const lines = res.stdout.split("\n");
+    const said = lines.slice(lines.findIndex((l) => l.startsWith("@@")) + 1).filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim());
+    const shas = said.filter((l) => SHA.test(l));
+    // (a bisect started on a branch names the branch: its commits are the branch's)
+    if (res.code !== 1 || !said.length || (shas.length !== said.length && name !== "BISECT_START")) return { what: `the read of ${name}`, res };
+    tips.push(...shas);
+  }
+  return { tips };
+}
+
+/**
  * (Stage 13.1c, D671) Before the worktree at `path` goes: when its HEAD is detached and has commits no branch,
  * remote-tracking branch or tag has, a new branch piayn/kept-<the commit's first 12 digits> on it (never a session's
- * piayn/<id>). `kept`: its name; none: nothing to keep; `unknown`: not looked at or not made — the folder must stay.
+ * piayn/<id>); (Stage 13.2j) so do the commits an operation in progress there names (inProgress: a bisect's or a stopped
+ * rebase's HEAD is not the work's end), those first — the HEAD's are often among them. `kept`: the names; `unknown`:
+ * not looked at or not made — the folder must stay.
  */
-async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ kept?: string } | { unknown: string }> {
+async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ kept: string[] } | { unknown: string }> {
   const sym = await git(r, root, ["-C", path, "symbolic-ref", "-q", "HEAD"]);
-  if (sym.code === 0) return {}; // (on a branch: its commits are the branch's)
+  if (sym.code === 0) return { kept: [] }; // (on a branch: its commits are the branch's)
   const no = (what: string, x: { stderr: string; stdout: string; code: number | null }) => ({ unknown: `${what} of ${maskAll(path)} failed: ${said(x)}` });
   if (sym.code !== 1) return no("the look at the HEAD", sym);
   const head = await git(r, root, ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]);
   const tip = head.stdout.trim();
   if (head.code !== 0 || !SHA.test(tip)) return no("the look at the detached HEAD", head);
-  const count = await git(r, root, ["rev-list", "--count", tip, "--not", "--branches", "--remotes", "--tags"]);
-  if (count.code !== 0 || !/^\d+$/.test(count.stdout.trim())) return no("the look for commits on no branch", count);
-  if (Number(count.stdout.trim()) === 0) return {};
-  const name = `piayn/kept-${tip.slice(0, 12)}`;
-  const made = await git(r, root, ["update-ref", `refs/heads/${name}`, tip, ""]); // ("": it must not exist)
-  return made.code === 0 ? { kept: name } : no(`making the branch ${name} for the commits on no branch`, made);
+  const op = await inProgress(r, root, path);
+  if ("what" in op) return no(op.what, op.res);
+  const kept: string[] = [];
+  for (const sha of new Set([...op.tips, tip])) {
+    const count = await git(r, root, ["rev-list", "--count", sha, "--not", "--branches", "--remotes", "--tags"]);
+    if (count.code !== 0 || !/^\d+$/.test(count.stdout.trim())) return no("the look for commits on no branch", count);
+    if (Number(count.stdout.trim()) === 0) continue;
+    const name = `piayn/kept-${sha.slice(0, 12)}`;
+    const made = await git(r, root, ["update-ref", `refs/heads/${name}`, sha, ""]); // ("": it must not exist)
+    if (made.code !== 0) return no(`making the branch ${name} for the commits on no branch`, made);
+    kept.push(name);
+  }
+  return { kept };
 }
 
 /**
@@ -266,7 +308,7 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
       }
       const keep = await keepCommits(r, root, one.path);
       if ("unknown" in keep) return { removed: false, why: "look_failed", nested: first.looks, message: keep.unknown };
-      if (keep.kept) kept.push(keep.kept);
+      kept.push(...keep.kept);
       const rm = await git(r, root, ["worktree", "remove", ...(force ? ["--force", "--force"] : []), one.path], { timeoutMs: o.slowMs });
       if (rm.code !== 0) {
         const old = force && one.locked ? " (a git before 2.20 does not remove a locked worktree: unlock it in a terminal, then try again)" : "";
@@ -281,7 +323,7 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
     }
     const keep = await keepCommits(r, root, outer.path);
     if ("unknown" in keep) return { removed: false, why: "look_failed", nested: [], message: keep.unknown };
-    if (keep.kept) kept.push(keep.kept);
+    kept.push(...keep.kept);
     const rm = await git(r, root, ["worktree", "remove", ...(o.plainOuter ? [] : ["--force", "--force"]), outer.path], { timeoutMs: o.slowMs });
     if (rm.code !== 0) return { removed: false, why: "remove_failed", nested: [], message: `git worktree remove failed: ${said(rm)}` };
   }

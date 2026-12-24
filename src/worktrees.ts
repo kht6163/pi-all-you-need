@@ -30,7 +30,7 @@ import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 import { stubEnv } from "./stub-env.ts";
-import { branchVerdict, listWorktrees, outcomeTotals, removeChecked, type RemoveOutcome } from "./worktree-life.ts";
+import { branchText, branchVerdict, keptText, listWorktrees, outcomeTotals, removeChecked, settleBranch, type RemoveOutcome } from "./worktree-life.ts";
 import { WORKTREES_DIR, worktreeRootOf } from "./worktree-gone.ts";
 
 export type Worktree = {
@@ -1030,12 +1030,16 @@ export async function remakeWorktree(runner: WtBackend, root: string, wt: { path
   return o.copy ? copyIgnoredFiles(runner, root, wt.path, o.copy) : {};
 }
 
-/** Undoes a worktree a session never got: its folder and its branch. */
-export async function discardWorktree(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
+/**
+ * Undoes a worktree a session never got: its folder and its branch — (Stage 13.2j) a branch with commits of its own (a
+ * setup command's) stays (settleBranch, as any removal's). Answers what stayed, for the log ("": nothing).
+ */
+export async function discardWorktree(runner: WtBackend, root: string, wt: Worktree): Promise<string> {
   return repoGate(runner, root, () => discardNow(runner, root, wt));
 }
-async function discardNow(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
-  await removeNow(runner, root, { path: wt.path }).catch(() => undefined);
-  await git(runner, root, ["branch", "-D", "-q", wt.branch]);
+async function discardNow(runner: WtBackend, root: string, wt: Worktree): Promise<string> {
+  const done = await removeNow(runner, root, { path: wt.path }).catch(() => undefined);
+  const branch = await settleBranch(runner, root, wt.branch);
+  return `${branch.gone || branch.why === "missing" ? "" : `; ${branchText(wt.branch, { branch })}`}${keptText(done?.kept)}`;
 }
 
