@@ -103,6 +103,7 @@ export async function searxngGet(saved: SavedSearxng, query: SearxngQuery, deps:
   const ip = typeof pinned === "string" ? pinned : await pinned;
   if (net.kind === "loopback" && !netAllows(net, ip, port)) throw webRefuse("web_net_off", `SearXNG at ${ip}:${port} is not one of this test's loopback ports`);
   if (isSelfTarget(ip, port, await selfOf(deps))) throw webRefuse("web_self_target", "piayn never sends searches to itself, a model provider's port, DevTools, docker or a cloud's service address");
+  if (signal?.aborted) throw webRefuse("web_searxng_failed", "stopped"); // (Stage 13.2e) during the checks above: a listener added now would not hear it
   const ctl = new AbortController();
   const stop = () => ctl.abort(signal?.reason);
   signal?.addEventListener("abort", stop, { once: true });

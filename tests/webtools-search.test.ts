@@ -98,6 +98,10 @@ describe("the tool", () => {
     // the knob's loopback is that port only; the server's own ports are never SearXNG
     expect((await webSearch({ query: "x" }, deps(savedAt(), { net: () => ({ kind: "loopback", ports: new Set([1]) }) }))).text).toBe(`Refused: SearXNG at 127.0.0.1:${fake.port} is not one of this test's loopback ports.`);
     expect((await webSearch({ query: "x" }, deps(savedAt(), { self: () => ({ ports: new Set([fake.port]), hosts: new Set<string>() }) }))).text).toContain("piayn never sends searches to itself");
+    // (13.2e) stopped while the target is checked: no request goes out
+    const ctl = new AbortController(), asked = fake.seen.length;
+    const self = async () => { ctl.abort(); return { ports: new Set<number>(), hosts: new Set<string>() }; };
+    expect([(await webSearch({ query: "x" }, deps(savedAt(), { self }), ctl.signal)).text, fake.seen.length]).toEqual(["Stopped.", asked]);
     fake.answer = { results: [], suggestions: [], unresponsive_engines: [["google", "CAPTCHA"]] };
     const none = await webSearch({ query: "nothing" }, deps(savedAt()));
     expect(none.text).toBe('<web-results source="searxng" query="nothing" page="1">\n</web-results>\nNo results. Engines that did not answer: google (CAPTCHA).');

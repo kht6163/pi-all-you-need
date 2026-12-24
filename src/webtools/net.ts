@@ -101,6 +101,7 @@ export async function webGet(url: URL, o: WebGetOptions): Promise<WebGot> {
   let u = url;
   for (let hop = 0; ; hop++) {
     const { ip, port } = await addressOf(u, o.net, o.lookup);
+    if (o.signal?.aborted) fail("Stopped."); // (Stage 13.2e) stopped during the lookup: a listener added now would not hear it
     const ctl = new AbortController();
     const stop = () => ctl.abort(o.signal?.reason);
     o.signal?.addEventListener("abort", stop, { once: true });

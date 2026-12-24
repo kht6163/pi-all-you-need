@@ -59,6 +59,8 @@ export type WebPage = {
   notes: string[];
   /** (an HTML page from HTTP) needsRender's answer. */
   need?: RenderNeed;
+  /** (Stage 13.2e) Rendering could not be done now: the page is not kept in the cache, so the next call tries again. */
+  unrendered?: true;
 };
 /** What the renderer gives for a URL: the page's HTML after its JavaScript ran, and the URL it ended at. */
 export type Rendered = { html: string; finalUrl: string };
@@ -191,7 +193,9 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
       } finally { fetches.give(); }
       // masked whole, before any part is cut (no marker split: src/fence.ts 5.9m)
       page = { ...page, markdown: maskAll(page.markdown), ...(page.title ? { title: maskAll(page.title) } : {}) };
-      cache.set(keyOf(url.toString()), page, [keyOf(page.finalUrl)]); // (the key as it is now: the switch may have changed since)
+      // (Stage 13.2e) not kept: what may pass (429, 5xx, not rendered now); a rendered page's final URL is the page's own
+      // word, so it never answers for that URL. (the key as it is now: the switch may have changed since)
+      if (page.status !== 429 && page.status < 500 && !page.unrendered) cache.set(keyOf(url.toString()), page, page.via === "render" ? [] : [keyOf(page.finalUrl)]);
     } catch (e) {
       const text = e instanceof WebFailure ? e.message : `web_fetch failed: ${errLine(e, 200)}`;
       if (!signal?.aborted) cache.failed(key, text);
@@ -204,14 +208,14 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
 /** (render "auto") The page rendered at its final URL when a renderer is there and gives more text; else said under it. */
 async function autoRender(page: WebPage, deps: WebFetchDeps, signal?: AbortSignal): Promise<WebPage> {
   const why = page.need?.why ?? "little text";
-  if (!deps.render) return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); ${NO_RENDERER_NOTE}`] };
+  if (!deps.render) return { ...page, unrendered: true, notes: [...page.notes, `This page may need JavaScript (${why}); ${NO_RENDERER_NOTE}`] };
   try {
     const r = await renderedPage(new URL(page.finalUrl), await deps.render(new URL(page.finalUrl), signal));
-    if (r.markdown.length > page.markdown.length) return { ...r, url: page.url, redirects: page.redirects.length ? page.redirects : r.redirects };
+    if (r.markdown.length > page.markdown.length) return { ...r, url: page.url, status: page.status, redirects: page.redirects.length ? page.redirects : r.redirects };
     return page;
   } catch (e) {
-    if (e instanceof RenderUnavailable) return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); rendering is unavailable: ${e.why}.`] };
-    return { ...page, notes: [...page.notes, `This page may need JavaScript (${why}); rendering failed: ${e instanceof WebFailure ? e.message : errLine(e, 160)}`] };
+    if (e instanceof RenderUnavailable) return { ...page, unrendered: true, notes: [...page.notes, `This page may need JavaScript (${why}); rendering is unavailable: ${e.why}.`] };
+    return { ...page, unrendered: true, notes: [...page.notes, `This page may need JavaScript (${why}); rendering failed: ${e instanceof WebFailure ? e.message : errLine(e, 160)}`] };
   }
 }
 

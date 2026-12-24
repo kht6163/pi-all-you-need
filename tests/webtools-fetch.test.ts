@@ -12,7 +12,7 @@ import { cleanEnv } from "./helpers/env.ts";
 import { maskingOn } from "./helpers/masking.ts";
 import { registerSecret, setMasking } from "../src/mask.ts";
 import { webNet, netAllows } from "../src/webtools/limits.ts";
-import { checkWebUrl, plainTextUrl, webGet, WebFailure } from "../src/webtools/net.ts";
+import { checkWebUrl, plainTextUrl, RenderUnavailable, webGet, WebFailure } from "../src/webtools/net.ts";
 import { WebCache } from "../src/webtools/cache.ts";
 import { BOT_CHECK, NO_RENDERER, webFetch, type WebPage } from "../src/webtools/fetch-tool.ts";
 import { webCall } from "../src/webtools/card.ts";
@@ -57,6 +57,8 @@ beforeAll(() => {
         case "/ftp": return new Response(null, { status: 302, headers: { location: "file:///etc/passwd" } });
         case "/long": return new Response(Array.from({ length: 60 }, (_, i) => `## Part ${i}\n\n${"word ".repeat(40)}`).join("\n\n"), { headers: { "content-type": "text/markdown" } });
         case "/spa": return new Response(`<html><body><div id="root"></div><script>${"x".repeat(100)}</script></body></html>`, { headers: { "content-type": "text/html" } });
+        case "/spa-404": return new Response(`<html><body><div id="root"></div><script>${"x".repeat(100)}</script></body></html>`, { status: 404, headers: { "content-type": "text/html" } });
+        case "/429": return new Response("slow down", { status: 429, headers: { "content-type": "text/plain" } });
         case "/cf": return new Response("<html><head><title>Just a moment...</title></head><body><p>Checking your browser</p></body></html>", { status: 403, headers: { "content-type": "text/html", "cf-mitigated": "challenge" } });
         case "/404": return new Response("<html><body><p>Not here</p></body></html>", { status: 404, headers: { "content-type": "text/html" } });
       }
@@ -115,6 +117,11 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect([bomb.isError, bomb.text]).toEqual([true, "Too large: more than 1.0 MiB (the limit)."]);
     const slow = await webFetch({ url: at("/slow") }, deps({ limits: { headerMs: 200 } }));
     expect([slow.isError, slow.text]).toEqual([true, "Timed out after 0.2 s waiting for 127.0.0.1:" + port + "."]);
+    // (13.2e) stopped while the name is looked up: no request goes out
+    const ctl = new AbortController(), n = hits["/md"] ?? 0;
+    const lookup = async () => { ctl.abort(); return [{ address: "127.0.0.1", family: 4 }]; };
+    const stopped = await webFetch({ url: `http://page.test:${port}/md` }, deps({ lookup }), ctl.signal);
+    expect([stopped.isError, stopped.text, hits["/md"] ?? 0]).toEqual([true, "Stopped.", n]);
   });
 
   test("kinds: Markdown as it is, JSON indented in a block, a sniffed HTML page, EUC-KR text, a PDF's text page by page (a scan and a broken one said); an image refused", async () => {
@@ -156,6 +163,19 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect(always.text).toContain('via="render"');
     const never = await webFetch({ url: at("/spa"), render: "never" }, deps({ render }));
     expect([never.text.includes('via="http"'), never.text.includes("may need JavaScript"), asked.length]).toEqual([true, false, 2]);
+    // (13.2e) the status HTTP gave stays on the rendered page
+    const gone = await webFetch({ url: at("/spa-404") }, deps({ render }));
+    expect(gone.text).toContain('status="404" type="text/html" via="render"');
+    expect(gone.text).toContain("The server answered 404.");
+    expect(gone.details.webtools).toMatchObject({ status: 404, via: "render" });
+    // (13.2e) a rendered page names its own final URL: it never answers for that URL
+    for (const mode of ["auto", "always"]) {
+      const cache = new WebCache<WebPage>();
+      const liar = async (u: URL) => ({ ...(await render(u)), finalUrl: at("/md") });
+      expect((await webFetch({ url: at("/spa"), render: mode }, deps({ cache, render: liar }))).text).toContain("drawn text");
+      const real = await webFetch({ url: at("/md"), render: mode }, deps({ cache, render: async (u: URL) => ({ html: "<p>the real page</p>", finalUrl: u.toString() }) }));
+      expect([mode, real.text.includes("drawn text")]).toEqual([mode, false]);
+    }
   });
 
   test("parts and the cache: the next part comes from the cache, cut at a paragraph; past the end says so; render always without a renderer", async () => {
@@ -169,6 +189,20 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect(b.text).toContain(`chars="${end}-`);
     expect(b.text.split("\n")[1]).toMatch(/^(## Part \d+|word word)/); // (a paragraph's start: cut at an empty line)
     expect(hits["/long"]).toBe(before + 1);
+    // (13.2e) what may pass is not kept: a 429, a 5xx, a page the renderer could not draw now; a 404 is
+    const twice = async (p: string, more: object = {}) => {
+      const n = hits[p] ?? 0;
+      const texts: string[] = [];
+      for (let i = 0; i < 2; i++) texts.push((await webFetch({ url: at(p) }, deps({ cache, ...more }))).text);
+      return { fetched: hits[p]! - n, texts };
+    };
+    expect([(await twice("/404")).fetched, (await twice("/429")).fetched, (await twice("/500")).fetched, (await twice("/spa")).fetched]).toEqual([1, 2, 2, 2]);
+    for (const [e, said] of [[new RenderUnavailable("the renderer is busy"), "rendering is unavailable: the renderer is busy."], [new WebFailure("rendering timed out"), "rendering failed: rendering timed out"]] as const) {
+      let calls = 0;
+      const render = async (u: URL) => { if (!calls++) throw e; return { html: `<article><p>${"drawn text ".repeat(50)}</p></article>`, finalUrl: u.toString() }; };
+      const got = await twice("/spa", { cache: new WebCache<WebPage>(), render });
+      expect([got.texts[0]!.includes(said), got.texts[1]!.includes("drawn text")]).toEqual([true, true]);
+    }
     const past = await webFetch({ url: at("/long"), offset: 10_000_000 }, deps({ cache }));
     expect(past.text).toMatch(/^No more: the page has \d+ characters/);
     const always = await webFetch({ url: at("/long"), render: "always" }, deps({ cache }));
