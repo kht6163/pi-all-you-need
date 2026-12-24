@@ -166,6 +166,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect(t.days).toBe(7);
     const it = t.items.find((x: any) => x.id === b);
     expect(it).toMatchObject({ id: b, projectId: pid, state: "trash", restorable: true });
+    expect(it.worktree).toEqual({}); // (Stage 13.2k: it has one)
     expect(it.expiresAt - it.at).toBe(7 * 24 * 3600 * 1000);
   }, 30000);
 
@@ -190,8 +191,8 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
     expect(existsSync(wtPath(b))).toBe(true);
     const r = await c.post(`/api/trash/${b}/purge`, {});
-    expect([r.status, r.j.purged]).toEqual([200, [b]]);
-    expect([existsSync(wtPath(b)), existsSync(upPath(b))]).toEqual([false, false]);
+    expect([r.status, r.j]).toEqual([200, { ok: true, purged: [b] }]);
+    expect([existsSync(wtPath(b)), existsSync(upPath(b)), (await item(b)).worktree]).toEqual([false, false, undefined]);
     expect(branches()).not.toContain(`piayn/${b}`); // (Stage 11.9t, D601: no commit of its own, it went with the folder)
     expect(await item(b)).toMatchObject({ state: "purging", restorable: false });
     const late = await c.post(`/api/trash/${b}/restore`, {});
@@ -289,6 +290,8 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
       writeFileSync(READ_FAIL, `${line}\n`);
       const all = await c.post("/api/trash/purge", {}); // (the first: m and x; then none: the look again alone)
       expect(all.status).toBe(200);
+      expect((await item(m)).worktree).toEqual({ left: ["unread"] }); // (Stage 13.2k: the trash says why)
+      if (line.startsWith("meta")) expect(all.j.left).toEqual(["unread"]);
       if (line.startsWith("meta")) expect(all.j.purged).toEqual(expect.arrayContaining([m, x]));
       await waitLog(s, `session ${m}: the worktrees it made wait, none removed: ${why}; looked at again at the next finish`);
       expect(mine.map((n) => existsSync(W(n)))).toEqual([true, true, true, true]);
@@ -299,6 +302,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect((await c.post("/api/trash/purge", {})).status).toBe(200);
     expect(existsSync(W("used"))).toBe(true);
     await waitLog(s, `session ${m}: the worktree ${W("used")} it made kept: 1 session(s) still work in it`);
+    expect((await item(m)).worktree).toEqual({ left: ["in_use"] });
     expect(["clean", "work", "old"].map((n) => existsSync(W(n)))).toEqual([false, false, false]);
     expect([existsSync(W("again")), existsSync(join(W("gone"), "keep.txt"))]).toEqual([true, true]);
     const left = branches().split("\n");
@@ -342,6 +346,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await waitLog(s, `session ${k}: the worktree ${realpathSync(inner)} it made kept: 1 session(s) still work in it`);
     await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ kept: a worktree it made inside it is kept`));
     expect(both()).toEqual([true, true]);
+    expect((await item(k)).worktree).toEqual({ left: ["in_use"] });
     // a restart: its rows and its record stay (not in the start's purge), looked at again
     await s.stop();
     await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
@@ -387,7 +392,10 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     writeFileSync(join(inner, "new.txt"), "not committed\n");
     writeFileSync(READ_FAIL, `remove ${k}\n`);
     expect((await c.post(`/api/sessions/${k}/delete`, {})).status).toBe(200);
-    expect((await c.post("/api/trash/purge", {})).status).toBe(200);
+    const kept = await c.post("/api/trash/purge", {});
+    // (Stage 13.2k) why, in the server's own word: not git's text, not the folder
+    expect([kept.status, kept.j.left, (await item(k)).worktree]).toEqual([200, ["failed"], { left: ["failed"] }]);
+    expect(JSON.stringify([kept.j, await item(k)])).not.toMatch(/PIAYN_LIVE_READ_FAIL|worktrees\//);
     await waitLog(s, new RegExp(`session ${k}: the worktree \\S+ it made was not removed: no remove read`));
     await waitLog(s, new RegExp(`session ${k}: its worktree \\S+ waits: a worktree it made inside it was not removed`));
     expect([existsSync(join(outer, "a.txt")), existsSync(join(inner, "new.txt")), (await item(k))?.state]).toEqual([true, true, "purging"]);

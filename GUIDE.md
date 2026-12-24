@@ -727,7 +727,12 @@ start. A project deleted with its sessions, PiP's session and a session that fai
 project's sessions already in the trash are deleted for good with it (Stage 13.1e: they could not be restored without it).
 In the Web UI (Stage 9.5g3): Settings > Projects > **Trash and database** (or the launcher's "Trash") opens the list —
 each session with its project, when it was deleted and the days left, the sessions deleted with it under it,
-**Restore** and **Delete for good** (asked first), and **Empty the trash**; a session deleted before the trash existed
+**Restore** and **Delete for good** (asked first), and **Empty the trash**. Deleting for good removes the worktree folder
+with its uncommitted changes, and its branch when that has no commit of its own. A worktree that was not removed is said
+in the result and in the session's row, with why (Stage 13.2k; `worktree.left` of `GET /api/trash`, `left` of a purge's
+answer): `in_use` (another session works in it), `nested` (a worktree inside it has something to lose or could not be
+checked), `offline` (the SSH host is not connected), `unread` (could not check whether a session uses it), `no_project`
+(the project cannot be used), `failed`. A session deleted before the trash existed
 shows as not restorable. The same card's database line shows the database's size and free space, how many deleted
 sessions' records leave it at the next start, what the last clean-up did (or why it skipped or failed: **Try again**),
 the backup kept from before the first clean-up, and **Compact the database** (at the next start; a database over
@@ -2021,7 +2026,8 @@ files git ignores, or "확인 못 함") and adds them up: how many have worktree
 changes and env files that would go with them, the worktrees it could not check or measure. The sizes and the looks
 run on this computer (an SSH project's on its host: `du -sk` and the git commands of the delete
 confirmation), at most 3 at once, 5 s a size, none started after 15 s. Two ways: **워크트리만 지우기** removes their
-worktrees as "Remove worktree" does (the sessions stay, working in the project folder; branches and commits stay)
+worktrees as "Remove worktree" does (the sessions stay, working in the project folder; a branch
+with commits of its own stays, the others go too)
 and **세션까지 지우기** deletes the sessions as 삭제 does (into the trash: their worktrees and uploaded files go when they are deleted for good). Each asks in
 the sheet first, with the same lines as the delete confirmation (Esc goes back to the list), then works through them
 ten at a time with its progress, says how many went and how many stayed (a session working, a worktree another

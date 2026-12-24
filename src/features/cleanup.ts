@@ -6,7 +6,7 @@
  *   /api/cleanup?days= picks the archived sessions not used for that many days (0: any), the oldest first, at most
  *   CLEANUP_MAX, each with its worktree's look and size; POST /api/cleanup {ids, mode} removes their worktrees only
  *   (features/worktree.ts removeSessionWorktree, as Remove worktree) or deletes the sessions (src/server.ts deleteWhole,
- *   as Delete: the worktree goes, the branch and the uploads stay).
+ *   as Delete: into the trash). A branch with a commit of its own stays, the one piayn made without any goes (D601).
  * Each look is src/worktree-loss.ts (worktreeLoss, folderBytes) through the project's backend (git and du in its
  * folder on this computer, or on its SSH host): the server reads none of the worktrees' files itself.
  * - (Stage 11.2d, D568) The sessions left without their parent: GET /api/cleanup/orphans lists them (orphanOf: a team

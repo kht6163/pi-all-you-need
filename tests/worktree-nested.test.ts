@@ -175,7 +175,7 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
     writeFileSync(hand, "by hand\n");
     expect(await nested(s.id)).toEqual({ ...NONE, count: 1, changes: 1, made: { ...NONE, count: 2, changes: 2 } });
     expect((await c.post(`/api/sessions/${s.id}/delete`, {})).status).toBe(200);
-    expect((await c.post(`/api/trash/${s.id}/purge`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${s.id}/purge`, {})).j).toEqual({ ok: true, purged: [s.id], left: ["nested"] }); // (Stage 13.2k)
     await waitLog(srv, new RegExp(`session ${s.id}: its worktree \\S+ (waits|was not removed)`));
     expect([existsSync(s.at("go")), existsSync(s.at("hold")), readFileSync(hand, "utf8"), existsSync(join(s.outer, "a.txt"))]).toEqual([false, true, "by hand\n", true]);
     expect((await c.post("/api/trash/purge", {})).status).toBe(200); // (looked at again: the same)

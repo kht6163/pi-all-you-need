@@ -1,6 +1,6 @@
 // The trash sheet's inside (Stage 9.5g3, D449; this file is its lazy chunk): the deleted sessions (GET /api/trash: the
 // newest delete first, at most 500), each with its project, when it was deleted and the days left (or "being deleted
-// for good", or "deleted before the trash"), the sessions deleted with it under it; Restore (POST /api/trash/<id>/restore,
+// for good", or "deleted before the trash"; a worktree not removed, and why), the sessions deleted with it under it; Restore (POST /api/trash/<id>/restore,
 // those deleted with it come back too), Delete for good (POST /api/trash/<id>/purge) and Empty the trash (POST
 // /api/trash/purge), each asked in the sheet first (confirmDanger would close it). What a restore does not bring back
 // is said once at the top. The list is read again on SSE `trash` and a stream's `open` (watchTrash). Server strings go
@@ -13,7 +13,7 @@ import { page } from "../../core/page-ref.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { projectLabel, relTime, sessionTitle } from "../../lib/core-sessions.ts";
-import { daysLeft, inTrash, trashGroups, trashItems, type TrashItem } from "./items.ts";
+import { daysLeft, inTrash, leftText, trashGroups, trashItems, type TrashItem } from "./items.ts";
 import { closeTrash, focus, trash, trashAsk, watchTrash, type Line, type TrashSheetState } from "./store.ts";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
@@ -59,7 +59,7 @@ const restore = (run: number, it: TrashItem) => act(run, `/api/trash/${encodeURI
   const n = Array.isArray(r?.restored) ? r.restored.length : 1;
   return n > 1 ? { cls: "tr-done", key: "trash.restoredMore", params: { title: sessionTitle(it.title), count: n - 1 } } : { cls: "tr-done", key: "trash.restored", params: { title: sessionTitle(it.title) } };
 });
-const purge = (run: number, ask: string) => act(run, ask === "all" ? "/api/trash/purge" : `/api/trash/${encodeURIComponent(ask)}/purge`, (r) => ({ cls: "tr-done", key: "trash.purged", params: { count: Array.isArray(r?.purged) ? r.purged.length : 0 } }));
+const purge = (run: number, ask: string) => act(run, ask === "all" ? "/api/trash/purge" : `/api/trash/${encodeURIComponent(ask)}/purge`, (r) => ({ cls: "tr-done", key: "trash.purged", params: { count: Array.isArray(r?.purged) ? r.purged.length : 0 }, left: r?.left }));
 
 const Note = ({ cls, text }: { cls?: string; text: string }) => <p className={`tr-note${cls ? ` ${cls}` : ""}`} tabIndex={cls === "tr-done" || cls === "tr-error" ? -1 : undefined}>{text}</p>;
 
@@ -72,6 +72,7 @@ function meta(it: TrashItem, t: typeof tr): string[] {
     t("trash.deletedAt", { when: relTime(it.at) }),
     it.old ? t("trash.old") : left === null ? t("trash.purging") : left > 0 ? t("trash.left", { count: left }) : t("trash.leftHours"),
     it.archived ? t("trash.archived") : "",
+    leftText(it.worktree?.left, t),
   ].filter(Boolean);
 }
 
@@ -108,7 +109,7 @@ function Row({ it, kids, s }: { it: TrashItem; kids: TrashItem[]; s: TrashSheetS
       {kids.length ? (
         <div className="tr-kids">
           <span className="tr-kids-head">{t("trash.children", { count: kids.length })}</span>
-          <ul className="tr-kid-list">{kids.map((k) => <li key={k.id} className="tr-kid" data-id={k.id}>{sessionTitle(k.title)}</li>)}</ul>
+          <ul className="tr-kid-list">{kids.map((k) => <li key={k.id} className="tr-kid" data-id={k.id}>{[sessionTitle(k.title), leftText(k.worktree?.left, t)].filter(Boolean).join(" · ")}</li>)}</ul>
         </div>
       ) : null}
       {asking ? <Ask s={s} text={t("trash.askOne", { title: sessionTitle(it.title) })} more={kids.length ? t("trash.askChildren", { count: kids.length }) : undefined} /> : null}
@@ -127,7 +128,7 @@ function Body() {
     ((document.querySelector(sel) ?? document.querySelector(panelSel)) as HTMLElement | null)?.focus();
   });
   const out = [];
-  if (s.note) out.push(<Note key="note" cls={s.note.cls} text={t(s.note.key, s.note.params)} />);
+  if (s.note) out.push(<Note key="note" cls={s.note.cls} text={[t(s.note.key, s.note.params), leftText(s.note.left, t)].filter(Boolean).join(" ")} />);
   if (s.items === undefined) out.push(<Note key="loading" text={t("trash.loading")} />);
   else if (s.items === null) out.push(<Note key="failed" cls="tr-error" text={t("trash.loadFailed", { error: trashErrText(s.err) })} />);
   else {

@@ -5,7 +5,8 @@
  * in `piayn.deleted` (src/deleted-doc.ts) keeps it in the trash for TRASH_DAYS, restorable. Then it is finished — its
  * time up (looked at when the server starts and every hour), "delete for good" (POST /api/trash/<id>/purge), or at once
  * for a delete that skips the trash (a project's, a session that failed to be made, PiP's): the final hooks (its design
- * and Archify folders), its worktree folder (the branch stays), its uploads. Each step is written to
+ * and Archify folders), its worktree folder (with its uncommitted changes; the branch piayn made for it too when it has
+ * no commit of its own, D601), its uploads. Each step is written to
  * the item when it ends, so a server that stops in the middle goes on from there at its next start (#34), as it runs
  * again the delete's own hooks of an item without `stop`. Its rows go at a later start (Stage 9.5g2): once finished
  * (and no live or trashed session reads it through its fork chain) it is in data/purge-plan.json (planRows), which the
@@ -23,16 +24,19 @@
  * then "kept", looked at again whenever finishing runs. A folder holding anything but plain files stays whole (logged).
  *
  * Routes (a person's: fetch()'s Origin, JSON and size checks apply to the POSTs):
- *   GET  /api/trash                -> {ok, days, items: [{id, title, projectId?, at, expiresAt, state, archived?, by?, link?, restorable}]}
+ *   GET  /api/trash                -> {ok, days, items: [{id, title, projectId?, at, expiresAt, state, archived?, by?, link?, restorable, worktree?}]}
+ *     (Stage 13.2k) worktree {left?: [why]}: its own not removed yet, or one it made that stayed; `left`: why it was not
+ *     removed (LeftWhy: never git's words or a path)
  *   POST /api/trash/<id>/restore   -> {ok, restored: [ids]}; 404 not_in_trash, 409 restore_too_late | restore_parent_deleted | restore_project_gone
- *   POST /api/trash/<id>/purge     -> {ok, purged: [ids]} (finished now, with the sessions deleted with it); 404 not_in_trash
- *   POST /api/trash/purge          -> {ok, purged: [ids]} (every session in the trash)
+ *   POST /api/trash/<id>/purge     -> {ok, purged: [ids], left?: [why]} (finished now, with the sessions deleted with it;
+ *     left: a worktree of theirs was not removed); 404 not_in_trash
+ *   POST /api/trash/purge          -> {ok, purged: [ids], left?} (every session in the trash)
  *   GET  /api/trash/database, POST /api/trash/database/compact | retry (Stage 9.5g3: Settings > Projects' database line)
  * Each change goes to the open streams as `event: trash` {id, restored | purging}.
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, type LeftWhy, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { refusalReply, refuse } from "../refusal.ts";
@@ -111,10 +115,11 @@ export function registerDeleted(d: DeletedDeps) {
   /**
    * (Stage 12.9e) The sessions whose made worktrees (Stage 12.9f: or own worktree) waited for a read (dropMade,
    * dropWorktree): looked at again by the next finish's look again (after a restart: dueOf's, the step not written).
+   * (Stage 13.2k) With why its worktree waits (null: its uploads only).
    */
-  const waiting = new Set<string>();
+  const waiting = new Map<string, LeftWhy | null>();
   /** The made worktrees that stayed this time, for its own worktree's step (dropWorktree's `helds`). */
-  type Held = { end: "kept" | "wait"; paths: string[] | null; left?: true; host?: string };
+  type Held = { end: "kept" | "wait"; paths: string[] | null; left?: LeftWhy; host?: string };
   /** (Stage 13.2b) Each session's at its last look: they hold the own worktree of another they are inside, too (a parent's). */
   const heldBy = new Map<string, Held>();
   /** Whether folder `x` is `outer` or in it (this computer's by their real paths). */
@@ -122,6 +127,28 @@ export function registerDeleted(d: DeletedDeps) {
 
   const projectOf = (id: string, it: Deleted): Project | undefined => {
     try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
+  };
+  /** Why projectOf gave none: its SSH host is not connected, or the project is gone or its folder cannot be used. */
+  const noProject = (it: Deleted): LeftWhy => (it.projectId && d.projects.get(it.projectId)?.host ? "offline" : "no_project");
+  /**
+   * (Stage 13.2k) Why worktrees of a session deleted for good were not removed (its own, those it made); none: all are
+   * gone, or its finishing has not come to them yet.
+   */
+  const leftOf = (id: string, it: Deleted): LeftWhy[] => {
+    if (it.final === undefined) return [];
+    const own = !!it.worktree && !it.worktree.shared, out = new Set<LeftWhy>();
+    for (const x of [it.mw, own ? it.wt : undefined]) {
+      if (stepKept(x)) out.add("in_use");
+      if (typeof x === "object") out.add(x.why ?? "failed");
+    }
+    const why = waiting.get(id);
+    if (why) out.add(why);
+    // (a step not written that waits for no read: the host's; heldBy: it has some it made)
+    else if ((own && it.wt === undefined) || (it.mw === undefined && heldBy.has(id))) {
+      const p = it.projectId ? d.projects.get(it.projectId) : undefined;
+      if (p?.host && !d.quietBackend(p)) out.add("offline");
+    }
+    return [...out];
   };
   /**
    * Its worktree folder: the step's end, "wait" (not written: looked at again) or undefined to try again later (the SSH
@@ -132,23 +159,23 @@ export function registerDeleted(d: DeletedDeps) {
    * 12.9g: `left`, one whose removal failed — it waits, as the made one is tried again), or (Stage 13.2b) one another
    * deleted session made there (a subagent's) that is still to be removed.
    */
-  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, helds: Held[]): Promise<StepEnd | "wait" | undefined> => {
+  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, helds: Held[]): Promise<StepEnd | { wait: LeftWhy } | undefined> => {
     const wt = it.worktree!;
     const p = projectOf(id, it);
-    if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
+    if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3, why: noProject(it) }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
     const P = b.path ?? POSIX_PATHS;
     const holds = helds.filter((x) => x.paths === null || (x.host === (p.host || undefined) && x.paths.some((y) => insideOf(p.host, P, y, wt.path))));
     const held = holds.find((x) => x.end === "wait") ?? holds[0];
     if (held) {
-      if (held.end === "wait") { log(`session ${id}: its worktree ${maskAll(wt.path)} waits: a worktree it made inside it ${held.left ? "was not removed" : "waits"}; looked at again at the next finish`); return "wait"; }
+      if (held.end === "wait") { log(`session ${id}: its worktree ${maskAll(wt.path)} waits: a worktree it made inside it ${held.left ? "was not removed" : "waits"}; looked at again at the next finish`); return { wait: held.left ?? "unread" }; }
       if (it.wt !== "kept") log(`session ${id}: its worktree ${maskAll(wt.path)} kept: a worktree it made inside it is kept`);
       return "kept";
     }
     // a session its delete did not take still works in it (any, on the same host): the folder stays with it
     const w = workersIn(await folders(), wt.path, { host: p.host, P, except: id });
-    if (w.unread.length) { log(`session ${id}: its worktree ${maskAll(wt.path)} waits, not removed: ${unreadText(w.unread)}; looked at again at the next finish`); return "wait"; }
+    if (w.unread.length) { log(`session ${id}: its worktree ${maskAll(wt.path)} waits, not removed: ${unreadText(w.unread)}; looked at again at the next finish`); return { wait: "unread" }; }
     if (w.ids.length) { if (it.wt !== "kept") log(`session ${id}: its worktree ${maskAll(wt.path)} kept: ${w.ids.length} session(s) still work in it`); return "kept"; }
     try {
       // (Stage 11.9t, D601) the branch piayn made for it goes too when none of its commits is its own (`br` says)
@@ -168,7 +195,7 @@ export function registerDeleted(d: DeletedDeps) {
       // (Settings > Projects > Worktrees & branches), where the person sees the loss and decides (design-fix §4.2)
       if (e?.code === "nested_worktrees") {
         log(`session ${id}: its worktree ${maskAll(wt.path)} was not removed: ${errLine(e)}; left for the cleanup sheet`);
-        return { left: errLine(e, 300), tries: 3 };
+        return { left: errLine(e, 300), tries: 3, why: "nested" };
       }
       const tries = (typeof it.wt === "object" ? it.wt.tries ?? 0 : 0) + 1;
       log(`session ${id}: its worktree ${maskAll(wt.path)} was not removed: ${errLine(e)}${tries < 3 ? "; tried again later" : ""}`);
@@ -201,7 +228,7 @@ export function registerDeleted(d: DeletedDeps) {
     const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
     if (!recs.length) return { end: "done", held: [] };
     const p = projectOf(id, it);
-    if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { end: { left: "its project is gone", tries: 3 }, held: [] }; }
+    if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { end: { left: "its project is gone", tries: 3, why: noProject(it) }, held: [] }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return { end: undefined, held: null };
     // (Stage 12.9d) any session not deleted whose folder is in it, linked or not (one a person opened there), on the same
@@ -257,7 +284,7 @@ export function registerDeleted(d: DeletedDeps) {
     });
     if (!left.length) return { end: held.length ? "kept" : "done", held };
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
-    return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}) }, held: [...held, ...failed] };
+    return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}), ...(nestedOnly ? { why: "nested" as const } : {}) }, held: [...held, ...failed] };
   };
   /** Its uploads: the step's end, or undefined to try again later (`readers` null: not read). */
   const dropUploads = async (id: string, it: Deleted, readers: Set<string> | null): Promise<StepEnd | undefined> => {
@@ -332,13 +359,13 @@ export function registerDeleted(d: DeletedDeps) {
     if (!stepEnded(it.mw)) {
       const r = await dropMade(id, it, folders), host = projectOf(id, it)?.host || undefined;
       const hold = (x: Held) => heldBy.set(id, { ...x, ...(host ? { host } : {}) });
-      if (r.end === "wait") waiting.add(id);
+      if (r.end === "wait") waiting.set(id, "unread");
       else if (r.end) await write(id, (x) => { x.mw = r.end as StepEnd; });
       // (Stage 12.9f, D663) one kept or waiting inside its own worktree keeps that one (or it waits) this time too
       if (r.end === "kept" || r.end === "wait" || r.end === undefined) hold({ end: r.end === "kept" ? "kept" : "wait", paths: r.held });
       // (Stage 12.9g) one whose removal failed inside it: its own waits this time (not left to removeWorktree's look at
       // what is inside — a failed forced removal may have left what it would not see)
-      else if (typeof r.end === "object" && "left" in r.end && r.held?.length) hold({ end: "wait", paths: r.held, left: true });
+      else if (typeof r.end === "object" && "left" in r.end && r.held?.length) hold({ end: "wait", paths: r.held, left: r.end.why ?? "failed" });
     }
   };
   /** The rest: its own worktree folder, its uploads, its temporary folder. */
@@ -349,13 +376,13 @@ export function registerDeleted(d: DeletedDeps) {
       // (its own too when its step just ended, given up: this time it waits; another's only while it is tried again)
       const helds = [...heldBy].filter(([x, y]) => x === id || (y.paths !== null && items[x] && !stepEnded(items[x]!.mw))).map(([, y]) => y);
       const r = await dropWorktree(id, it, folders, helds);
-      if (r === "wait") waiting.add(id);
+      if (typeof r === "object" && "wait" in r) waiting.set(id, waiting.get(id) ?? r.wait);
       else if (r) await write(id, (x) => { x.wt = r; });
     }
     if (!stepEnded(it.up, 1)) {
       const by = await readers(), r = await dropUploads(id, it, by);
       if (r) await write(id, (x) => { x.up = r; });
-      else if (!by) waiting.add(id);
+      else if (!by && !waiting.has(id)) waiting.set(id, null);
     }
     if (it.tmp === undefined) { const r = await dropTmp(id, it); if (r) await write(id, (x) => { x.tmp = r; }); }
   };
@@ -409,6 +436,11 @@ export function registerDeleted(d: DeletedDeps) {
     const out = [id];
     for (let i = 0; i < out.length && out.length < 10_000; i++) for (const [cid, c] of Object.entries(items)) if (c.by === out[i] && !out.includes(cid) && pick(c)) out.push(cid);
     return out;
+  };
+  /** (Stage 13.2k) A purge's answer: why worktrees of those it finished were not removed, when some were not. */
+  const purgedOf = async (purged: string[]) => {
+    const items = await read(), left = [...new Set(purged.flatMap((id) => (items[id] ? leftOf(id, items[id]!) : [])))];
+    return { ok: true, purged, ...(left.length ? { left } : {}) };
   };
   /** "Delete for good": `ids` and what was deleted with them, finished now. */
   const purgeNow = (only?: string) => serial(async () => {
@@ -601,12 +633,12 @@ export function registerDeleted(d: DeletedDeps) {
       if (req.method !== "GET") return d.json(405, { error: "method not allowed" });
       const items = await read(), now = Date.now();
       const rows = Object.entries(items).sort((a, b) => b[1].at - a[1].at).slice(0, LIST_MAX).map(([id, it]) => {
-        const state = trashState(it, now);
+        const state = trashState(it, now), left = leftOf(id, it), own = !!it.worktree && !it.worktree.shared && it.wt !== "done";
         return {
           id, title: maskAll(it.spend?.t || "") || "(untitled)", ...(it.projectId ? { projectId: it.projectId } : {}),
           at: it.at, expiresAt: it.at + TRASH_MS, state,
           ...(it.archived ? { archived: true } : {}), ...(it.by ? { by: it.by } : {}), ...(it.link ? { link: it.link } : {}), ...(it.old ? { old: true } : {}),
-          restorable: state === "trash",
+          restorable: state === "trash", ...(own || left.length ? { worktree: left.length ? { left } : {} } : {}),
         };
       });
       return d.json(200, { ok: true, days: TRASH_DAYS, items: rows });
@@ -616,12 +648,12 @@ export function registerDeleted(d: DeletedDeps) {
     const { error } = await smallJson(1024);
     if (error) return error;
     try {
-      if (parts.length === 1 && parts[0] === "purge") return d.json(200, { ok: true, purged: await purgeNow() });
+      if (parts.length === 1 && parts[0] === "purge") return d.json(200, await purgedOf(await purgeNow()));
       if (parts.length === 2 && ID.test(parts[0]!) && parts[1] === "restore") {
         const restored = await restore(parts[0]!);
         return d.json(200, { ok: true, restored });
       }
-      if (parts.length === 2 && ID.test(parts[0]!) && parts[1] === "purge") return d.json(200, { ok: true, purged: await purgeNow(parts[0]!) });
+      if (parts.length === 2 && ID.test(parts[0]!) && parts[1] === "purge") return d.json(200, await purgedOf(await purgeNow(parts[0]!)));
       return d.json(404, { error: "not found" });
     } catch (e) { return refused(e); }
   });

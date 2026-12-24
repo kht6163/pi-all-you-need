@@ -125,13 +125,19 @@ export default [
     },
   },
   {
-    name: "trash (Stage 9.5g3): Settings > Projects' trash card lists the two deleted sessions and the database line; Restore brings one back; Delete for good asks in the row, then it is being deleted",
+    name: "trash (Stage 9.5g3): Settings > Projects' trash card lists the two deleted sessions and the database line; Restore brings one back; Delete for good asks in the row, then it is being deleted; one whose worktree another session uses says it was not removed (Stage 13.2k)",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
       if (!made?.sid2) throw new Error("no deleted sessions from the step before");
       const base = ctx.fragSrv.base, { sid, sid2 } = made;
       const row = (id: string) => `document.querySelector('#tr-body .tr-row[data-id="${id}"]')`;
+      // (Stage 13.2k) one whose worktree another session works in (its folder opened as a project)
+      const post = async (path: string, body: object = {}) => { const r = await fetch(`${base}${path}`, { method: "POST", headers: H(base), body: JSON.stringify(body) }); expect([path, r.ok]).toEqual([path, true]); return await r.json() as any; };
+      const sid3 = String((await post("/api/sessions", { projectId: made.pid, worktree: true })).id), wt3 = join(made.wt, "..", sid3);
+      const p3 = await post("/api/projects", { path: wt3 }), pid3 = String(p3.project?.id ?? p3.id);
+      await post("/api/sessions", { projectId: pid3 });
+      await post(`/api/sessions/${sid3}/delete`);
       await page.until(`!!document.getElementById("tr-open") && document.getElementById("tr-open").getClientRects().length > 0 && document.querySelectorAll("#tr-db .tr-db-line").length > 0`, "the trash card with its database line");
       expect(await page.eval<string>(`document.querySelector("#tr-db .tr-db-line").textContent`)).toMatch(/MB|KB/);
       await page.eval(`(() => { const b = document.getElementById("tr-open"); b.focus(); b.click(); })()`);
@@ -149,6 +155,16 @@ export default [
       await page.eval(`${row(sid)}.querySelector('[data-tr="yes"]').click()`);
       await page.until(`!!${row(sid)} && ${row(sid)}.classList.contains("tr-gone") && !${row(sid)}.querySelector("button")`, "being deleted for good");
       expect((await fetch(`${base}/api/trash/${sid}/restore`, { method: "POST", headers: H(base), body: "{}" })).status).toBe(409);
+      // (Stage 13.2k) the third for good: the result and its row say its worktree stayed, and why
+      await page.eval(`${row(sid3)}.querySelector("[data-tr-ask]").click()`);
+      await page.until(`!!${row(sid3)}.querySelector('[data-tr="yes"]')`, "asked");
+      const title = await page.eval<string>(`${row(sid3)}.querySelector(".tr-name").textContent`);
+      expect(await page.eval<string>(`${row(sid3)}.querySelector(".tr-ask .tr-note").textContent`)).toBe(await tr(page, "trash.askOne", { title }));
+      await page.eval(`${row(sid3)}.querySelector('[data-tr="yes"]').click()`);
+      const stayed = await tr(page, "trash.wtLeft", { why: await tr(page, "trash.why.in_use") });
+      await page.until(`document.querySelector("#tr-body .tr-note.tr-done")?.textContent.endsWith(${JSON.stringify(stayed)}) && ${row(sid3)}?.querySelector(".tr-meta").textContent.endsWith(${JSON.stringify(stayed)})`, "the worktree said to have stayed, in the result and its row");
+      expect([existsSync(wt3), await page.eval<boolean>(`(() => { const b = document.getElementById("tr-body"); return b.scrollWidth <= b.clientWidth; })()`)]).toEqual([true, true]);
+      await post(`/api/projects/${pid3}/remove`, { sessions: "delete" });
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("tr-sheet").hidden && document.activeElement === document.getElementById("tr-open")`, "Esc closed it, the focus back on the card's button");
     },

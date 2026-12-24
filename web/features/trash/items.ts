@@ -4,6 +4,8 @@
 export type TrashItem = {
   id: string; title: string; projectId?: string; at: number; expiresAt: number; state: "trash" | "purging";
   archived?: true; by?: string; link?: string; old?: true; restorable: boolean;
+  /** (Stage 13.2k) a worktree not removed yet; `left`: why it was not, once deleted for good */
+  worktree?: { left?: string[] };
 };
 export type TrashGroup = { item: TrashItem; children: TrashItem[] };
 const DAY = 24 * 60 * 60 * 1000;
@@ -39,6 +41,16 @@ export function trashGroups(items: TrashItem[]): TrashGroup[] {
 export function daysLeft(it: TrashItem, now = Date.now()): number | null {
   if (it.state !== "trash") return null;
   return Math.max(0, Math.floor((it.expiresAt - now) / DAY));
+}
+/** (Stage 13.2k) The server's reasons a worktree was not removed (src/deleted-doc.ts LeftWhy); one it does not know: failed. */
+const WHY_KEY: Record<string, string> = {
+  in_use: "trash.why.in_use", nested: "trash.why.nested", offline: "trash.why.offline", unread: "trash.why.unread",
+  no_project: "trash.why.no_project", failed: "trash.why.failed",
+};
+/** "A worktree was not removed: why, why" ("" for none). */
+export function leftText(left: unknown, t: (key: string, params?: Record<string, unknown>) => string): string {
+  const whys = Array.isArray(left) ? [...new Set(left.map((x) => t(WHY_KEY[String(x)] ?? "trash.why.failed")))] : [];
+  return whys.length ? t("trash.wtLeft", { why: whys.join(", ") }) : "";
 }
 /** How many "Empty the trash" takes: the ones still in the trash (not being deleted for good). */
 export const inTrash = (items: TrashItem[]): number => items.filter((x) => x.state === "trash").length;

@@ -6,7 +6,8 @@
 import { createStore } from "zustand/vanilla";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
-export type Line = { cls: string; key: string; params?: Record<string, unknown> };
+/** `left`: why worktrees were not removed (items.ts leftText), said after it. */
+export type Line = { cls: string; key: string; params?: Record<string, unknown>; left?: unknown };
 export type TrashSheetState = SheetState & {
   /** Each opening's number: an answer for an older one is dropped. */
   run: number;

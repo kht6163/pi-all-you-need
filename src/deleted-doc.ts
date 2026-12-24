@@ -14,9 +14,15 @@ export const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
 
 /**
  * What a finishing step left: done, kept (a fork or a linked session still reads it: looked at again), or why not
- * (Stage 13.2a: `kept` with it: others of its worktrees are kept, so it is looked at again as one kept).
+ * (Stage 13.2a: `kept` with it: others of its worktrees are kept, so it is looked at again as one kept; Stage 13.2k:
+ * `why`, a worktree step's reason as the trash says it — `left` is git's own words, for the log and this record only).
  */
-export type StepEnd = "done" | "kept" | { left: string; tries?: number; kept?: true };
+export type StepEnd = "done" | "kept" | { left: string; tries?: number; kept?: true; why?: LeftWhy };
+/**
+ * (Stage 13.2k) Why a deleted session's worktree was not removed, all the trash says of it: a session works in it, one
+ * inside it has something to lose, its SSH host is not connected, a read failed, its project cannot be used, the removal failed.
+ */
+export type LeftWhy = "in_use" | "nested" | "offline" | "unread" | "no_project" | "failed";
 
 export type Deleted = {
   /** the tombstone's time: in the trash until at + TRASH_MS */

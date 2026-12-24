@@ -727,6 +727,7 @@ describe("a remote project", () => {
       expect((await c.get("/api/projects")).j.projects.some((p: any) => p.id === p2)).toBe(false);
       const items = (await c.get("/api/trash")).j.items;
       expect(ids.map((id) => items.find((x: any) => x.id === id)?.state)).toEqual(["purging", "purging"]);
+      expect(ids.map((id) => items.find((x: any) => x.id === id)?.worktree)).toEqual([{ left: ["offline"] }, { left: ["offline"] }]); // (Stage 13.2k)
       expect(ids.map((id) => existsSync(join(dir, ".piayn", "worktrees", id)))).toEqual([true, true]);
     } finally { f.fail(""); }
   }, 60_000);

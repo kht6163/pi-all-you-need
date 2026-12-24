@@ -80,6 +80,10 @@ describe("the list's pieces (items.ts)", () => {
     const now = 1_000_000_000_000, x: any = { ...it("1"), at: now - DAY * 2.5, expiresAt: now + DAY * 4.5 };
     expect([items.daysLeft(x, now), items.daysLeft({ ...x, expiresAt: now + 3_600_000 }, now), items.daysLeft({ ...x, state: "purging" }, now)]).toEqual([4, 0, null]);
     expect(items.inTrash(items.trashItems(LIST))).toBe(4);
+    // (Stage 13.2k) a branch without commits of its own goes too (D601): not "the branch stays"; uncommitted changes named
+    withLocale("ko", () => {
+      for (const k of ["trash.lead", "trash.askOne", "trash.askAll"]) expect([k, tt(k, { days: 7, count: 1, title: "x" })]).toEqual([k, expect.stringMatching(/커밋하지 않은 변경.*그 브랜치에만 있는 커밋이 있는 브랜치는 남고, 나머지 브랜치는 함께 지워요/)]);
+    });
   });
 });
 
@@ -138,8 +142,9 @@ describe("the trash (React)", () => {
   test("Delete for good asks in the row (Cancel focused, the other ways wait); Esc goes back (its button focused); yes purges and reads the trash again", async () => {
     let gone = false;
     W.fakeApi({
-      "/api/trash": () => (gone ? { ok: true, days: 7, items: [it("5")] } : LIST),
-      "/api/trash/9/purge": () => { gone = true; return { ok: true, purged: ["9", "10", "11"] }; },
+      // (Stage 13.2k) worktrees that stayed: said in the result, the row and under it, a reason it does not know as failed
+      "/api/trash": () => (gone ? { ok: true, days: 7, items: [it("5"), it("9", { state: "purging", restorable: false, worktree: { left: ["in_use"] } }), it("10", { by: "9", state: "purging", restorable: false, worktree: { left: ["nested", "new_one"] } })] } : LIST),
+      "/api/trash/9/purge": () => { gone = true; return { ok: true, purged: ["9", "10", "11"], left: ["in_use", "nested"] }; },
     });
     await act(async () => openTrash());
     await waitFor(() => expect(rows()).toEqual(["9", "5", "4"]));
@@ -151,8 +156,12 @@ describe("the trash (React)", () => {
     expect([document.querySelector("#tr-body .tr-ask"), $("tr-sheet").hidden, (document.activeElement as HTMLElement)?.dataset.trAsk]).toEqual([null, false, "9"]);
     await click('#tr-body [data-tr-ask="9"]');
     await click('#tr-body [data-tr="yes"]');
-    await waitFor(() => expect(rows()).toEqual(["5"]));
-    expect(notes()[0]).toBe(tt("trash.purged", { count: 3 }));
+    await waitFor(() => expect(rows()).toEqual(["5", "9"]));
+    const said = (...why: string[]) => tt("trash.wtLeft", { why: why.map((w) => tt(`trash.why.${w}`)).join(", ") });
+    expect(notes()[0]).toBe(`${tt("trash.purged", { count: 3 })} ${said("in_use", "nested")}`);
+    expect(document.querySelector('#tr-body .tr-row[data-id="9"] .tr-meta')!.textContent!.endsWith(` · ${tt("trash.purging")} · ${said("in_use")}`)).toBe(true);
+    expect(document.querySelector('#tr-body .tr-kid[data-id="10"]')!.textContent).toBe(`t10 · ${said("nested", "failed")}`);
+    expect(document.querySelector('#tr-body .tr-row[data-id="5"]')!.textContent).not.toContain(tt("trash.why.failed"));
     expect(W.calls.filter((p) => p === "/api/trash/9/purge").length).toBe(1);
     close();
   });
