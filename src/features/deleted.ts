@@ -45,7 +45,7 @@ import { POSIX_PATHS } from "../path-flavor.ts";
 import type { Uploads } from "../upload.ts";
 import { ORPHAN_MIN_AGE_MS, removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
-import { branchText, madeBranch } from "../worktree-life.ts";
+import { branchText, keptText, madeBranch } from "../worktree-life.ts";
 import { lookRecorded, markMadeGone, type MadeWorktree } from "../worktree-track.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
 
@@ -151,7 +151,7 @@ export function registerDeleted(d: DeletedDeps) {
           ...(done.branch && !done.branch.gone ? { kept: [{ name: done.branch.name, why: done.branch.why, ...(done.branch.unique !== undefined ? { unique: done.branch.unique } : {}) }] } : {}),
         };
       });
-      log(`session ${id}: removed its worktree (${branchText(wt.branch, done)})`);
+      log(`session ${id}: removed its worktree (${branchText(wt.branch, done)}${keptText(done.kept)})`);
       return "done";
     } catch (e: any) {
       // (Stage 11.9z, D604) worktrees inside it that would lose work: not tried again — the cleanup sheet shows them
@@ -216,7 +216,7 @@ export function registerDeleted(d: DeletedDeps) {
         for (const x of r.nested) if (x.branch && x.branchGone) branchGone.push(x.branch);
         if (r.branch?.gone) branchGone.push(r.branch.name);
         else if (r.branch) branchKept.push({ name: r.branch.name, why: r.branch.why, ...(r.branch.unique !== undefined ? { unique: r.branch.unique } : {}) });
-        log(`session ${id}: removed the worktree ${maskAll(look.path)} it made (${rec.branch ? branchText(rec.branch, r) : "detached"})`);
+        log(`session ${id}: removed the worktree ${maskAll(look.path)} it made (${rec.branch ? branchText(rec.branch, r) : "detached"}${keptText(r.kept)})`);
         done.push(rec);
       } catch (e: any) {
         if (e?.code !== "nested_worktrees") nestedOnly = false;

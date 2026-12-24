@@ -260,8 +260,8 @@ export type GitStayed = ({ key: string } | { name: string } | { prune: true }) &
 const STAYED_OF: Record<RemoveErrorCode, string> = { nested_changes: "dirty", nested_locked: "locked", look_failed: "look_failed", remove_failed: "failed" };
 
 /** The removal of what the person picked (above). Inside the repository gate. */
-export async function actGit(r: WtBackend, root: string, home: GitHome, pick: GitPick, o: { budgetMs: number; parallel: number; slowMs: number }): Promise<{ done: GitDone[]; stayed: GitStayed[]; madeGone: { id: string; m: GitMade }[] }> {
-  const done: GitDone[] = [], stayed: GitStayed[] = [], madeGone: { id: string; m: GitMade }[] = [];
+export async function actGit(r: WtBackend, root: string, home: GitHome, pick: GitPick, o: { budgetMs: number; parallel: number; slowMs: number }): Promise<{ done: GitDone[]; stayed: GitStayed[]; madeGone: { id: string; m: GitMade }[]; kept: string[] }> {
+  const done: GitDone[] = [], stayed: GitStayed[] = [], madeGone: { id: string; m: GitMade }[] = [], kept: string[] = []; // (kept: D671)
   const P = r.path ?? POSIX_PATHS;
   const look = await lookGit(r, root, home, { budgetMs: o.budgetMs, parallel: o.parallel, keys: new Set(pick.worktrees.map((w) => w.key)), names: new Set(), bytes: false });
   if (look.unknown.length && !look.entries.length) {
@@ -278,7 +278,7 @@ export async function actGit(r: WtBackend, root: string, home: GitHome, pick: Gi
       const forced = x.remove === "confirm" && pick.force;
       if (x.remove === "confirm" && !forced) { stayed.push({ key: w.key, why: "dirty" }); continue; }
       const out = await removeChecked(r, root, { path: x.abs, ...(x.settle ? { made: x.settle } : {}) }, { slowMs: o.slowMs, from: root, ...(forced ? { discardNested: true } : { plainOuter: true }) });
-      if (out.removed) { done.push({ key: w.key }); if (x.rec) madeGone.push(x.rec); byKey.delete(w.key); continue; }
+      if (out.removed) { done.push({ key: w.key }); kept.push(...(out.kept ?? [])); if (x.rec) madeGone.push(x.rec); byKey.delete(w.key); continue; }
       stayed.push({ key: w.key, why: out.why === "remove_failed" && !forced ? "dirty" : STAYED_OF[out.why], ...(out.message ? { message: maskClip(out.message, 300) } : {}) });
     }
   }
@@ -299,5 +299,5 @@ export async function actGit(r: WtBackend, root: string, home: GitHome, pick: Gi
       if (d.code === 0) done.push({ name: b.name }); else stayed.push({ name: b.name, why: "moved" });
     }
   }
-  return { done, stayed, madeGone };
+  return { done, stayed, madeGone, kept };
 }

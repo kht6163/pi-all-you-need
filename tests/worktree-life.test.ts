@@ -155,6 +155,45 @@ describe("removeWorktree: the branches of what it removes", () => {
     expect([existsSync(outer), listed(root), branches(root)]).toEqual([false, [root], ["feat/locked", "main"]]);
   });
 
+  // (Stage 13.1c, D671) before: the folder went and nothing named the commits any more
+  test("(D671) a detached HEAD's commits on no branch get a branch piayn/kept-<hash> before the folder goes, inner and outer, forced too; none of its own: no branch", async () => {
+    const root = fresh();
+    const outer = outerAt(root, "20"), a = join(outer, ".worktrees", "a"), b = join(outer, ".worktrees", "b"), same = join(outer, ".worktrees", "same");
+    for (const p of [a, b, same]) hostGit(root, ["worktree", "add", "-q", "--detach", p, "HEAD"]);
+    hostGit(outer, ["checkout", "-q", "--detach"]);
+    const tips = [outer, a, b].map((p) => { hostGit(p, ["commit", "-q", "--allow-empty", "-m", `only in ${p}`]); return gitOut(p, ["rev-parse", "HEAD"]); });
+    writeFileSync(join(b, "a.txt"), "changed\n");
+    const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/20" }, { discardNested: true });
+    const names = tips.map((t) => `piayn/kept-${t.slice(0, 12)}`);
+    expect([...(out.kept ?? [])].sort()).toEqual([...names].sort());
+    expect([existsSync(outer), listed(root), branches(root)]).toEqual([false, [root], ["main", ...names].sort()]);
+    expect(names.map((n) => gitOut(root, ["rev-parse", n]))).toEqual(tips);
+    // (its commit on a tag: nothing to keep)
+    const o2 = outerAt(root, "21");
+    hostGit(o2, ["checkout", "-q", "--detach"]);
+    hostGit(o2, ["commit", "-q", "--allow-empty", "-m", "tagged"]);
+    hostGit(o2, ["tag", "t21"]);
+    expect((await removeWorktree(host.runner, root, { path: o2, made: "piayn/21" })).kept).toBeUndefined();
+    expect(branches(root)).toEqual(["main", ...names].sort());
+  });
+
+  test("(D671) the look or the branch failing: the folder and its commit stay", async () => {
+    const root = fresh();
+    const outer = outerAt(root, "22"), a = join(outer, ".worktrees", "a");
+    hostGit(root, ["worktree", "add", "-q", "--detach", a, "HEAD"]);
+    hostGit(a, ["commit", "-q", "--allow-empty", "-m", "only here"]);
+    const tip = gitOut(a, ["rev-parse", "HEAD"]);
+    for (const bad of ["symbolic-ref", "rev-parse", "rev-list"]) {
+      const failing: any = Object.create(host.runner);
+      failing.run = (argv: string[], o: any) => (argv.includes(bad) ? Promise.resolve({ stdout: "", stderr: `no ${bad}`, code: 128 }) : host.runner.run(argv, o));
+      await expect(removeWorktree(failing, root, { path: outer, made: "piayn/22" })).rejects.toThrow(`no ${bad}`);
+      expect([bad, existsSync(a), existsSync(outer)]).toEqual([bad, true, true]);
+    }
+    hostGit(root, ["branch", `piayn/kept-${tip.slice(0, 12)}/x`]); // (the name cannot be made)
+    await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/22" })).rejects.toThrow("making the branch");
+    expect([gitOut(a, ["rev-parse", "HEAD"]), existsSync(outer)]).toEqual([tip, true]);
+  });
+
   test("dropClaim (D368): a commit only refs/stash holds is the branch's own, the branch stays", async () => {
     const root = fresh();
     const tip = branchWith(root, "piayn/15", 1);
@@ -207,6 +246,14 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       const db = await c.del(`/api/sessions/${b.id}/worktree`);
       expect([db.status, db.j.branchGone]).toEqual([200, false]);
       expect(branches(root)).toContain(`piayn/${b.id}`);
+      // (Stage 13.1c, D671) its own HEAD detached with a commit: kept on a branch, the log names it
+      const h = await make();
+      hostGit(h.outer, ["checkout", "-q", "--detach"]);
+      hostGit(h.outer, ["commit", "-q", "--allow-empty", "-m", "on no branch"]);
+      const tip = gitOut(h.outer, ["rev-parse", "HEAD"]), keptOn = `piayn/kept-${tip.slice(0, 12)}`;
+      expect((await c.del(`/api/sessions/${h.id}/worktree`)).status).toBe(200);
+      expect([existsSync(h.outer), branches(root).includes(keptOn) && gitOut(root, ["rev-parse", keptOn])]).toEqual([false, tip]);
+      await waitLog(srv, `its commits on no branch kept on ${keptOn}`);
       // a dirty inner one: 409, then {nested: "discard"} removes it all
       const d = await make();
       const inner = join(d.outer, ".worktrees", "x");
@@ -217,7 +264,7 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
       expect((await delBody({ nested: "bad" })).status).toBe(400);
       const dd = await delBody({ nested: "discard" });
       expect([dd.status, dd.j.branchGone, dd.j.nested]).toEqual([200, true, 1]);
-      expect([existsSync(d.outer), listed(root), branches(root).filter((x) => x.includes(d.id))]).toEqual([false, [root], []]);
+      expect([existsSync(d.outer), listed(root), branches(root).filter((x) => [`piayn/${d.id}`, `feat/x-${d.id}`].includes(x))]).toEqual([false, [root], []]);
       // the trash's finish: the folder and its empty branch go, the record says so
       const t = await make();
       expect((await c.post(`/api/sessions/${t.id}/delete`, {})).status).toBe(200);

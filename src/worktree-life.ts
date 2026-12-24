@@ -23,6 +23,9 @@
 // (they are not --branches --remotes --tags). One rev-list a branch (18–26 ms on 5,258 refs; for-each-ref --contains
 // took 0.5–1.6 s, X4 (2)). All of it runs in the caller's repository gate (src/worktrees.ts repoGate, D545). Every git
 // through the project's backend (this computer, or an SSH host's run mode, one step a channel).
+// (Stage 13.1c, D671) A worktree on a detached HEAD: its commits in no branch, remote-tracking branch or tag had only its
+// HEAD, which goes with it. Right before each folder goes (inner or outer, forced too) they get a branch
+// (keepCommits: piayn/kept-<hash>); one that cannot be looked at or made keeps the folder (look_failed).
 // git 2.17 at least: `--porcelain` (2.7), `-z` only from 2.36 (exit 129 before: asked again without it), the `locked`
 // and `prunable` lines from 2.31 (without them a lock is git's refusal of the plain remove), rev-list --exclude (1.9).
 import type { ProjectBackend } from "./backend.ts";
@@ -98,7 +101,7 @@ export type NestedLook = { path: string; loss: WorktreeLoss | null; locked?: tru
 export const REMOVE_ERRORS = { nested_changes: null, nested_locked: null, look_failed: null, remove_failed: null } as const;
 export type RemoveErrorCode = keyof typeof REMOVE_ERRORS;
 export type RemoveOutcome =
-  | { removed: true; nested: { path: string; branch?: string; branchGone: boolean }[]; branch?: BranchEnd }
+  | { removed: true; nested: { path: string; branch?: string; branchGone: boolean }[]; branch?: BranchEnd; /** (D671) the branches made for commits only a detached HEAD had */ kept?: string[] }
   | { removed: false; why: RemoveErrorCode; nested: NestedLook[]; message?: string };
 
 /** Why a branch stays (settleBranch). */
@@ -202,6 +205,27 @@ const totals = (looks: readonly NestedLook[]): NestedLoss => ({
 export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): NestedLoss => totals(o.nested);
 
 /**
+ * (Stage 13.1c, D671) Before the worktree at `path` goes: when its HEAD is detached and has commits no branch,
+ * remote-tracking branch or tag has, a new branch piayn/kept-<the commit's first 12 digits> on it (never a session's
+ * piayn/<id>). `kept`: its name; none: nothing to keep; `unknown`: not looked at or not made — the folder must stay.
+ */
+async function keepCommits(r: WtBackend, root: string, path: string): Promise<{ kept?: string } | { unknown: string }> {
+  const sym = await git(r, root, ["-C", path, "symbolic-ref", "-q", "HEAD"]);
+  if (sym.code === 0) return {}; // (on a branch: its commits are the branch's)
+  const no = (what: string, x: { stderr: string; stdout: string; code: number | null }) => ({ unknown: `${what} of ${maskAll(path)} failed: ${said(x)}` });
+  if (sym.code !== 1) return no("the look at the HEAD", sym);
+  const head = await git(r, root, ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]);
+  const tip = head.stdout.trim();
+  if (head.code !== 0 || !SHA.test(tip)) return no("the look at the detached HEAD", head);
+  const count = await git(r, root, ["rev-list", "--count", tip, "--not", "--branches", "--remotes", "--tags"]);
+  if (count.code !== 0 || !/^\d+$/.test(count.stdout.trim())) return no("the look for commits on no branch", count);
+  if (Number(count.stdout.trim()) === 0) return {};
+  const name = `piayn/kept-${tip.slice(0, 12)}`;
+  const made = await git(r, root, ["update-ref", `refs/heads/${name}`, tip, ""]); // ("": it must not exist)
+  return made.code === 0 ? { kept: name } : no(`making the branch ${name} for the commits on no branch`, made);
+}
+
+/**
  * Removes the worktree `outer.path` (forced, then prune) once every worktree inside it is gone: the inner ones are
  * removed first, deepest first, each with a plain `git worktree remove` — only when none of them loses anything, is
  * locked or could not be looked at; else nothing is removed (`removed: false` with why and what was looked at).
@@ -211,11 +235,12 @@ export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): Ne
  * is another, the agent's, stays: not looked at). Inside the caller's repository gate. `plainOuter` (Stage 11.9v, D604:
  * the cleanup sheet's worktree with nothing to lose) removes the outer one with a plain remove too (git refuses one with
  * changes meanwhile: remove_failed); `from` (its root: one outside the project's folder) looks with git -C from there.
+ * (D671) `kept`: the branches keepCommits made, right before each folder went.
  */
 export async function removeChecked(r: WtBackend, root: string, outer: { path: string; made?: string }, o: { slowMs: number; discardNested?: boolean; plainOuter?: boolean; from?: string }): Promise<RemoveOutcome> {
   const P = r.path ?? POSIX_PATHS;
   const at = o.from ? { from: o.from } : {};
-  const removed: { path: string; branch?: string }[] = [];
+  const removed: { path: string; branch?: string }[] = [], kept: string[] = [];
   const force = !!o.discardNested;
   if (await r.pathKind(outer.path, { follow: true }) === "dir") {
     const first = await lookNested(r, root, outer.path, at);
@@ -233,6 +258,9 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
         const loss = await worktreeLoss(r, one.path, at).catch(() => null);
         if (loses({ path: one.path, loss })) return { removed: false, why: "nested_changes", nested: [{ path: one.path, loss }] };
       }
+      const keep = await keepCommits(r, root, one.path);
+      if ("unknown" in keep) return { removed: false, why: "look_failed", nested: first.looks, message: keep.unknown };
+      if (keep.kept) kept.push(keep.kept);
       const rm = await git(r, root, ["worktree", "remove", ...(force ? ["--force", "--force"] : []), one.path], { timeoutMs: o.slowMs });
       if (rm.code !== 0) {
         const old = force && one.locked ? " (a git before 2.20 does not remove a locked worktree: unlock it in a terminal, then try again)" : "";
@@ -245,6 +273,9 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
       if ("unknown" in last) return { removed: false, why: "look_failed", nested: [], message: last.unknown };
       if (last.looks.length) return { removed: false, why: "nested_changes", nested: last.looks, message: "a worktree appeared inside it" };
     }
+    const keep = await keepCommits(r, root, outer.path);
+    if ("unknown" in keep) return { removed: false, why: "look_failed", nested: [], message: keep.unknown };
+    if (keep.kept) kept.push(keep.kept);
     const rm = await git(r, root, ["worktree", "remove", ...(o.plainOuter ? [] : ["--force", "--force"]), outer.path], { timeoutMs: o.slowMs });
     if (rm.code !== 0) return { removed: false, why: "remove_failed", nested: [], message: `git worktree remove failed: ${said(rm)}` };
   }
@@ -256,7 +287,7 @@ export async function removeChecked(r: WtBackend, root: string, outer: { path: s
   const settle = async (b: string): Promise<BranchEnd> => ("unknown" in after ? { name: b, gone: false, why: "look_failed" } : settleBranch(r, root, b, { entries: after.entries }));
   const nested: { path: string; branch?: string; branchGone: boolean }[] = [];
   for (const x of removed) nested.push({ ...x, branchGone: x.branch ? (await settle(x.branch)).gone : false });
-  return { removed: true, nested, ...(outer.made ? { branch: await settle(outer.made) } : {}) };
+  return { removed: true, nested, ...(outer.made ? { branch: await settle(outer.made) } : {}), ...(kept.length ? { kept } : {}) };
 }
 
 /** (Stage 11.9t, D601) A removal's branch in a log line (masked: repository-controlled names). */
@@ -267,3 +298,5 @@ export function branchText(branch: string, done: { branch?: BranchEnd }): string
   const why = b.why === "commits" ? `${b.unique ?? "some"} commit(s) only there` : b.why.replace(/_/g, " ");
   return `branch ${maskAll(b.name)} kept: ${why}${b.name === branch ? "" : `; branch ${maskAll(branch)} kept`}`;
 }
+/** (Stage 13.1c, D671) The branches a removal made for commits on no branch, in a log line ("" without any). */
+export const keptText = (kept: readonly string[] | undefined): string => (kept?.length ? `; its commits on no branch kept on ${kept.join(", ")}` : "");

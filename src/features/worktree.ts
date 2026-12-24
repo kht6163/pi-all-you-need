@@ -13,7 +13,7 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
-import { branchText, branchVerdict, listWorktrees, madeBranch, nestedLoss } from "../worktree-life.ts";
+import { branchText, branchVerdict, keptText, listWorktrees, madeBranch, nestedLoss } from "../worktree-life.ts";
 import { copyPlan, nameBranch, setupEnv } from "../worktree-finish.ts";
 import { fullWorktreeSettings, type FullWorktreeSettings } from "../worktree-settings.ts";
 import { createWorktree, discardWorktree, dropClaim, dropText, newClaim, releaseClaim, remakeWorktree, removeWorktree, WorktreeError, type RemoveDone, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
@@ -180,7 +180,7 @@ export async function removeSessionWorktree({ log, agent, projects, backends }: 
     await detachWorktree(conv, p.path, wt, { branchGone: done.branch?.gone === true && done.branch.name === wt.branch, nested: done.nested.length });
     return { wt, done };
   });
-  log(`session ${id}: worktree removed (${branchText(out.wt.branch, out.done)}${out.done.nested.length ? `; ${out.done.nested.length} worktree(s) inside it removed${o.discardNested ? ", forced" : ""}` : ""})`);
+  log(`session ${id}: worktree removed (${branchText(out.wt.branch, out.done)}${out.done.nested.length ? `; ${out.done.nested.length} worktree(s) inside it removed${o.discardNested ? ", forced" : ""}` : ""}${keptText(out.done.kept)})`);
   return out;
 }
 

@@ -43,6 +43,7 @@ import { removeSessionWorktree } from "./worktree.ts";
 import { SubagentsDoc } from "../subagents.ts";
 import { TeamDoc } from "../teams.ts";
 import { WorkflowDefsDoc, WorkflowDoc } from "../workflows.ts";
+import { keptText } from "../worktree-life.ts";
 import { markMadeGone } from "../worktree-track.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
@@ -438,10 +439,10 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (!pick) return json(...refusalReply(refuse(Refusal, "bad_cleanup", `send {project, worktrees?: [{key, head}], branches?: [{name, tip}], prune?: true, force?: true} (at most ${GIT_ITEMS_MAX} of each, something to do)`, { status: 400 }), "none"));
         const { p, b } = gitProject(body.project);
         const home = await gitHome(body.project, b.path);
-        const { madeGone, ...out } = await withRepoGate(b, p.path, () => actGit(b, p.path, home, pick, { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL, slowMs: WORKTREE_REMOVE_MS }));
+        const { madeGone, kept, ...out } = await withRepoGate(b, p.path, () => actGit(b, p.path, home, pick, { budgetMs: PLAN_BUDGET_MS, parallel: LOOK_PARALLEL, slowMs: WORKTREE_REMOVE_MS }));
         // (Stage 12.9e) an agent's worktree removed here: its record gone on its owner's meta (in the trash too), as a finish marks it
         for (const [sid, recs] of Map.groupBy(madeGone, (x) => x.id)) await markMadeGone(agent.harness, sid, recs.map((x) => x.m), log);
-        log(`cleanup of project ${body.project}'s worktrees and branches: ${out.done.length} done, ${out.stayed.length} stayed${pick.force ? " (forced where offered)" : ""}`);
+        log(`cleanup of project ${body.project}'s worktrees and branches: ${out.done.length} done, ${out.stayed.length} stayed${pick.force ? " (forced where offered)" : ""}${keptText(kept)}`);
         return json(200, out);
       }
       // (Stage 12.9c, D662) GET /api/cleanup/session-worktrees?id=<session> -> {own, made, children: {own, made},

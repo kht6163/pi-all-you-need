@@ -17,7 +17,7 @@ import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { storedMeta } from "./helpers/stored-doc.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
 cleanEnv();
@@ -168,6 +168,15 @@ describe("GET / POST /api/cleanup/git, a local project and an SSH remote project
       expect([existsSync(join(trash.outer, ".worktrees", "in")), existsSync(alpha), branches(root).includes("piayn/4648")]).toEqual([false, true, false]);
       const again = (await c.get(`/api/cleanup/git?project=${pid}`)).j;
       expect([again.records.prunable, again.records.locked.length, again.worktrees.map((w: any) => w.path)]).toEqual([0, 1, [rel(live, "case"), alpha]]);
+      // (Stage 13.1c, D671) a clean one on a detached HEAD: its commit on no branch gets one, the log names it
+      const det = join(root, ".pi", "wt", "det");
+      hostGit(root, ["worktree", "add", "-q", "--detach", det, "HEAD"]);
+      hostGit(det, ["commit", "-q", "--allow-empty", "-m", "on no branch"]);
+      const tip = gitOut(det, ["rev-parse", "HEAD"]), keptOn = `piayn/kept-${tip.slice(0, 12)}`;
+      const dr = (await c.get(`/api/cleanup/git?project=${pid}`)).j.worktrees.find((w: any) => w.path === ".pi/wt/det");
+      r = await c.post("/api/cleanup/git", { project: pid, worktrees: [{ key: dr.key, head: dr.head }] });
+      expect([r.j, existsSync(det), branches(root).includes(keptOn) && gitOut(root, ["rev-parse", keptOn])]).toEqual([{ done: [{ key: dr.key }], stayed: [] }, false, tip]);
+      await waitLog(srv, `its commits on no branch kept on ${keptOn}`);
       // the live session's own worktree and branch were never offered and are there
       expect([existsSync(live.outer), branches(root).includes(`piayn/${live.id}`)]).toEqual([true, true]);
     }, 120_000);
