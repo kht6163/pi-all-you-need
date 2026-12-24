@@ -822,6 +822,7 @@
     "log.loadEarlier": "以前のメッセージを読み込む",
     "log.loadingEarlier": "読み込み中…",
     "log.loadEarlierFailed": "以前のメッセージを読み込めませんでした: {error}",
+    "log.earlierGap": "ここにあったメッセージの一部はまだ表示されていません。",
     "settings.thinking": "思考過程",
     "settings.thinkingHint": "モデルの思考過程を会話に表示するかどうかです。回答が始まると折りたたまれます。",
     "settings.thinkingShow": "表示", // SHORT

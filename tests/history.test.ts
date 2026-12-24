@@ -262,7 +262,7 @@ describe("UI wiring", () => {
   // (Stage 11.7g, D585) run, not read as source text:
   // - #log's frame (#forked, #earlier with its button and #hist, #col): tests/web-transcript.test.tsx "#log: …"
   // - Load earlier by the oldest entry shown (history?before=), the reading position kept: tests/web-transcript.test.tsx
-  //   "Load earlier: …"; the gap refill (limit 400; the end when following, else the reading place; Jump to latest after):
+  //   "Load earlier: …"; the gap refill (limit 60, then 400; the end when following, else the reading place; Jump to latest after):
   //   "fillGapIn: …"; the reading position as the earlier part lands in Chrome: tests/e2e.d/device-cache.ts;
   //   resetEarlier on sessionOpen: tests/hooks.test.ts "sessionOpen: …"; #log's clicks: tests/web-page-sessions.test.ts
   //   "#log's copy button: …", the e2e fork-menu and resend steps

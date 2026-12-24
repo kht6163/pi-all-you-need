@@ -10,7 +10,7 @@
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { earlierNext, fillEarlierGap } from "./earlier.ts";
+import { earlierGap, earlierNext, fillEarlierGap } from "./earlier.ts";
 import { json, KeyedRows, type Row } from "./rows.tsx";
 import { liveShown, withOpen } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
@@ -34,13 +34,18 @@ export function liveRows(state: any, o: { compacting: boolean; liveActive: boole
   return sign(o.loc, shown.items, shown.keys);
 }
 
-/** The loaded earlier rows (earlierView leaves out the live entries; earlier turns are folded unless opened). */
-export function histRows(earlier: any[], live: any[], loc: string): { rows: Row[]; count: number } {
+/**
+ * The loaded earlier rows (earlierView leaves out the live entries; earlier turns are folded unless opened). `gap` (Stage
+ * 13.2h): items between them and the live ones are not here (yet): a line says so.
+ */
+export function histRows(earlier: any[], live: any[], loc: string, gap = false): { rows: Row[]; count: number } {
   if (!earlier.length) return { rows: [], count: 0 };
   const v = earlierView(earlier, live);
   const items = v.items.map((it: any) => (it.type === "thinking" ? withOpen(it, false) : it));
   const shown = groupItems(items, v.keys, { recent: false });
-  return { rows: sign(loc, shown.items, shown.keys), count: items.length };
+  const rows = sign(loc, shown.items, shown.keys);
+  if (gap) rows.push(...sign(loc, [{ type: "note", text: t("log.earlierGap") }], ["h:gap"]));
+  return { rows, count: items.length };
 }
 
 /**
@@ -75,8 +80,9 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
   // and day change: a streaming tick skips it (3,000 loaded items signed on each state cost several ms a tick)
   const ids = useMemo(() => new Set(earlier.items.map((it: any) => it.entryId).filter((id: unknown) => typeof id === "number")), [earlier.items]);
   const shared = ids.size ? live.filter((it) => ids.has(it.entryId)).map((it) => it.entryId).join(",") : "";
+  const gapped = earlierGap(live, earlier) !== undefined;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const hist = useMemo(() => histRows(earlier.items, live, loc), [earlier.items, shared, loc]);
+  const hist = useMemo(() => histRows(earlier.items, live, loc, gapped), [earlier.items, shared, loc, gapped]);
   const histEl = document.getElementById("hist");
   // the button and the gap, after the rows are in (was app.js syncEarlier, state 10)
   useLayoutEffect(() => {

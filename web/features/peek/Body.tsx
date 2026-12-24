@@ -19,7 +19,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { rowsClick, useStick } from "../../ui/pip-rows.tsx";
 import { progressShown } from "../../core/session.ts";
 import { MeterFace } from "../ctx/Meter.tsx";
-import { dropEarlier, earlierNext, fillGapIn, loadEarlierIn, type EarlierBox } from "../transcript/earlier.ts";
+import { dropEarlier, earlierGap, earlierNext, fillGapIn, loadEarlierIn, type EarlierBox } from "../transcript/earlier.ts";
 import { LogScopeCtx, type LogScope } from "../transcript/items.tsx";
 import { KeyedRows, type Row as TRow } from "../transcript/rows.tsx";
 import { histRows, liveRows, views } from "../transcript/Transcript.tsx";
@@ -153,7 +153,7 @@ function Log() {
   const show = !!last && !gone && Array.isArray(last.items);
   const live: any[] = show ? last.items : [];
   const rows = useMemo(() => (show ? keyed(P, liveRows(last, { compacting: clock.compacting, liveActive: clock.liveActive, loc })) : []), [show, last, clock, loc, P]);
-  const hr = useMemo(() => histRows(early.items, live, loc), [early.items, live, loc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hr = useMemo(() => histRows(early.items, live, loc, earlierGap(live, early) !== undefined), [early, live, loc]); // eslint-disable-line react-hooks/exhaustive-deps
   const histKeyed = useMemo(() => keyed(P, hr.rows), [hr, P]);
   const next = show ? earlierNext(last, live, early) : { gap: undefined, more: false };
   useLayoutEffect(() => { if (next.gap !== undefined) void fillGapIn(box(), next.gap); });

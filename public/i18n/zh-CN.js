@@ -823,6 +823,7 @@
     "log.loadEarlier": "加载更早的消息",
     "log.loadingEarlier": "加载中…",
     "log.loadEarlierFailed": "无法加载更早的消息：{error}",
+    "log.earlierGap": "此处有部分消息尚未显示。",
     "settings.thinking": "思考过程",
     "settings.thinkingHint": "是否在对话中显示模型的思考过程。回答开始后会折叠。",
     "settings.thinkingShow": "显示", // SHORT

@@ -3,8 +3,8 @@
 // is more). "Load earlier messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist,
 // above #col, keyed "h:..." (PiaynLib.earlierView), keeping the reading position. anchor: the live list's oldest entry
 // when the loaded items end; when the live window moves past it (new items, a compaction) the dropped items are fetched
-// back (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain. The loaded items are the session
-// store's `earlier` (a new object on each change); Transcript.tsx draws them.
+// back (PiaynLib.mergeEarlier; a line stands for them until then), or the loaded ones are dropped if they are too many.
+// The loaded items are the session store's `earlier` (a new object on each change); Transcript.tsx draws them.
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -79,7 +79,7 @@ export async function loadEarlierIn(b: EarlierBox): Promise<void> {
     const mark = readingMark(b.log(), b.rows()); // the reading position (Stage 8.6b: an item and its place)
     const now = b.get();
     b.set({
-      anchor: now.anchor === undefined ? oldestEntryId(b.live()) : now.anchor,
+      anchor: now.anchor ?? before, // (the live list's oldest as asked: it may have moved on meanwhile, a gap to fill)
       items: [...(Array.isArray(r.items) ? r.items : []), ...now.items], hasMore: !!r.hasMore, loading: false,
     });
     keepMark(mark, b.land);
@@ -116,24 +116,45 @@ export function dropEarlier(b: EarlierBox, more: () => void = () => {}): void {
   if (Math.abs(mark.n.getBoundingClientRect().top - l.getBoundingClientRect().top - mark.at) >= 1) keepMark(mark, b.land);
 }
 
+/** How long after a gap's request failed the next one may go. */
+const GAP_RETRY_MS = 5000;
 /**
  * The live window moved past the loaded items' anchor (`liveMin`, the live list's oldest entry, is newer): the items in
  * between are fetched back, or the loaded ones dropped. Called from the log's draw (no flush for its first change).
+ * (Stage 13.2h) Mostly a few items: a short page first, the longest only when that one does not reach the loaded ones. A
+ * request that failed drops nothing: the gap stays (earlierGap: its line in the log) and the first draw after GAP_RETRY_MS
+ * asks again.
  */
 export const fillEarlierGap = (liveMin: number): Promise<void> => fillGapIn(mainBox(), liveMin);
 export async function fillGapIn(b: EarlierBox, liveMin: number): Promise<void> {
   const { sid, anchor } = b.get(), rev = maskRev();
   b.set({ loading: true }, true);
-  let page = null;
-  try { page = await get(`/api/sessions/${sid}/history?before=${liveMin}&limit=400`); } catch { page = null; }
-  if (b.get().sid !== sid || b.get().anchor !== anchor || rev !== maskRev()) return;
+  const moved = () => b.get().sid !== sid || b.get().anchor !== anchor || rev !== maskRev();
+  let m: ReturnType<typeof mergeEarlier> = null;
+  try {
+    for (const limit of [60, 400]) {
+      const page = await get(`/api/sessions/${sid}/history?before=${liveMin}&limit=${limit}`);
+      if (moved()) return;
+      m = mergeEarlier(b.get().items, anchor, liveMin, page);
+      if (m) break;
+    }
+  } catch {
+    if (!moved()) b.set({ loading: false, retryAt: Date.now() + GAP_RETRY_MS });
+    return;
+  }
   // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
   const l = b.log(), mark = b.stick() ? null : readingMark(l, b.rows());
-  const m = page ? mergeEarlier(b.get().items, anchor, liveMin, page) : null;
-  b.set(m ? { items: m.items, anchor: m.anchor, loading: false } : null);
+  b.set(m ? { items: m.items, anchor: m.anchor, loading: false, retryAt: undefined } : null);
   if (b.stick()) l.scrollTop = l.scrollHeight; else keepMark(mark!, b.land);
   b.after();
+}
+
+/** The live list's oldest entry when it is newer than the loaded items' anchor: the items between are in neither. */
+export function earlierGap(live: any[], e: EarlierState): number | undefined {
+  if (!e.items.length || e.anchor === undefined) return undefined;
+  const liveMin = oldestEntryId(live);
+  return liveMin !== undefined && liveMin > e.anchor ? liveMin : undefined;
 }
 
 /**
@@ -143,6 +164,6 @@ export async function fillGapIn(b: EarlierBox, liveMin: number): Promise<void> {
  */
 export function earlierNext(drawn: any, live: any[], e: EarlierState): { gap: number | undefined; more: boolean } {
   const liveMin = oldestEntryId(live);
-  const gap = e.items.length && e.anchor !== undefined && liveMin !== undefined && liveMin > e.anchor && !e.loading ? liveMin : undefined;
+  const gap = e.loading || Date.now() < (e.retryAt ?? 0) ? undefined : earlierGap(live, e);
   return { gap, more: liveMin !== undefined && (e.items.length ? e.hasMore : !!(drawn && drawn.earlier)) };
 }

@@ -845,6 +845,7 @@
     "log.loadEarlier": "이전 메시지 불러오기",
     "log.loadingEarlier": "불러오는 중…",
     "log.loadEarlierFailed": "이전 메시지를 불러오지 못했어요: {error}",
+    "log.earlierGap": "여기 있던 메시지 일부가 아직 보이지 않아요.",
     "settings.thinking": "생각 과정",
     "settings.thinkingHint": "모델의 생각 과정을 대화에 보일지 정해요. 답변이 시작되면 접혀요.",
     "settings.thinkingShow": "보이기", // SHORT

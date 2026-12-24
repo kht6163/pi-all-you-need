@@ -825,6 +825,7 @@
     "log.loadEarlier": "Load earlier messages",
     "log.loadingEarlier": "Loading…",
     "log.loadEarlierFailed": "Could not load earlier messages: {error}",
+    "log.earlierGap": "Some messages here could not be shown yet.",
     "settings.thinking": "Thinking",
     "settings.thinkingHint": "Whether the model's reasoning shows in the conversation. It is folded once the answer starts.",
     "settings.thinkingShow": "Show", // SHORT

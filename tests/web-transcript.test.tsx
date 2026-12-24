@@ -129,6 +129,9 @@ describe("the log's rows (Transcript.tsx)", () => {
     const h = T.histRows(earlier, [{ type: "assistant", text: "a", entryId: 3 }], loc);
     expect([h.count, h.rows.map((r) => r.key), h.rows[1]!.item.open]).toEqual([2, ["h:s/0:user", "h:s/1:thinking"], false]);
     expect(T.histRows([], [], loc)).toEqual({ rows: [], count: 0 });
+    // (Stage 13.2h) items between them and the live ones are missing: a line at their end, not counted
+    const gap = T.histRows(earlier, [], loc, true);
+    expect([gap.count, gap.rows.at(-1)!.key, gap.rows.at(-1)!.item]).toEqual([3, "h:gap", { type: "note", text: "Some messages here could not be shown yet." }]);
   });
 
   test("one log per open session: the rows drawn before drawNow returns; another session starts empty; the same state drawn again refills nothing", () => {
@@ -467,6 +470,13 @@ describe("the earlier pages (earlier.ts)", () => {
     W.fakeApi({ "/api/sessions/1/history?before=20": () => { S.setState({ gen: 4 }); return { items: [{ type: "user", entryId: 5 }], hasMore: false }; } });
     await E.loadEarlier();
     expect([S.getState().earlier.items.length, S.getState().earlier.loading]).toEqual([1, false]);
+    // (Stage 13.2h) the live window moved on while the first page was on its way: the loaded items end where it was asked,
+    // so what the window dropped is a gap (filled next), not taken for shown
+    S.setState({ earlier: earlierInitial("1") });
+    W.fakeApi({ "/api/sessions/1/history?before=40": () => { S.setState({ state: { items: [{ type: "user", entryId: 45 }] } }); return { items: [{ type: "user", entryId: 20 }], hasMore: true }; } });
+    await E.loadEarlier();
+    expect([S.getState().earlier.anchor, E.earlierNext(null, S.getState().state.items, S.getState().earlier).gap]).toEqual([40, 45]);
+    S.setState({ state: { items: [{ type: "user", entryId: 40 }] } });
     // (Stage 13.0i) the masking switch changed (event: masking): what was loaded goes, the list is asked for again, and
     // a page on its way (as it was masked before) is dropped
     let lists = 0;
@@ -507,7 +517,7 @@ describe("the earlier part's frame, the gap refill and their CSS", () => {
     expect([jump.tagName, jump.className, jump.getAttribute("type")]).toEqual(["BUTTON", "jump-latest", "button"]);
   });
 
-  test("fillGapIn: the items between fetched back (limit 400); the end kept when following, else the reading place; Jump to latest after; another anchor meanwhile: nothing", async () => {
+  test("fillGapIn: the items between fetched back (limit 60, then 400); the end kept when following, else the reading place; Jump to latest after; another anchor meanwhile: nothing", async () => {
     const log = document.createElement("section");
     document.body.append(log);
     let h = 1000, top = 200;
@@ -522,7 +532,7 @@ describe("the earlier part's frame, the gap refill and their CSS", () => {
       return { b, seen, st: () => st };
     };
     const asked: string[] = [];
-    W.fakeApi({ "/api/sessions/1/history?before=50&limit=400": () => { asked.push("50"); return { items: [{ type: "user", entryId: 30 }, { type: "user", entryId: 40 }], hasMore: false }; } });
+    W.fakeApi({ "/api/sessions/1/history?before=50&limit=60": () => { asked.push("50"); return { items: [{ type: "user", entryId: 30 }, { type: "user", entryId: 40 }], hasMore: false }; } });
     const a = box(true, { sid: "1", items: [{ entryId: 10 }, { entryId: 20 }], anchor: 20, hasMore: false, loading: false });
     await E.fillGapIn(a.b, 50);
     expect([asked, a.st().items.map((i: any) => i.entryId), a.st().loading, top, a.seen]).toEqual([["50"], [10, 20, 30, 40], false, 1500, ["after"]]);
@@ -534,9 +544,18 @@ describe("the earlier part's frame, the gap refill and their CSS", () => {
     // the anchor moved while the page was on its way: dropped
     let st: any = { sid: "1", items: [{ entryId: 10 }], anchor: 10, hasMore: false, loading: false };
     const c = box(false, st);
-    W.fakeApi({ "/api/sessions/1/history?before=50&limit=400": () => { c.b.get = () => ({ ...st, anchor: 11 }); return { items: [], hasMore: false }; } });
+    W.fakeApi({ "/api/sessions/1/history?before=50&limit=60": () => { c.b.get = () => ({ ...st, anchor: 11 }); return { items: [], hasMore: false }; } });
     await E.fillGapIn(c.b, 50);
     expect(c.seen).toEqual([]);
+    // (Stage 13.2h) the short page does not reach the loaded items: the longest asked once; that one neither: they go
+    const page60 = { items: [{ type: "user", entryId: 45 }], hasMore: true };
+    for (const [far, left] of [[{ items: [{ type: "user", entryId: 20 }, { type: "user", entryId: 30 }, { type: "user", entryId: 45 }], hasMore: true }, [10, 20, 30, 45]], [page60, []]] as const) {
+      const d = box(true, { sid: "1", items: [{ entryId: 10 }], anchor: 20, hasMore: false, loading: false });
+      const n = W.calls.length;
+      W.fakeApi({ "/api/sessions/1/history?before=50&limit=60": page60, "/api/sessions/1/history?before=50&limit=400": far });
+      await E.fillGapIn(d.b, 50);
+      expect([W.calls.slice(n).map((p) => p.split("&")[1]), d.st().items.map((i: any) => i.entryId)]).toEqual([["limit=60", "limit=400"], [...left]]);
+    }
     log.remove();
   });
 

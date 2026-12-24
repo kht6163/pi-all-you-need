@@ -423,6 +423,32 @@ describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
     expect([document.querySelectorAll("#peek-log .hist > [data-key]").length, !!document.querySelector("#peek-log .earlier-btn")]).toEqual([0, true]);
   });
 
+  test("(Stage 13.2h) the live window moved past the loaded items and the request fails: they stay, a line stands for the missing ones, no request on each draw; 5 s later the next state's draw asks again and fills in", async () => {
+    let fail = true;
+    const posts = api((path) => (path.includes("before=30") ? { items: [{ type: "user", text: "older", entryId: 12, at: 1 }], hasMore: false }
+      : fail ? new Error("HTTP 502") : { items: [{ type: "user", text: "thirty", entryId: 30, at: 3 }], hasMore: true }));
+    const live = (...ids: number[]) => ({ busy: false, earlier: true, items: ids.map((n) => ({ type: "user", text: `n${n}`, entryId: n, at: 3 })) });
+    const hist = () => [...document.querySelectorAll("#peek-log .hist > [data-key]")].map((n) => n.textContent!.match(/older|thirty|could not be shown yet/)?.[0]);
+    const now = Date.now(), real = Date.now;
+    try {
+      Date.now = () => now;
+      await open(live(30, 31));
+      await act(async () => { fireEvent.click(document.querySelector("#peek-log .earlier-btn")!); });
+      await waitFor(() => expect(hist()).toEqual(["older"]));
+      await act(async () => { handlers().state(live(31, 32), handle()); });
+      await flush();
+      expect([posts.length, hist()]).toEqual([2, ["older", "could not be shown yet"]]);
+      for (let i = 33; i < 36; i++) await act(async () => { handlers().state(live(31, i), handle()); });
+      await flush();
+      expect([posts.length, hist()]).toEqual([2, ["older", "could not be shown yet"]]);
+      fail = false;
+      Date.now = () => now + 5000;
+      await act(async () => { handlers().state(live(31, 36), handle()); });
+      await flush();
+      expect([posts.map((p) => p[0].split("?")[1]), hist()]).toEqual([["before=30", "before=31&limit=60", "before=31&limit=60"], ["older", "thirty"]]);
+    } finally { Date.now = real; }
+  });
+
   test("what only the open session can do shows none: Edit / Resend, Retry, Fork, a path's viewer, the parts features add to a card", async () => {
     await open({ busy: false, items: [
       { type: "user", text: "mine", entryId: 3, at: 3 },
