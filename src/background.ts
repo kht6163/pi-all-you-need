@@ -638,6 +638,9 @@ export class OutputLog {
 /** What the tool needs from the server's tasks (src/features/background.ts). */
 /** What an agent's stop of a session ended (stopSession): tasks that ran; ended ones whose message had not reached the session (Stage 13.2d). */
 export type BgStopped = { stopped: number; dropped: number };
+/** That in the stop's answer, after what it did: "; 1 background task stopped; the end message of …", or "" (Stage 13.3c: a team's and a subagent's). */
+export const bgStoppedText = ({ stopped, dropped }: BgStopped): string =>
+  `${stopped ? `; ${stopped} background task${stopped === 1 ? "" : "s"} stopped` : ""}${dropped ? `; the end message${dropped === 1 ? "" : "s"} of ${dropped} background task${dropped === 1 ? "" : "s"} had not reached its session yet and ${dropped === 1 ? "is" : "are"} dropped` : ""}`;
 export type BackgroundToolDeps = {
   /**
    * `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. `heavy` (Stage 10.9g, D542): it

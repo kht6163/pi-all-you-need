@@ -31,7 +31,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc, type JsonObject } from "@earendil-works/pi-durable";
-import type { BgStopped } from "./background.ts";
+import { bgStoppedText, type BgStopped } from "./background.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
@@ -808,11 +808,11 @@ export function createSubagents(deps: SubagentDeps) {
           if (r) r.stops = (r.stops ?? 0) + 1;
         }, context);
         // (Stage 10.9g, D540) its background tasks before the abort: one that ended in between would start a run in it
-        const jobs = (await deps.stopBackground?.(rec!.sessionId).catch(() => undefined))?.stopped ?? 0;
+        const bg = await deps.stopBackground?.(rec!.sessionId).catch(() => undefined) ?? { stopped: 0, dropped: 0 };
         await deps.stop(rec!.sessionId);
-        deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent; ${jobs} background task(s) stopped`);
+        deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent; ${bg.stopped} background task(s) stopped${bg.dropped ? `, the message of ${bg.dropped} ended one(s) dropped` : ""}`);
         changed(parentId);
-        return reply(`Stopped ${name}. Its current work is aborted${jobs ? `; ${jobs} background task${jobs === 1 ? "" : "s"} stopped` : ""}; message it to give it more.`, false, { action, name, sessionId: rec!.sessionId });
+        return reply(`Stopped ${name}. Its current work is aborted${bgStoppedText(bg)}; message it to give it more.`, false, { action, name, sessionId: rec!.sessionId });
       }
       if (action !== "message") return reply(`Unknown action ${action}: spawn, message, stop or list.`, true);
       const message = typeof args?.message === "string" ? args.message : "";

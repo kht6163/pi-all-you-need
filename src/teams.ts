@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, type JsonObject, type NextTaskState } from "@earendil-works/pi-durable";
-import type { BgStopped } from "./background.ts";
+import { bgStoppedText, type BgStopped } from "./background.ts";
 import { answerText, BACKGROUND, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -690,7 +690,7 @@ export function createTeams(deps: TeamDeps) {
         await conv?.commit((tx: any) => tx.appendEntry(conv.id, { kind: STOP_ENTRY_KIND, data: { by: LEAD, leadId: callerId, ...(reason ? { reason } : {}), at } }), context).catch((e: any) => deps.log(`session ${rec.sessionId}: the lead's stop note not written: ${errLine(e)}`));
         deps.log(`session ${callerId}: team member ${name} (session ${rec.sessionId}) stopped by the lead${working ? "" : " (not at work)"}; ${queued} queued message${queued === 1 ? "" : "s"} withdrawn; ${jobs} background task(s) stopped${dropped ? `, the message of ${dropped} ended one(s) dropped` : ""}`);
         changed(callerId);
-        const did = `${working ? `Stopped ${name}: its current run is aborted` : `${name} was not at work`}${queued ? `; ${queued} message${queued === 1 ? "" : "s"} waiting in its queue ${queued === 1 ? "was" : "were"} withdrawn` : ""}${jobs ? `; ${jobs} background task${jobs === 1 ? "" : "s"} stopped` : ""}${dropped ? `; the end message${dropped === 1 ? "" : "s"} of ${dropped} background task${dropped === 1 ? "" : "s"} had not reached its session yet and ${dropped === 1 ? "is" : "are"} dropped` : ""}`;
+        const did = `${working ? `Stopped ${name}: its current run is aborted` : `${name} was not at work`}${queued ? `; ${queued} message${queued === 1 ? "" : "s"} waiting in its queue ${queued === 1 ? "was" : "were"} withdrawn` : ""}${bgStoppedText({ stopped: jobs, dropped })}`;
         return reply(`${did}. No answer comes back for this stop; send to ${name} to give it more work.`, false, { action, name, sessionId: rec.sessionId });
       }
       if (action !== "start" && action !== "send") return reply(`Unknown action ${action}: start, send, list or stop.`, true);

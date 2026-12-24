@@ -88,7 +88,7 @@ export type WorkflowNode = {
   /** Why it failed (masked, one line), or the dependency it was skipped for. */
   error?: string;
   skippedFor?: string;
-  /** The start of its answer (masked). */
+  /** The start of its answer (masked); a failed node's too, when its result file could not be written (Stage 13.3c). */
   output?: string;
   modelFailed?: true;
   /** (Stage 12.0g, D615) A worktree node's branch, once its worktree was made (or taken over by a retry). */
@@ -120,6 +120,8 @@ export type WorkflowRun = {
   cancelled?: true;
   /** What a person did to it since its last report (a retry, a cancel: the routes), told in the next one. */
   notes?: string[];
+  /** (Stage 13.3c) How many older ones `notes` no longer has (it keeps 10). */
+  notesCut?: number;
   nodes: Record<string, WorkflowNode>;
 };
 /** A node's model, chosen at the start (the spawn's rules: the parent's, or one of the owner's list). */
@@ -289,6 +291,8 @@ export const reportDue = (run: WorkflowRun) => (run.status !== "running") && run
  */
 export const WORKFLOW_CHECK = "Each result is a claim: read the files and check the deliverable yourself before you tell the user it is done; send or retry a node that falls short.";
 
+/** (Stage 13.3c) A failed node's answer, when it gave one: its result file was not written, so only this says it. */
+const unsaved = (n: WorkflowNode) => (n.state === "failed" && n.output ? `; its answer, saved in no file: ${oneLine(n.output, MAX_OUTPUT)}` : "");
 /**
  * A run's report to its parent (one message, at most MAX_WORKFLOW_REPORT characters): the head line, the failed and
  * stopped nodes first, then what was skipped and why, then the completed ones with the start of their answers; lines
@@ -305,7 +309,7 @@ export function workflowReportText(rid: string, run: WorkflowRun, order: readonl
     n.state === "completed" ? `- ${id}: ${n.output ?? ""}`
       : n.state === "skipped" ? `- ${id} skipped (needs ${n.skippedFor ?? "a node that did not complete"})`
         : n.state === "held" ? `- ${id} held: the user stopped it; your brief waits there until the user sends or withdraws it`
-          : `- ${id} ${n.state}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [MODEL_FAILED]" : ""}`, MAX_REPORT_LINE);
+          : `- ${id} ${n.state}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [MODEL_FAILED]" : ""}`, MAX_REPORT_LINE) + unsaved(n);
   let head: string, tail = "";
   if (run.status === "completed") { head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} completed: ${c.completed}/${c.total} nodes] ${files}`; tail = WORKFLOW_CHECK; }
   else if (run.status === "cancelled") head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} cancelled: ${tally}] ${files}`;
@@ -321,7 +325,8 @@ export function workflowReportText(rid: string, run: WorkflowRun, order: readonl
   const rank = (s: NodeState) => (s === "failed" || s === "stopped" || s === "held" ? 0 : s === "cancelled" || s === "skipped" ? 1 : s === "completed" ? 2 : 3);
   const lines = nodes.filter(([, n]) => rank(n.state) < 3).sort((a, b) => rank(a[1].state) - rank(b[1].state)).map(([id, n]) => lineOf(id, n));
   const notes = (run.notes ?? []).map((n) => oneLine(n, MAX_REPORT_LINE)).slice(-5);
-  const noted = notes.length ? `(${notes.join("; ")})` : "";
+  const cut = (run.notesCut ?? 0) + (run.notes ?? []).length - notes.length;
+  const noted = notes.length ? `(${cut ? `${cut} earlier note${cut === 1 ? "" : "s"} left out; ` : ""}${notes.join("; ")})` : "";
   const room = MAX_WORKFLOW_REPORT - head.length - tail.length - noted.length - 80;
   const out: string[] = [];
   let used = 0, more = 0;
@@ -413,7 +418,7 @@ export function nodeLine(id: string, n: WorkflowNode, nd: WorkflowNodeInput | un
   }
   if (n.state === "pending") return `- ${id}: pending: needs ${(nd?.dependsOn ?? []).join(", ")}`;
   if (n.state === "skipped") return `- ${id}: skipped (needs ${n.skippedFor ?? "?"})`;
-  return `- ${id}: ${n.state}${sess}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [model or provider]" : ""}`;
+  return `- ${id}: ${n.state}${sess}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [model or provider]" : ""}${unsaved(n)}`;
 }
 /** A run's head line (op status). */
 export function runHead(rid: string, run: WorkflowRun): string {
@@ -561,7 +566,11 @@ export const nodeLeft = async (tx: any, parentId: any, at: { run: string; node: 
 };
 
 /** A line its next report carries (what a person did to it). */
-const note = (run: WorkflowRun, line: string) => { run.notes = [...(run.notes ?? []), line].slice(-10); };
+const note = (run: WorkflowRun, line: string) => {
+  const all = [...(run.notes ?? []), line];
+  run.notes = all.slice(-10);
+  if (all.length > 10) run.notesCut = (run.notesCut ?? 0) + all.length - 10;
+};
 /** The request id attempt `attempt` of a node gets its brief under (a person's feedback it runs again on: that one's). */
 const briefRequest = (parentId: unknown, run: string, node: string, attempt: number) => `workflow:${parentId}:${run}:${node}:${attempt}`;
 /**
@@ -750,7 +759,8 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!run || !atWork(n, input)) return terminal;
       n.state = o.status === "answered" ? "completed" : o.status === "stopped" ? "stopped" : "failed";
       n.endedAt = now;
-      if (o.status === "answered") { n.output = maskClip(o.answer ?? "", MAX_OUTPUT, { ...ONE_LINE, exec: true }); delete n.error; }
+      if (o.answer !== undefined || o.status === "answered") n.output = maskClip(o.answer ?? "", MAX_OUTPUT, { ...ONE_LINE, exec: true });
+      if (o.status === "answered") delete n.error;
       else if (o.status === "failed") n.error = maskClip(o.why ?? "it failed", MAX_ERROR, { ...ONE_LINE, exec: true });
       else n.error = oneLine(o.why ?? "it was stopped", MAX_ERROR);
       if (o.modelFailed) { n.modelFailed = true; run.pauseWhy = "model"; }
@@ -792,7 +802,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (!m?.createdAt || m.deletedAt) out = { status: "failed", why: "its session was deleted" };
     else if (o.status === "answered" && place) {
       try { await writeHandoff(place, input.run, input.node, maskExec(o.answer ?? "")); }
-      catch (e: any) { out = { status: "failed", why: `handoff_write_failed: ${String(e?.message ?? e)}` }; }
+      // (Stage 13.3c) its answer stays with it: a feedback that joined it is told by the run's report alone (briefAnswered)
+      catch (e: any) { out = { ...o, status: "failed", why: `handoff_write_failed: ${String(e?.message ?? e)}` }; }
     }
     await record(runtime, context, input, out);
   };
@@ -946,7 +957,7 @@ export function createWorkflows(deps: WorkflowDeps) {
             const order = own(defs.runs, rid)?.def.nodes.map((n) => n.id) ?? Object.keys(run.nodes);
             reports.push({ name: rid, sessionId: String(parentId), status: run.status === "completed" ? "answered" : run.status === "failed" ? "failed" : "stopped", text: workflowReportText(rid, run, order, deps.modelFailed), workflow: rid });
             run.told = reportKey(run);
-            delete run.notes;
+            delete run.notes; delete run.notesCut;
           }
           if (reports.length) await deps.putReports(tx, parentId, reports);
           // the started nodes' children: as a spawn's (src/subagents.ts spawnChild), in this one commit

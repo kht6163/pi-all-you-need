@@ -147,7 +147,9 @@ export type StallTell = { key: string; since: number; quiet: number; mark: Stall
  * its print now (Stage 5.6a, D291: a restart changes the print, the generation's attempt, without progress; progress
  * since then is its transcript's last activity or the last message, and the next look's print), so it is marked at once
  * and not told twice; a mark not told yet (Stage 13.2c: its message did not go, or a crash hid that it did) continues it
- * too, so it is told under the same `since`, the message's request id. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
+ * too, so it is told under the same `since`, the message's request id. Such a first look only marks (Stage 13.3c): the
+ * session may have made progress before the restart that no entry shows (output of a call, an answer it streams), so it is
+ * told at the next look, if nothing moved in between. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
  */
 export function stallStep(seen: StallSeen, items: readonly StallItem[], now: number, softMs: number): { seen: StallSeen; tell: StallTell[]; marks: { key: string; since: number }[] } {
   const next: StallSeen = {};
@@ -163,7 +165,7 @@ export function stallStep(seen: StallSeen, items: readonly StallItem[], now: num
     const quiet = now - since;
     if (quiet < Math.max(softMs, it.timeoutMs ?? 0)) continue;
     marks.push({ key: it.key, since });
-    if (it.stored?.told && it.stored.since === since) continue;
+    if (!prev || (it.stored?.told && it.stored.since === since)) continue;
     tell.push({ key: it.key, since, quiet, mark: { since, told: true, print: it.print } });
   }
   return { seen: next, tell, marks };

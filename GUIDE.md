@@ -2619,7 +2619,8 @@ one team message from it, marked "no progress". While one is
 stalled, Running now shows a "No progress" pill (its own row for a team member, its parent's row for a subagent), and
 the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working,
 and the mark goes by the watch's next look (within a minute) once it makes progress. The watch looks once as the server
-starts, so a stall told before a restart is marked again at once (and not told twice).
+starts, so a stall told before a restart is marked again at once (and not told twice); one not told yet is told at the
+next look, if there is still no progress.
 
 **Workflows.** The agent can also hand the `subagent` tool a workflow: up to 32 parts (nodes), each a brief for a
 subagent, some waiting on others. A node starts as soon as every node it depends on completed, a slot is free (the
@@ -2627,7 +2628,8 @@ same 8 as the session's other subagents: its nodes at work count, finished ones 
 files its own writes overlap (each node names the files it may change, as paths or globs from the session's folder;
 nodes whose writes overlap run one after the other; a read-only node writes nothing). Each node is a subagent session
 named `wf<n>-<node>`; its final answer is saved, masked, as `.piayn/workflows/<run>/<node>.md` in the session's folder,
-where the nodes after it read it (the file must be there when they start). The agent hears once per run, when it ends
+where the nodes after it read it (the file must be there when they start; when it cannot be written the node fails, and
+the run's report has the start of its answer). The agent hears once per run, when it ends
 or pauses, not per node; a stalled node is told once per run too. A node that fails, is stopped or cancelled blocks
 only the nodes after it, which are skipped once nothing of the run works any more; a model or provider failure stops
 new nodes from starting. The agent can retry nodes (each in a new session), send a node more (a finished one starts

@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { FIX_PATCH, NODE_BRIEF, nodeCounts, nodeFooter, nodeLine, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
+import { FIX_PATCH, NODE_BRIEF, nodeCounts, nodeFooter, nodeLine, noteNodeFeedback, scheduleRuns, WORKFLOW_CHECK, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -161,7 +161,7 @@ describe("the pure parts", () => {
     ]);
   });
 
-  test("the report: one message, failures first, cut to its size; the footer names the files", () => {
+  test("the report: one message, failures first, cut to its size; the footer names the files", async () => {
     const run: WorkflowRun = { name: "auth", gen: 1, round: 1, status: "failed", createdAt: 1, waves: 2, nodes: {
       a: { state: "completed", wave: 1, attempt: 1, output: "found 3 files" },
       b: { state: "failed", wave: 1, attempt: 1, error: "boom", modelFailed: true },
@@ -184,6 +184,21 @@ describe("the pure parts", () => {
     expect(text).not.toContain("no reply needed");
     const small: WorkflowRun = { name: "docs", gen: 1, round: 1, status: "completed", createdAt: 1, waves: 1, nodes: { a: { state: "completed", wave: 1, attempt: 1, output: "wrote it" } } };
     expect(workflowReportText("wf2", small, ["a"], "MODEL TEXT")).toBe(['[workflow wf2 "docs" completed: 1/1 nodes] Results: .piayn/workflows/wf2/<node>.md', "- a: wrote it", WORKFLOW_CHECK].join("\n"));
+    // (Stage 13.3c) the last 5 notes, and how many earlier ones there were (in a record kept before too); still in its size
+    const line = (o: Partial<WorkflowRun>, r = small) => workflowReportText("wf2", { ...r, ...o }, Object.keys(r.nodes), "").split("\n").at(-2);
+    const notes = (n: number) => Array.from({ length: n }, (_, i) => `note ${i + 1}`);
+    expect(line({ notes: notes(5) })).toBe("(note 1; note 2; note 3; note 4; note 5)");
+    expect(line({ notes: notes(8) })).toBe("(3 earlier notes left out; note 4; note 5; note 6; note 7; note 8)");
+    // (10 are kept: those gone before are counted too)
+    const busy: WorkflowRun = { gen: 1, round: 1, status: "running", createdAt: 1, waves: 1, nodes: { a: { state: "running", wave: 1, attempt: 1, sessionId: "7" } } };
+    for (let i = 0; i < 12; i++) await noteNodeFeedback({ doc: async () => ({ next: 1, tick: 0, runs: { wf2: busy } }) }, 1, { run: "wf2", node: "a", sessionId: "7" });
+    expect(line({ notes: busy.notes, notesCut: busy.notesCut })).toStartWith("(7 earlier notes left out; node a was sent the user's feedback while it worked; ");
+    expect(workflowReportText("wf1", { ...many, notes: notes(10).map((x) => x.padEnd(400, "z")), notesCut: 99 }, Object.keys(many.nodes), "").length).toBeLessThanOrEqual(6000);
+    // (Stage 13.3c) a node that answered and whose result file was not written: the answer is in no file, so it is here
+    const lost: WorkflowNode = { state: "failed", wave: 1, attempt: 1, sessionId: "7", error: "handoff_write_failed: cannot write b.md: no", output: "y".repeat(600) };
+    const said = `failed: handoff_write_failed: cannot write b.md: no; its answer, saved in no file: ${"y".repeat(600)}`;
+    expect(workflowReportText("wf3", { ...run, nodes: { ...run.nodes, b: lost } }, ["a", "b", "c"], "").split("\n")[1]).toBe(`- b ${said}`);
+    expect(nodeLine("b", lost, undefined, "wf3", 0)).toBe(`- b: ${said.replace("failed", "failed (session 7)")}`);
     // the other ends keep their own last line (what to do), not the check sentence
     expect(workflowReportText("wf3", run, ["a", "b", "c"], "MODEL TEXT")).not.toContain(WORKFLOW_CHECK);
     expect(nodeFooter("wf3", "build", ["scan", "plan"])).toBe("[workflow wf3, node build: what you depend on is in .piayn/workflows/wf3/scan.md, .piayn/workflows/wf3/plan.md (read them first). Your final answer is saved as .piayn/workflows/wf3/build.md for the nodes after you. Notes, scripts and measurements may go in your scratch folder .piayn/workflows/wf3/build.scratch/ (always writable; the nodes after you do not read it).]");
@@ -436,6 +451,29 @@ describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
     it = await ended(parent, r.j.id);
     expect(it.answer.text).toStartWith("stub reply: [piayn] The user's feedback on workflow wf1 node a, sent to you instead: rethink a");
   }, 90_000);
+
+  test("(Stage 13.3c) its result file cannot be written: the run's report and op status have the answer the feedback joined, told once", async () => {
+    const parent = await newSession(c);
+    const work = gate(folder(), "person-stuck");
+    mkdirSync(join(folder(), ".piayn/workflows/wf1/stuck.md"), { recursive: true }); // (a folder where its file goes)
+    await call(parent, wf("start", { nodes: [{ id: "stuck", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }] }));
+    const a = await until(parent, (s) => kid(s, "wf1-stuck")?.id);
+    await until(a, (s) => s.items.some((x: any) => x.type === "tool" && x.status === "running"));
+    const r = await fb(parent, { node: "stuck", text: "this too" });
+    expect(r.status).toBe(202);
+    await until(a, (s) => s.items.some((x: any) => x.queued));
+    work.open();
+    const it = await ended(parent, r.j.id);
+    expect([it.state, it.takenAfter]).toEqual(["answered", "bash"]);
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    // (a turn later: nothing more came)
+    const status = await call(parent, wf("status", { run: "wf1" }));
+    const said = "handoff_write_failed: stuck.md is not a plain file; its answer, saved in no file: stub reply: [piayn] The user's feedback on the work you were given (workflow wf1 node stuck): this too\n";
+    expect(status.output).toContain(`- stuck: failed (session ${a}): ${said}`);
+    const told = (await state(parent)).items.filter((x: any) => x.type === "subagent-report");
+    expect(told.length).toBe(1);
+    expect(told[0].text).toStartWith(`[workflow wf1 ended with failures: 1 failed] Results: .piayn/workflows/wf1/<node>.md\n- stuck failed: ${said}`);
+  }, 60_000);
 
   test("(Stage 13.2u) held by a person's Stop of the node at its tool call, sent later: its answer is told once, by itself", async () => {
     const parent = await newSession(c);

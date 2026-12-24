@@ -90,6 +90,17 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     expect([s.status, s.output]).toEqual(["done", "Stopped bg-sa. Its current work is aborted; 1 background task stopped; message it to give it more."]);
     expect((await tasks(child)).map((x) => [x.id, x.status])).toEqual([[task, "stopped"]]);
     stillQuiet(child, "go-sub", turns);
+    // (Stage 13.3c) as the team stop: the message about an ended task that a send gate holds is dropped, and said so
+    await runTools(c, child, `STUB_TOOL:background ${JSON.stringify({ action: "start", command: "until [ -e go-sub-held ]; do sleep 0.05; done" })}`);
+    expect((await tasks(child)).map((x) => x.status).sort()).toEqual(["running", "stopped"]);
+    expect((await c.post(`/api/sessions/${child}/spend`, { limit: 1 })).status).toBe(200);
+    writeFileSync(join(P, "go-sub-held"), "");
+    await pollState(c, child, async () => (await tasks(child)).every((x) => x.status !== "running"), { ms: 15_000 });
+    const [held] = await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name: "bg-sa" })}`);
+    expect([held.status, held.output]).toEqual(["done", "Stopped bg-sa. Its current work is aborted; the end message of 1 background task had not reached its session yet and is dropped; message it to give it more."]);
+    expect((await c.post(`/api/sessions/${child}/spend`, { limit: null })).status).toBe(200);
+    quiet[1]!.turns = (await stateOf(c, child)).items.filter((x: any) => x.type === "assistant").length;
+    lastFlag = Date.now();
   }, 60_000);
 
   test("a workflow's cancel: the node at work has its notify task stopped too, nothing told, no run later in the node's session", async () => {

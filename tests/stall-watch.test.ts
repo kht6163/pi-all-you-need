@@ -83,9 +83,19 @@ describe("the pure core", () => {
     expect(stallStep({}, [item({ stored, print: "x", askedAt: 70 * MIN })], 90 * MIN, SOFT).marks).toEqual([]);
     // the next look's print change is progress, as ever
     expect(stallStep(t.seen, [item({ stored, print: "y" })], 91 * MIN, SOFT).marks).toEqual([]);
-    // (Stage 13.2c) a mark not told yet (its message did not go, or a crash hid that it did): the same spell, told now
-    const u = stallStep({}, [item({ stored: { since: 5 * MIN, print: "p" } })], 90 * MIN, SOFT);
-    expect([u.tell.map((t) => t.since), u.marks]).toEqual([[5 * MIN], [{ key: "7", since: 5 * MIN }]]);
+    // (Stage 13.2c) a mark not told yet (its message did not go, or a crash hid that it did): the same spell, told
+    // (Stage 13.3c) at the next look, if it still made no progress: before the restart it may have, by its output only
+    const untold = { since: 5 * MIN, print: "p" };
+    const u = stallStep({}, [item({ stored: untold })], 90 * MIN, SOFT);
+    expect([u.tell, u.marks]).toEqual([[], [{ key: "7", since: 5 * MIN }]]);
+    expect(stallStep(u.seen, [item({ stored: untold })], 91 * MIN, SOFT).tell.map((t) => t.since)).toEqual([5 * MIN]);
+    const over = stallStep(u.seen, [item({ stored: untold, print: "q" })], 91 * MIN, SOFT);
+    expect([over.tell, over.marks]).toEqual([[], []]);
+    // (the same of a told one's entries since: a call whose output goes on is no stall)
+    const v = stallStep({}, [item({ stored, lastAt: 40 * MIN })], 90 * MIN, SOFT);
+    expect(v.tell).toEqual([]);
+    expect(stallStep(v.seen, [item({ stored, lastAt: 40 * MIN, print: "q" })], 91 * MIN, SOFT).tell).toEqual([]);
+    expect(stallStep(v.seen, [item({ stored, lastAt: 40 * MIN })], 91 * MIN, SOFT).tell.map((t) => t.since)).toEqual([40 * MIN]);
     // one from the future starts from now
     expect(stallStep({}, [item({ stored: { ...stored, since: 95 * MIN } })], 90 * MIN, SOFT).marks).toEqual([]);
   });
