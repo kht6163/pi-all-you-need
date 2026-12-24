@@ -25,7 +25,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Agent } from "./agent.ts";
 import type { ProjectBackend } from "./backend.ts";
-import { maskAll } from "./mask.ts";
+import { errLine, maskAll } from "./mask.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git } from "./project-runner.ts";
 import type { Project } from "./projects.ts";
@@ -112,7 +112,7 @@ export function withMade(list: readonly MadeWorktree[], item: MadeWorktree): Mad
 
 /** Where a session's commands run, as a look needs it (undefined: no project, not ready, not followed). */
 export type TrackPlace = { root: string; backend: Pick<ProjectBackend, "run" | "kind" | "fs" | "path">; remote: boolean };
-/** A repository's admin folders, read where it is. */
+/** A repository's admin folders, read where it is. `read`: undefined when there is no such file; one not read throws (Stage 13.2v). */
 type RepoIo = { list(): Promise<string[] | undefined>; read(path: string): Promise<string | undefined> };
 type Win = WindowSeen & { key: string; how: MadeHow; names: boolean };
 type Table = { common: string; P: PathFlavor; io: RepoIo; remote: boolean; known: Set<string> | undefined; open: Map<string, Win>; closed: Win[]; recorded: Map<string, string>; chain: Promise<void> };
@@ -218,6 +218,7 @@ export class WorktreeTrack implements WorktreeWindows {
     const went = [...t.known].filter((n) => !now.has(n));
     t.known = now;
     const at = this.now();
+    const read = (path: string) => t.io.read(path).catch(() => undefined);
     for (const admin of went) {
       const sid = t.recorded.get(admin);
       if (sid === undefined) continue;
@@ -230,18 +231,18 @@ export class WorktreeTrack implements WorktreeWindows {
     }
     for (const admin of fresh) {
       const dir = t.P.join(t.common, "worktrees", admin);
-      const path = gitdirFolder(await t.io.read(t.P.join(dir, "gitdir")), t.P);
+      const path = gitdirFolder(await read(t.P.join(dir, "gitdir")), t.P);
       if (!path || piaynOwn(path, t.P)) continue;
       const sid = ownerOf(windows);
       if (sid === undefined) {
         this.deps.log(`worktree tracking: worktree ${maskAll(admin)} made while ${new Set(windows.map((w) => w.sid)).size} sessions ran commands: no single owner, not recorded`);
         continue;
       }
-      const branch = headBranch(await t.io.read(t.P.join(dir, "HEAD")));
+      const branch = headBranch(await read(t.P.join(dir, "HEAD")));
       const since = Math.min(...windows.filter((w) => w.sid === sid).map((w) => w.at));
-      const made = branch && createdSince(await t.io.read(t.P.join(t.common, "logs", "refs", "heads", ...branch.split("/"))), since) ? branch : undefined;
+      const made = branch && createdSince(await read(t.P.join(t.common, "logs", "refs", "heads", ...branch.split("/"))), since) ? branch : undefined;
       const how = (windows.find((w) => w.sid === sid && w.says) ?? windows.find((w) => w.sid === sid))?.how ?? "bash";
-      const item: MadeWorktree = { path, common: t.common, admin, at, mark: markOf(await t.io.read(t.P.join(dir, "logs", "HEAD")), at), ...(branch ? { branch } : {}), ...(made ? { made } : {}), how };
+      const item: MadeWorktree = { path, common: t.common, admin, at, mark: markOf(await read(t.P.join(dir, "logs", "HEAD")), at), ...(branch ? { branch } : {}), ...(made ? { made } : {}), how };
       t.recorded.set(admin, sid);
       this.deps.write(sid, (list) => withMade(list, item), `made worktree ${maskAll(admin)}${made ? " with its branch" : ""} (${how})`);
     }
@@ -282,7 +283,9 @@ function ioOf(place: TrackPlace, common: string, P: PathFlavor): RepoIo {
     list: async () => {
       try { return readdirSync(dir); } catch (e: any) { return e?.code === "ENOENT" ? [] : undefined; }
     },
-    read: async (path) => { try { return readFileSync(path, "utf8").slice(0, 4096); } catch { return undefined; } },
+    read: async (path) => {
+      try { return readFileSync(path, "utf8").slice(0, 4096); } catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return undefined; throw e; }
+    },
   };
   const fs = place.backend.fs;
   return {
@@ -292,8 +295,10 @@ function ioOf(place: TrackPlace, common: string, P: PathFlavor): RepoIo {
       return r?.error?.code === "not_found" ? [] : undefined;
     },
     read: async (path) => {
-      const r: any = await fs.call("readTextFile", [path]).catch(() => undefined);
-      return r?.ok && typeof r.value === "string" ? r.value.slice(0, 4096) : undefined;
+      const r: any = await fs.call("readTextFile", [path]);
+      if (r?.ok && typeof r.value === "string") return r.value.slice(0, 4096);
+      if (r?.error?.code === "not_found" || r?.error?.code === "not_directory") return undefined;
+      throw new Error(String(r?.error?.message ?? r?.error?.code ?? "not read"));
     },
   };
 }
@@ -303,24 +308,32 @@ function ioOf(place: TrackPlace, common: string, P: PathFlavor): RepoIo {
  * host's file helper): its folder from the admin folder's gitdir (a `git worktree move` changed it), and whether it is
  * still the one recorded — the fingerprint made again the same way (markOf); without a reflog ("seen <at>") also its
  * folder and its branch as recorded. `{ not }` when it is not (its admin folder gone: removed by anyone, or made again
- * by something else with another fingerprint): the caller leaves it be. Never throws.
+ * by something else with another fingerprint): the caller leaves it be. `{ unread }` (Stage 13.2v; before: `not`, so a
+ * connection lost for a moment took the record for gone): one of its files is there or not known, but was not read — why.
+ * Never throws.
  */
-export async function lookRecorded(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, rec: MadeWorktree): Promise<{ path: string } | { not: "admin_gone" | "other" }> {
+export async function lookRecorded(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, rec: MadeWorktree): Promise<{ path: string } | { not: "admin_gone" | "other" } | { unread: string }> {
+  try { return await readRecorded(b, remote, rec); } catch (e: any) { return { unread: errLine(e, 200) }; }
+}
+async function readRecorded(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, rec: MadeWorktree): Promise<{ path: string } | { not: "admin_gone" | "other" }> {
   const P = b.path ?? POSIX_PATHS;
   const io = ioOf({ root: "", backend: b as TrackPlace["backend"], remote }, rec.common, P);
   const dir = P.join(rec.common, "worktrees", rec.admin);
-  const path = gitdirFolder(await io.read(P.join(dir, "gitdir")).catch(() => undefined), P);
+  const path = gitdirFolder(await io.read(P.join(dir, "gitdir")), P);
   if (!path) return { not: "admin_gone" };
-  const mark = markOf(await io.read(P.join(dir, "logs", "HEAD")).catch(() => undefined), rec.at);
+  const mark = markOf(await io.read(P.join(dir, "logs", "HEAD")), rec.at);
   if (mark !== rec.mark) return { not: "other" };
-  if (mark.startsWith("seen ") && (path !== rec.path || headBranch(await io.read(P.join(dir, "HEAD")).catch(() => undefined)) !== rec.branch)) return { not: "other" };
+  if (mark.startsWith("seen ") && (path !== rec.path || headBranch(await io.read(P.join(dir, "HEAD"))) !== rec.branch)) return { not: "other" };
   return { path };
 }
 
-/** (Stage 13.1n) The folders of the worktrees a session made (`meta`'s records not gone, still the ones recorded), in their order. */
+/** (Stage 13.1n) The folders of the worktrees a session made (`meta`'s records not gone, still the ones recorded), in their order. One not read throws (Stage 13.2v). */
 export async function recordedPaths(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, meta: any): Promise<string[]> {
   const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
-  return (await Promise.all(recs.map((rec) => lookRecorded(b, remote, rec)))).flatMap((l) => ("path" in l ? [l.path] : []));
+  return (await Promise.all(recs.map((rec) => lookRecorded(b, remote, rec)))).flatMap((l) => {
+    if ("unread" in l) throw new Error(`a worktree's record not read: ${l.unread}`);
+    return "path" in l ? [l.path] : [];
+  });
 }
 
 /**

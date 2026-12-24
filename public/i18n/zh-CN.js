@@ -3326,6 +3326,7 @@
     "project.deleteNotes": "该项目的{count, plural, other {# 条记忆笔记}}也会被删除。",
     "project.deleteMcp": "在该项目中注册的{count, plural, other {# 个 MCP 服务器}}的设置和机密值也会被删除。",
     "project.deleteKeeps": "项目文件夹和磁盘上的文件会保留；会话中上传的文件会被删除。",
+    "project.deleteKeepsOffline": "项目文件夹及其中的文件会保留。",
     "project.deleteYes": "删除", // SHORT
     "project.deleteCancel": "取消", // SHORT
     "project.deleted": "已删除项目 {name}（{count} 个会话）",
@@ -4955,10 +4956,10 @@
     "trash.restoredMore": "已恢复“{title}”以及一起删除的 {count, plural, other {# 个会话}}。",
     "trash.purged": "已永久删除 {count, plural, other {# 个会话}}。",
     "trash.wtLeft": "有工作树未能删除：{why}",
-    "trash.why.in_use": "其他会话正在使用",
+    "trash.why.in_use": "其他会话正在使用（包括回收站中的会话）",
     "trash.why.nested": "其中的工作树有会丢失的内容或无法检查",
     "trash.why.offline": "未连接 SSH 主机",
-    "trash.why.unread": "无法确认是否有会话在使用",
+    "trash.why.unread": "无法检查",
     "trash.why.no_project": "项目无法使用",
     "trash.why.failed": "删除失败",
     "trash.failed": "已停止：{error}",

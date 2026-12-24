@@ -13,7 +13,7 @@ import { stores } from "../../core/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { errText, modelRefLabel } from "../../lib/core-models.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
-import { cleanupProjectAsk, cleanupProjectLines, cleanupSoon } from "../cleanup/lines.ts"; // (Stage 8.9h: imported, was the bridge)
+import { cleanupProjectAsk, cleanupProjectLines, cleanupProjectOffline, cleanupSoon } from "../cleanup/lines.ts"; // (Stage 8.9h: imported, was the bridge)
 
 export type SpRow = {
   id: string; path?: string; name?: string; display?: string; color?: string; colorAuto?: boolean; available?: boolean;
@@ -184,7 +184,7 @@ export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Pro
         ...(total || trash || left ? cleanupProjectLines(wt) : []),
         ...(notes ? [["cf-warn", t("project.deleteNotes", { count: notes })]] : []),
         ...(mcp ? [["cf-warn", t("project.deleteMcp", { count: mcp })]] : []),
-        ["cf-note", t("project.deleteKeeps")],
+        ["cf-note", t(cleanupProjectOffline(wt) ? "project.deleteKeepsOffline" : "project.deleteKeeps")],
       ],
       ok: () => t("project.deleteYes"),
       cancel: () => t("project.deleteCancel"),

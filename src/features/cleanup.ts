@@ -156,6 +156,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       if (!stepEnded(it?.mw)) for (const rec of madeRecords(m)) made.push(async () => {
         const { p, b } = at(), look = await lookRecorded(b, !!p.host, rec);
         if ("not" in look) return null;
+        if ("unread" in look) { going.push(rec.path); return { changes: null, env: null }; } // (Stage 13.2v: there or not, not checked)
         going.push(look.path);
         return worktreeLoss(b, look.path, { from: p.path }); // (it may be outside the project's folder)
       });

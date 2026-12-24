@@ -3329,6 +3329,7 @@
     "project.deleteNotes": "{count, plural, one {# memory note} other {# memory notes}} of this project will be deleted too.",
     "project.deleteMcp": "{count, plural, one {# MCP server} other {# MCP servers}} added to this project will be deleted too, with their settings and secret values.",
     "project.deleteKeeps": "The project folder and its files on disk are kept; the sessions' uploaded files are deleted.",
+    "project.deleteKeepsOffline": "The project folder and its files are kept.",
     "project.deleteYes": "Delete", // SHORT
     "project.deleteCancel": "Cancel", // SHORT
     "project.deleted": "Deleted project {name} ({count, plural, one {# session} other {# sessions}})",
@@ -4959,10 +4960,10 @@
     "trash.restoredMore": "Restored \"{title}\" and {count, plural, one {# session} other {# sessions}} deleted with it.",
     "trash.purged": "{count, plural, one {# session deleted for good.} other {# sessions deleted for good.}}",
     "trash.wtLeft": "A worktree was not removed: {why}",
-    "trash.why.in_use": "another session uses it",
+    "trash.why.in_use": "another session uses it (one in the trash counts too)",
     "trash.why.nested": "one inside it has something to lose or could not be checked",
     "trash.why.offline": "the SSH host is not connected",
-    "trash.why.unread": "could not check whether a session uses it",
+    "trash.why.unread": "could not be checked",
     "trash.why.no_project": "its project cannot be used",
     "trash.why.failed": "the removal failed",
     "trash.failed": "Stopped: {error}",

@@ -3349,6 +3349,7 @@
     "project.deleteNotes": "이 프로젝트의 {count, plural, other {메모리 메모 #개}}도 지워져요.",
     "project.deleteMcp": "이 프로젝트에 등록한 {count, plural, other {MCP 서버 #개}}의 설정과 비밀 값도 지워져요.",
     "project.deleteKeeps": "프로젝트 폴더와 디스크의 파일은 그대로 남고, 세션에 올린 파일은 지워져요.",
+    "project.deleteKeepsOffline": "프로젝트 폴더와 그 안의 파일은 그대로 남아요.",
     "project.deleteYes": "삭제", // SHORT
     "project.deleteCancel": "취소", // SHORT
     "project.deleted": "{name} 프로젝트를 삭제했어요 (세션 {count}개)",
@@ -4982,10 +4983,10 @@
     "trash.restoredMore": "\"{title}\"과(와) 함께 지운 세션 {count, plural, other {#개}}를 복원했어요.",
     "trash.purged": "세션 {count, plural, other {#개}}를 영구 삭제했어요.",
     "trash.wtLeft": "지우지 못한 워크트리가 있어요: {why}",
-    "trash.why.in_use": "다른 세션이 쓰는 중",
+    "trash.why.in_use": "다른 세션이 쓰는 중(휴지통의 세션 포함)",
     "trash.why.nested": "안쪽 워크트리에 잃을 것이 있거나 확인 못 함",
     "trash.why.offline": "SSH 호스트에 연결되지 않음",
-    "trash.why.unread": "쓰는 세션이 있는지 확인 못 함",
+    "trash.why.unread": "확인하지 못함",
     "trash.why.no_project": "프로젝트를 쓸 수 없음",
     "trash.why.failed": "제거 실패",
     "trash.failed": "멈췄어요: {error}",

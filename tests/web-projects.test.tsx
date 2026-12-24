@@ -308,6 +308,13 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
     expect(page.confirms.at(-1)!.body.slice(0, 3)).toEqual([["cf-warn", tt("project.deleteLeft", { count: 1 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })]]);
     expect(page.log.filter((x) => x[0] === "notice").at(-1)?.[1]).toBe(`${tt("project.deleted", { name: "alpha", count: 0 })}. ${tt("project.deletedLeft", { count: 1 })}`);
+    // (Stage 13.2v) its SSH host not connected: the uploads stay there, so not "deleted" in the same window
+    const look = answers["/api/cleanup/worktrees?project=p1"];
+    answers["/api/cleanup/worktrees?project=p1"] = { worktrees: 1, unknown: 1, offline: true };
+    await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
+    const said = page.confirms.at(-1)!.body.map((x: string[]) => x[1]);
+    expect([said.includes(tt("cleanup.totalOffline")), said.at(-1), said.includes(tt("project.deleteKeeps"))]).toEqual([true, tt("project.deleteKeepsOffline"), false]);
+    answers["/api/cleanup/worktrees?project=p1"] = look;
     // one of these not read: said, not asked (nothing goes unsaid)
     const asked = page.confirms.length;
     answers["/api/mcp?project=p1"] = coded("mcp_x");

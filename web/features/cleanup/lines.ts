@@ -63,5 +63,7 @@ export async function cleanupMadeLine(id: string): Promise<(() => [string, strin
 }
 /** A project delete's look (deleteProject): every session's worktree, added up. */
 export const cleanupProjectAsk = (pid: string): Look => cleanupAsk(`/api/cleanup/worktrees?project=${encodeURIComponent(pid)}`);
+/** (Stage 13.2v) Whether it said the project's SSH host is not connected (cleanup.totalOffline: the uploads stay there). */
+export const cleanupProjectOffline = (me: Look): boolean => (me.r as { offline?: unknown } | null | undefined)?.offline === true;
 /** Its lines, drawn again when the answer comes. */
 export const cleanupProjectLines = (me: Look): [string, string][] => cleanupTotalLines(me.r).map(line);

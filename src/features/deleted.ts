@@ -36,7 +36,7 @@
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, type LeftWhy, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, type LeftWhy, restorable, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { refusalReply, refuse } from "../refusal.ts";
@@ -217,6 +217,7 @@ export function registerDeleted(d: DeletedDeps) {
    * `left` end, the folders whose removal failed (its own waits for them: removed with it, they were not looked at).
    * (Stage 13.2a) Some kept and some not removed: `left` with `kept`, so the failure is not hidden behind the kept one.
    * (Stage 13.2b) The deepest first (one inside another it made); one holding a folder whose removal failed stays too.
+   * (Stage 13.2v) One whose git record was not read (its host lost for a moment) is not gone: its record stays, "wait".
    */
   const dropMade = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>): Promise<{ end: StepEnd | "wait" | undefined; held: string[] | null }> => {
     // (Stage 12.9f, D663) its own meta not read: not "done" (its records would be lost with its rows) — it waits
@@ -236,13 +237,19 @@ export function registerDeleted(d: DeletedDeps) {
     const P = b.path ?? POSIX_PATHS;
     recs.sort((x, y) => depth(P, y.path) - depth(P, x.path));
     const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [], failed: string[] = [];
-    let nestedOnly = true, unread: Unread[] = [];
+    let nestedOnly = true, unread: Unread[] = [], waits = false;
     const held: string[] = [];
     for (const [i, rec] of recs.entries()) {
       const look = await lookRecorded(b, !!p.host, rec);
       if ("not" in look) {
         log(`session ${id}: the worktree ${maskAll(rec.path)} it made left alone: ${look.not === "admin_gone" ? "git has no such worktree any more" : "another worktree is there now"}`);
         done.push(rec);
+        continue;
+      }
+      if ("unread" in look) {
+        log(`session ${id}: the worktree ${maskAll(rec.path)} it made waits: its git record not read (${look.unread}); looked at again at the next finish`);
+        waits = true;
+        failed.push(rec.path);
         continue;
       }
       // (Stage 12.9e) fail closed: a read that failed (not this session's own) holds every removal of this time
@@ -282,6 +289,7 @@ export function registerDeleted(d: DeletedDeps) {
         ...(branchKept.length || was.kept ? { kept: [...(was.kept ?? []), ...branchKept] } : {}),
       };
     });
+    if (waits) return { end: "wait", held: [...held, ...failed] };
     if (!left.length) return { end: held.length ? "kept" : "done", held };
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
     return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}), ...(nestedOnly ? { why: "nested" as const } : {}) }, held: [...held, ...failed] };
@@ -400,8 +408,17 @@ export function registerDeleted(d: DeletedDeps) {
     };
     // (Stage 12.9d) the sessions' folders: scanned once for `ids`, once for the look again, only when a worktree (one it
     // made; Stage 12.9f: its own too) is looked at
+    // (Stage 13.2v) with those in the trash that may still be restored (before: the folder one worked in went, with its
+    // changes); not the ones finished here or what goes with them. The trash is read after the scan: one deleted
+    // meanwhile was scanned as live, or is in it
     let seen: LiveFolders | undefined;
-    const folders = async () => (seen ??= await liveFolders(d.agent, d.projects));
+    const going = new Set(ids);
+    const look = async (): Promise<LiveFolders> => {
+      const f = await liveFolders(d.agent, d.projects, { deleted: true }), items = await read(), now = Date.now();
+      const counts = (x: { id: string; deleted?: true }) => !x.deleted || restorable(items, x.id, going, now);
+      return { rows: f.rows.filter(counts), unread: f.unread.filter(counts) };
+    };
+    const folders = async () => (seen ??= await look());
     const finishAll = async (l: string[]) => {
       for (const id of l) await finishMade(id, folders);
       for (const id of l) await finishOwn(id, readers, folders);

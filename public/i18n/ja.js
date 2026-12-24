@@ -3325,6 +3325,7 @@
     "project.deleteNotes": "このプロジェクトの{count, plural, other {メモリのメモ # 件}}も削除されます。",
     "project.deleteMcp": "このプロジェクトに登録した{count, plural, other {MCP サーバー # 個}}の設定と秘密の値も削除されます。",
     "project.deleteKeeps": "プロジェクトのフォルダーとディスク上のファイルはそのまま残り、セッションにアップロードしたファイルは削除されます。",
+    "project.deleteKeepsOffline": "プロジェクトのフォルダーとその中のファイルはそのまま残ります。",
     "project.deleteYes": "削除", // SHORT
     "project.deleteCancel": "キャンセル", // SHORT
     "project.deleted": "プロジェクト {name} を削除しました (セッション {count} 件)",
@@ -4954,10 +4955,10 @@
     "trash.restoredMore": "「{title}」と一緒に削除したセッション {count, plural, other {# 件}}を復元しました。",
     "trash.purged": "セッション {count, plural, other {# 件}}を完全に削除しました。",
     "trash.wtLeft": "削除できなかったワークツリーがあります: {why}",
-    "trash.why.in_use": "別のセッションが使用中",
+    "trash.why.in_use": "別のセッションが使用中 (ゴミ箱のセッションも含む)",
     "trash.why.nested": "中のワークツリーに失うものがあるか確認できない",
     "trash.why.offline": "SSH ホストに未接続",
-    "trash.why.unread": "使用中のセッションがあるか確認できない",
+    "trash.why.unread": "確認できない",
     "trash.why.no_project": "プロジェクトを使えない",
     "trash.why.failed": "削除に失敗",
     "trash.failed": "停止しました: {error}",

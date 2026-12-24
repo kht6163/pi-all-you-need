@@ -730,8 +730,8 @@ each session with its project, when it was deleted and the days left, the sessio
 **Restore** and **Delete for good** (asked first), and **Empty the trash**. Deleting for good removes the worktree folder
 with its uncommitted changes, and its branch when that has no commit of its own. A worktree that was not removed is said
 in the result and in the session's row, with why (Stage 13.2k; `worktree.left` of `GET /api/trash`, `left` of a purge's
-answer): `in_use` (another session works in it), `nested` (a worktree inside it has something to lose or could not be
-checked), `offline` (the SSH host is not connected), `unread` (could not check whether a session uses it), `no_project`
+answer): `in_use` (another session works in it, or one in the trash that can still be restored did), `nested` (a worktree inside it has something to lose or could not be
+checked), `offline` (the SSH host is not connected), `unread` (the sessions or its git record could not be read), `no_project`
 (the project cannot be used), `failed`. A session deleted before the trash existed
 shows as not restorable. The same card's database line shows the database's size and free space, how many deleted
 sessions' records leave it at the next start, what the last clean-up did (or why it skipped or failed: **Try again**),
@@ -2049,7 +2049,8 @@ the trash are up, or **Delete for good**) the worktree folder is removed like th
 changes in it too; its branch the agent made with it goes only when it has no commits of its own. The delete
 confirmation says how many worktrees go that way (the session's own, the ones its agents made, its subagents' and
 those of team members in its worktree) — to remove them now, delete the session for good in the trash. One a session
-made inside its own worktree goes too. Any other worktree in there that still has something to lose, or a lock, when the
+made inside its own worktree goes too. While another session works in one of these folders, or is in the trash and could
+still be restored to work there, the folder stays; it goes when that session is gone (Stage 13.2v). Any other worktree in there that still has something to lose, or a lock, when the
 trash period ends keeps the session's worktree folder; removed or cleaned up before then, the folder goes with the
 changes in it, so the confirmation always says what the folder itself would lose. Settings >
 Projects > **워크트리·브랜치 살펴보기** shows them as **에이전트가 만든 것**, each with the session that made it (live,

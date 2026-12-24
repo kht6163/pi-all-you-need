@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { createdSince, gitdirFolder, localCommonDir, headBranch, markOf, MADE_WORKTREES_MAX, ownerOf, piaynOwn, reflogHead, saysWorktree, withMade, WorktreeTrack, type MadeWorktree, type TrackPlace } from "../src/worktree-track.ts";
+import { createdSince, gitdirFolder, localCommonDir, headBranch, lookRecorded, markOf, MADE_WORKTREES_MAX, ownerOf, piaynOwn, recordedPaths, reflogHead, saysWorktree, withMade, WorktreeTrack, type MadeWorktree, type TrackPlace } from "../src/worktree-track.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 
@@ -168,6 +168,21 @@ describe("the tracker over a git repository", () => {
     expect(meta["1"]?.map((x) => [x.admin, x.made])).toEqual([["r4-s1", "s1"]]);
     await run("1", "git worktree add -b s2 ../r4-s2", () => r.git("worktree", "add", "-q", "-b", "s2", join(tmp, "r4-s2")));
     expect(meta["1"]?.map((x) => x.admin)).toEqual(["r4-s1", "r4-s2"]);
+  });
+
+  // (Stage 13.2v) before: a read that failed was "admin_gone" (or "other")
+  test("lookRecorded: there, gone, another one; a file not read is neither (this computer's, an SSH host's)", async () => {
+    const r = repo("r5"), pl = place(r.root, true), { meta, run } = tracker({ "1": place(r.root) });
+    await run("1", "ls", () => {});
+    await run("1", "git worktree add", () => r.git("worktree", "add", "-q", "-b", "x5", join(tmp, "r5-x")));
+    const rec = meta["1"]![0]!, b = pl.backend, there = { path: rec.path };
+    const failing = (file: string, how: () => unknown) => ({ ...b, fs: { call: async (m: string, a: [string]) => (a[0].endsWith(file) ? how() : (b.fs as any).call(m, a)) } }) as any;
+    const lost = () => { throw new Error("connection lost"); }, code = (c: string) => () => ({ ok: false, error: { code: c, message: c } });
+    expect([await lookRecorded(b, false, rec), await lookRecorded(b, true, rec), await lookRecorded(b, true, { ...rec, mark: "0 1" }), await lookRecorded(b, true, { ...rec, admin: "none" }), await lookRecorded(b, false, { ...rec, admin: "none" })])
+      .toEqual([there, there, { not: "other" }, { not: "admin_gone" }, { not: "admin_gone" }]);
+    expect([await lookRecorded(failing("gitdir", lost), true, rec), await lookRecorded(failing("logs/HEAD", lost), true, rec), await lookRecorded(failing("gitdir", code("permission_denied")), true, rec), await lookRecorded(failing("gitdir", code("not_directory")), true, rec)])
+      .toEqual([{ unread: "connection lost" }, { unread: "connection lost" }, { unread: "permission_denied" }, { not: "admin_gone" }]);
+    await expect(recordedPaths(failing("gitdir", lost), true, { madeWorktrees: [rec] })).rejects.toThrow("not read");
   });
 
   test("not a repository, no project: nothing, no throw", async () => {

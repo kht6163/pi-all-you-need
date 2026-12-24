@@ -26,10 +26,10 @@ import { stubEnv } from "./stub-env.ts";
 /** A folder of this computer by its real path (symlinks resolved); itself when it cannot be read. */
 export const realOf = (p: string): string => { try { return realpathSync.native(p); } catch { return p; } };
 
-/** A session not deleted, the folders it works in (its own worktree's, its cwd) and its project's host (undefined: this computer; null: not known — compared with any). */
-export type LiveFolder = { id: string; host: string | undefined | null; paths: string[] };
+/** A session not deleted, the folders it works in (its own worktree's, its cwd) and its project's host (undefined: this computer; null: not known — compared with any). `deleted`: it is one (only asked for with `deleted`). */
+export type LiveFolder = { id: string; host: string | undefined | null; paths: string[]; deleted?: true };
 /** A read liveFolders could not do: a session's meta or agent (its cwd), or the scan of them all (id ""). */
-export type Unread = { id: string; what: "meta" | "agent" | "scan"; why: string };
+export type Unread = { id: string; what: "meta" | "agent" | "scan"; why: string; deleted?: true };
 export type LiveFolders = { rows: LiveFolder[]; unread: Unread[] };
 
 /**
@@ -49,8 +49,11 @@ export const failingRead = (what: string, id: unknown): void => {
   if (failingReads().has(`${what} ${id}`)) throw new Error(`no ${what} read (PIAYN_LIVE_READ_FAIL)`);
 };
 
-/** Every session not deleted with its folders (above). */
-export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "resolveFor">): Promise<LiveFolders> {
+/**
+ * Every session not deleted with its folders (above). `deleted` (Stage 13.2v): the deleted ones too, marked — the trash's
+ * finish counts those that may still be restored (src/features/deleted.ts finishMany).
+ */
+export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "resolveFor">, o: { deleted?: boolean } = {}): Promise<LiveFolders> {
   const h = agent.harness;
   const rows: LiveFolder[] = [], unread: Unread[] = [];
   const fail = failingReads();
@@ -64,17 +67,18 @@ export async function liveFolders(agent: Agent, projects: Pick<ProjectStore, "re
       for (const c of page.items as any[]) {
         let m: any, cwd: unknown;
         try { test("meta", c.id); m = await h.snapshot(SessionMeta, c.id, context); } catch (e: any) { unread.push({ id: String(c.id), what: "meta", why: errLine(e, 200) }); continue; }
-        if (!m?.createdAt || m.deletedAt) continue;
+        if (!m?.createdAt || (m.deletedAt && !o.deleted)) continue;
+        const deleted = m.deletedAt ? { deleted: true as const } : {};
         try {
           test("agent", c.id);
           const conv = await h.conversation(c.id, context);
           cwd = conv ? (await conv.agent(context))?.cwd : undefined;
-        } catch (e: any) { unread.push({ id: String(c.id), what: "agent", why: errLine(e, 200) }); continue; }
+        } catch (e: any) { unread.push({ id: String(c.id), what: "agent", why: errLine(e, 200), ...deleted }); continue; }
         const paths = [m.worktree?.path, cwd].filter((x): x is string => typeof x === "string" && x.length > 0);
         if (!paths.length) continue;
         let host: string | undefined | null;
         try { host = projects.resolveFor({ conversationId: c.id, projectId: agent.projectOf(m) || null } as any).host || undefined; } catch { host = null; }
-        rows.push({ id: String(c.id), host, paths: host ? paths : paths.map(realOf) });
+        rows.push({ id: String(c.id), host, paths: host ? paths : paths.map(realOf), ...deleted });
       }
       if (!page.next) break;
       cursor = page.next;

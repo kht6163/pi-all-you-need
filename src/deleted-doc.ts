@@ -94,6 +94,20 @@ const ownWorktree = (it: Deleted): boolean => !!it.worktree && !it.worktree.shar
 export type TrashState = "trash" | "purging";
 /** The item's state at `now`: in the trash (restorable) or being finished (its time up or asked for). */
 export const trashState = (it: Deleted, now: number): TrashState => (it.final !== undefined || it.old || now >= it.at + TRASH_MS ? "purging" : "trash");
+/**
+ * (Stage 13.2v) Whether deleted session `id` may still be restored while `going` are finished: in the trash, not one of
+ * them, and none it was deleted with (`by`) or belongs to (`link`: its restore needs that one) is, all the way up.
+ */
+export function restorable(items: Record<string, Deleted>, id: string, going: ReadonlySet<string>, now: number): boolean {
+  if (!items[id]) return false;
+  const up = [id];
+  for (let i = 0; i < up.length; i++) {
+    const x = up[i]!, it = items[x];
+    if (going.has(x) || (it && trashState(it, now) !== "trash")) return false;
+    for (const y of [it?.by, it?.link]) if (y !== undefined && !up.includes(y)) up.push(y);
+  }
+  return true;
+}
 /** The ids whose finishing is due at `now` (their time is up, or it began and has steps left). */
 export function dueOf(items: Record<string, Deleted>, now: number): string[] {
   const out: string[] = [];
