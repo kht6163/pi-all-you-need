@@ -18,7 +18,7 @@ import { webhookEvents, webhookEventsText, webhookSecret, webhookView } from "..
 
 export type Hook = {
   id: string; name: string; kind: "github" | "generic"; session: string; sessionTitle?: string; sessionGone?: boolean;
-  instructions: string; events: string[]; lastAt?: number; [k: string]: unknown;
+  instructions: string; events: string[]; lastAt?: number; refused?: { count: number; at: number; why: string }; [k: string]: unknown;
 };
 export type Data = { enabled: boolean; limits: { name: number; instructions: number; hooks: number }; hooks: Hook[] };
 export type Session = { id: string; title: string; projectId: string };

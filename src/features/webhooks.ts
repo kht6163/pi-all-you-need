@@ -22,8 +22,8 @@ import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, Se
 import { maskDeep } from "../mask.ts";
 import {
   actionOf, contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
-  POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, takesEvent, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer,
-  type HookView,
+  POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, refusedWhy, takesEvent, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer,
+  type HookView, type RefusedWhy,
 } from "../webhooks.ts";
 import { RollingWindow } from "../rate.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -62,8 +62,12 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const readingBy = new Map<string, number>();
   /** Posts each hook's event filter left out since the server started (Stage 3.4y; memory only, kept through an edit). */
   const ignoredBy = new Map<string, number>();
-  /** A hook that is gone: its hour and its ignored count go too. */
-  const forget = (id: string) => { rates.delete(id); ignoredBy.delete(id); };
+  /** (Stage 13.2n) Verified posts each hook's session or hour refused (429, 409) since the server started: how many, the
+   * last one's time and reason (memory only, kept through an edit). An unverified post never gets here. */
+  const refusedBy = new Map<string, { count: number; at: number; why: RefusedWhy }>();
+  const countRefused = (id: string, why: RefusedWhy) => { refusedBy.set(id, { count: (refusedBy.get(id)?.count ?? 0) + 1, at: Date.now(), why }); };
+  /** A hook that is gone: its hour and its counts go too. */
+  const forget = (id: string) => { rates.delete(id); ignoredBy.delete(id); refusedBy.delete(id); };
 
   // a deleted session's hooks go with it (also every session of a deleted project: deleteSessionLocked)
   onSessionDeleted(async (cid) => {
@@ -99,7 +103,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const withTitles = async (hooks: HookView[]) => Promise.all(hooks.map(async (h) => {
     const conv = await getSession(agent, h.session).catch(() => undefined);
     const meta: any = conv ? await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
-    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: !conv, ignored: ignoredBy.get(h.id) ?? 0 };
+    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: !conv, ignored: ignoredBy.get(h.id) ?? 0, refused: refusedBy.get(h.id) };
   }));
   const answer = async (extra: Record<string, unknown> = {}) =>
     ({ ok: true, enabled: enabled(), limits: WEBHOOK_LIMITS, hooks: maskDeep(await withTitles(store.list())), ...extra });
@@ -111,8 +115,9 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   // Settings > Webhooks (Stage 3.2g). Names and instructions are never logged (only hook and session ids), secrets never.
   // - GET /api/webhooks -> 200 {enabled, limits {hooks, name, instructions, perHour, payload, events}, hooks: [{id, name,
   //   kind "github" | "generic", session, sessionTitle, sessionGone, instructions, events, createdAt, count, lastAt?,
-  //   ignored}]} (oldest first; no secret, no generic address; `ignored`: posts the event filter left out since the
-  //   server started, Stage 3.4y).
+  //   ignored, refused?: {count, at, why}}]} (oldest first; no secret, no generic address; since the server started:
+  //   `ignored`, the posts the event filter left out, Stage 3.4y; `refused`, the verified ones answered 429 / 409,
+  //   `why` the last one's RefusedWhy, Stage 13.2n).
   // - POST /api/webhooks {name, session, kind, instructions?, events?} -> 201 {ok, hook, secret, path, ...the list}: the
   //   secret (and for a generic hook the path that holds it) only here. `events` (Stage 3.4y): a GitHub hook's filter,
   //   ["push", "pull_request.opened", ...]; none or []: every event; a generic hook takes none (400 bad_webhook_events).
@@ -246,7 +251,12 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     try {
       if (key && await submittedRequest(conv, requestId)) return DELIVERED;
       at = Date.now();
-      if (rateOf(id).full(at)) { at = 0; return { status: 429, body: { error: `a webhook takes ${POSTS_PER_HOUR} posts an hour at most` }, headers: { "retry-after": "600" } }; }
+      if (rateOf(id).full(at)) {
+        at = 0;
+        countRefused(id, "hour");
+        log(`webhook ${id}: post not sent to session ${now.session} (the hour's ${POSTS_PER_HOUR} posts are used up)`);
+        return { status: 429, body: { error: `a webhook takes ${POSTS_PER_HOUR} posts an hour at most` }, headers: { "retry-after": "600" } };
+      }
       rateOf(id).add(at);
       const text = hookMessage(now, content, event);
       await send(conv, text, requestId);
@@ -258,6 +268,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
       if (e instanceof SessionGone) return NOT_FOUND;
       // why (a full queue, a "!" command) is for the owner, not for whatever posted
       if (e instanceof QueueFull || e instanceof SendRefused || e instanceof InputRejected) {
+        countRefused(id, refusedWhy((e as any).code, !!(e as any).params?.asking));
         // (Stage 10.6m) a full queue behind an Ask card that waits for the owner's answer says so here only (the poster's
         // answer stays the same)
         log(`webhook ${id}: post not sent to session ${now.session} (${(e as any).code ?? e.constructor.name}${(e as any).params?.asking ? ": an ask card waits for an answer" : ""})`);

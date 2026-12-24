@@ -486,6 +486,8 @@ describe("the Ask card over HTTP", () => {
       for (let n = 1; n <= 11; n++) got.push((await post(n)).status);
       expect(got).toEqual([...Array(10).fill(202), 409]);
       await waitLog(s, new RegExp(`webhook \\S+: post not sent to session ${id} \\(queue_full: an ask card waits for an answer\\)`));
+      // (Stage 13.2n) and so does the hook's card in Settings > Webhooks
+      expect((await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === made.j.hook.id).refused).toMatchObject({ count: 1, why: "ask" });
       expect((await state(id)).asks?.map((x: any) => x.id)).toEqual([k.id]);
     } finally {
       expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);

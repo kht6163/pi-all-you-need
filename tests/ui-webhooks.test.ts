@@ -49,6 +49,10 @@ describe("lib.d/webhooks.js", () => {
       { id: "abcdefgl", name: "g", kind: "github", ...none, events: [], ignored: 0 },
       { id: "abcdefgm", name: "h", kind: "github", ...none, events: [], ignored: 0 },
     ] });
+    // (Stage 13.2n) the refused posts: a count, a time and a known reason (another one is "other"); anything else: none
+    const refused = (r: unknown) => UI.webhookView({ hooks: [{ id: "abcdefgh", name: "CI", kind: "generic", refused: r }] }).hooks[0].refused;
+    expect([refused({ count: 2, at: 9, why: "hour" }), refused({ count: 1, at: 9, why: "<b>constructor" }), refused({ count: 1, at: 9, why: "constructor" }), refused({ count: 0, at: 9, why: "hour" }), refused("x"), refused(undefined)])
+      .toEqual([{ count: 2, at: 9, why: "hour" }, { count: 1, at: 9, why: "other" }, { count: 1, at: 9, why: "other" }, undefined, undefined, undefined]);
     for (const b of [null, {}, { hooks: "x" }]) expect(UI.webhookView(b)).toMatchObject({ enabled: false, hooks: [] });
     const secret = "S".repeat(32);
     expect(UI.webhookSecret({ hook: { id: "abcdefgh", name: "CI", kind: "github" }, secret, path: "/hook/abcdefgh" }, ORIGIN))

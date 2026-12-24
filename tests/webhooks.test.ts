@@ -25,7 +25,7 @@ import { unfence } from "../src/fence.ts";
 import { maskAll } from "../src/mask.ts";
 import {
   actionOf, contentOf, DELIVERED, deliveryKey, hookEdit, hookEvents, hookMessage, hookRequest, InFlight, MAX_EVENTS, MAX_HOOKS, PAYLOAD_CHARS, payloadText,
-  precheck, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
+  precheck, refusedWhy, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate as holdGate } from "./helpers/gate.ts";
@@ -217,6 +217,9 @@ describe("the store and the checks", () => {
     expect(deliveryKey(H({ "x-github-delivery": "d1" }))).toBe(deliveryKey(H({ "idempotency-key": " d1 " })));
     expect([deliveryKey(H({})), deliveryKey(H({ "idempotency-key": "x".repeat(201) }))]).toEqual([undefined, undefined]);
     // (the hourly limit per hook: a RollingWindow since Stage 11.4n, tests/rate.test.ts; its 429 below)
+    // (Stage 13.2n) why a post was refused, as the owner's card names it: fixed words only
+    expect([refusedWhy("queue_full"), refusedWhy("queue_full", true), refusedWhy("spend_session_limit"), refusedWhy("spend_daily_limit"), refusedWhy("spend_loading"), refusedWhy("shell_running"), refusedWhy(undefined)])
+      .toEqual(["queue", "ask", "spend", "spend", "other", "other", "other"]);
   });
 
   test("InFlight: a copy of a delivery being sent waits for it; told it went only when it did", async () => {
@@ -627,6 +630,14 @@ describe("over HTTP (stub server, auth off)", () => {
     // two copies of one delivery that cannot go: neither is told it went (the sender retries it)
     const copies = await Promise.all([hook(path, '{"i":31}', { "idempotency-key": "rate-dup" }), hook(path, '{"i":31}', { "idempotency-key": "rate-dup" })]);
     expect(copies.map((y) => y.status)).toEqual([429, 429]);
+    // (Stage 13.2n) the owner sees them: how many, when and a fixed reason; a post with a wrong secret is never counted
+    const id = r.j.hook.id as string;
+    const listed = async () => (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id);
+    const seen = (await listed()).refused;
+    expect(seen).toEqual({ count: expect.any(Number), at: expect.any(Number), why: "hour" });
+    expect([seen.count >= 2, Math.abs(Date.now() - seen.at) < 60_000, srv.log().includes(`webhook ${id}: post not sent to session ${sid2} (the hour's 30 posts are used up)`)]).toEqual([true, true, true]);
+    expect((await hook(`/hook/${id}/${"B".repeat(32)}`, '{"i":32}')).status).toBe(404);
+    expect((await listed()).refused).toEqual(seen);
   }, 30_000);
 
   test("secrets never in list answers, SSE or the log; rotate kills the old secret; a deleted session takes its hooks", async () => {

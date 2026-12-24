@@ -422,6 +422,14 @@ export function deliveryKey(headers: Headers): string | undefined {
 
 /** What a post is answered (src/features/webhooks.ts turns it into the Response). */
 export type HookAnswer = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
+/**
+ * (Stage 13.2n) Why a verified post was not sent, for its owner's card: the hook's hour is used up, the session's queue is
+ * full (behind an ask card that waits, or not), a spend limit is reached, anything else. Never text from outside.
+ */
+export type RefusedWhy = "hour" | "queue" | "ask" | "spend" | "other";
+/** A send's refusal (its code; `asking`: QueueFull's param) as RefusedWhy. */
+export const refusedWhy = (code: unknown, asking = false): RefusedWhy =>
+  (code === "queue_full" ? (asking ? "ask" : "queue") : code === "spend_session_limit" || code === "spend_daily_limit" ? "spend" : "other");
 /** The answer to a delivery that went before: no second message. */
 export const DELIVERED: HookAnswer = { status: 200, body: { ok: true, message: "delivered already" } };
 

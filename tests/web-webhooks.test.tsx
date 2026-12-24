@@ -243,8 +243,11 @@ describe("Stage 8.2d: Settings > Webhooks (React)", () => {
   });
 
   test("texts follow the language without a redraw call; server strings stay text", async () => {
-    server(() => ({ enabled: true, limits, hooks: [hook("aaaaaaaa", "<b>x</b>", { instructions: "<img src=x>" })] }));
+    server(() => ({ enabled: true, limits, hooks: [hook("aaaaaaaa", "<b>x</b>", { instructions: "<img src=x>" }), hook("bbbbbbbb", "y", { refused: { count: 3, at: Date.UTC(2026, 9, 20), why: "ask" } })] }));
     await pane();
+    // (Stage 13.2n) only a hook with refused posts says so: how many, when, why
+    const refused = [...document.querySelectorAll("#swh-list .swh-refused")].map((e) => [e.closest(".swh-hook")!.getAttribute("data-hook"), e.textContent]);
+    expect(refused).toEqual([["bbbbbbbb", expect.stringMatching(/^3 posts refused since the server started, last .*2026.*: a question card was waiting for your answer$/)]]);
     expect([q("#swh-list .swh-name")!.textContent, q("#swh-list .swh-instr-text")!.textContent, document.querySelector("#swh-list b, #swh-list img")]).toEqual(["<b>x</b>", "<img src=x>", null]);
     act(() => { W.I18N.setLocale("ko", { persist: false }); });
     expect(q("#swh-add .card-title")!.textContent).toBe(W.I18N.t("hook.addTitle"));

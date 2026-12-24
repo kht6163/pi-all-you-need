@@ -17,7 +17,7 @@ import {
 } from "./model.ts";
 import { want } from "./want.ts";
 import { fullTime, projectLabel } from "../../lib/core-sessions.ts";
-import { webhookAddress, webhookMeta, webhookSessionName } from "../../lib/webhooks.ts";
+import { webhookAddress, webhookMeta, webhookRefused, webhookSessionName } from "../../lib/webhooks.ts";
 
 type Btn = [act: string, key: string, cls: string, run: () => unknown];
 
@@ -103,6 +103,7 @@ function Card({ h, s }: { h: Hook; s: WhState }) {
     <li className="card st-card swh-hook" data-hook={h.id}>
       <h3 className="card-title swh-name">{h.name}</h3>
       <p className="field-hint swh-meta">{webhookMeta(h, fullTime(h.lastAt))}</p>
+      {h.refused ? <p className="field-hint swh-refused">{webhookRefused(h.refused, fullTime(h.refused.at))}</p> : null}
       <code className="swh-addr">{webhookAddress(location.origin, h)}</code>
       {h.instructions ? <p className="swh-instr-text">{h.instructions}</p> : null}
       <Buttons busy={s.busy} list={[

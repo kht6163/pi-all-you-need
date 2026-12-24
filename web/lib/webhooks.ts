@@ -8,6 +8,8 @@ import { rawTitle } from "./core-sessions";
 
 
 const WEBHOOK_DEFAULT_LIMITS: Record<string, any> = { hooks: 20, name: 60, instructions: 2000, perHour: 30, payload: 8000, events: 30 };
+/** (Stage 13.2n) Why a post was refused (src/webhooks.ts RefusedWhy): the card's words. */
+const REFUSED_WHY = new Map([["hour", "hook.refused.hour"], ["queue", "hook.refused.queue"], ["ask", "hook.refused.ask"], ["spend", "hook.refused.spend"], ["other", "hook.refused.other"]]);
 /** One hook from the server (a malformed one is null). */
 function webhookHook(h: any) {
   if (!h || typeof h.id !== "string" || !/^[A-Za-z0-9_-]{8}$/.test(h.id) || typeof h.name !== "string" || (h.kind !== "github" && h.kind !== "generic")) return null;
@@ -18,6 +20,8 @@ function webhookHook(h: any) {
     events: Array.isArray(h.events) && h.events.every((e: any) => typeof e === "string") ? h.events.slice() : [],
     createdAt: Number(h.createdAt) || 0, count: Number(h.count) || 0, lastAt: Number(h.lastAt) || 0,
     ignored: Number.isSafeInteger(h.ignored) && h.ignored > 0 ? h.ignored : 0,
+    refused: Number.isSafeInteger(h.refused?.count) && h.refused.count > 0
+      ? { count: h.refused.count, at: Number(h.refused.at) || 0, why: REFUSED_WHY.has(h.refused.why) ? h.refused.why : "other" } : undefined,
   };
 }
 /** The tab's data: {enabled, limits, hooks: [...]} (oldest first, as the server sends them). */
@@ -60,6 +64,8 @@ export function webhookEvents(text: any) {
 }
 /** The filter as the form shows it to edit: "push, issues.opened" ("" for every event). */
 export const webhookEventsText = (events: any) => (Array.isArray(events) ? events.join(", ") : "");
+/** (Stage 13.2n) The posts a hook's hour or session refused since the server started: how many, when the last, why. */
+export const webhookRefused = (r: any, when: any) => t("hook.refused", { count: r.count, when, why: t(REFUSED_WHY.get(r.why)!) });
 /**
  * The line under a hook's name: its kind, its session, how many posts it sent and when the last came; a GitHub hook's
  * events (all, or only the listed ones) and how many posts its filter left out since the server started. `session`
