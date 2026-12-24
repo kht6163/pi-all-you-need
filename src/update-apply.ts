@@ -25,6 +25,8 @@
  *   disk loads). It failing: back to the commit before (reset --keep / checkout --detach), the dependencies checked
  *   again; nothing on disk that would not start. (Stage 13.2f) Either of these failing too is in `last` and the answer
  *   (rolledBack false, depsRestored false), and unfinished() gives GET /api/update what to run by hand.
+ *   (Stage 13.2q) A move that failed: HEAD at the release all the same: undone as after a failed check; files changed
+ *   with HEAD at the old commit: recorded (update_move, rolledBack false), unfinished() says it; else only refused.
  * Every git: the server's git found in PATH's absolute entries, GIT_SAFE_ARGS (no fsmonitor, no hooks, no pager or
  * colour), a made environment (no global or system config: a public repository needs no credentials, and the owner's
  * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables; (Stage
@@ -52,6 +54,7 @@ import { refuse } from "./refusal.ts";
 import type { RunMark } from "./run-mark.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
+import { pkgVersion } from "./version.ts";
 import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, unfinishedPackage, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
 import type { UpdateApply, UpdateStatus, UpdateStep, UpdateUnfinished } from "./shared/update.ts";
 
@@ -140,6 +143,8 @@ async function readPipe(stream: ReadableStream<Uint8Array>, max: number, cut: Pr
   return { buf: Buffer.concat(chunks), over: false };
 }
 
+/** (Stage 13.2q) From SIGTERM to SIGKILL (GitRunOptions.term). */
+const TERM_GRACE_MS = 2000;
 export type GitRunOptions = {
   cwd: string;
   env: Record<string, string>;
@@ -151,6 +156,8 @@ export type GitRunOptions = {
   errMax: number;
   /** Its stdin (none: closed). */
   stdin?: Buffer;
+  /** (Stage 13.2q) At the time limit SIGTERM first, SIGKILL TERM_GRACE_MS later: a git that writes the checkout takes its index.lock away. */
+  term?: boolean;
   onSpawn?: (pid: number) => void;
   /** Looked at every `every` ms while it runs: true kills the group (src/skills/git.ts: a fetch's folder past its size). */
   stop?: { every: number; when: () => boolean };
@@ -174,14 +181,16 @@ export async function runGit(bin: string, args: string[], o: GitRunOptions): Pro
   try { o.onSpawn?.(pid); } catch {}
   let timedOut = false, stopped = false;
   // (not reaped yet: the group is still ours)
-  const kill = () => { try { process.kill(-pid, "SIGKILL"); } catch {} try { proc.kill("SIGKILL"); } catch {} };
-  const t = setTimeout(() => { timedOut = true; kill(); }, o.ms);
+  const kill = (sig: NodeJS.Signals = "SIGKILL") => { try { process.kill(-pid, sig); } catch {} try { proc.kill(sig); } catch {} };
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  const t = setTimeout(() => { timedOut = true; if (!o.term) return kill(); kill("SIGTERM"); hard = setTimeout(kill, TERM_GRACE_MS); }, o.ms);
   const w = o.stop ? setInterval(() => { if (!stopped && o.stop!.when()) { stopped = true; kill(); } }, o.stop.every) : undefined;
   const exited = proc.exited.then(() => {});
   const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
   const reads = Promise.all([readPipe(proc.stdout as ReadableStream<Uint8Array>, o.max, cut), readPipe(proc.stderr as ReadableStream<Uint8Array>, o.errMax, cut)]);
   await exited;
   clearTimeout(t);
+  clearTimeout(hard);
   if (w) clearInterval(w);
   // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
   if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
@@ -266,12 +275,14 @@ export function createUpdater(o: UpdaterOptions) {
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
   /** One git in the root (runGit): GIT_SAFE_ARGS, the made environment, stdin closed, output capped. */
-  async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX): Promise<GitResult> {
+  async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX, term = false): Promise<GitResult> {
     const bin = gitBin();
     if (!bin) throw refused("update_no_git", undefined, 409);
-    const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env: updateGitEnv(o.env, o.mark?.give(), o.gitHome), home: o.gitHome, ms, max, errMax: max });
+    const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env: updateGitEnv(o.env, o.mark?.give(), o.gitHome), home: o.gitHome, ms, max, errMax: max, term });
     return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8"), ...(r.timedOut ? { timedOut: true } : {}), ...(r.outOver || r.errOver ? { over: true } : {}) };
   }
+  /** A git that moves the checkout (UPDATE_MOVE_MS). */
+  const mover = (args: string[]) => git(args, o.moveMs ?? UPDATE_MOVE_MS, UPDATE_OUT_MAX, true);
   const line = (r: GitResult) => maskClip(((`${r.err}\n${r.out}`.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
   // (every ref given here is HEAD, refs/tags/<release tag> or a commit id: none starts with "-")
   const sha = async (ref: string) => { const r = await git(["rev-parse", "--verify", "--quiet", ref]); const s = r.out.trim(); return r.code === 0 && /^[0-9a-f]{40,64}$/.test(s) ? s : undefined; };
@@ -385,13 +396,33 @@ export function createUpdater(o: UpdaterOptions) {
     // move
     hooks.step("move");
     const mv = pre.how === "branch"
-      ? await git(["merge", "--ff-only", "--no-stat", "--quiet", t], o.moveMs ?? UPDATE_MOVE_MS)
-      : await git(["checkout", "--quiet", "--detach", t, "--"], o.moveMs ?? UPDATE_MOVE_MS);
-    if (mv.code !== 0 || (await sha("HEAD")) !== t) {
-      log(`update: moving to ${tag} failed: ${line(mv)}`);
-      throw refused("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`) }, 500);
-    }
+      ? await mover(["merge", "--ff-only", "--no-stat", "--quiet", t])
+      : await mover(["checkout", "--quiet", "--detach", t, "--"]);
     const to = { sha: t, tag };
+    /** Back at the commit before, the old bun.lock's packages too when they may have changed; recorded. */
+    const undo = async (code: "update_move" | "update_check_failed", installed: boolean): Promise<{ rolledBack: boolean; depsRestored?: false }> => {
+      const rolledBack = await rollBack(pre.how, pre.head, t).catch(() => false);
+      // (Stage 13.2f) said in the record and the answer when the old bun.lock's packages did not come back
+      let left: { depsRestored?: false } = {};
+      if (rolledBack && installed) {
+        left = { depsRestored: false };
+        try { const d = await o.ensureDeps(); if (d.ok) left = {}; else log(`update: after the roll back the dependencies still differ: ${d.error}`); } catch (e: any) { log(`update: after the roll back the dependency check failed: ${e?.message ?? e}`); }
+      }
+      hooks.record({ from, to, ok: false, code, rolledBack, ...left });
+      return { rolledBack, ...left };
+    };
+    const now = await sha("HEAD");
+    if (mv.code !== 0 || now !== t) {
+      log(`update: moving to ${tag} failed: ${line(mv)}`);
+      // (Stage 13.2q) a git that failed late moved HEAD all the same: undone; one that stopped among the files: recorded
+      let left: { rolledBack?: boolean; depsRestored?: false } = {};
+      if (now === t) left = await undo("update_move", true);
+      else if (now !== pre.head || !(await clean())) {
+        left = { rolledBack: false };
+        hooks.record({ from, to, ok: false, code: "update_move", rolledBack: false });
+      }
+      throw refused("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`), ...left }, 500);
+    }
     hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // the check's result replaces it
     log(`update: piayn's checkout moved from ${from.sha.slice(0, 12)} to ${tag} (${t.slice(0, 12)})`);
     // the dependencies and the code on disk (D454)
@@ -401,30 +432,26 @@ export function createUpdater(o: UpdaterOptions) {
       ready = { ok: false, code: "restart_start", installed: false, error: `the check failed: ${e?.message ?? e}`, detail: "" };
     }
     if (!ready.ok) {
-      const rolledBack = await rollBack(pre.how, pre.head, t).catch(() => false);
-      // (Stage 13.2f) said in the record and the answer when the old bun.lock's packages did not come back
-      let left: { depsRestored?: false } = {};
-      if (rolledBack && ready.installed) {
-        left = { depsRestored: false };
-        try { const d = await o.ensureDeps(); if (d.ok) left = {}; else log(`update: after the roll back the dependencies still differ: ${d.error}`); } catch (e: any) { log(`update: after the roll back the dependency check failed: ${e?.message ?? e}`); }
-      }
-      hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack, ...left });
-      log(`update: ${tag} not kept (${ready.code}: ${ready.error})${rolledBack ? "; back at the commit before" : "; NOT rolled back"}`);
+      const left = await undo("update_check_failed", ready.installed);
+      log(`update: ${tag} not kept (${ready.code}: ${ready.error})${left.rolledBack ? "; back at the commit before" : "; NOT rolled back"}`);
       // (Stage 10.9u) restart_deps_wait: an install of that release's bun.lock failed less than a minute ago (retryInSec s)
       const deps = ready.code !== "restart_start";
-      throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, ...left, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } });
+      throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, ...left, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } });
     }
     hooks.record({ from, to, ok: true });
     return { from, to, installed: ready.installed, supervisorChanged: await supervisorChanged(pre.head, t).catch(() => false), how: pre.how };
   }
 
+  /** No tracked file changed. */
+  const clean = async () => { const r = await git(["status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=all"]); return r.code === 0 && !r.over && !r.out.trim(); };
+
   /** Back to `prev`, only when HEAD is still `t` (a person may have moved it meanwhile). */
   async function rollBack(how: "branch" | "detached", prev: string, t: string): Promise<boolean> {
     if ((await sha("HEAD")) !== t) return false;
     const r = how === "branch"
-      ? await git(["reset", "--quiet", "--keep", prev], o.moveMs ?? UPDATE_MOVE_MS)
-      : await git(["checkout", "--quiet", "--detach", prev, "--"], o.moveMs ?? UPDATE_MOVE_MS);
-    const ok = r.code === 0 && (await sha("HEAD")) === prev;
+      ? await mover(["reset", "--quiet", "--keep", prev])
+      : await mover(["checkout", "--quiet", "--detach", prev, "--"]);
+    const ok = (await sha("HEAD")) === prev && (r.code === 0 || (await clean())); // (Stage 13.2q: one that failed late went back all the same)
     if (!ok) log(`update: the roll back to ${prev.slice(0, 12)} failed: ${line(r)}`);
     return ok;
   }
@@ -441,10 +468,26 @@ export function createUpdater(o: UpdaterOptions) {
     }
   }
 
+  /** Paths of a git's -z list (undefined: it failed, or the list is longer than 1 MiB). */
+  const paths = async (args: string[]) => { const r = await git(args, undefined, 1 << 20); return r.code === 0 && !r.over ? r.out.split("\0").filter(Boolean) : undefined; };
+  /**
+   * (Stage 13.2q) Whether a git that stopped in the middle left files between the two commits (`mixed`: a changed file
+   * that is one of those they differ in), and the stash that lets a git move again (keeping what the person changed):
+   * -u when a file only one of the commits has lies there untracked, which the move would refuse to overwrite.
+   */
+  async function mixture(from: string, to: string): Promise<{ mixed: boolean; stash: string[] }> {
+    const between = await paths(["diff", "-z", "--name-only", "--no-renames", from, to, "--"]);
+    const changed = await paths(["diff", "-z", "--name-only", "--no-renames", "HEAD", "--"]);
+    const extra = await paths(["ls-files", "-z", "--others", "--exclude-standard"]);
+    const set = new Set(between);
+    const hit = (l: string[] | undefined) => !l || (l.length > 0 && (!between || l.some((f) => set.has(f))));
+    return { mixed: hit(changed), stash: hit(extra) ? ["git stash -u"] : !changed || changed.length ? ["git stash"] : [] };
+  }
+
   /**
    * (Stage 13.2f) What the last [Update] left that a restart may not come up with (src/shared/update.ts), as the disk is
    * now: gone once someone put it right. The commands only while HEAD is where the update left it (on another branch,
-   * `git reset` would move that one).
+   * `git reset` would move that one; a commit made since would be left behind).
    */
   async function unfinished(s: Pick<UpdateStatus, "last" | "applying" | "restartNeeded">): Promise<UpdateUnfinished | undefined> {
     const last = s.last;
@@ -452,17 +495,28 @@ export function createUpdater(o: UpdaterOptions) {
     const pkg = installKind(o.root).kind !== "checkout";
     if (!last.from.sha) return pkg ? unfinishedPackage(o.root, last, s.restartNeeded) : undefined;
     if (pkg) return undefined;
-    const install = "bun install --frozen-lockfile";
-    if (last.rolledBack) return last.depsRestored === false && !checkDeps(o.root).ok ? { what: "deps", commands: [install] } : undefined;
-    // (a version this server started with does start: an update cut off by the server's end)
-    if ((last.rolledBack === undefined && !last.pending) || !s.restartNeeded) return undefined;
+    const from = last.from.sha, to = last.to.sha!, install = "bun install --frozen-lockfile";
+    if (last.rolledBack ? last.depsRestored !== false : last.rolledBack === undefined && !last.pending) return undefined;
     try {
-      if ((await sha("HEAD")) !== last.to.sha) return undefined;
+      const at = await sha("HEAD");
+      if (!at) return last.rolledBack ? undefined : { what: "back" };
+      if (at === from) {
+        // (Stage 13.2q) the old commit, with some of the new files when the move or the roll back stopped in the middle
+        const m = last.rolledBack ? undefined : await mixture(from, to);
+        if (m?.mixed) return { what: "back", commands: [...m.stash, install] };
+        return checkDeps(o.root).ok ? undefined : { what: "deps", commands: [install] };
+      }
+      if (last.rolledBack) return undefined; // (moved on since: that commit's packages are not this update's)
+      // a version this server started with does start (an update cut off by the server's end) — unless package.json is
+      // the old one again under the new HEAD: a roll back that stopped in the middle (Stage 13.2q)
+      if (!s.restartNeeded && pkgVersion(o.root) !== last.from.version) return undefined;
+      // a commit made on the release while it was checked: no command (each would leave that commit behind)
+      if (at !== to) return (await git(["merge-base", "--is-ancestor", to, at])).code === 0 ? { what: "back" } : undefined;
       const sym = await git(["symbolic-ref", "-q", "HEAD"]);
       const on = sym.code === 0 ? sym.out.trim() : "";
-      const back = on === "" ? `git checkout --detach ${last.from.sha}` : `git reset --keep ${last.from.sha}`;
-      return { what: "back", ...(on === (last.from.branch ? `refs/heads/${last.from.branch}` : "") ? { commands: [back, install] } : {}) };
-    } catch { return { what: "back" }; } // (no git any more)
+      if (on !== (last.from.branch ? `refs/heads/${last.from.branch}` : "")) return { what: "back" };
+      return { what: "back", commands: [...(await mixture(from, to)).stash, on === "" ? `git checkout --detach ${from}` : `git reset --keep ${from}`, install] };
+    } catch { return last.rolledBack ? undefined : { what: "back" }; } // (no git any more)
   }
 
   return { preflight, apply, check, git, unfinished };

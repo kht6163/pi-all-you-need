@@ -17,7 +17,7 @@
  *                           update_stale (another release is newest now), update_busy / restart_busy, a refusal of the
  *                           checkout (update_not_git, update_branch, update_dirty, ... with params.commands),
  *                           update_check_failed {stage, detail, rolledBack, depsRestored?: false}; 502 update_fetch, update_tag_mismatch,
- *                           GitHub's codes; 500 update_move. Under a supervisor the server restarts after the answer
+ *                           GitHub's codes; 500 update_move {line, detail, rolledBack?, depsRestored?}. Under a supervisor the server restarts after the answer
  *                           (exit 75), else the page says to restart by hand.
  *                           (D551) A bun global package install (src/update-package.ts): `bun add -g` of the release —
  *                           from {version, spec}, to {tag, spec}; 409 update_unmanaged, update_local_install,

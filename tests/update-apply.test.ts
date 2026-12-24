@@ -42,6 +42,10 @@ beforeAll(() => {
     put(work, "package.json", JSON.stringify({ name: "piayn-test", version: pkgVersion }));
     put(work, "src/start-check.ts", check);
     put(work, "notes.txt", `release ${version}\n`);
+    // (Stage 13.2q) a file no release changes, one each release has alone
+    put(work, "keep.txt", "keep\n");
+    rmSync(join(work, "only"), { recursive: true, force: true });
+    put(work, `only/${version}.txt`, "x\n");
     gitIn(work, ["add", "-A"]);
     gitIn(work, ["commit", "-q", "-m", `release ${version}`]);
     gitIn(work, ["tag", "-a", `v${version}`, "-m", `notes of ${version}`]);
@@ -339,7 +343,80 @@ describe.skipIf(!have)("apply", () => {
     // someone commits while the check runs: left alone
     const b = failing(() => gitIn(dir, ["commit", "-q", "--allow-empty", "-m", "mine"]));
     expect(await refusal(b.apply("v2026.1.2"))).toMatchObject({ params: { rolledBack: false } });
-    expect([gitIn(dir, ["rev-parse", "HEAD^"]).trim(), await b.u.unfinished(status(b.rec))]).toEqual([commitOf["2026.1.2"]!, undefined]);
+    expect([gitIn(dir, ["rev-parse", "HEAD^"]).trim(), await b.u.unfinished(status(b.rec))]).toEqual([commitOf["2026.1.2"]!, { what: "back" }]); // (Stage 13.2q: said, no command)
+    // the server started from there since: it does start
+    expect(await b.u.unfinished({ ...status(b.rec), restartNeeded: false })).toBeUndefined();
+  });
+
+  // (Stage 13.2q) a git that stops among the files (here a folder it cannot write, after package.json): the commands are
+  // run as shown, and what the person changed is in the folder or the stash
+  const version = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+  const START = "src/start-check.ts";
+  const goBack = async (dir: string, u: ReturnType<typeof updater>["u"], rec: Rec, git: string[]) => {
+    const from = commitOf["2026.1.1"]!, install = "bun install --frozen-lockfile";
+    // (whatever package.json says now: the old version again, or the new one)
+    for (const restartNeeded of [false, true]) expect(await u.unfinished({ ...status(rec), restartNeeded })).toEqual({ what: "back", commands: [...git, install] });
+    for (const c of git) gitIn(dir, c.split(" ").slice(1));
+    expect([head(dir), version(dir), readFileSync(join(dir, START), "utf8"), readdirSync(join(dir, "only")), gitIn(dir, ["status", "--porcelain", "--untracked-files=no"])]).toEqual([from, "2026.1.1", gitIn(dir, ["show", `${from}:${START}`]), ["2026.1.1.txt"], ""]);
+    expect(await u.unfinished({ ...status(rec), restartNeeded: false })).toBeUndefined();
+  };
+  const mine = (dir: string) => existsSync(join(dir, "mine.txt")) ? readFileSync(join(dir, "mine.txt"), "utf8") : gitIn(dir, ["show", "stash@{0}^3:mine.txt"]);
+  const at = (how: string) => { const dir = checkout(); if (how === "detached") gitIn(dir, ["checkout", "-q", "--detach", "v2026.1.1"]); return dir; };
+
+  test("(Stage 13.2q) the roll back stops among the files: package.json is the old one, HEAD the new; not \"restart\", and the commands go back with the person's changes in the stash", async () => {
+    const dir = at("main"), src = join(dir, "src");
+    const { u, apply, rec } = updater(dir, { prepare: async () => {
+      writeFileSync(join(dir, "keep.txt"), "my change\n"); put(dir, "mine.txt", "my file\n");
+      chmodSync(src, 0o555);
+      return { ok: false, code: "restart_start", installed: false, error: "does not load", detail: "" };
+    } });
+    try { expect(await refusal(apply("v2026.1.3"))).toMatchObject({ code: "update_check_failed", params: { rolledBack: false } }); } finally { chmodSync(src, 0o755); }
+    expect([head(dir), version(dir)]).toEqual([commitOf["2026.1.3"]!, "2026.1.1"]);
+    await goBack(dir, u, rec, ["git stash -u", `git reset --keep ${commitOf["2026.1.1"]}`]);
+    expect([mine(dir), gitIn(dir, ["show", "stash@{0}:keep.txt"])]).toEqual(["my file\n", "my change\n"]);
+  });
+
+  test("(Stage 13.2q) the move stops among the files: update_move recorded as not rolled back, the commands go back; the release can be taken again", async () => {
+    const dir = at("main"), src = join(dir, "src");
+    put(dir, "mine.txt", "my file\n");
+    const { u, apply, rec } = updater(dir);
+    chmodSync(src, 0o555);
+    try { expect(await refusal(apply("v2026.1.3"))).toMatchObject({ code: "update_move", status: 500, params: { rolledBack: false } }); } finally { chmodSync(src, 0o755); }
+    expect([head(dir), version(dir), rec.records.map((r) => [r.code, r.rolledBack])]).toEqual([commitOf["2026.1.1"]!, "2026.1.3", [["update_move", false]]]);
+    await goBack(dir, u, rec, ["git stash -u"]);
+    expect(mine(dir)).toBe("my file\n");
+    await apply("v2026.1.2");
+    expect([head(dir), await u.unfinished(status(rec))]).toEqual([commitOf["2026.1.2"]!, undefined]);
+  });
+
+  test("(Stage 13.2q) the move at its time limit: git takes its index.lock away, so the commands work", async () => {
+    const dir = at("main"), slow = join(dir, ".git", "slow");
+    // a filter that hangs on the file after package.json
+    put(dir, ".git/info/attributes", `${START} filter=slow\n`);
+    gitIn(dir, ["config", "filter.slow.smudge", `cat; test ! -e "${slow}" || sleep 60`]);
+    writeFileSync(slow, "");
+    const { u, apply, rec } = updater(dir, { moveMs: 2500 });
+    expect(await refusal(apply("v2026.1.3"))).toMatchObject({ code: "update_move", params: { rolledBack: false } });
+    rmSync(slow);
+    expect([version(dir), existsSync(join(dir, ".git", "index.lock"))]).toEqual(["2026.1.3", false]);
+    await goBack(dir, u, rec, ["git stash -u"]);
+  }, 20_000);
+
+  test.each(["main", "detached"])("(Stage 13.2q) the move fails with HEAD at the release (%s): undone and recorded as after a failed check; one that changed nothing is only refused", async (how) => {
+    const bin = join(tmp, `late-git-${how}`), real = Bun.which("git", { PATH: GIT_PATH })!;
+    // the real git, whose move ends with exit 1 (`done`: after it, else before)
+    put(bin, "git", `#!/bin/sh\ncase " $* " in *" merge --ff-only "*|*" checkout --quiet --detach ${commitOf["2026.1.2"]} "*) [ -e "${bin}/done" ] && "${real}" "$@"; exit 1;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const dir = at(how);
+    let ensured = 0;
+    const o = { env: { PATH: `${bin}:${GIT_PATH}`, HOME: join(tmp, "home") }, ensureDeps: async () => { ensured++; return { ok: true as const, installed: false, check: { ok: true as const, checked: 0 } }; } };
+    const none = updater(dir, o);
+    expect(((await refusal(none.apply("v2026.1.2"))) as any).params.rolledBack).toBeUndefined();
+    expect([head(dir), none.rec.records]).toEqual([commitOf["2026.1.1"]!, []]);
+    writeFileSync(join(bin, "done"), "");
+    const { u, apply, rec } = updater(dir, o);
+    expect(await refusal(apply("v2026.1.2"))).toMatchObject({ code: "update_move", params: { rolledBack: true } });
+    expect([head(dir), version(dir), ensured, rec.records.map((r) => [r.code, r.rolledBack]), await u.unfinished(status(rec))]).toEqual([commitOf["2026.1.1"]!, "2026.1.1", 1, [["update_move", true]], undefined]);
   });
 
   test("rolled back, the old dependencies not (ensureDeps fails or throws): depsRestored false in the record and the answer; `bun install` by hand until they are there", async () => {
@@ -352,6 +429,10 @@ describe.skipIf(!have)("apply", () => {
       const st = { ...status(rec), restartNeeded: false };
       expect(await u.unfinished(st)).toEqual({ what: "deps", commands: ["bun install --frozen-lockfile"] });
       put(dir, "node_modules/a/package.json", JSON.stringify({ name: "a", version: "1.0.0" }));
+      expect(await u.unfinished(st)).toBeUndefined();
+      // (Stage 13.2q) moved on by hand since: another commit's packages are not this update's
+      rmSync(join(dir, "node_modules"), { recursive: true });
+      gitIn(dir, ["merge", "-q", "--ff-only", "v2026.1.2"]);
       expect(await u.unfinished(st)).toBeUndefined();
     }
   });
