@@ -3,12 +3,12 @@
 // PIAYN_SSH_SELF (sshEnv). A test never reaches ~/.ssh or a real host: the fake runs every "remote" command on this
 // machine in a fake remote home, and the private sshd (tests/helpers/sshd.ts) listens on 127.0.0.1 only with its own
 // keys and config. tests/helpers.test.ts checks that no other test file gives these variables a value.
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { psBin } from "../../src/platform/index.ts";
 import type { HelperRuntime } from "../../src/ssh/helper-client.ts";
-import { ROOT } from "./env.ts";
+import { jsonLines, ROOT } from "./env.ts";
 
 /** The fake ssh client (a bun script; run it through fakeSsh's wrapper so that its settings reach it from a server). */
 export const FAKE_SSH = join(ROOT, "tests", "fixtures", "fake-ssh");
@@ -88,12 +88,12 @@ export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
   return {
     kind: "fake", bin, dir, config, clientHome: join(dir, "client"),
     remoteHome: (host) => o.home ?? join(dir, "remote", host),
-    calls: () => existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
+    calls: () => jsonLines(join(dir, "log")),
     fail: (text) => writeFileSync(join(dir, "fail"), text),
     uname: (spec) => writeFileSync(join(dir, "uname"), spec),
     security: {
       dir: join(dir, "security"),
-      calls: () => existsSync(join(dir, "security", "log")) ? readFileSync(join(dir, "security", "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
+      calls: () => jsonLines(join(dir, "security", "log")),
     },
   };
 }

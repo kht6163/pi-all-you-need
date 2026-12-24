@@ -19,7 +19,7 @@ import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
 import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
 import type { McpServer } from "../src/mcp/types.ts";
-import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
 import { maskingOn } from "./helpers/masking.ts";
@@ -120,7 +120,7 @@ function rig(name: string, o: Partial<ManagerOptions> = {}, env: Record<string, 
   /** A fake tool's calls (tests/fixtures/fake-<tool>: argv, cwd, env NAMES). */
   const calls = (tool: string): { argv: string[]; cwd: string; env: string[]; noBuild?: string | null }[] => {
     const f = join(cacheDir, `fake-${tool}.log`);
-    return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    return jsonLines(f);
   };
   /** Runs an install to its end; the server's install state then. */
   const install = async (id: string) => {

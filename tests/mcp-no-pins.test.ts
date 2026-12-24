@@ -9,14 +9,14 @@
 // behind a wrapper found by a test folder's PATH; bun linked as node); nothing reaches a registry or a daemon.
 // Run: bun test tests/mcp-no-pins.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applySecrets, buildServer, launchHash, runtimeFound, type ValidateCtx } from "../src/mcp/config.ts";
 import { mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import type { McpServer } from "../src/mcp/types.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeBin, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
@@ -59,7 +59,7 @@ function rig(name: string, bin: string) {
   mkdirSync(cacheDir, { recursive: true });
   const dockerCalls = (): string[][] => {
     const f = join(cacheDir, "fake-docker.log");
-    return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l).argv) : [];
+    return jsonLines(f).map((l) => l.argv);
   };
   const install = async (id: string) => {
     await m.install(id);

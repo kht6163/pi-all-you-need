@@ -16,7 +16,7 @@
 // Run:
 //   bun test tests/ssh-fixtures.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
 import { FAMILY_PROBE, parseFamily } from "../src/ssh/helper-client.ts";
@@ -333,6 +333,10 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     g.fail("refuse_after=1@192.0.2.7"); // read by the next master (the running one keeps its own)
     const ctl2 = join(g.dir, "refuse.sock");
     await master(g, ctl2, "t");
+    const seen = g.calls().length;
+    appendFileSync(join(g.dir, "log"), '{"mode":"chan'); // (Stage 13.2r: a call's line half written)
+    expect(g.calls().length).toBe(seen);
+    appendFileSync(join(g.dir, "log"), 'nel","command":"half"}\n');
     const hold = Bun.spawn([g.bin, ...chanArgs(ctl2), "cat"], { cwd: tmp, env: sshCallEnv(g.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     procs.push(hold);
     await poll("the first channel", () => g.calls().some((c) => c.mode === "channel" && c.command === "cat"), { ms: 5000 });

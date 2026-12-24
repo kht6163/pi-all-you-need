@@ -17,7 +17,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdir
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { containerName, containerNameRe } from "../src/docker-names.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
@@ -47,7 +47,7 @@ const box = (name: string, labels: Record<string, string>) => {
   mkdirSync(boxes(), { recursive: true });
   writeFileSync(join(boxes(), `${name}.json`), JSON.stringify({ name, id: createHash("sha256").update(name).digest("hex").slice(0, 12), labels, image: "x", args: [] }));
 };
-const calls = (): { argv: string[]; env: string[] }[] => (existsSync(join(dock(), "fake-docker.log")) ? readFileSync(join(dock(), "fake-docker.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const calls = (): { argv: string[]; env: string[] }[] => jsonLines(join(dock(), "fake-docker.log"));
 const createDocker = async (name: string, image: string) => {
   const r = await c.post("/api/mcp", {
     name, scope: "host", hostId, transport: "stdio",

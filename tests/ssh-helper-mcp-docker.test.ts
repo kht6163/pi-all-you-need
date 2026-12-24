@@ -33,7 +33,7 @@ import { hostAdapter, type OsAdapter } from "../src/ssh/remote-os.ts";
 import type { RunIo } from "../src/ssh/remote-run.ts";
 import type { WinJobOpen } from "../src/ssh/remote-winjob.ts";
 import { SSH_FRAME, type SshChannel } from "../src/ssh/types.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { helperRuntime } from "./helpers/ssh.ts";
@@ -82,7 +82,7 @@ function where(name: string, o: { dock?: string } = {}) {
     box: (n: string, labels: Record<string, string>) => { mkdirSync(boxes, { recursive: true }); writeFileSync(join(boxes, `${n}.json`), JSON.stringify({ name: n, id: idOf(n), labels, image: "x", args: [] })); },
     has: (n: string) => existsSync(join(boxes, `${n}.json`)),
     names: () => (existsSync(boxes) ? readdirSync(boxes).map((f) => f.replace(/\.json$/, "")).sort() : []),
-    calls: (): { argv: string[]; cwd: string; env: string[] }[] => (existsSync(join(dock, "fake-docker.log")) ? readFileSync(join(dock, "fake-docker.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []),
+    calls: (): { argv: string[]; cwd: string; env: string[] }[] => jsonLines(join(dock, "fake-docker.log")),
     runDir: join(home, ".cache", "piayn", TAG, "run"),
   };
 }

@@ -1,6 +1,6 @@
 // Shared test environment (Stage 3.0a): one environment cleanup, temp roots and a unique marker for every test file.
 import { afterAll } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { argsOf } from "../../src/platform/proc.ts";
@@ -198,3 +198,11 @@ export function recreatedFolders(): string[] {
   for (const d of back) rmSync(d, { recursive: true, force: true });
   return back;
 }
+
+/**
+ * (Stage 13.2r) The JSON lines of a log another process appends to (a fake program's calls); none yet: []. A last line
+ * without its newline is still being written: read half way it was a "JSON Parse error" in a test that waited for the
+ * call (tests/ssh-fixtures.test.ts). It is there whole at the next look.
+ */
+export const jsonLines = (file: string): any[] =>
+  existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) : [];

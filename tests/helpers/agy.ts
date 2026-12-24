@@ -3,8 +3,9 @@
 // exist: src/agy.ts agyBinary takes PIAYN_AGY over the owner's path and PATH, so no real agy on PATH is ever found);
 // a test that wants agy passes agyEnv() in its env. The fake (tests/fixtures/fake-agy) keeps its log and reads its
 // controls under <host home>/.fake-agy (the server's commands get a HOME of their own: hostHomeEnv's test-host-home).
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { jsonLines } from "./env.ts";
 
 export const FAKE_AGY = join(import.meta.dir, "..", "fixtures", "fake-agy");
 export const NO_AGY = { PIAYN_AGY: "/nonexistent/piayn-test-agy" } as const;
@@ -18,7 +19,7 @@ export function fakeAgyDir(hostHome: string): string {
 }
 /** The fake's calls so far: {argv, cwd, env (names only), home}. */
 export function fakeAgyCalls(hostHome: string): { argv: string[]; cwd: string; env: string[]; home: string }[] {
-  try { return readFileSync(join(hostHome, ".fake-agy", "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+  return jsonLines(join(hostHome, ".fake-agy", "log.jsonl"));
 }
 /** (Stage 9.5k) The fake's runs so far (not its lookups: models, agents, --version). */
 export const fakeAgyRuns = (hostHome: string) => fakeAgyCalls(hostHome).filter((x) => x.argv.includes("-p"));

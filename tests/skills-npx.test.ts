@@ -15,7 +15,7 @@ import { CLI_FILES, SKILLS_CLI_INTEGRITY, SKILLS_CLI_VERSION, findSkillsCli } fr
 import { NPX_LOCK_MAX, readNpxLock } from "../src/skills/npx-lock.ts";
 import { NpxError, cleanText, npxArgs, npxPaths, parseCheck, parseJsonOutput, parsePreview, prepareNpxHome, runNpx, type NpxCommand } from "../src/skills/npx-run.ts";
 import { parseNpxSource } from "../src/skills/npx-source.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
@@ -45,7 +45,7 @@ function setup(cfg: { mode?: string; outdated?: string[] } = {}) {
     CODEX_HOME: join(t, "codex"), CLAUDE_CONFIG_DIR: join(t, "claude"), SSH_AUTH_SOCK: join(t, "agent.sock"), HTTPS_PROXY: "http://127.0.0.1:9",
     NODE_OPTIONS: "--require /x.js", CI: "1", GIT_CONFIG_GLOBAL: join(t, "gitconfig"), HOME: join(t, "real-home"), npm_config_registry: "http://127.0.0.1:9",
   };
-  const runs = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  const runs = () => jsonLines(log);
   const p = npxPaths(home);
   const run = (cmd: NpxCommand, limits?: Record<string, number>) => runNpx(cmd, { piaynHome: home, runNonce: "nonce-test", env, ...(limits ? { limits } : {}) });
   return { t, home, cli, log, env, runs, p, run };

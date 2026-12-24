@@ -16,7 +16,7 @@ import { registerSkillManager, skillManager } from "../src/skills/managers.ts";
 import { createNpxSkills, folderRefused } from "../src/skills/npx.ts";
 import { RunMark } from "../src/run-mark.ts";
 import { readNpxLock } from "../src/skills/npx-lock.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, jsonLines, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { serverEnv, startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -42,7 +42,7 @@ function setup(cfg: Record<string, unknown> = {}) {
   copyFileSync(FAKE, cli);
   const setConfig = (c: Record<string, unknown>) => writeFileSync(join(cliDir, "fake-config.json"), JSON.stringify({ log, repos, ...c }));
   setConfig(cfg);
-  const runs = (): { argv: string[] }[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  const runs = (): { argv: string[] }[] => jsonLines(log);
   return { t, home, cli, log, runs, setConfig };
 }
 
