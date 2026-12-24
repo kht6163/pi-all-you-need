@@ -1,7 +1,7 @@
 // web_fetch's extraction (Stage 12.4g, D637; design §3.4, §3.5, §5): HTML → Markdown (src/webtools/html.ts, the worker
 // of src/webtools/extract.ts and its plain-text fallback), the kinds and charsets, "the body is empty" (needsRender's
 // rules, each with a page that is not), the parts (a code block cut in two), and the cache (TTL, LRU, repeated failures).
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { cleanEnv } from "./helpers/env.ts";
 import { htmlToMarkdown } from "../src/webtools/html.ts";
 import { contentKind, cutPart, decodeText, extractHtml, extractPdf, extractWorkers, needsRender, pageStats, plainTextOf } from "../src/webtools/extract.ts";
@@ -10,6 +10,16 @@ import { WebCache } from "../src/webtools/cache.ts";
 cleanEnv();
 const BASE = "https://docs.example.com/guide/start";
 const words = (n: number) => "Lorem ipsum dolor sit amet. ".repeat(n);
+
+/**
+ * `f` with a worker that never gets its message, so only the time limit can end the call. (Stage 13.2y) A limit of 0
+ * alone raced the warm worker: with the main thread held a moment after the message (a busy macOS CI runner) its answer
+ * came first, 60 times of 60 with a hold of 30 ms.
+ */
+async function unanswered<T>(f: () => Promise<T>): Promise<T> {
+  const post = spyOn(Worker.prototype, "postMessage").mockImplementation(() => {});
+  try { return await f(); } finally { post.mockRestore(); }
+}
 
 describe("web_fetch extraction (Stage 12.4g, D637)", () => {
   test("an article: heading, fenced code with its language, a GFM table, absolute links and images; scripts, script links and chrome dropped", () => {
@@ -45,7 +55,7 @@ describe("web_fetch extraction (Stage 12.4g, D637)", () => {
     expect(ok.plain).toBeUndefined();
     expect(ok.markdown).toContain("Lorem ipsum");
     expect(extractWorkers()).toBe(1);
-    const cut = await extractHtml(html, BASE, 0);
+    const cut = await unanswered(() => extractHtml(html, BASE, 0));
     expect(cut.plain).toBe(true);
     expect(cut.markdown).toStartWith("# T\nLorem ipsum");
     expect(extractWorkers()).toBe(0);
@@ -65,7 +75,7 @@ describe("web_fetch extraction (Stage 12.4g, D637)", () => {
     const scan = new Uint8Array(await Bun.file(`${import.meta.dir}/fixtures/webtools/scan-no-text.pdf`).arrayBuffer());
     expect(await extractPdf(scan)).toEqual({ failed: "no-text", pages: 2 });
     expect(await extractPdf(new TextEncoder().encode("%PDF-1.7 not really"))).toEqual({ failed: "broken", why: expect.stringContaining("Invalid PDF") });
-    expect(await extractPdf(pdf, 0)).toEqual({ failed: "timeout" });
+    expect(await unanswered(() => extractPdf(pdf, 0))).toEqual({ failed: "timeout" });
   });
 
   test("kinds and charsets: by Content-Type, else sniffed; the header's charset, then <meta charset>, then UTF-8", () => {
