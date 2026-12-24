@@ -18,8 +18,9 @@
  * the default) the answer of a subagent goes to the parent as its reports do (src/subagents.ts putReports: the same
  * courier, D343 widened), a team member's to its lead as a team answer (request id team:answer:<member>:f<id>; not
  * counted toward the relay limit: a person wrote it). A workflow node's (Stage 13.2d): the run's report says it was sent
- * while the node worked, and has the node's answer to it when it joined that work; otherwise (the node had ended, or it
- * waited in the queue until the node had answered) its own answer goes to the parent as a subagent's does.
+ * while the node worked, and has the node's answer to it when that is the answer the node's brief got; any other
+ * answer (a later run's: the node had ended, or it waited in a queue or a person's hold until then) and a failure go to
+ * the parent as a subagent's do (Stage 13.2u).
  *
  * Entry kind FEEDBACK_ENTRY_KIND: the message in the receiver (its model reads the text feedbackModelText makes; its
  * card shows what the person wrote), and a display-only card in the parent when the receiver is another session
@@ -32,7 +33,7 @@ import { unfence } from "./fence.ts";
 import { errLine, maskClip, maskExec } from "./mask.ts";
 import { modelFailure, REPORT_PREFIX, REPORT_TAG, whyUnanswered, type PendingReport } from "./subagents.ts";
 import { LEAD, MESSAGE_ENTRY_KIND, teamAnswerText } from "./teams.ts";
-import { nodeChildName, nodeLeft, noteNodeFeedback } from "./workflows.ts";
+import { briefAnswered, nodeChildName, nodeLeft, noteNodeFeedback } from "./workflows.ts";
 
 // (Stage 12.2e) the document, its types and helpers: src/feedback-doc.ts (named here as before)
 export { FEEDBACK_ANSWER, FEEDBACK_ENTRY_KIND, FEEDBACK_KEEP, FEEDBACK_OPEN, FEEDBACK_TEXT, FeedbackDoc, FeedbackGotDoc, feedbackCounts, feedbackModelText, feedbackOpen, noteFeedbackChanged, onFeedbackChanged, targetKind, targetName } from "./feedback-doc.ts";
@@ -93,7 +94,7 @@ export function createFeedback(deps: FeedbackDeps) {
     }
     if (withdrawn) return { state: "failed", why: "it went idle without taking it" };
     if (settled.reason === "aborted") return { state: "stopped" };
-    return { state: "failed", why: whyUnanswered(settled.reason, settled.detail) + (modelFailure(settled.reason, settled.detail) ? " (its model or provider failed)" : ""), ...(settled.entry !== undefined ? await taken(sessionId, Number(settled.entry), context) : {}) };
+    return { state: "failed", why: whyUnanswered(settled.reason, settled.detail) + (modelFailure(settled.reason, settled.detail) ? " (its model or provider failed)" : "") };
   };
   const errorOutcome = (e: any, signal: AbortSignal | undefined): Outcome => {
     if (signal?.aborted) throw e;
@@ -105,8 +106,9 @@ export function createFeedback(deps: FeedbackDeps) {
     const parentId = runtime.conversationId;
     const signal = signalOf(runtime, context);
     const item: FeedbackItem | undefined = ((await runtime.snapshot(FeedbackDoc, parentId, context).catch(() => undefined)) as FeedbackDocState | undefined)?.items.find((i) => i.id === input.feedback);
-    // (Stage 13.2d) a node's that joined its work (after a tool round): in the run's report already
-    const inReport = !!item?.noted && o.takenAfter !== undefined;
+    // (Stage 13.2u) a node's answered with its brief: in the run's report already
+    const inReport = !!item && "workflow" in item.target && item.noted !== false && o.entryId !== undefined
+      && await briefAnswered(deps.harness(), parentId, { run: item.target.workflow, node: item.target.node, sessionId: input.sessionId }, item.noted, o.entryId, context).catch((e) => { if (signal?.aborted) throw e; return false; });
     const tell = !!item?.tellParent && !inReport && (o.state === "answered" || o.state === "failed");
     const told = { ...(o.answer !== undefined ? { answer: o.answer } : {}), ...(o.why !== undefined ? { why: o.why } : {}) };
     // a member's answer to its lead first (a rerun of this phase sends it again under the same request id: once)
@@ -188,7 +190,7 @@ export function createFeedback(deps: FeedbackDeps) {
         await runtime.commit(async (tx: any) => {
           const it = (await tx.doc(FeedbackDoc, runtime.conversationId) as FeedbackDocState).items.find((i) => i.id === input.feedback);
           if (it?.tellParent && "workflow" in it.target) {
-            if (await noteNodeFeedback(tx, runtime.conversationId, { run: it.target.workflow, node: it.target.node, sessionId: input.sessionId })) it.noted = true;
+            it.noted = await noteNodeFeedback(tx, runtime.conversationId, { run: it.target.workflow, node: it.target.node, sessionId: input.sessionId });
           }
           return settleOn(input.requestId);
         }, context);

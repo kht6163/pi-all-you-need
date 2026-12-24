@@ -30,7 +30,7 @@
  */
 import { defineDoc, defineTask, LiveDoc, SubmissionSettled, type JsonObject } from "@earendil-works/pi-durable";
 import type { BgStopped } from "./background.ts";
-import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { BACKGROUND, followedOf, HeldSent, MessageGone, notifyFor, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FEEDBACK_OPEN, noteFeedbackChanged, type FeedbackAsk } from "./feedback-doc.ts";
@@ -562,17 +562,41 @@ export const nodeLeft = async (tx: any, parentId: any, at: { run: string; node: 
 
 /** A line its next report carries (what a person did to it). */
 const note = (run: WorkflowRun, line: string) => { run.notes = [...(run.notes ?? []), line].slice(-10); };
+/** The request id attempt `attempt` of a node gets its brief under (a person's feedback it runs again on: that one's). */
+const briefRequest = (parentId: unknown, run: string, node: string, attempt: number) => `workflow:${parentId}:${run}:${node}:${attempt}`;
+/**
+ * (Stage 13.2u) Whether entry `answer` of node `at`'s session is what a brief of the node got: that is the node's result,
+ * so its run's report has it. `brief`: the request id noted with the message (an old record has none: the attempts' own).
+ * A brief a person's Stop held or an Interrupt moved is followed to the request id it went out with. A run's messages
+ * settle in one commit, so the brief's settlement is there as soon as the feedback's is.
+ */
+export async function briefAnswered(harness: any, parentId: unknown, at: { run: string; node: string; sessionId: string }, brief: unknown, answer: number, context: any): Promise<boolean> {
+  const conv: any = await harness.conversation(Number(at.sessionId), context);
+  if (!conv) return false;
+  const doc: WorkflowsState | undefined = await harness.snapshot(WorkflowDoc, Number(parentId), context);
+  const attempts = own(own(doc?.runs, at.run)?.nodes, at.node)?.attempt ?? 0;
+  const keys = new Set([...(typeof brief === "string" ? [brief] : []), ...Array.from({ length: attempts }, (_, i) => briefRequest(parentId, at.run, at.node, i + 1))]);
+  return conv.commit(async (tx: any) => {
+    for (const key of keys) { // (a request id it moved to is added at the end: each looked at once)
+      const rec: any = await tx.submissionByRequest(conv.id, key);
+      if (rec?.status === "done" && Number(rec.answer) === answer) return true;
+      const f = rec?.status === "unanswered" ? followedOf(rec) : undefined;
+      if (f?.kind === "held" || f?.kind === "moved") keys.add(f.requestId);
+    }
+    return false;
+  }, context);
+}
 /**
  * (Stage 13.1p) A person's feedback to a node at work went into its session: the run's report says so (inside the
- * follower's commit after the send, src/feedback.ts). Stage 13.2d: whether it was noted; a node that has ended meanwhile, or
- * works in another session, is not said to have been at work.
+ * follower's commit after the send, src/feedback.ts). Stage 13.2d: a node that has ended meanwhile, or works in another
+ * session, is not said to have been at work (false); noted: the request id of the brief it works on (Stage 13.2u).
  */
-export const noteNodeFeedback = async (tx: any, parentId: any, at: { run: string; node: string; sessionId: string }): Promise<boolean> => {
+export const noteNodeFeedback = async (tx: any, parentId: any, at: { run: string; node: string; sessionId: string }): Promise<string | false> => {
   const run = own((await tx.doc(WorkflowDoc, parentId) as WorkflowsState).runs, at.run);
   const n = own(run?.nodes, at.node);
   if (!run || !n || n.sessionId !== at.sessionId || (n.state !== "running" && n.state !== "held")) return false;
   note(run, `node ${at.node} was sent the user's feedback while it worked`);
-  return true;
+  return n.feedback?.attempt === n.attempt ? n.feedback.mark : briefRequest(parentId, at.run, at.node, n.attempt);
 };
 
 /** The node task's input. */
@@ -948,7 +972,7 @@ export function createWorkflows(deps: WorkflowDeps) {
               const text = n.revive;
               delete n.revive;
               const fb = n.feedback?.attempt === n.attempt ? n.feedback : undefined;
-              const person = fb ? { requestId: fb.mark, feedback: { id: fb.id, entry: fb.entry ?? {} } } : { requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}` };
+              const person = fb ? { requestId: fb.mark, feedback: { id: fb.id, entry: fb.entry ?? {} } } : { requestId: briefRequest(parentId, rid, id, n.attempt) };
               if (fb) delete fb.entry;
               await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, deps: nd.dependsOn ?? [], ...person, ...more }, BACKGROUND(parentId));
               const rec = own(sa.agents, name);
@@ -978,7 +1002,7 @@ export function createWorkflows(deps: WorkflowDeps) {
             };
             // (Stage 12.0e, D613) the definition's common text first, the brief, the server's line
             const common = d.def.common ? `${d.def.common}\n\n` : "";
-            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${common}${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [], ...more }, BACKGROUND(parentId));
+            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${common}${nd.brief}\n\n${footer}`, requestId: briefRequest(parentId, rid, id, n.attempt), deps: nd.dependsOn ?? [], ...more }, BACKGROUND(parentId));
             started.push(name);
           }
           touched = started.length > 0 || reports.length > 0 || JSON.stringify(doc.runs) !== before;

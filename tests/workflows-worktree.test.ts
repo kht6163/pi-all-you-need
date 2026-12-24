@@ -239,6 +239,56 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
   }, 60_000);
 });
 
+describe("(Stage 13.2u) a feedback to a node at work, by whose answer took it", () => {
+  test("the brief's (after a tool round; an old record without the note's mark too): the run's report only; a later run's, a restart in between: told by itself, once", async () => {
+    const dir = join(tmp, "whose-answer");
+    mkdirSync(dir, { recursive: true });
+    const open = async (): Promise<any> => { const x: any = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true }); x.harness.resume(); return x; };
+    const shut = async (x: any) => { await x.harness.close(A.context).catch(() => {}); await x.codemode.close().catch(() => {}); };
+    const g1 = gate(dir, "joined"), g2 = gate(dir, "answering");
+    let agent = await open();
+    try {
+      let conv: any = await A.createSession(agent, { id: "p1", path: dir });
+      const st = async (id: unknown) => summarizedState(await agent.harness.conversation(Number(id), A.context));
+      const tell = async (w: unknown) => { const { id } = await A.sendMessage(conv, `STUB_TOOL:subagent ${JSON.stringify(w)}`) as any; await (await agent.harness.submission(Number(id), A.context)).wait(A.context); };
+      const snap = (doc: any) => agent.harness.snapshot(doc, conv.id, A.context) as Promise<any>;
+      const working = async (run: string, busy: (s: any) => unknown) => { const n = await poll(`${run} running`, async () => (await snap(WorkflowDoc)).runs[run].nodes.a, { ok: (x: any) => x.state === "running" }); await poll(`${run} at work`, async () => busy(await st(n.sessionId))); return String(n.sessionId); };
+      const item = async (text: string) => (await snap(FeedbackDoc))?.items.find((i: any) => i.text === text);
+      const say = async (run: string, text: string) => {
+        const r = await agent.workflows.send(conv, run, "a", { ask: { key: `wf:${run}:a`, text, when: "pause", tellParent: true, redo: false, requestId: text, mark: `fb-${text}` }, redo: false, steer: async (ask: any) => ({ ok: true, item: (await agent.feedback.start(conv, ask)).item }) });
+        expect(r.made.delivery).toBe("steer");
+        await poll(`${text} noted`, async () => (await snap(WorkflowDoc)).runs[run].notes?.length);
+      };
+      const told = async () => { const s = await st(conv.id); return s.busy ? [] : s.items.filter((x: any) => x.type === "subagent-report").map((x: any) => String(x.text)).join("\n\n").split("\n\n[").map((x: string) => x.replace(/^\[/, "")) as string[]; };
+      const about = (all: string[], text: string) => all.filter((x) => x.includes(" the user's feedback on node a of ") && x.includes(`The user wrote: "${text}"`)).length;
+      await tell(wf("guide"));
+      // it joins the brief's work after its tool call; its record as one from before 13.2d
+      await tell(wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${g1.cmd}`, writes: ["x/**"] }] }));
+      await working("wf1", (s) => tools(s).some((t: any) => t.status === "running"));
+      await say("wf1", "joined");
+      await conv.commit(async (tx: any) => { delete (await tx.doc(FeedbackDoc, conv.id)).items[0].noted; }, A.context);
+      g1.open();
+      expect((await poll("wf1's report", told, { ok: (x) => x.some((r) => r.startsWith("workflow wf1 completed")) })).find((r) => r.startsWith("workflow wf1 completed"))).toContain("(workflow wf1 node a): joined");
+      await poll("joined answered", async () => (await item("joined")).state === "answered");
+      // the agent's message, then the feedback, wait as the node writes its last answer; the message's run calls a tool
+      await tell(wf("start", { nodes: [{ id: "a", brief: g2.hold, writes: ["y/**"] }] }));
+      const kid = await working("wf2", (s) => s.busy);
+      await tell(wf("send", { run: "wf2", node: "a", message: "STUB_BASH:echo m" }));
+      await say("wf2", "later");
+      await shut(agent);
+      agent = await open();
+      conv = await agent.harness.conversation(conv.id, A.context);
+      g2.open();
+      const it = await poll("later answered", () => item("later"), { ok: (i: any) => i.state === "answered" });
+      expect(it.takenAfter).toBe("bash");
+      expect(it.answer.sessionId).toBe(kid);
+      const all = await poll("its answer told", told, { ok: (x) => about(x, "later") > 0 && x.some((r) => r.startsWith("workflow wf2 completed")) });
+      expect(all.find((r) => r.startsWith("workflow wf2 completed"))).not.toContain("later");
+      expect([about(all, "later"), about(all, "joined")]).toEqual([1, 0]);
+    } finally { g1.open(); g2.open(); await shut(agent); }
+  }, 60_000);
+});
+
 describe("worktree nodes over HTTP (Stage 12.0g, D615)", () => {
   test("worktree nodes with overlapping writes run at once, each in its own worktree from the folder's HEAD; results in the session folder; the node after is told the branch; the delete takes folder and branch", async () => {
     if (!Bun.which("git")) return;

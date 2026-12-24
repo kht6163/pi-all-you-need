@@ -46,8 +46,11 @@ export type FeedbackItem = {
   /** The follower task (none for a workflow node run again: its node task ends the item). */
   task?: number;
   takenAt?: number; takenAfter?: string;
-  /** (Stage 13.2d) A workflow node's: it went into the node's session while the node worked, and its run's report says so. */
-  noted?: true;
+  /**
+   * (Stage 13.2d) A workflow node's, once sent: false when the node had ended by then; else the run's report says it was
+   * sent, and (Stage 13.2u) this is the request id of the brief the node worked on. Before 13.2u: true, or not there.
+   */
+  noted?: string | boolean;
   answer?: { text: string; at: number; sessionId: string; entryId: number };
   /** Why it failed (one line). */
   why?: string;

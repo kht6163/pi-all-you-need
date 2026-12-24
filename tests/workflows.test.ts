@@ -437,6 +437,25 @@ describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
     expect(it.answer.text).toStartWith("stub reply: [piayn] The user's feedback on workflow wf1 node a, sent to you instead: rethink a");
   }, 90_000);
 
+  test("(Stage 13.2u) held by a person's Stop of the node at its tool call, sent later: its answer is told once, by itself", async () => {
+    const parent = await newSession(c);
+    const work = gate(folder(), "person-held");
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }] }));
+    const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
+    await until(a, (s) => s.items.some((x: any) => x.type === "tool" && x.status === "running"));
+    const r = await fb(parent, { node: "a", text: "and this" });
+    expect(r.status).toBe(202);
+    await until(parent, async () => (await items(parent))[0].state === "sent" && (await state(a)).items.some((x: any) => x.queued));
+    expect((await c.post(`/api/sessions/${a}/abort`, {})).status).toBe(200);
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    expect((await c.post(`/api/sessions/${a}/held`, { action: "send" })).j.sent).toBe(1);
+    const it = await ended(parent, r.j.id);
+    expect([it.state, it.takenAfter]).toEqual(["answered", "bash"]);
+    const st = await until(parent, (s) => { const n = s.items.filter((x: any) => x.type === "subagent-report" && String(x.text).startsWith("[subagent wf1-a answered the user's feedback on node a of workflow wf1")); return !s.busy && n.length && { n: n.length, runs: wfReports(s).length }; });
+    expect(st).toEqual({ n: 1, runs: 1 });
+    work.open();
+  }, 60_000);
+
   test("a to-do node handed to a node follows it (D614): its feedback runs that node again and reopens the step; cancelled before it starts, the feedback ends stopped", async () => {
     const parent = await newSession(c);
     await call(parent, wf("start", { nodes: [{ id: "w", brief: "write it", writes: ["scratch/**"] }] }));
