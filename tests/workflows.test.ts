@@ -800,6 +800,43 @@ describe("Stage 10.4g (D495): the scheduler sleeps between its passes; a node en
 });
 
 describe("a restart while a node works", () => {
+  // (Stage 13.1j) the node's session's own token limit is its send gate: the brief waits for it, the parent works on
+  test("(13.1j) a node cancelled while its brief waits for a send gate never starts, a restart in between too; a retry runs", async () => {
+    const h2 = join(tmp, "home-gated");
+    let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
+    try {
+      let c2 = client(s2.base);
+      const parent = await newSession(c2);
+      const step = async (args: unknown) => {
+        const n = (await stateOf(c2, parent)).items.length;
+        await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(args) });
+        await pollState(c2, parent, (s) => !s.busy && s.items.length > n && s.items.filter((x: any) => x.type === "tool").at(-1)?.status === "done", { ms: 20_000, what: "the call" });
+      };
+      const node = (s: any) => s.workflows?.find((r: any) => r.id === "wf1")?.nodes[0];
+      const ended = () => poll("no node task left", async () => (await tasksOf(c2, "piayn.workflow-node", parent)).length === 0, { ms: 20_000, every: 50 });
+      await step(wf("guide"));
+      await step(wf("start", { nodes: [{ id: "a", brief: "first", toolset: "read-only" }] }));
+      const one = (await pollState(c2, parent, (s) => node(s)?.state === "completed" && node(s), { ms: 20_000 })).sessionId;
+      const limit = async (n: number | null) => expect((await c2.post(`/api/sessions/${one}/spend`, { limit: n })).status).toBe(200);
+      const briefs = async () => (await stateOf(c2, one)).items.filter((x: any) => x.type === "subagent-message").length;
+      expect(await briefs()).toBe(1);
+      await limit(1);
+      await step(wf("send", { run: "wf1", node: "a", message: "more of it" }));
+      await pollState(c2, parent, (s) => node(s)?.state === "running", { ms: 20_000 });
+      expect((await c2.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {})).status).toBe(200);
+      await s2.stop();
+      s2 = await startServer({ home: h2, env: ENV });
+      c2 = client(s2.base);
+      await limit(null);
+      await ended();
+      expect([await briefs(), node(await stateOf(c2, parent)).state]).toEqual([1, "cancelled"]);
+      expect((await c2.post(`/api/sessions/${parent}/workflows/wf1/retry`, {})).status).toBe(200);
+      const two = await pollState(c2, parent, (s) => node(s)?.state === "completed" && node(s), { ms: 20_000 });
+      expect(two.sessionId).not.toBe(one);
+      await quiet(c2, parent);
+    } finally { await s2.stop(); }
+  }, 90_000);
+
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");
     // (its node works until the server is back: the gate opens after the restart)

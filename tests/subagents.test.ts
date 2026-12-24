@@ -287,6 +287,23 @@ describe("over HTTP (stub server)", () => {
     expect((await state(parent)).subagents[0].status).toBe("stopped");
   }, 60_000);
 
+  // (Stage 13.1j) the child's own token limit is its send gate: its messages wait, the parent works on
+  test("(13.1j) a message that waited for the child's send gate as the parent stopped it never goes; one sent after the stop does", async () => {
+    const parent = await newSession(c);
+    const child = await spawn(parent, "held-back", "the first work");
+    await until(parent, (s) => !s.busy && reports(s).length === 1);
+    const limit = async (n: number | null) => expect((await c.post(`/api/sessions/${child}/spend`, { limit: n })).status).toBe(200);
+    await limit(1);
+    expect((await call(parent, { action: "message", name: "held-back", message: "before the stop" })).status).toBe("done");
+    expect((await call(parent, { action: "stop", name: "held-back" })).status).toBe("done");
+    expect((await call(parent, { action: "message", name: "held-back", message: "after the stop" })).status).toBe("done");
+    await limit(null);
+    // both of its reporters told the parent: the one stopped, the other's answer
+    const st = await until(parent, (s) => { const t = reports(s).map((r: any) => String(r.text)).join("\n\n"); return !s.busy && t.includes("[subagent held-back was stopped") && t.split("[subagent held-back answered").length === 3 && s; }, 20_000);
+    expect(st).toBeTruthy();
+    expect((await state(child)).items.filter((x: any) => x.type === "subagent-message").map((x: any) => x.text)).toEqual(["the first work", "after the stop"]);
+  }, 60_000);
+
   test("(4.9i) list says what a child at work does; a message to it is queued, and list shows it", async () => {
     const parent = await newSession(c);
     const slow = await spawn(parent, "slow", `STUB_BASH:sleep 30.${TAG}`);

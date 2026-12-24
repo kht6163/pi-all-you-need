@@ -9,12 +9,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as A from "../src/agent.ts";
+import { taskGraphOnce } from "../src/durable-views.ts";
 import { compileWorkflow, nodeFingerprint, writesOverlap } from "../src/workflow-graph.ts";
-import { blockedWrite, dependsBranchesLine, nodeFooter, nodeLine, scheduleRuns, scratchWrite, workflowsView, worktreeLine, type WorkflowRun } from "../src/workflows.ts";
+import { blockedWrite, dependsBranchesLine, nodeFooter, nodeLine, scheduleRuns, scratchWrite, workflowsView, worktreeLine, WorkflowDoc, type WorkflowRun } from "../src/workflows.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
@@ -106,6 +110,40 @@ async function gitProject(name: string): Promise<[string, string]> {
 }
 const sessionIn = async (pid: string) => String((await c.post("/api/sessions", { projectId: pid })).j.id);
 const firstMessage = async (sid: string) => until(sid, (s) => s.items.find((x: any) => x.type === "subagent-message")?.text as string | undefined);
+
+describe("(Stage 13.1j) a node cancelled while its worktree is made", () => {
+  test("its brief never goes: nothing in its session, the node stays cancelled; a retry runs", async () => {
+    const dir = join(tmp, "in-process");
+    mkdirSync(dir, { recursive: true });
+    const making = Promise.withResolvers<string>(), go = Promise.withResolvers<void>();
+    const agent: any = await A.openAgent({
+      stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true,
+      workflowWorktree: {
+        check: async () => undefined, take: async () => undefined, tip: async () => undefined,
+        make: async (o) => { making.resolve(o.sessionId); await go.promise; return { path: dir, branch: `piayn/${o.sessionId}`, from: { head: "abc1234", changes: 0 } }; },
+      },
+    });
+    try {
+      agent.harness.resume();
+      const conv = await A.createSession(agent, { id: "p1", path: dir });
+      const say = async (w: unknown) => { const { id } = await A.sendMessage(conv, `STUB_TOOL:subagent ${JSON.stringify(w)}`); await (await agent.harness.submission(Number(id), A.context)).wait(A.context); };
+      await say(wf("guide"));
+      await say(wf("start", { nodes: [{ id: "a", brief: "do it", writes: ["src/**"], worktree: true }] }));
+      const sid = await making.promise;
+      const node = async () => ((await agent.harness.snapshot(WorkflowDoc, conv.id, A.context)) as any).runs.wf1.nodes.a;
+      const inputs = async (id: string) => (await summarizedState(await agent.harness.conversation(Number(id), A.context))).items.filter((x: any) => x.type === "subagent-message").length;
+      expect((await node()).state).toBe("running");
+      expect((await agent.workflows.cancel(conv, "wf1", undefined)).ok).toBe(true);
+      const tasks = async () => Object.values((await taskGraphOnce(agent.harness, A.context))?.tasks ?? {}).filter((t: any) => t?.kind === "piayn.workflow-node").length;
+      go.resolve();
+      await poll("the node's task ended", async () => (await tasks()) === 0);
+      expect([(await node()).state, await inputs(sid)]).toEqual(["cancelled", 0]);
+      expect((await agent.workflows.retry(conv, "wf1", undefined)).ok).toBe(true);
+      const n = await poll("the retry done", node, { ok: (x: any) => x.state === "completed" });
+      expect([n.attempt, n.sessionId === sid, await inputs(n.sessionId)]).toEqual([2, false, 1]);
+    } finally { go.resolve(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 60_000);
+});
 
 describe("worktree nodes over HTTP (Stage 12.0g, D615)", () => {
   test("worktree nodes with overlapping writes run at once, each in its own worktree from the folder's HEAD; results in the session folder; the node after is told the branch; the delete takes folder and branch", async () => {

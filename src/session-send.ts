@@ -2,6 +2,7 @@
 import { ConversationBusy, ConversationIdle, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { ARCHIFY_ID } from "./archify.ts";
 import { DESIGN_EXTENSION } from "./design/limits.ts";
+import { SendStale } from "./durable-wait.ts";
 import type { EffectiveCodeMode } from "./codemode.ts";
 import { maskAll, maskClip, maskExec } from "./mask.ts";
 import type { ModelRef } from "./provider.ts";
@@ -227,6 +228,11 @@ export type SendOptions = {
    * request id keeps the first one's.
    */
   notify?: { taskId: number; key: string };
+  /**
+   * (Stage 13.1j) Whether the message is still wanted, asked in the commit that would admit it (a send gate may have
+   * held it for long; not for a retry of an admitted request id): false throws SendStale and nothing is written.
+   */
+  still?: (tx: any) => Promise<boolean>;
 };
 export async function sendMessage(conv: any, text: string, o: SendOptions = {}) {
   let requestId = o.requestId;
@@ -314,6 +320,7 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
           if (v === "late") throw new ScheduleLate("its window is shut");
           if (v === "stale") throw new ScheduleStale("the schedule changed");
         }
+        if (!known && o.still && !(await o.still(tx))) throw new SendStale("the message is not wanted any more");
         // an Interrupt (how.interrupt, Stage 5.0a): an earlier POST's task that has not sent yet is waited for; a working
         // session gets a new one below (the queue leaves with it, so no cap)
         const receipt = interrupter && !known && requestId !== undefined ? await interrupter.receipt(tx, conv, requestId) : undefined;

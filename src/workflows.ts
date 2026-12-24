@@ -459,7 +459,7 @@ export type WorkflowDeps = {
    */
   stopBackground?: (id: string) => Promise<number>;
   /** src/subagents.ts SubagentDeps.send (`how.notify`, Stage 6.1o: the node task that follows it). */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify; still?: (tx: any) => Promise<boolean> }) => Promise<string | undefined>;
   /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf). */
   reportOf: (context: any, sessionId: string, s: Settled) => Promise<NodeOutcome>;
   /** A delivery's error as an outcome (src/subagents.ts errorReport). */
@@ -679,6 +679,8 @@ export function createWorkflows(deps: WorkflowDeps) {
   };
 
   // ---- the node task: one attempt of one node ----
+  /** Whether node `n` is still at work on the attempt `input` (not cancelled, retried or gone). */
+  const atWork = (n: WorkflowNode | undefined, input: NodeInput): n is WorkflowNode => !!n && n.attempt === input.attempt && n.sessionId === input.sessionId && (n.state === "running" || n.state === "held");
   /** Records an attempt's outcome and ends the task (nothing recorded when the attempt was replaced, the node is no longer
    * at work, or the parent is gone). */
   const record = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome & { why?: string }) => {
@@ -692,7 +694,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!meta.createdAt || meta.deletedAt) return terminal;
       const run = own(doc.runs, input.run);
       const n = run ? own(run.nodes, input.node) : undefined;
-      if (!run || !n || n.attempt !== input.attempt || n.sessionId !== input.sessionId || (n.state !== "running" && n.state !== "held")) return terminal;
+      if (!run || !atWork(n, input)) return terminal;
       n.state = o.status === "answered" ? "completed" : o.status === "stopped" ? "stopped" : "failed";
       n.endedAt = now;
       if (o.status === "answered") { n.output = maskClip(o.answer ?? "", MAX_OUTPUT, { ...ONE_LINE, exec: true }); delete n.error; }
@@ -824,7 +826,10 @@ export function createWorkflows(deps: WorkflowDeps) {
         let subId: string | undefined;
         // (Stage 12.2e) run again on a person's feedback: its message is the feedback's card in the node's session
         const entry = input.feedback ? { kind: FEEDBACK_ENTRY_KIND, data: input.feedback.entry } : { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } };
-        try { subId = await deps.send(input.sessionId, text, input.requestId, signal, entry, { notify: notifyFor(runtime, input.requestId) }); }
+        // (Stage 13.1j) cancelled while its worktree was made or a send gate held the brief: it does not go (SendStale; the
+        // outcome is not recorded, atWork)
+        const still = async (tx: any) => atWork(own(own((await tx.doc(WorkflowDoc, runtime.conversationId) as WorkflowsState).runs, input.run)?.nodes, input.node), input);
+        try { subId = await deps.send(input.sessionId, text, input.requestId, signal, entry, { notify: notifyFor(runtime, input.requestId), still }); }
         catch (e: any) { await made; return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
         await made;
         if (subId === undefined) return settle(runtime, context, input, { status: "stopped", why: "its session was deleted" }, place);

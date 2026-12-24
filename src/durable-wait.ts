@@ -30,6 +30,12 @@ import { onDocValue } from "./durable-views.ts";
 import { HeldDoc } from "./held.ts";
 import { maskExec } from "./mask.ts";
 
+/**
+ * (Stage 13.1j) Thrown in the commit that would admit a message whose sender no longer wants it (src/session-send.ts
+ * SendOptions.still): the commit rolls back, nothing is admitted.
+ */
+export class SendStale extends Error {}
+
 /** A durable task's checkpoint that ends it, completed with no result. */
 export const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 /** The options of a background task of conversation `conversationId` (it stops with that conversation). */

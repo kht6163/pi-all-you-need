@@ -41,7 +41,7 @@ import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } fr
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
 import { createCourier, takeBack } from "./courier.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
-import { answerText, BACKGROUND, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { answerText, BACKGROUND, notifyFor, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { heldCount } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { createWorkflows, WORKFLOW_CHILD_NAME, type NodeWorktreeDeps } from "./workflows.ts";
@@ -119,6 +119,8 @@ export type ChildRecord = {
    * made again for the same id (a restart before the send was marked), it is this one.
    */
   bgReport?: { key: string; task: number };
+  /** (Stage 13.1j) how many times its parent stopped it: a message made before the last stop does not go any more. */
+  stops?: number;
 };
 /** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
 export type SubagentsState = {
@@ -216,9 +218,10 @@ export type SubagentDeps = {
    * typed message's, send gates waited for), steered while it works; `entry`: the input's entry (the parent's reports).
    * The submission id, or undefined when the session is gone. Throws a refusal (queue_full, ...) with its code.
    * `how.whenBusy` (Stage 3.4v): "followUp" queues it after the work the session does now (a message's followUp).
-   * `how.notify` (Stage 6.1n, D343): the reporter that follows it (src/durable-wait.ts notifyFor).
+   * `how.notify` (Stage 6.1n, D343): the reporter that follows it (src/durable-wait.ts notifyFor). `how.still` (Stage
+   * 13.1j): asked in the commit that admits it; false: SendStale.
    */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { whenBusy?: "steer" | "followUp"; notify?: Notify }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { whenBusy?: "steer" | "followUp"; notify?: Notify; still?: (tx: any) => Promise<boolean> }) => Promise<string | undefined>;
   /** Stops session `id` (agent.ts stopSession: its transcript says "Stopped."). */
   stop: (id: string) => Promise<void>;
   /**
@@ -386,7 +389,8 @@ export function createSubagents(deps: SubagentDeps) {
   // SUBAGENT_MESSAGE_KIND; absent (a person's "@<agent>" before Stage 12.7a, a task made before it): a plain user message
   // (Stage 12.5k, D648) relay: it follows a relayed background task's message (src/features/background.ts tell, requestId
   // "background:<ids>", sent by the task's courier with its notify): it starts asleep on it ("settle"), `message` empty
-  type ReporterInput = { name: string; sessionId: string; message: string; requestId: string; followUp?: true; fromAgent?: true; relay?: true };
+  // (Stage 13.1j) stops: the child's record's count when the message was made (absent: 0)
+  type ReporterInput = { name: string; sessionId: string; message: string; requestId: string; followUp?: true; fromAgent?: true; relay?: true; stops?: number };
   // (Stage 5.0d, D263; after pi-pocket (MIT) e3aa23d1, eb847968) "follow": a person's Stop of the child held the message
   // (src/queue-hold.ts: key = its submission id there, request = the request id it goes out with when sent); the parent
   // was told at once, and the reporter waits until the held message leaves the held list: sent (its answer is reported
@@ -418,6 +422,7 @@ export function createSubagents(deps: SubagentDeps) {
   /** A reporter's error as a report (the harness closing throws on: the phase runs again after the restart). */
   const errorReport = (e: any, signal: AbortSignal | undefined): Report => {
     if (signal?.aborted) throw e;
+    if (e instanceof SendStale) return { status: "stopped" }; // (Stage 13.1j: stopped before it went)
     const code = typeof e?.code === "string" ? e.code : "";
     // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
     // (Stage 10.6m) a queue full behind an Ask card that waits for the person: said, so the lead's model does not retry blindly
@@ -494,12 +499,17 @@ export function createSubagents(deps: SubagentDeps) {
     phases: {
       // (Stage 6.1n) the message with this reporter's notify; then a sleep until it settles (no invocation, no watch)
       send: async (reporter, runtime, context) => {
-        const { name, sessionId, message, requestId, followUp, fromAgent } = reporter.input;
+        const { name, sessionId, message, requestId, followUp, fromAgent, stops } = reporter.input;
         const signal = signalOf(runtime, context);
         let subId: string | undefined;
+        // (Stage 13.1j) the parent stopped the child while a send gate held the message: it does not go
+        const still = async (tx: any) => {
+          const rec = own((await tx.doc(SubagentsDoc, runtime.conversationId) as SubagentsState).agents, name) as ChildRecord | undefined;
+          return rec?.sessionId !== sessionId || (rec.stops ?? 0) === (stops ?? 0);
+        };
         try {
           const entry = fromAgent ? { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: String(runtime.conversationId) } } : undefined;
-          subId = await deps.send(sessionId, message, requestId, signal, entry, { ...(followUp ? { whenBusy: "followUp" as const } : {}), notify: notifyFor(runtime, requestId) });
+          subId = await deps.send(sessionId, message, requestId, signal, entry, { ...(followUp ? { whenBusy: "followUp" as const } : {}), notify: notifyFor(runtime, requestId), still });
         } catch (e: any) { return finish(runtime, context, name, sessionId, errorReport(e, signal)); }
         if (subId === undefined) return finish(runtime, context, name, sessionId, { status: "stopped" }); // (the child was deleted)
         // (queued behind what a failed run left in an idle child: taken back now, as the old wait did at its start)
@@ -791,6 +801,11 @@ export function createSubagents(deps: SubagentDeps) {
       // (Stage 5.2i) a workflow's node goes through the workflow action: its result and its run follow it there
       if (rec!.workflow) return reply(`${name} is node ${rec!.workflow.node} of workflow ${rec!.workflow.run}: use the workflow action (op send to give it more, op cancel to stop it).`, true);
       if (action === "stop") {
+        // (Stage 13.1j) first: its messages that have not gone yet (a send gate holds them) do not go any more
+        await api.commit(async (tx: any) => {
+          const r = own((await tx.doc(SubagentsDoc, api.conversationId) as SubagentsState).agents, name) as ChildRecord | undefined;
+          if (r) r.stops = (r.stops ?? 0) + 1;
+        }, context);
         // (Stage 10.9g, D540) its background tasks before the abort: one that ended in between would start a run in it
         const jobs = await deps.stopBackground?.(rec!.sessionId).catch(() => 0) ?? 0;
         await deps.stop(rec!.sessionId);
@@ -829,7 +844,7 @@ export function createSubagents(deps: SubagentDeps) {
         const r = own(state.agents, name) as ChildRecord;
         r.asked = maskClip(message.trim(), 300, { exec: true });
         r.askedAt = Date.now();
-        await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId, ...(followUp ? { followUp: true as const } : {}), fromAgent: true as const }, BACKGROUND(api.conversationId));
+        await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId, ...(followUp ? { followUp: true as const } : {}), ...(r.stops ? { stops: r.stops } : {}), fromAgent: true as const }, BACKGROUND(api.conversationId));
       }, context);
       changed(parentId);
       if (atWork) return reply(`Queued for ${name}: it is at work and takes the message ${followUp ? "only when its current work ends; until then it works on what it had" : "at its next pause (after its current tool call, or when its work ends)"}. list shows what waits. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId, queued: true });

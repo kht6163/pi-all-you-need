@@ -1196,12 +1196,13 @@ export async function openAgent(opts: AgentOptions) {
   // `how` (Stage 3.3g, teams.ts): a team message queues as a follow-up (whenBusy) and waits for a send gate at most
   // `waitMs` (a tool call must not hang on a long command); subagents' reports and messages steer (a message with
   // followUp, Stage 3.4v, queues as a follow-up) and wait for it.
-  // `how.notify` (Stage 6.1m, D343): the reporter that follows the message (src/durable-wait.ts notifyFor)
-  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number; notify?: { taskId: number; key: string } } = {}): Promise<string | undefined> => {
+  // `how.notify` (Stage 6.1m, D343): the reporter that follows the message (src/durable-wait.ts notifyFor); `how.still`
+  // (Stage 13.1j): sendMessage's (a cancelled node's brief, a stopped child's message: SendStale)
+  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number; notify?: { taskId: number; key: string }; still?: (tx: any) => Promise<boolean> } = {}): Promise<string | undefined> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;
     // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
-    try { return (await sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: how.whenBusy ?? "steer", choose: chooseNext, entry, ...(how.notify ? { notify: how.notify } : {}) }), { signal, waitMs: how.waitMs })).id; }
+    try { return (await sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: how.whenBusy ?? "steer", choose: chooseNext, entry, ...(how.notify ? { notify: how.notify } : {}), ...(how.still ? { still: how.still } : {}) }), { signal, waitMs: how.waitMs })).id; }
     catch (e) { if (e instanceof SessionGone) return undefined; throw e; }
   };
   // the models a linked session may run on besides its session's own (Stage 3.4s, D111: src/linked-models.ts; the owner's
