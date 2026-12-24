@@ -86,7 +86,7 @@ function updater(root: string, o: Partial<UpdaterOptions> = {}) {
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }), ...o,
   });
   const rec: Rec = { steps: [], records: [] };
-  const apply = (tag: string) => u.apply(tag, { step: (s) => rec.steps.push(s), record: (r) => rec.records.push(r) });
+  const apply = (tag: string) => u.apply(tag, { step: (s) => rec.steps.push(s), record: (r) => { if (r) rec.records.push(r); else rec.records.length = 0; } });
   return { u, rec, apply, lines };
 }
 const refusal = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return { code: e.code, status: e.status, params: e.params }; } };
@@ -358,7 +358,13 @@ describe.skipIf(!have)("apply", () => {
     for (const restartNeeded of [false, true]) expect(await u.unfinished({ ...status(rec), restartNeeded })).toEqual({ what: "back", commands: [...git, install] });
     for (const c of git) gitIn(dir, c.split(" ").slice(1));
     expect([head(dir), version(dir), readFileSync(join(dir, START), "utf8"), readdirSync(join(dir, "only")), gitIn(dir, ["status", "--porcelain", "--untracked-files=no"])]).toEqual([from, "2026.1.1", gitIn(dir, ["show", `${from}:${START}`]), ["2026.1.1.txt"], ""]);
-    expect(await u.unfinished({ ...status(rec), restartNeeded: false })).toBeUndefined();
+    // (Stage 13.3e) seen as it was before: the person's own change to a file of the release is not that failure again
+    const seen: any[] = [];
+    expect(await u.unfinished({ ...status(rec), restartNeeded: false }, (l) => seen.push(l))).toBeUndefined();
+    expect(seen).toEqual([expect.objectContaining({ ok: false, rolledBack: true })]);
+    writeFileSync(join(dir, "notes.txt"), "mine\n");
+    expect(await u.unfinished({ restartNeeded: false, last: seen[0] })).toBeUndefined();
+    gitIn(dir, ["checkout", "-q", "--", "notes.txt"]);
   };
   const mine = (dir: string) => existsSync(join(dir, "mine.txt")) ? readFileSync(join(dir, "mine.txt"), "utf8") : gitIn(dir, ["show", "stash@{0}^3:mine.txt"]);
   const at = (how: string) => { const dir = checkout(); if (how === "detached") gitIn(dir, ["checkout", "-q", "--detach", "v2026.1.1"]); return dir; };
@@ -382,7 +388,7 @@ describe.skipIf(!have)("apply", () => {
     const { u, apply, rec } = updater(dir);
     chmodSync(src, 0o555);
     try { expect(await refusal(apply("v2026.1.3"))).toMatchObject({ code: "update_move", status: 500, params: { rolledBack: false } }); } finally { chmodSync(src, 0o755); }
-    expect([head(dir), version(dir), rec.records.map((r) => [r.code, r.rolledBack])]).toEqual([commitOf["2026.1.1"]!, "2026.1.3", [["update_move", false]]]);
+    expect([head(dir), version(dir), rec.records.map((r) => [r.code, r.rolledBack])]).toEqual([commitOf["2026.1.1"]!, "2026.1.3", [["update_unchecked", undefined], ["update_move", false]]]);
     await goBack(dir, u, rec, ["git stash -u"]);
     expect(mine(dir)).toBe("my file\n");
     await apply("v2026.1.2");
@@ -416,7 +422,23 @@ describe.skipIf(!have)("apply", () => {
     writeFileSync(join(bin, "done"), "");
     const { u, apply, rec } = updater(dir, o);
     expect(await refusal(apply("v2026.1.2"))).toMatchObject({ code: "update_move", params: { rolledBack: true } });
-    expect([head(dir), version(dir), ensured, rec.records.map((r) => [r.code, r.rolledBack]), await u.unfinished(status(rec))]).toEqual([commitOf["2026.1.1"]!, "2026.1.1", 1, [["update_move", true]], undefined]);
+    expect([head(dir), version(dir), ensured, rec.records.map((r) => [r.code, r.rolledBack]), await u.unfinished(status(rec))]).toEqual([commitOf["2026.1.1"]!, "2026.1.1", 1, [["update_unchecked", undefined], ["update_move", true]], undefined]);
+  });
+
+  test("(Stage 13.3e) the server died while it rolled back, package.json still the new one: said though this server started with it; a clean one is not, nor a later change of the person's", async () => {
+    const dir = at("main"), from = commitOf["2026.1.1"]!;
+    const { u, apply, rec } = updater(dir);
+    await apply("v2026.1.2");
+    const st = { restartNeeded: false, last: { at: 1, ...rec.records[0] } };
+    expect(st.last).toMatchObject({ pending: true, code: "update_unchecked" });
+    writeFileSync(join(dir, "notes.txt"), "release 2026.1.1\n"); // (git writes notes.txt before package.json)
+    expect(await u.unfinished(st)).toEqual({ what: "back", commands: ["git stash", `git reset --keep ${from}`, "bun install --frozen-lockfile"] });
+    gitIn(dir, ["checkout", "-q", "--", "notes.txt"]);
+    const seen: any[] = [];
+    expect(await u.unfinished(st, (l) => seen.push(l))).toBeUndefined();
+    expect(seen).toEqual([{ at: 1, ok: false, code: "update_unchecked", from: st.last.from, to: st.last.to }]);
+    writeFileSync(join(dir, "notes.txt"), "mine\n");
+    expect(await u.unfinished({ ...st, last: seen[0] })).toBeUndefined();
   });
 
   test("rolled back, the old dependencies not (ensureDeps fails or throws): depsRestored false in the record and the answer; `bun install` by hand until they are there", async () => {
@@ -526,13 +548,20 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
     expect(g.j).toMatchObject({ available: true, disk: { version: "2026.1.1" }, latest: { tag: "v2026.1.2" }, apply: { ok: true, how: "branch" }, supervised: false });
     expect(await c.post("/api/update/apply", { tag: "v2026.1.1" })).toMatchObject({ status: 409, j: { code: "update_stale", params: { latest: "v2026.1.2" } } });
     expect(await c.post("/api/update/apply", { tag: 7 })).toMatchObject({ status: 400, j: { code: "update_bad_body" } });
+    // (Stage 13.3e) a move git refuses, nothing changed: no record of it
+    const lock = join(okDir, ".git", "index.lock"), kept = () => JSON.parse(readFileSync(join(tmp, "h-ok", "data", "update.json"), "utf8")).last;
+    writeFileSync(lock, "");
+    expect(await c.post("/api/update/apply", { tag: "v2026.1.2" })).toMatchObject({ status: 500, j: { code: "update_move" } });
+    const same = (await c.get("/api/update")).j;
+    expect([same.last, same.unfinished, kept(), head(okDir), existsSync(lock)]).toEqual([undefined, undefined, undefined, commitOf["2026.1.1"], true]);
+    rmSync(lock);
     const r = await c.post("/api/update/apply", { tag: "v2026.1.2" });
     expect([r.status, r.j]).toEqual([200, { ok: true, from: { sha: commitOf["2026.1.1"], version: "2026.1.1", branch: "main" }, to: { sha: commitOf["2026.1.2"], tag: "v2026.1.2" }, installed: false, restart: "manual" }]);
     expect(head(okDir)).toBe(commitOf["2026.1.2"]);
     const after = (await c.get("/api/update")).j;
     expect(after).toMatchObject({ available: false, restartNeeded: true, disk: { version: "2026.1.2" }, last: { ok: true, to: { tag: "v2026.1.2" }, restart: "manual" } });
     expect(after.applying).toBeUndefined();
-    expect(JSON.parse(readFileSync(join(tmp, "h-ok", "data", "update.json"), "utf8")).last.to.sha).toBe(commitOf["2026.1.2"]);
+    expect(kept().to.sha).toBe(commitOf["2026.1.2"]);
     expect(await c.post("/api/update/apply", { tag: "v2026.1.2" })).toMatchObject({ status: 409, j: { code: "update_none" } });
   });
 
@@ -552,9 +581,51 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
     writeFileSync(join(badDir, ".git", "test-lock"), "");
     expect(await c.post("/api/update/apply", { tag: "v2026.1.3" })).toMatchObject({ status: 409, j: { code: "update_check_failed", params: { rolledBack: false } } });
     const unfinished = { what: "back", commands: [`git reset --keep ${commitOf["2026.1.1"]}`, "bun install --frozen-lockfile"] };
-    expect((await c.get("/api/update")).j).toMatchObject({ restartNeeded: true, last: { rolledBack: false }, unfinished });
+    expect((await c.get("/api/update")).j).toMatchObject({ restartNeeded: true, last: { rolledBack: false }, unfinished: { ...unfinished, lock: ".git/index.lock" } });
     expect((await c.post("/api/update", { auto: true })).j.status).toMatchObject({ unfinished });
   });
+
+  test("(Stage 13.3e) the server and its git are killed while git writes the files: the next start says so, and the lock file git left, which stays; put right by hand, it is not said again", async () => {
+    const dir = checkout(), home = join(tmp, "h-dies"), slow = join(dir, ".git", "slow"), lock = join(dir, ".git", "index.lock");
+    // a filter that hangs on the file after package.json, and names its git
+    put(dir, ".git/info/attributes", "src/start-check.ts filter=slow\n");
+    gitIn(dir, ["config", "filter.slow.smudge", `cat; test ! -e "${slow}" || { echo $PPID > "${slow}"; sleep 60; }`]);
+    writeFileSync(slow, "");
+    const start = () => startServer({ home, env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh2.port}/piayn-test/piayn`, PIAYN_UPDATE_ROOT: dir } });
+    let s = await start();
+    try {
+      let c = client(s.base);
+      expect((await c.post("/api/update/check", {})).status).toBe(200);
+      const cut = c.post("/api/update/apply", { tag: "v2026.1.3" }).catch(() => {});
+      const git = await poll("git at the file after package.json", () => Number(readFileSync(slow, "utf8")));
+      process.kill(s.pid, "SIGKILL");
+      try { process.kill(-git, "SIGKILL"); } catch {} // (or the lifeline was first)
+      await cut;
+      await s.stop();
+      rmSync(slow);
+      s = await start();
+      c = client(s.base);
+      const get = async () => (await c.get("/api/update")).j;
+      const commands = ["git stash -u", "bun install --frozen-lockfile"];
+      const st = await get();
+      expect([head(dir), st.disk.version, st.restartNeeded, st.last?.pending, st.unfinished]).toEqual([commitOf["2026.1.1"], "2026.1.3", false, true, { what: "back", lock: ".git/index.lock", commands }]);
+      expect(existsSync(lock)).toBe(true);
+      expect(() => gitIn(dir, ["stash", "-u"])).toThrow("index.lock");
+      rmSync(lock); // (by hand, as the page says)
+      expect((await get()).unfinished).toEqual({ what: "back", commands });
+      gitIn(dir, ["stash", "-u"]);
+      expect(gitIn(dir, ["status", "--porcelain"])).toBe("");
+      // seen as it was before at the next start already (no page asked): then a change of the person's is not that failure
+      await s.stop();
+      s = await start();
+      c = client(s.base);
+      const kept = () => JSON.parse(readFileSync(join(home, "data", "update.json"), "utf8")).last;
+      await poll("the record settled", () => !kept().pending);
+      expect(kept()).toEqual({ at: st.last.at, ok: false, code: "update_unchecked", rolledBack: true, from: st.last.from, to: st.last.to, restart: "manual" });
+      writeFileSync(join(dir, "notes.txt"), "mine\n");
+      expect((await get()).unfinished).toBeUndefined();
+    } finally { await s.stop(); }
+  }, 60_000);
 
   test("a stub server without PIAYN_UPDATE_ROOT: 409 update_off, and the worktree the tests run from is where it was", async () => {
     const c = client(none.base);

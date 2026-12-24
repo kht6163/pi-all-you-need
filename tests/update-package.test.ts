@@ -378,6 +378,18 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     const err = await new Response(p.stderr).text();
     expect([await p.exited, versionIn(g.root), err.includes("error")]).toEqual([0, "2026.1.1", false]);
     expect(await u.unfinished({ restartNeeded: false, last })).toBeUndefined();
+    // (Stage 13.3e) the server died while bun put the new version there, or the one before again: bun writes the folder,
+    // then G's manifest (what a bun 1.4.3 killed among the files left) — said though this server started with it
+    const cut = { at: 1, ...rec.records[0] };
+    expect(cut).toMatchObject({ pending: true, code: "update_installing", from: { spec: "^2026.1.1" } });
+    const left = (folder: string, manifest: string) => {
+      writeFileSync(join(g.root, "package.json"), JSON.stringify({ name: NAME, version: folder }));
+      writeFileSync(join(g.G, "package.json"), JSON.stringify({ dependencies: { [NAME]: manifest } }));
+      return u.unfinished({ restartNeeded: false, last: cut });
+    };
+    expect([await left("2026.1.3", "^2026.1.1"), await left("2026.1.1", "2026.1.3")]).toEqual([{ what: "back", commands }, { what: "back", commands }]);
+    // not touched yet, all of it there, installed again by hand
+    expect([await left("2026.1.1", "^2026.1.1"), await left("2026.1.3", "2026.1.3"), await left("2026.1.1", "2026.1.1")]).toEqual([undefined, undefined, undefined]);
   }, 30_000);
 
   test("refused before any install: no provenance (409), not on npm (409), an install's gate that blocks it (500 update_install, nothing changed)", async () => {

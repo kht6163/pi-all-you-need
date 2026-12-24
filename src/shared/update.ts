@@ -25,13 +25,14 @@ export type UpdateApply = { ok: true; how: "branch" | "detached" } | { ok: true;
 /** (D551) "install": a package install's `bun add -g` (it has verify, install, deps, check; a checkout fetch, verify, move, deps, check). */
 export type UpdateStep = "fetch" | "verify" | "move" | "install" | "deps" | "check";
 /**
- * (D549) The last [Update] this home made (data/update.json). (Stage 10.9w, SR13 O1) Written once the checkout moved,
- * before its check, as {ok: false, pending: true, code: "update_unchecked"}, then replaced by the result ({ok: true} or
+ * (D549) The last [Update] this home made (data/update.json). (Stage 10.9w, SR13 O1; Stage 13.3e: before the checkout
+ * moves, taken back when nothing moved) Written before its check, as {ok: false, pending: true, code: "update_unchecked"}, then replaced by the result ({ok: true} or
  * update_check_failed with rolledBack): `pending` while no [Update] is under way (`applying` absent) means the server
  * ended in the middle — the checkout may be at `to` unchecked (back by hand: `git reset --keep <from.sha>`).
  * (D551) A package install's has `spec` (G's spec of piayn before; the one installed) instead of the commits.
  * (Stage 13.2f) depsRestored false: rolled back, but the old bun.lock's packages could not be installed again. `back`:
  * the spec that installs a package's version before (from.spec may be a range). A record from before has neither.
+ * (Stage 13.3e) Once the disk was seen as it was before, by hand too, `rolledBack` is true and `pending` gone.
  */
 export type UpdateLast = {
   at: number; ok: boolean; code?: string; pending?: true;
@@ -43,8 +44,9 @@ export type UpdateLast = {
  * (Stage 13.2f) What the last [Update] left on disk that a restart may not come up with, as the disk is now: "back" (the
  * new version is there and was not rolled back) or "deps" (rolled back, the packages are not the old bun.lock's).
  * `commands`: what to run by hand (a checkout's in piayn's folder), absent when none is known to be right.
+ * (Stage 13.3e) `lock`: git's index.lock is there (its path, from piayn's folder), so the commands are refused until it is gone.
  */
-export type UpdateUnfinished = { what: "back" | "deps"; commands?: string[] };
+export type UpdateUnfinished = { what: "back" | "deps"; lock?: string; commands?: string[] };
 
 export type UpdateStatus = {
   /** The repository releases are looked up in ("owner/name"), or "off" (PIAYN_UPDATE_SOURCE=off, a stub server without one, a refused value). */

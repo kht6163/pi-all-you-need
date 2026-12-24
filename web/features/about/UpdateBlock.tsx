@@ -84,6 +84,7 @@ export function UpdateBlock() {
   const canApply = st.available && !!st.latest && !st.restartNeeded && (!!a?.ok || !!step);
   const refused = a && !a.ok && !step ? a : undefined;
   const hand = (step ? undefined : st.unfinished?.commands) ?? cmds ?? strings(refused?.params?.commands);
+  const lock = step ? undefined : st.unfinished?.lock;
   const link = st.latest && RELEASE_URL.test(st.latest.url) && (refused?.code === "update_not_git" || refused?.code === "update_no_git") ? st.latest.url : "";
   const failedLate = st.lastError && st.checkedAt && st.lastError.at > st.checkedAt ? st.lastError : undefined;
   const line: Msg = msg
@@ -185,7 +186,7 @@ export function UpdateBlock() {
       </div>
       <DrainNotice kind="update" />
       <MsgLine id="sg-update-msg" msg={line ? { text: line.text(), kind: line.kind } : null} />
-      {hand ? <p className="field-hint sg-update-hint">{t(hand.some((c) => /^bun \w+ -g /.test(c)) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
+      {hand ? <p className="field-hint sg-update-hint">{lock ? `${t("update.lockLeft", { path: lock })} ` : ""}{t(hand.some((c) => /^bun \w+ -g /.test(c)) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
       <pre id="sg-update-commands" className="term sg-update-pre" hidden={!hand}>{hand ? hand.join("\n") : ""}</pre>
       <pre id="sg-update-detail" className="term sg-update-pre" hidden={!detail}>{detail}</pre>
       {st.releases.length ? (

@@ -376,12 +376,16 @@ export async function rollBackPackage(o: PackageApplyOptions, bunInstall: string
 /**
  * (Stage 13.2f) What the last [Update] of a package left (src/shared/update.ts UpdateUnfinished), as the disk is now.
  * restartNeeded: another version than this server started with (one it started with does start).
+ * (Stage 13.3e) `cut`: the server died while bun wrote the folder (its package.json comes first, G's manifest last: a
+ * bun killed there leaves the one of the new version, some of its files, the other of the version before; a roll back
+ * the other way round). Such a folder is not whole even when this server came up with it. An install since ends it.
  */
 export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded: boolean): UpdateUnfinished | undefined {
   if (last.ok || (last.rolledBack !== false && !last.pending)) return undefined;
   const have = pkgVersion(root), was = last.from.version;
   // (another version than either: someone installed it since — unless that is what the install gave)
-  const bad = have === was ? !checkPackageDeps(root).ok : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version");
+  const cut = !!last.pending && manifestSpec(join(root, "..", "..")) === (have === was ? manifestSpecOf(last.to.spec ?? "") : last.from.spec);
+  const bad = cut || (have === was ? !checkPackageDeps(root).ok : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version"));
   if (!bad) return undefined;
   const to = last.to.spec ?? "";
   // (a record from before Stage 13.2f names no `back`: the version before, from where the new one came)

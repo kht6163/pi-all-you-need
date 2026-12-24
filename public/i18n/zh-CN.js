@@ -5044,6 +5044,7 @@
     "update.rolledBack": "已恢复到原来的版本。",
     "update.notBack": "更新失败，也未能恢复到原来的版本。现在重启，服务器可能无法启动。恢复之前请不要重启",
     "update.depsNotBack": "更新失败，已恢复到原来的版本，但未能恢复依赖。现在重启，服务器可能无法启动。安装依赖之前请不要重启",
+    "update.lockLeft": "git 的锁文件（{path}）还在，下面的 git 命令会被拒绝。请先确认 piayn 文件夹中没有正在运行的 git，再删除该文件。",
     "update.commandsHint": "如需手动操作，在 piayn 文件夹中运行：",
     "update.commandsHintPackage": "如需手动操作，在终端中运行：",
     "update.err.off": "此服务器不自行更新",

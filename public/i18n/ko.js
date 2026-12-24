@@ -5071,6 +5071,7 @@
     "update.rolledBack": "원래 버전으로 되돌렸어요.",
     "update.notBack": "업데이트에 실패했고 원래 버전으로 되돌리지도 못했어요. 지금 다시 시작하면 서버가 뜨지 않을 수 있어요. 되돌리기 전에는 다시 시작하지 마세요",
     "update.depsNotBack": "업데이트에 실패해 원래 버전으로 되돌렸지만 의존성은 복구하지 못했어요. 지금 다시 시작하면 서버가 뜨지 않을 수 있어요. 의존성을 설치하기 전에는 다시 시작하지 마세요",
+    "update.lockLeft": "git의 잠금 파일({path})이 남아 있어 아래 git 명령이 거절돼요. piayn 폴더에서 실행 중인 git이 없는지 확인하고 먼저 그 파일을 지우세요.",
     "update.commandsHint": "직접 하려면 piayn 폴더에서:",
     "update.commandsHintPackage": "직접 하려면 터미널에서:",
     "update.err.off": "이 서버는 업데이트하지 않아요",

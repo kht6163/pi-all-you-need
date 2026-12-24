@@ -5048,6 +5048,7 @@
     "update.rolledBack": "Went back to the previous version.",
     "update.notBack": "The update failed and the previous version could not be put back. If you restart now, the server may not start. Do not restart it until the previous version is back",
     "update.depsNotBack": "The update failed. The previous version is back, but its dependencies could not be restored. If you restart now, the server may not start. Do not restart it until they are installed",
+    "update.lockLeft": "git's lock file ({path}) is still there, so the git commands below are refused. Make sure no git is running in the piayn folder, then delete that file first.",
     "update.commandsHint": "To do it yourself, in the piayn folder:",
     "update.commandsHintPackage": "To do it yourself, in a terminal:",
     "update.err.off": "This server does not update itself",

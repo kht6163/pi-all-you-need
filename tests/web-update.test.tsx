@@ -219,6 +219,10 @@ describe("Stage 10.9o: the update block (web/features/about)", () => {
       expect([text("sg-update-status"), text("sg-update-commands"), shown("sg-update-commands"), document.querySelector(".sg-update-hint")?.textContent]).toEqual([t(line), commands.join("\n"), commands.length > 0, hint && t(hint)]);
       r.unmount();
     }
+    // (Stage 13.3e) git's lock file: said before the commands it refuses
+    const r = await block(stuck({ what: "back", lock: ".git/index.lock", commands: [back, deps] }));
+    expect([document.querySelector(".sg-update-hint")?.textContent, text("sg-update-commands")]).toEqual([`${t("update.lockLeft", { path: ".git/index.lock" })} ${t("update.commandsHint")}`, `${back}\n${deps}`]);
+    r.unmount();
     await block(AVAIL(), { "POST /api/update/apply": () => { answers["GET /api/update"] = stuck({ what: "back", commands: [back, deps] }); return apiErr("update_check_failed", "no", { stage: "start", detail: "", rolledBack: false }); } });
     act(() => ($("sg-update-apply") as HTMLButtonElement).click());
     await W.waitFor(() => expect(text("sg-update-status")).toBe(t("update.notBack")));

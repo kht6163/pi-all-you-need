@@ -4,8 +4,8 @@
  * peer, Origin, 415 and auth checks.
  *   GET  /api/update        the status (src/shared/update.ts UpdateStatus); while a newer release is out, `apply`: whether
  *                           [Update] can move this checkout or why not (no network, at most every 10 s); (Stage 13.2f)
- *                           `unfinished`: the last [Update] failed and could not put the version or packages before back
- *                           (in the two POSTs' status too)
+ *                           `unfinished`: the last [Update] failed and could not put the version or packages before back,
+ *                           or the server died in the middle of it (in the two POSTs' status too)
  *   POST /api/update        {auto: boolean} -> {ok, status}: the daily check's switch, kept in data/update.json; another
  *                           body: 400 update_bad_body
  *   POST /api/update/check  -> {ok, status}; 409 update_off (this server checks nothing: PIAYN_UPDATE_SOURCE) or
@@ -75,9 +75,15 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
     return v;
   };
   const withUnfinished = async (s: UpdateStatus): Promise<UpdateStatus> => {
-    const unfinished = await updater?.unfinished(s);
+    const unfinished = await updater?.unfinished(s, (last) => {
+      // (never over the record of an [Update] that began meanwhile)
+      const is = update.status();
+      if (!is.applying && is.last?.at === last.at) update.setLast(last);
+    });
     return unfinished ? { ...s, unfinished } : s;
   };
+  // (Stage 13.3e) one that left nothing is settled at the start, before a person changes the checkout's files
+  void withUnfinished(update.status()).catch(() => {});
   route("/api/update", {}, async ({ req, smallJson, peer }) => {
     if (req.method === "POST") {
       const { body, error } = await smallJson(256);
@@ -117,9 +123,10 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
       if (req) srv?.timeout(req, 0); // a fetch and an install can take minutes
       cached = undefined;
       log(`update: ${tag} requested from the web UI${how}${peer ? ` (peer ${peer})` : ""}`);
+      const before = update.status().last;
       const done = await updater!.apply(tag, {
         step: (st) => update.setApplying(st),
-        record: (r) => update.setLast({ at: now(), ...r, restart: supervised ? "auto" : "manual" }),
+        record: (r) => update.setLast(r ? { at: now(), ...r, restart: supervised ? "auto" : "manual" } : before),
       });
       const restartHow = supervised ? "auto" : "manual";
       log(`update: ${tag} applied${done.installed ? " (dependencies installed)" : ""}; ${supervised ? `restarting${service ? " (the whole service)" : ""}` : "restart the server by hand to run it"}`);

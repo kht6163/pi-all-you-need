@@ -280,7 +280,7 @@ export type UpdateBook = {
   /** (D549) An [Update]'s step (undefined: none under way): in the status and the SSE event; a check meanwhile is 409 update_busy. */
   setApplying(step: UpdateStep | undefined): void;
   /** (D549) The last [Update]'s result, kept in data/update.json. */
-  setLast(last: UpdateLast): void;
+  setLast(last: UpdateLast | undefined): void;
   /** (D549) The checkout's package.json is read again at the next status (after a move). */
   refreshDisk(): void;
   /** Resolves once no check is under way (an apply waits for one to land, and judges by its result). */

@@ -19,14 +19,16 @@
  * - verify: the tag's id against GitHub's API (GET <api>/git/ref/tags/<tag>: what the checkout's own .git/config —
  *   url.insteadOf, http.proxy — could have swapped is caught; an accident guard, not a boundary: whoever writes that
  *   config writes src/ as well), the tagged commit's package.json version = the tag's, HEAD an ancestor of it.
- * - move: `main` fast-forwarded (merge --ff-only), or a new detached checkout of the tag; the result written first
+ * - move: `main` fast-forwarded (merge --ff-only), or a new detached checkout of the tag; written down first
  *   (data/update.json `last`; Stage 10.9w, SR13 O1: as {ok: false, pending: true, code: "update_unchecked"} until the
- *   check is over — a server that died meanwhile leaves it so), then src/deps.ts prepareRestart (D454: bun install when bun.lock differs, the code on
+ *   check is over; Stage 13.3e: from before the git starts — a server that died meanwhile leaves it so, and unfinished()
+ *   says at the next start what the disk is then), then src/deps.ts prepareRestart (D454: bun install when bun.lock differs, the code on
  *   disk loads). It failing: back to the commit before (reset --keep / checkout --detach), the dependencies checked
  *   again; nothing on disk that would not start. (Stage 13.2f) Either of these failing too is in `last` and the answer
  *   (rolledBack false, depsRestored false), and unfinished() gives GET /api/update what to run by hand.
  *   (Stage 13.2q) A move that failed: HEAD at the release all the same: undone as after a failed check; files changed
- *   with HEAD at the old commit: recorded (update_move, rolledBack false), unfinished() says it; else only refused.
+ *   with HEAD at the old commit: recorded (update_move, rolledBack false), unfinished() says it; else only refused
+ *   (Stage 13.3e: the record from before the move taken back).
  * Every git: the server's git found in PATH's absolute entries, GIT_SAFE_ARGS (no fsmonitor, no hooks, no pager or
  * colour), a made environment (no global or system config: a public repository needs no credentials, and the owner's
  * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables; (Stage
@@ -56,7 +58,7 @@ import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
 import { pkgVersion } from "./version.ts";
 import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, unfinishedPackage, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
-import type { UpdateApply, UpdateStatus, UpdateStep, UpdateUnfinished } from "./shared/update.ts";
+import type { UpdateApply, UpdateLast, UpdateStatus, UpdateStep, UpdateUnfinished } from "./shared/update.ts";
 
 /** A read's time limit (rev-parse, status, cat-file, ...). */
 export const UPDATE_GIT_MS = 10_000;
@@ -350,11 +352,12 @@ export function createUpdater(o: UpdaterOptions) {
   }
 
   /**
-   * Moves the checkout to `tag` (see the head of this file). step(): each step as it starts; record(): the move's
-   * result, written before the check runs. ApplyError on a refusal (409), a fetch or verify failure (502), a failed move
-   * (500), a failed check (409 update_check_failed {stage, detail, rolledBack}).
+   * Moves the checkout to `tag` (see the head of this file). step(): each step as it starts; record(): the update as far
+   * as it is, written before the move and after the check (undefined: nothing was changed, the record is taken back).
+   * ApplyError on a refusal (409), a fetch or verify failure (502), a failed move (500), a failed check (409
+   * update_check_failed {stage, detail, rolledBack}).
    */
-  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: GitRecord | PackageRecord) => void }): Promise<ApplyDone> {
+  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: GitRecord | PackageRecord | undefined) => void }): Promise<ApplyDone> {
     if (!RELEASE_TAG.test(tag)) throw refused("update_stale");
     // (D551) a bun global package: reinstalled at the release (src/update-package.ts)
     const kind = installKind(o.root);
@@ -395,10 +398,11 @@ export function createUpdater(o: UpdaterOptions) {
     if (anc.code !== 0) throw refused("update_not_ff", { shallow: pre.shallow, commands: handCommands(tag, { shallow: pre.shallow }) });
     // move
     hooks.step("move");
+    const to = { sha: t, tag };
+    hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // (the server may end in the middle) the check's result replaces it
     const mv = pre.how === "branch"
       ? await mover(["merge", "--ff-only", "--no-stat", "--quiet", t])
       : await mover(["checkout", "--quiet", "--detach", t, "--"]);
-    const to = { sha: t, tag };
     /** Back at the commit before, the old bun.lock's packages too when they may have changed; recorded. */
     const undo = async (code: "update_move" | "update_check_failed", installed: boolean): Promise<{ rolledBack: boolean; depsRestored?: false }> => {
       const rolledBack = await rollBack(pre.how, pre.head, t).catch(() => false);
@@ -420,10 +424,9 @@ export function createUpdater(o: UpdaterOptions) {
       else if (now !== pre.head || !(await clean())) {
         left = { rolledBack: false };
         hooks.record({ from, to, ok: false, code: "update_move", rolledBack: false });
-      }
+      } else hooks.record(undefined);
       throw refused("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`), ...left }, 500);
     }
-    hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // the check's result replaces it
     log(`update: piayn's checkout moved from ${from.sha.slice(0, 12)} to ${tag} (${t.slice(0, 12)})`);
     // the dependencies and the code on disk (D454)
     hooks.step("deps");
@@ -485,11 +488,23 @@ export function createUpdater(o: UpdaterOptions) {
   }
 
   /**
+   * (Stage 13.3e) The checkout's index.lock when there is one: with it every shown git is refused. A git that was killed
+   * leaves it. Never removed here: it may be a git's that runs now (the page says to look first).
+   */
+  async function lockLeft(): Promise<{ lock?: string }> {
+    const r = await git(["rev-parse", "--git-path", "index.lock"]);
+    const p = r.out.trim();
+    return r.code === 0 && p && existsSync(resolve(o.root, p)) ? { lock: maskClip(p, 300) } : {};
+  }
+
+  /**
    * (Stage 13.2f) What the last [Update] left that a restart may not come up with (src/shared/update.ts), as the disk is
    * now: gone once someone put it right. The commands only while HEAD is where the update left it (on another branch,
    * `git reset` would move that one; a commit made since would be left behind).
+   * (Stage 13.3e) settled(last): nothing is left on disk — `last` as it is to be kept from now on, so that what the
+   * person changes later in a file of the release is not taken for this failure.
    */
-  async function unfinished(s: Pick<UpdateStatus, "last" | "applying" | "restartNeeded">): Promise<UpdateUnfinished | undefined> {
+  async function unfinished(s: Pick<UpdateStatus, "last" | "applying" | "restartNeeded">, settled?: (last: UpdateLast) => void): Promise<UpdateUnfinished | undefined> {
     const last = s.last;
     if (!last || last.ok || s.applying) return undefined;
     const pkg = installKind(o.root).kind !== "checkout";
@@ -503,19 +518,30 @@ export function createUpdater(o: UpdaterOptions) {
       if (at === from) {
         // (Stage 13.2q) the old commit, with some of the new files when the move or the roll back stopped in the middle
         const m = last.rolledBack ? undefined : await mixture(from, to);
-        if (m?.mixed) return { what: "back", commands: [...m.stash, install] };
-        return checkDeps(o.root).ok ? undefined : { what: "deps", commands: [install] };
+        if (m?.mixed) return { what: "back", ...(await lockLeft()), commands: [...m.stash, install] };
+        if (!checkDeps(o.root).ok) return { what: "deps", commands: [install] };
+        const { pending: _p, depsRestored: _d, ...rest } = last;
+        settled?.({ ...rest, rolledBack: true });
+        return undefined;
       }
       if (last.rolledBack) return undefined; // (moved on since: that commit's packages are not this update's)
       // a version this server started with does start (an update cut off by the server's end) — unless package.json is
       // the old one again under the new HEAD: a roll back that stopped in the middle (Stage 13.2q)
-      if (!s.restartNeeded && pkgVersion(o.root) !== last.from.version) return undefined;
+      if (!s.restartNeeded && pkgVersion(o.root) !== last.from.version) {
+        if (!last.pending) return undefined;
+        // (Stage 13.3e) or one the server's end cut off before it came to package.json
+        if (at !== to || !(await mixture(from, to)).mixed) {
+          const { pending: _p, ...rest } = last;
+          settled?.(rest);
+          return undefined;
+        }
+      }
       // a commit made on the release while it was checked: no command (each would leave that commit behind)
       if (at !== to) return (await git(["merge-base", "--is-ancestor", to, at])).code === 0 ? { what: "back" } : undefined;
       const sym = await git(["symbolic-ref", "-q", "HEAD"]);
       const on = sym.code === 0 ? sym.out.trim() : "";
       if (on !== (last.from.branch ? `refs/heads/${last.from.branch}` : "")) return { what: "back" };
-      return { what: "back", commands: [...(await mixture(from, to)).stash, on === "" ? `git checkout --detach ${from}` : `git reset --keep ${from}`, install] };
+      return { what: "back", ...(await lockLeft()), commands: [...(await mixture(from, to)).stash, on === "" ? `git checkout --detach ${from}` : `git reset --keep ${from}`, install] };
     } catch { return last.rolledBack ? undefined : { what: "back" }; } // (no git any more)
   }
 
