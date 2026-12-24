@@ -98,6 +98,14 @@ describe("web_fetch extraction (Stage 12.4g, D637)", () => {
     expect(needsRender(empty, 560, 200)).toEqual({ render: true, why: "an empty app root" });
     expect((await st(`<html><body><div id="root"><p>x</p></div></body></html>`)).emptyAppRoot).toBe(false);
     expect((await st(`<html><body><div id="app">text</div></body></html>`)).emptyAppRoot).toBe(false);
+    // (Stage 13.1m) roots in roots: only the one with nothing in it counts; one closed leaves those around it as they were
+    for (const [html, want] of [
+      [`<div id="root"><div id="app"></div></div>`, true], [`<div id="root"><div id="app">x</div></div>`, false],
+      [`<div id="root"><div id="app">x</div> </div><app-root> </app-root>`, true], [`<div id="root">x<div id="app"><b></b></div></div>`, false],
+      [`<div id="root"><script>a()</script></div>`, false], [`<div id="root">`, false],
+    ] as const) expect([html, (await st(html)).emptyAppRoot]).toEqual([html, want]);
+    // a page of nested roots only: 24 s of the main thread at this size when each element went through every open root
+    expect((await st("<p id=app>".repeat(200_000))).emptyAppRoot).toBe(false);
     // 4: a <noscript> asking for JavaScript
     const ns = await st(`<html><body><noscript>Please enable JavaScript to continue.</noscript><p>${words(20)}</p></body></html>`);
     expect(needsRender(ns, 560, 200)).toEqual({ render: true, why: "the page asks for JavaScript" });

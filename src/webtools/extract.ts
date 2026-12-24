@@ -82,13 +82,14 @@ const APP_ROOT = "#root, #app, #__next, #__nuxt, app-root, [data-reactroot]";
 export async function pageStats(html: string): Promise<PageStats> {
   const s: PageStats = { htmlBytes: Buffer.byteLength(html), visibleChars: 0, scripts: 0, scriptBytes: 0, links: 0, noscriptAsksJs: false, emptyAppRoot: false, metaRefresh: false, challengeScript: false, title: "" };
   let hidden = 0, inScript = 0, inNoscript = 0, inTitle = 0, noscript = "";
-  // (the app roots open now: whether anything went inside each)
-  const roots: { filled: boolean }[] = [];
+  // (the open app root with nothing in it yet: one at most, as whatever comes next fills it; never a list of the open
+  // ones to go through at each element, which a page of nested roots makes quadratic on the main thread)
+  let bare: object | undefined;
   const end = (el: any, f: () => void) => { try { el.onEndTag(f); } catch { f(); } };
   await new HTMLRewriter()
     .on("*", {
       element(el: any) {
-        for (const r of roots) r.filled = true;
+        bare = undefined;
         const tag = String(el.tagName).toLowerCase();
         if (HIDDEN.has(tag)) { hidden++; if (tag === "script") { inScript++; s.scripts++; } if (tag === "noscript") inNoscript++; end(el, () => { hidden--; if (tag === "script") inScript--; if (tag === "noscript") inNoscript--; }); }
         if (tag === "title") { inTitle++; end(el, () => { inTitle--; }); }
@@ -99,10 +100,9 @@ export async function pageStats(html: string): Promise<PageStats> {
     })
     .on(APP_ROOT, {
       element(el: any) {
-        const r = { filled: false };
-        // (the "*" handler ran first for this element itself: it filled the roots around it, not this one)
-        roots.push(r);
-        end(el, () => { roots.splice(roots.indexOf(r), 1); if (!r.filled) s.emptyAppRoot = true; });
+        // (the "*" handler ran first for this element itself: it filled the root around it, not this one)
+        const r = bare = {};
+        end(el, () => { if (bare === r) { bare = undefined; s.emptyAppRoot = true; } });
       },
     })
     .onDocument({
@@ -111,7 +111,7 @@ export async function pageStats(html: string): Promise<PageStats> {
         if (inScript) { s.scriptBytes += Buffer.byteLength(v); if (v.includes("/cdn-cgi/challenge-platform/")) s.challengeScript = true; return; }
         if (inTitle) { s.title += v; return; }
         if (inNoscript) { noscript += v; return; }
-        if (v.trim()) for (const r of roots) r.filled = true;
+        if (v.trim()) bare = undefined;
         if (!hidden) s.visibleChars += v.replace(/\s+/g, " ").trim().length;
       },
     })
