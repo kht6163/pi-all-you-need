@@ -410,6 +410,16 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     // installed whole since, before and after the restart that runs it
     for (const restartNeeded of [true, false]) expect([await left("2026.1.3", "2026.1.3", restartNeeded), seen.pop()]).toEqual([undefined, done]);
     expect(await u.unfinished({ restartNeeded: true, last: done })).toBeUndefined();
+    // (Stage 13.3r) no bun.lock to read (an older bun's bun.lockb): G's manifest tells, whichever way bun was cut off; nothing is settled
+    const noLock = (folder: string, manifest: string) => {
+      rmSync(join(g.G, "bun.lock"), { force: true });
+      writeFileSync(join(g.root, "package.json"), JSON.stringify({ name: NAME, version: folder }));
+      writeFileSync(join(g.G, "package.json"), JSON.stringify({ dependencies: { [NAME]: manifest } }));
+      return look();
+    };
+    for (const [folder, manifest] of [["2026.1.3", "^2026.1.1"], ["2026.1.1", "2026.1.3"]] as const) expect([folder, await noLock(folder, manifest)]).toEqual([folder, { what: "back", commands: force }]);
+    for (const [folder, manifest] of [["2026.1.1", "^2026.1.1"], ["2026.1.3", "2026.1.3"]] as const) expect([folder, await noLock(folder, manifest)]).toEqual([folder, undefined]);
+    expect(seen).toEqual([]);
   }, 30_000);
 
   test("refused before any install: no provenance (409), not on npm (409), an install's gate that blocks it (500 update_install, nothing changed)", async () => {

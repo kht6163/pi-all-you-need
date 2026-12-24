@@ -397,7 +397,9 @@ export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded:
   if (last.ok || (last.rolledBack !== false && !last.pending)) return undefined;
   const have = pkgVersion(root), was = last.from.version, whole = wholeInstall(root);
   // (another version than either: someone installed it since — unless that is what the install gave)
-  const bad = whole === false || (have === was || (last.pending && whole) ? !checkPackageDeps(root).ok
+  // (Stage 13.3r) bun.lock not known: G's manifest, written last too, still names the other version
+  const cut = whole === undefined ? !!last.pending && manifestSpec(join(root, "..", "..")) === (have === was ? manifestSpecOf(last.to.spec ?? "") : last.from.spec) : !whole;
+  const bad = cut || (have === was || (last.pending && whole) ? !checkPackageDeps(root).ok
     : restartNeeded && (have === last.to.tag.slice(1) || have === "0.0.0" || last.code === "update_install_version"));
   if (!bad) {
     const { pending: _p, ...rest } = last;
@@ -408,7 +410,7 @@ export function unfinishedPackage(root: string, last: UpdateLast, restartNeeded:
   // (a record from before Stage 13.2f names no `back`: the version before, from where the new one came)
   const back = last.back ?? (VERSION.test(was) ? to.startsWith("github:") ? `${to.replace(/#.*$/, "")}#v${was}` : `${PACKAGE_NAME}@${was}` : "");
   // (--force: bun 1.4.3 leaves a folder whose package.json has the version asked for as it is, files missing or not)
-  return { what: "back", ...(SPEC_RE.test(back) ? { commands: [`bun install -g ${whole === false ? "--force " : ""}${back}`] } : {}) };
+  return { what: "back", ...(SPEC_RE.test(back) ? { commands: [`bun install -g ${cut ? "--force " : ""}${back}`] } : {}) };
 }
 
 /** Whether this bun takes --minimum-release-age. */
