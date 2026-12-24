@@ -12,6 +12,7 @@ const H = await import("../web/core/page-head.ts");
 const M = await import("../web/core/page/me.ts");
 const C = await import("../web/core/page/composer.ts");
 const K = await import("../web/core/page/commands.ts");
+const { GONE_KEY } = await import("../web/core/home-draft.ts");
 const { pageStores } = await import("../web/core/stores.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null } as any); // (the page's list, made before any event reaches pageMe)
@@ -224,7 +225,23 @@ describe("pageComposerPart", () => {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
       expect(localStorage.getItem("piayn.draft.s9")).toBe("tab hidden");
+      // (Stage 13.3f) the home's words are this tab's too (sessionStorage); another tab's "gone" (its "storage" event, or
+      // one missed in the page cache: pageshow) takes them out of the box, any other key's does not
+      for (const heard of [() => new StorageEvent("storage", { key: GONE_KEY }), () => new Event("pageshow")]) {
+        S.session.setState({ sid: null } as any);
+        localStorage.removeItem(GONE_KEY); // (this page's uuid is always "u1": the same words, the same id)
+        typed("at home");
+        window.dispatchEvent(new Event("pagehide"));
+        expect([localStorage, sessionStorage].map((s) => s.getItem("piayn.draft.new"))).toEqual(["at home", "at home"]);
+        localStorage.setItem(GONE_KEY, JSON.stringify([sessionStorage.getItem("piayn.home.id")]));
+        window.dispatchEvent(new StorageEvent("storage", { key: "piayn.draft.new" }));
+        expect(box.value).toBe("at home");
+        window.dispatchEvent(heard());
+        expect([box.value, noticeText(), sessionStorage.getItem("piayn.draft.new")]).toEqual(["", t("composer.draftMoved"), null]);
+      }
     } finally {
+      cp.notice("");
+      localStorage.removeItem(GONE_KEY);
       delete (document as any).visibilityState;
       box.value = "";
       localStorage.removeItem("piayn.draft.s9");

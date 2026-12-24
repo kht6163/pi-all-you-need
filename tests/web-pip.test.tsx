@@ -184,6 +184,14 @@ describe("the panel", () => {
     await act(async () => { handlers.state({ busy: true, items: [{ type: "assistant", text: "**hi**", at: 5 }], model: "p/m", thinking: "off" }, { id: "17" }); });
     expect([[...$("pip-log").children].map((n) => n.className), $("pip-log").querySelector(".pip-answer strong")?.textContent]).toEqual([["pip-msg pip-answer", "pip-working"], "hi"]);
     expect([$("pip-state").textContent, $("pip-stop").hidden, gets]).toEqual([T("status.working"), false, ["/api/sessions/17/model"]]);
+    // (Stage 13.3f) a code block's own words follow a language switch; #12 is linked again
+    await act(async () => { handlers.state({ busy: true, items: [{ type: "assistant", text: `see #12\n\n\`\`\`js\n${"x;\n".repeat(60)}\`\`\``, at: 5 }], model: "p/m", thinking: "off" }, { id: "17" }); });
+    const words = () => ["cb-copy", "cb-fold", "pip-ref"].map((k) => $("pip-log").querySelector(`.pip-md .${k}`)!.textContent), was = I18N.locale(), here = words();
+    try {
+      await act(async () => { I18N.setLocale(was === "en" ? "ko" : "en", { persist: false }); });
+      expect([words()[0], words()[1] === here[1], words()[2]]).toEqual([T("code.copy"), false, "#12"]);
+    } finally { await act(async () => { I18N.setLocale(was, { persist: false }); }); }
+    expect(words()).toEqual(here);
     await act(async () => { handlers.state({ busy: false, items: [] }, { id: "99" }); }); // (another id's: not PiP's now)
     expect($("pip-stop").hidden).toBe(false);
     await act(async () => { handlers.down(); });

@@ -296,6 +296,17 @@ export async function newSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promis
 }
 
 /**
+ * (Stage 13.3f) The words typed in the page with no session open are gone, in its box or waiting behind a session (a
+ * step's end): the next New session takes them in, and that box is emptied. Taking them out of the storage is not
+ * enough: the page stores what it holds as it leaves, and the next module's New session would show it.
+ */
+export async function dropHomeWords(ctx: E2ECtx): Promise<void> {
+  const { page } = ctx;
+  if (await page.eval<boolean>(`!!(sessionStorage.getItem("piayn.draft.new") || localStorage.getItem("piayn.draft.new"))`)) await newSession(ctx).catch(() => {});
+  await page.eval(setValue("#text", ""));
+}
+
+/**
  * (Stage 11.5e) Session `sid`'s steps as GET /api/running answers now: their states (run, ok, fail, stop), oldest first,
  * comma-joined. A step that checks a running row's steps on the board or the home waits for them here before it shows
  * that view: the view asks at once when it shows, then 5 s later (D536's poll; no event says a step ended) — on a load

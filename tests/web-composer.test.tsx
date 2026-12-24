@@ -14,23 +14,24 @@ import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, render } = W;
-const { stores } = await import("../web/core/store.ts");
+const { createStores, stores } = await import("../web/core/store.ts");
 const C = await import("../web/core/composer.ts");
 const { SEND_IDS_KEY, sendFingerprint } = await import("../web/lib/send-id.ts");
 const { setPage } = await import("../web/core/page-ref.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { newSession } = await import("../web/features/new-session/model.ts");
+const { clearText } = await import("../web/features/composer/commands.ts");
 const { ComposerBox, EscHint, NoticeLine, SendStop } = await import("../web/features/composer/Composer.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 type Env = Parameters<typeof C.createComposer>[2];
-let storage: MemStorage, timers: { f: () => void; ms: number; id: number }[], clock: number, calls: [string, any][];
+let storage: MemStorage, tab: MemStorage | null, timers: { f: () => void; ms: number; id: number }[], clock: number, calls: [string, any][];
 let answer: (path: string) => unknown;
 let rec: { order: string[]; emits: [string, any][]; took: unknown };
 let touch = false, compacting = false;
 let gate = { ready: true, blocked: "", pending: false, failed: false, done: false };
 beforeEach(() => {
-  storage = new MemStorage(); timers = []; clock = 1000; calls = []; touch = false; compacting = false;
+  storage = new MemStorage(); tab = new MemStorage(); timers = []; clock = 1000; calls = []; touch = false; compacting = false;
   gate = { ready: true, blocked: "", pending: false, failed: false, done: false };
   answer = () => ({});
   rec = { order: [], emits: [], took: false };
@@ -49,7 +50,7 @@ function page(over: Partial<Env> = {}) {
   form.append(box, send);
   document.body.append(esc, notice, form);
   const env: Env = {
-    el: () => document.getElementById("text") as HTMLTextAreaElement | null, form: () => form, storage: () => storage as unknown as Storage,
+    el: () => document.getElementById("text") as HTMLTextAreaElement | null, form: () => form, storage: () => storage as unknown as Storage, tab: () => tab as unknown as Storage | null,
     t: T, mac: () => false, touch: () => touch,
     commandKey: () => { rec.order.push("cmd"); return false; }, mentionKey: () => { rec.order.push("mention"); return false; },
     popupShown: () => false, closePopups: () => { rec.order.push("close"); },
@@ -431,8 +432,8 @@ describe("drafts and the history", () => {
     try { await act(async () => { expect(await newSession("p1")).toBe(id); }); } finally { setPage(null); }
   };
   test("(Stage 13.1q) words that wait (said when they are kept) come into the session New session makes, their long paste too, a reload between or not; the one it was pressed in keeps its own; the next one is empty; no other session takes them", async () => {
-    for (const reload of [false, true]) {
-      storage = new MemStorage();
+    for (const [reload, own] of [[false, true], [true, true], [true, false]]) { // (Stage 13.3f: a browser with no sessionStorage too)
+      storage = new MemStorage(); tab = own ? new MemStorage() : null;
       let p = page();
       storage.setItem("piayn.draft.s1", "mine");
       await pasteIn(p, LONG);
@@ -451,73 +452,119 @@ describe("drafts and the history", () => {
       expect([p.text().value, p.c.pastesOf("n2"), storage.getItem("piayn.draft.n1")]).toEqual(["", {}, kept]);
     }
   });
-  test("(Stage 13.2m) another tab's session took the words at this tab's home: they leave the box (a notice says so), only when that session's stored draft has them all; waiting ones too", async () => {
-    /** Another tab at the home does as takeNew: session `id` gets the stored words and pastes, "new" goes; then this tab's event. */
-    const taken = async (p: ReturnType<typeof page>, id: string, o: { pastes?: boolean; draft?: boolean } = {}) => {
-      const was = storage.getItem("piayn.draft.new")!, pastes = storage.getItem("piayn.pastes.new");
-      if (o.draft !== false) storage.setItem(`piayn.draft.${id}`, was);
-      if (pastes && o.pastes !== false) storage.setItem(`piayn.pastes.${id}`, pastes);
-      storage.removeItem("piayn.draft.new"); storage.removeItem("piayn.pastes.new");
-      await act(async () => { p.c.newTaken(was); });
+  // (Stage 13.3f) several tabs: each its own box, stores and sessionStorage over the one `storage`
+  const clone = (s: MemStorage) => { const n = new MemStorage(); for (const [k, v] of s.m) n.m.set(k, v); return n; };
+  const tabs = (env: Env) => {
+    /** A tab loaded at the home over its sessionStorage `own` (null: the browser has none; a used one: a reload, a duplicate, a restored tab). */
+    const load = (own: MemStorage | null = new MemStorage()) => {
+      const S = createStores(), el = document.createElement("textarea");
+      const open = (id: string) => { c.park(id); S.session.setState({ sid: id }); };
+      const c = C.createComposer(S.composer, S.session, { ...env, el: () => el, form: () => null, tab: () => own as unknown as Storage | null, uuid: () => crypto.randomUUID(), ensureSession: async () => { open("9"); return "9"; } });
+      el.addEventListener("input", () => c.input());
+      c.showNewDraft();
+      return {
+        c, el, own, open,
+        type(v: string) { el.value = v; c.input(); runTimers(); },
+        paste(v: string) { c.paste({ clipboardData: { files: [], getData: () => v }, preventDefault() {} } as unknown as ClipboardEvent); runTimers(); },
+        /** The person's New session, made as `id`. */
+        newSession(id: string) { open(id); c.takeNew(id); },
+        /** Its words and their pastes at the home, and its notice. */
+        has: () => [el.value, c.pastesOf(null)],
+        said: () => { const m = S.composer.getState().notice.msg; return typeof m === "function" ? m() : m; },
+        reload() { c.hide(); return load(own); },
+      };
     };
-    const start = async () => { storage = new MemStorage(); document.body.replaceChildren(); const p = page(); await pasteIn(p, LONG); runTimers(); return p; };
-    /** What a page made anew over the same storage shows at its home. */
-    const reloaded = () => {
-      runTimers();
-      document.body.replaceChildren();
-      const n = page();
-      act(() => { stores().session.setState({ sid: null }); n.c.showNewDraft(); });
-      return [n.text().value, n.c.pastesOf(null)];
-    };
-    let p = await start();
-    const words = p.text().value;
-    await taken(p, "7");
-    expect([p.text().value, p.c.pastesOf(null), said()]).toEqual(["", {}, [T("composer.draftMoved"), "info"]]);
-    runTimers();
-    expect([storage.getItem("piayn.draft.new"), storage.getItem("piayn.draft.7")]).toEqual([null, words]);
-    // kept: cleared or sent there (no session has them), the long paste not stored there, more typed here
-    for (const o of [{ draft: false }, { pastes: false }]) {
-      p = await start();
-      await taken(p, "7", o);
-      expect([p.text().value, p.c.pastesOf(null)]).toEqual([words, { 1: LONG }]);
-      expect(reloaded()).toEqual([words, { 1: LONG }]);
-    }
-    p = await start();
-    await p.type(`${words} and more`);
-    await taken(p, "7");
-    expect([p.text().value, p.c.pastesOf(null)]).toEqual([`${words} and more`, { 1: LONG }]);
-    expect(reloaded()).toEqual([`${words} and more`, { 1: LONG }]);
-    // (Stage 13.2w) the words stored again here before the event, the pastes gone after it (an event of its own)
-    p = await start();
-    await p.type(`${words} and more`);
-    runTimers();
-    storage.removeItem("piayn.pastes.new");
-    await act(async () => { p.c.keepNew(); });
-    expect(reloaded()).toEqual([`${words} and more`, { 1: LONG }]);
-    // other words written over these there, then sent: these are stored again; ones just written there stay
-    p = await start();
-    storage.setItem("piayn.draft.new", "other"); storage.removeItem("piayn.pastes.new");
-    await taken(p, "7", { draft: false });
-    expect(reloaded()).toEqual([words, { 1: LONG }]);
-    p = await start();
-    storage.setItem("piayn.draft.new", "newer");
-    await act(async () => { p.c.newTaken("other"); });
-    expect([storage.getItem("piayn.draft.new"), p.text().value]).toEqual(["newer", words]);
-    // waiting ones, not taken: stored again too
-    p = await start();
+    return load;
+  };
+  test("(Stage 13.3f) three tabs with words and a long paste of their own at the home: each has them again after a reload, waiting behind a session too; a tab that sent its words has none, the others keep theirs; all closed, a new tab shows the browser's", async () => {
+    const load = tabs(page().env), pasted = (n: string) => `${LONG}\n${n}`;
+    const three = [load(), load(), load()];
     storage.setItem("piayn.draft.1", "mine");
-    open(p, "1");
-    await taken(p, "7", { draft: false });
-    expect([p.text().value, reloaded()]).toEqual(["mine", [words, { 1: LONG }]]);
-    // waiting while a session with its own draft shows: that one's words stay, nothing comes back at the home
-    p = await start();
+    three.forEach((t, i) => { t.type(`${"abc"[i]} words `); t.el.setSelectionRange(8, 8); t.paste(pasted("abc"[i]!)); if (!i) t.open("1"); });
+    const own = (n: string) => [`${n} words [Pasted #1: 301 lines]`, { 1: pasted(n) }];
+    expect(three.map((t) => t.has())).toEqual([["mine", own("a")[1]], own("b"), own("c")]);
+    let [a, b, c] = three.map((t) => t.reload());
+    expect([a, b, c].map((t) => t!.has())).toEqual(["a", "b", "c"].map(own));
+    // c (stored last) sends its words: none after a reload; a's and b's stay theirs
+    await c!.c.submit();
+    expect(sent().map(([u, x]) => [u, x.text])).toEqual([["/api/sessions/9/messages", `c words ${pasted("c")}`]]);
+    c = c!.reload();
+    expect([c.has(), storage.getItem("piayn.draft.new"), storage.getItem("piayn.pastes.new")]).toEqual([["", {}], null, null]);
+    for (const t of [a, b]) t!.c.newGone();
+    // clearing the box is that tab's own too
+    c.type("c again"); a!.type("");
+    expect([storage.getItem("piayn.draft.new"), b!.has()]).toEqual(["c again", own("b")]);
+    c.type("");
+    b!.c.hide(); // (closed: nothing else is stored since)
+    expect(load().has()).toEqual(own("b"));
+  });
+  test("(Stage 13.3f) words that went into a session are nowhere else: a tab showing the same ones, a duplicated tab (its notice says so), one that waits, one restored later; more typed there, words that only read the same and a session's copy not whole take nothing away", async () => {
+    const load = tabs(page().env);
+    let a = load();
+    a.type("hello");
+    const dup = load(clone(a.own!)), more = load(clone(a.own!)), late = clone(a.own!), other = load(), wait = load(clone(a.own!));
+    expect([dup, more, other, wait].map((t) => t.el.value)).toEqual(["hello", "hello", "hello", "hello"]);
     storage.setItem("piayn.draft.1", "mine");
-    open(p, "1");
-    expect(said()).toEqual(KEPT());
-    await taken(p, "7");
-    expect([p.text().value, said()[0]]).toEqual(["mine", ""]);
-    await pressNew(p, "8");
-    expect(p.text().value).toBe("");
+    wait.open("1");
+    await a.c.submit();
+    expect([sent().length, a.reload().has(), load(late).has()]).toEqual([1, ["", {}], ["", {}]]);
+    more.el.value = "hello, more"; more.c.input(); // (its draft not written yet)
+    for (const t of [dup, more, other, wait]) t.c.newGone();
+    expect([dup, more, other, wait].map((t) => [t.el.value, t.said()])).toEqual([["", T("composer.draftMoved")], ["hello, more", ""], ["", T("composer.draftMoved")], ["mine", ""]]);
+    expect([dup, more, other, wait].map((t) => t.own!.getItem("piayn.draft.new"))).toEqual([null, "hello, more", null, null]);
+    more.type("");
+    wait.newSession("8");
+    expect(wait.el.value).toBe("");
+    // taken by New session in a tab that shows the browser's: gone here, with the paste; the same words typed here: not
+    storage = new MemStorage();
+    a = load();
+    const same = load();
+    same.paste(LONG); a.paste(LONG);
+    const b = load();
+    b.newSession("7");
+    expect([storage.getItem("piayn.draft.7"), JSON.parse(storage.getItem("piayn.pastes.7")!)]).toEqual([b.el.value, { 1: LONG }]);
+    a.c.newGone(); same.c.newGone();
+    expect([a.has(), same.has()]).toEqual([["", {}], [b.el.value, { 1: LONG }]]);
+    storage = new MemStorage();
+    storage.setItem("piayn.draft.5", "ok");
+    a = load();
+    const c = load();
+    a.type("ok"); c.type("ok"); c.newSession("6");
+    a.c.newGone();
+    expect([a.el.value, a.said(), a.reload().el.value]).toEqual(["ok", "", "ok"]);
+    // the session's copy lost the paste (the storage is full): the other tab keeps its own
+    storage = new MemStorage();
+    a = load();
+    a.paste(LONG);
+    const d = load(), set = storage.setItem;
+    storage.setItem = function (k: string, v: string) { if (k === "piayn.pastes.7") throw new Error("full"); set.call(this, k, v); };
+    d.newSession("7");
+    a.c.newGone();
+    expect([d.c.pastesOf("7"), a.has()]).toEqual([{ 1: LONG }, [d.el.value, { 1: LONG }]]);
+  });
+  test("(Stage 13.3f) no sessionStorage, or a full one: the browser's copy, never an older one of the tab's; pasted text that fits in neither is said, one that fits in either is not", async () => {
+    const load = tabs(page().env);
+    let t = load(null);
+    t.type("see "); t.el.setSelectionRange(4, 4); t.paste(LONG);
+    expect(t.reload().has()).toEqual(["see [Pasted #1: 300 lines]", { 1: LONG }]);
+    storage = new MemStorage();
+    const full = (s: MemStorage) => { s.setItem = () => { throw new Error("full"); }; };
+    t = load(); t.type("one");
+    full(t.own!);
+    t.type("one two");
+    expect([t.said(), t.reload().el.value]).toEqual(["", "one two"]);
+    t = load(clone(t.own!)); full(storage); t.type(""); t.paste(LONG);
+    expect([t.said(), t.reload().has()]).toEqual(["", ["[Pasted #1: 300 lines]", { 1: LONG }]]);
+    full(t.own!); t.type(""); t.paste(`${LONG}\n2`);
+    expect(t.said()).toBe(T("composer.pasteNotKept"));
+  });
+  test("(Stage 13.3f) a command run at the home leaves no draft", async () => {
+    const p = page();
+    await p.type("/pip hi");
+    runTimers();
+    expect(storage.getItem("piayn.draft.new")).toBe("/pip hi");
+    act(() => { clearText(null, "/pip hi"); });
+    expect([p.text().value, storage.getItem("piayn.draft.new"), tab!.getItem("piayn.draft.new")]).toEqual(["", null, null]);
   });
   test("(Stage 13.1q) words on their way from the home do not go into a session made meanwhile too; a missing #id does not add the home's words to themselves, nor lose their paste", async () => {
     let made!: (id: string) => void;

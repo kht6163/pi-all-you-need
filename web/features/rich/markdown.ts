@@ -8,11 +8,17 @@
 import { renderRich } from "./render.ts";
 import { carryFold, carryImages, renderMarkdown } from "../../lib/core-markdown.ts";
 import { viewUrl } from "../../lib/core-paths.ts";
+import { i18nApi } from "../../core/globals.ts";
 
 type Block = ChildNode & { __src?: string; __same?: boolean };
 
-/** Fills `n` (a node only this fills) with `text` as Markdown; images relative to session `sid`'s folder. */
-export function fillMarkdown(n: Element, text: string, sid?: string | null): void {
+/**
+ * Fills `n` (a node only this fills) with `text` as Markdown; images relative to session `sid`'s folder. In another
+ * language than the last time: all of it anew (code blocks carry translated labels), so a caller fills again on a switch.
+ */
+export function fillMarkdown(n: Element & { __locale?: string }, text: string, sid?: string | null): void {
+  const loc = i18nApi()?.locale();
+  if (n.__locale !== loc) { n.__locale = loc; n.replaceChildren(); }
   const old = Array.from(n.childNodes) as Block[];
   const image = sid ? (p: string) => viewUrl(sid, p, true) : undefined;
   const blocks = renderMarkdown(document, text, old.map((o) => o.__src), { image }) as Block[];

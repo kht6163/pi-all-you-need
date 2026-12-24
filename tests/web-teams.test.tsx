@@ -93,6 +93,14 @@ describe("the team message", () => {
     const a = (await card({ type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" })).n.querySelector<HTMLElement>(".tm-note")!;
     expect([a.textContent, a.dataset.note, a.title, a.className]).toEqual([tt("team.note.failed"), "failed", tt("team.noteTitle"), "badge tm-note st-fail"]);
     expect((await card({ type: "team-message", from: "rev", to: "lead", note: "<b>", text: "y" })).n.querySelector(".tm-note")).toBe(null);
+    // (Stage 13.3f) a code block's own words follow a language switch
+    const code = (await card({ type: "team-message", from: "rev", to: "lead", text: `\`\`\`js\n${"x;\n".repeat(60)}\`\`\`` })).n, words = () => ["cb-copy", "cb-fold"].map((k) => code.querySelector(`.${k}`)!.textContent);
+    const was = W.I18N.locale(), here = words();
+    try {
+      act(() => { W.I18N.setLocale(was === "en" ? "ko" : "en", { persist: false }); });
+      expect([words()[0], words()[1] === here[1]]).toEqual([tt("code.copy"), false]);
+    } finally { act(() => { W.I18N.setLocale(was, { persist: false }); }); }
+    expect(words()).toEqual(here);
   });
 });
 

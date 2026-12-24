@@ -8,7 +8,7 @@
 // opened while the server was stopped. The page's EventSource is wrapped to see what it opens (restored after).
 // Stage 13.2g: an answer that is not a stream ends an EventSource for good in Chrome; the page makes the stream again.
 import { expect } from "bun:test";
-import { freshSession, setValue, submit, type E2EStep } from "../helpers/e2e.ts";
+import { dropHomeWords, freshSession, setValue, submit, type E2EStep } from "../helpers/e2e.ts";
 
 const answered = (word: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
 
@@ -110,8 +110,8 @@ export default [
         const mine = page.errors.splice(0);
         expect(mine.filter((e) => !new RegExp(`^log \\(network\\): Failed to load resource: the server responded with a status of 404 \\(Not Found\\) \\S+/api/sessions/${sid}/(events|state)\\S*$`).test(e))).toEqual([]);
       } finally {
-        await page.eval(`(() => { window.EventSource = window.__e2eSwES; window.__e2eSwMo.disconnect(); delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); localStorage.removeItem("piayn.draft.new"); })()`);
-        await page.eval(setValue("#text", ""));
+        await page.eval(`(() => { window.EventSource = window.__e2eSwES; window.__e2eSwMo.disconnect(); delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); })()`);
+        await dropHomeWords(ctx);
       }
     },
   },

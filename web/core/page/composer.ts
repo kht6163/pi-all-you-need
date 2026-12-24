@@ -5,7 +5,7 @@
 // has one (a globalThis key). The actions themselves: web/core/composer.ts and attachments.ts (D427); the box and the
 // chips: web/features/composer. env: app.js's functions (new session, lists: P2b's), read when called.
 import { pageStores } from "../stores.ts";
-import { draftKey, pastesKey } from "../../lib/core-composer.ts";
+import { GONE_KEY } from "../home-draft.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { rawTitle } from "../../lib/core-sessions.ts";
 import { pageComposer, type Composer } from "../composer.ts";
@@ -49,6 +49,7 @@ function makeComposer(env: PageComposerEnv) {
   const M = meMade()!; // (made first: app.js calls pageMe before this)
   /** localStorage, or null where the browser refuses it. */
   const store = (): Storage | null => { try { return localStorage; } catch { return null; } };
+  const tabStore = (): Storage | null => { try { return sessionStorage; } catch { return null; } };
   // The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts) and its / popup (Stage 8.7c,
   // web/features/composer/commands.ts): what the composer's keys call
   const closeMention = () => { callPort("mentionClose"); };
@@ -64,7 +65,7 @@ function makeComposer(env: PageComposerEnv) {
   // tool round, "followUp": after the answer ends; remembered); Interrupt (Stage 3.8b, D145; sendInterrupt): the next one
   // stops the run first, one use.
   const COMPOSER: Composer = pageComposer({
-    el: () => $("text"), form: () => $("form"), storage: store, t, mac: env.mac, touch: env.touch,
+    el: () => $("text"), form: () => $("form"), storage: store, tab: tabStore, t, mac: env.mac, touch: env.touch,
     commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),
     popupShown: () => !!stores.composer.getState().mention || !!stores.composer.getState().cmd, closePopups: () => { closeMention(); closeCommands(); },
     closeCommands, typed: updateMention,
@@ -98,14 +99,12 @@ function makeComposer(env: PageComposerEnv) {
   // "info" for a neutral note, msg a text or a function returning it (drawn again after a language switch), action
   // {label: () => text, run} a link button after it (the expired sign-in's "Open Providers", Stage 2.5l); clearNotice,
   // notice("") for a send or a command (an expired sign-in's notice stays while its provider is still marked).
-  const { sync: syncComposer, setBusyMode, notice, clearNotice, flushDraft, stop, hideEscHint } = COMPOSER;
+  const { sync: syncComposer, setBusyMode, notice, clearNotice, stop, hideEscHint } = COMPOSER;
   const noticeNow = () => stores.composer.getState().notice as any;
-  addEventListener("pagehide", flushDraft);
-  addEventListener("storage", (e) => { // (another tab's; the pastes go after the words, in an event of their own)
-    if (e.newValue !== null) return;
-    if (e.key === draftKey(null)) COMPOSER.newTaken(e.oldValue ?? ""); else if (e.key === pastesKey(null)) COMPOSER.keepNew();
-  });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
+  addEventListener("pagehide", COMPOSER.hide);
+  addEventListener("pageshow", COMPOSER.newGone); // (back from the browser's page cache: the "storage" events meanwhile were not heard)
+  addEventListener("storage", (e) => { if (e.key === GONE_KEY) COMPOSER.newGone(); }); // (another tab's)
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") COMPOSER.hide(); });
   /** The form's submit: a "submit" hook's (slash commands, !cmd) or the message (web/core/composer.ts submit). */
   $("form").onsubmit = (e: Event) => { e.preventDefault(); return COMPOSER.submit(); };
   // Esc twice within 1 s while the agent works stops it (web/core/composer.ts escKey: never while an IME composes)

@@ -57,11 +57,12 @@ export function pipLinkify(node: Node): void {
 /** Markdown drawn by the page's renderer into a node only it fills (`folder`: whose images load; `linkify`: PiP's #12 links). */
 export function Markdown({ text, folder, cls, linkify }: { text: string; folder?: string; cls: string; linkify?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const locale = useLocale();
   useLayoutEffect(() => {
     const n = ref.current!;
     fillMarkdown(n, text, folder);
     if (linkify) pipLinkify(n);
-  }, [text, folder, linkify]);
+  }, [text, folder, linkify, locale]);
   return <div className={cls} ref={ref} />;
 }
 

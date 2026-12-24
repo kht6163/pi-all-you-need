@@ -13,6 +13,7 @@ import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
 import { TOKEN_RE, renameTokens, tokensIn } from "./att-tokens.ts";
 import { chunk } from "./chunk.ts";
+import { clearHome, dropHome, homeOf, isGone, readHome, setGone, writeHome, type Home } from "./home-draft.ts";
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
@@ -38,6 +39,8 @@ export type ComposerEnv = {
   el: () => HTMLTextAreaElement | null;
   form: () => HTMLFormElement | null;
   storage: () => Storage | null;
+  /** (Stage 13.3f) This tab's own (sessionStorage; none: null), for the words typed with no session open. */
+  tab?: () => Storage | null;
   t: (key: string, params?: Record<string, unknown>) => string;
   /** The send keys' environment (lib sendKey): a Mac, a touch screen. */
   mac: () => boolean;
@@ -112,7 +115,38 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
   const putsWaiting: { sid: string; put: Put }[] = []; // (Stage 4.9d, D248) put while that session's message was on its way
   let newDraftShown = false; // the "new" draft goes into the empty no-session composer once per load
   let newKept = ""; // (Stage 13.1h) words typed with no session that wait while a session shows (park); "" once the box has them
-  const newDraft = (): string => newKept || readDraft(env.storage(), null);
+  // (Stage 13.3f, web/core/home-draft.ts) the no-session words this tab holds, as last stored: in its box, or waiting
+  let home: Home | null = null;
+  const tab = () => env.tab?.() ?? null;
+  /** The no-session words to show: this tab's, else the browser's, which are this tab's own from now on. */
+  const newDraft = (): string => {
+    if (newKept || home) return newKept || home!.text;
+    home = readHome(tab(), env.storage(), env.uuid);
+    pastes.set(null, home?.pastes ?? {});
+    if (!home || !writeHome(tab(), home)) clearHome(tab()); // (none: one that went into a session, in a tab restored later)
+    return home?.text ?? "";
+  };
+  const dropNew = () => { dropHome(tab(), env.storage(), home); home = null; };
+  /** The no-session words are `v` now, with their pastes: this tab's copy (none that lags: out when it does not fit) and the browser's. */
+  const storeNew = (v: string) => {
+    if (!v.trim()) { dropNew(); return; }
+    const p = pastesOf(null), said = home?.pastes === p;
+    if (home?.text !== v || !said) home = homeOf(env.uuid(), v, p);
+    const own = writeHome(tab(), home!);
+    if (!own) clearHome(tab());
+    if (!writeHome(env.storage(), home!) && !own && !said && Object.keys(p).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
+  };
+  /** The no-session words `v` are in a session (`whole`: its stored copy, or they were sent): no other tab's copy of them stays. */
+  const leftNew = (v: string, whole: boolean) => {
+    if (whole && home?.text === v) setGone(env.storage(), home.id);
+    dropNew();
+    pastes.set(null, {});
+  };
+  /** They go into session `id`, as its draft. */
+  const moveNew = (id: string, v: string) => {
+    const words = writeDraft(env.storage(), id, v) && v.length <= DRAFT_MAX;
+    leftNew(v, c.setPastes(id, pastesOf(null)) && words);
+  };
   const keptSay = () => env.t("composer.draftKept"); // (Stage 13.1q) the notice that they wait, and where they come back
   /** The waiting words are in a box again (or sent): nothing waits, the notice that said so goes. */
   const keptBack = () => { newKept = ""; if (get().notice.msg === keptSay) c.notice(""); };
@@ -123,19 +157,23 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
   // ---- pastes (Stage 2.5n): "[Pasted #n: 300 lines]" tokens, their texts per session here and in storage
   const pastesOf = (id: string | null | undefined) => {
     const k = id || null;
-    if (!pastes.has(k)) pastes.set(k, readPastes(env.storage(), k));
+    if (!pastes.has(k)) pastes.set(k, k ? readPastes(env.storage(), k) : {}); // (no session's: with its words, newDraft)
     return pastes.get(k)!;
   };
   const c = {
     store,
     texts,
     pastesOf,
-    setPastes(id: string | null | undefined, obj: Record<string, string>) {
+    /** false: not stored. */
+    setPastes(id: string | null | undefined, obj: Record<string, string>): boolean {
       const k = id || null;
       pastes.set(k, obj);
       // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
-      if (!writePastes(env.storage(), k, obj) && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
+      const kept = !k || writePastes(env.storage(), k, obj);
+      if (!k) storeNew(newKept || (sid() ? "" : c.draft())); // (with its words; it says so itself)
+      if (!kept && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
       if (k === (sid() || null)) c.sync();
+      return kept;
     },
     /** Drop session `id`'s pastes whose token is no longer in `v` (that session's composer text). */
     keepPastes(id: string | null, v: string) {
@@ -249,7 +287,17 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const id = draftFor;
       draftFor = undefined;
       // the composer still shows that session's text (its typed draft while ↑/↓ shows a recalled one), else its parked copy
-      writeDraft(env.storage(), id, id === sid() ? c.draft() : texts.get(id as string) || "");
+      if (id) writeDraft(env.storage(), id, id === sid() ? c.draft() : texts.get(id) || "");
+      else if (!sid()) storeNew(c.draft());
+    },
+    /**
+     * (Stage 13.3f) The page hides (a reload, a closed or a hidden tab): the last keystrokes are stored; this tab's
+     * no-session words too, when the browser has none since (another tab's went over them, and left): a new tab shows them.
+     */
+    hide() {
+      c.flushDraft();
+      c.newGone();
+      if (home && !readDraft(env.storage(), null).trim()) storeNew(home.text);
     },
     /** Session `id`'s text goes: parked, pending and stored (a forgotten session, a command that ran in it). */
     dropDraft(id: string) {
@@ -271,55 +319,38 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     takeNew(id: string) {
       const el = box();
       if (sid() !== id || !el || el.value || homeSend) return;
-      if (!newKept) pastes.delete(null); // (read from the storage, as the words: a reload, another tab)
       const kept = newDraft();
       if (!kept.trim()) return;
       el.value = kept;
-      writeDraft(env.storage(), id, kept); c.setPastes(id, pastesOf(null));
-      writeDraft(env.storage(), null, ""); c.setPastes(null, {});
+      moveNew(id, kept);
       keptBack();
       c.autosize(); c.sync();
     },
     /**
-     * (Stage 13.2m) Another tab took the "new" draft `was` out of the storage (the page's "storage" event). Its session
-     * has the same words and pastes in its stored draft: this tab's copy goes, so they are not sent twice. In any other
-     * case (cleared there, other words, more typed here, a copy cut short or not stored) this tab's stay: keepNew.
+     * (Stage 13.2m, 13.3f) Another tab put the very no-session words this one holds into a session (the page's "storage"
+     * event; "pageshow", a page back from the browser's cache): they leave this tab, so they are not sent twice. Words
+     * changed here since, or on their way, stay, as words of this tab's own.
      */
-    newTaken(was: string) {
-      const el = box(), s = env.storage(), home = !sid() && !homeSend && !get().browsing && !!el && el.value === was;
-      if (!s || !was.trim() || (!home && newKept !== was)) { c.keepNew(); return; }
-      const mine = pastesOf(null), ids: string[] = [];
-      try { for (let i = 0; i < s.length; i++) { const id = /^piayn\.draft\.(\d+)$/.exec(s.key(i) ?? "")?.[1]; if (id) ids.push(id); } } catch {}
-      const has = (id: string) => { const p = readPastes(s, id); return readDraft(s, id) === was && Object.keys(keptPastes(mine, was)).every((n) => p[n] === mine[n]); };
-      if (!ids.some(has)) { c.keepNew(); return; }
-      pastes.set(null, {});
-      if (newKept === was) keptBack();
-      if (!home) return;
+    newGone() {
+      if (!home || !isGone(env.storage(), home.id)) return;
+      const el = box(), waits = newKept === home.text;
+      if (!waits && (sid() || homeSend || get().browsing || el?.value !== home.text)) { home = null; if (!sid()) storeNew(c.draft()); return; }
+      leftNew(home.text, false);
+      if (waits) { keptBack(); return; }
       if (draftFor === null) { clear(draftTimer); draftFor = undefined; }
       el!.value = "";
       c.autosize(); c.sync();
       c.notice(() => env.t("composer.draftMoved"), "info");
     },
     /**
-     * (Stage 13.2w) Another tab took the "new" draft or its pastes out of the storage, and this tab keeps its own
-     * no-session words: they are stored again, for a reload (nothing else writes them until the next key). Called for a
-     * removal only, never for a write, so two tabs do not answer each other; words another tab stored since stay.
-     */
-    keepNew() {
-      const s = env.storage(), mine = newKept || (sid() ? "" : c.draft());
-      if (!s || !mine.trim()) return;
-      const there = readDraft(s, null), p = keptPastes(pastesOf(null), mine);
-      if (there && there !== mine.slice(0, DRAFT_MAX)) return;
-      if (!there) writeDraft(s, null, mine);
-      if (Object.keys(p).length) c.setPastes(null, p);
-    },
-    /**
      * (Stage 13.1h) The open session left for the home (web/core/page/sessions.ts sessionClosed; not a deleted one): the
      * no-session words that waited come back, the session's stay its draft. None waiting: its words stay in the box.
      */
     home() {
-      const el = box(), was = get().shownFor, v = c.draft(), kept = newDraft();
-      if (!el || !was || !kept) return;
+      const el = box(), was = get().shownFor, v = c.draft();
+      if (!el || !was) return;
+      const kept = newDraft();
+      if (!kept) return;
       if (v) texts.set(was, v); else texts.delete(was);
       c.flushDraft();
       set({ browsing: null });
@@ -333,9 +364,10 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
      * (Stage 13.1q) The same words with the same pastes (a missing #id asked for while the box held them): once.
      */
     toNew(id: string) {
-      const el = box(), v = c.draft(), kept = newDraft(), mine = pastesOf(id);
+      const el = box(), v = c.draft(), mine = pastesOf(id);
       if (!v || !el) return; // (the waiting ones wait on)
-      if (!kept) { c.setPastes(null, mine); writeDraft(env.storage(), null, v); return; }
+      const kept = newDraft();
+      if (!kept) { pastes.set(null, mine); storeNew(v); c.sync(); return; }
       if (kept === v && Object.keys(mine).every((n) => mine[n] === pastesOf(null)[n])) { keptBack(); return; }
       const all = { ...pastesOf(null) }, from = nextPasteId(all) - 1;
       for (const n of Object.keys(mine)) all[Number(n) + from] = mine[n]!;
@@ -343,8 +375,8 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       set({ browsing: null });
       el.value = `${kept}\n${words}`;
       keptBack();
-      writeDraft(env.storage(), null, el.value);
-      c.setPastes(null, all);
+      pastes.set(null, all);
+      storeNew(el.value);
       c.autosize(); c.sync();
     },
     /** Stored drafts of sessions not in `keep` go (once per load, with complete lists: app.js pruneStaleDrafts). */
@@ -374,13 +406,11 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         const own = texts.get(id) ?? readDraft(env.storage(), id);
         const same = own === v && !Object.keys(pastesOf(null)).length; // (its own words, left for the home and opened again)
         if (own.trim() && !same) {
-          newKept = v.trim() ? v : ""; writeDraft(env.storage(), null, v); if (el) el.value = own; c.autosize();
+          newKept = v.trim() ? v : ""; storeNew(v); if (el) el.value = own; c.autosize();
           if (newKept && !homeSend) c.notice(keptSay, "info");
         }
-        else { // moves in, its pastes too
-          if (!same) { writeDraft(env.storage(), id, v); c.setPastes(id, pastesOf(null)); }
-          writeDraft(env.storage(), null, ""); c.setPastes(null, {});
-        }
+        else if (same) leftNew(v, false);
+        else moveNew(id, v); // moves in, its pastes too
       }
       if (opened) { texts.delete(id); set({ browsing: null }); }
       set({ shownFor: id });
@@ -632,7 +662,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         const box2 = box();
         if (box2 && box2.value === v && sid() === id) { box2.value = ""; c.autosize(); set({ browsing: null }); } // cleared only after the server took it
         else if (texts.get(id) === v) texts.delete(id); // switched away meanwhile: the parked copy was sent, drop it
-        if (newKept === v) { keptBack(); writeDraft(env.storage(), null, ""); c.setPastes(null, {}); } // (Stage 13.1h) sent from the home into one with its own draft
+        if (newKept === v) { keptBack(); leftNew(v, true); } // (Stage 13.1h) sent from the home into one with its own draft
         // its stored draft goes too, unless more was typed into it meanwhile (the next debounced write stores that)
         if (id !== sid() || value() === "") {
           if (draftFor === id) { clear(draftTimer); draftFor = undefined; }

@@ -221,13 +221,8 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
   const loc = useLocale();
   const [, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: item.text });
   const sc = useScope();
-  const md = useRef<HTMLDivElement & { __locale?: string }>(null);
-  useLayoutEffect(() => {
-    const el = md.current;
-    if (!el) return;
-    if (el.__locale !== loc) { el.__locale = loc; el.replaceChildren(); } // (code blocks carry translated labels)
-    fillMarkdown(el, item.text || "", sid);
-  }, [item.text, sid, loc]);
+  const md = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (md.current) fillMarkdown(md.current, item.text || "", sid); }, [item.text, sid, loc]);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const timer = useRef(0);
   useLayoutEffect(() => () => clearTimeout(timer.current), []);

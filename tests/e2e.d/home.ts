@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, newSession, postFromPage, serverSteps, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { dropHomeWords, E2E_SLOW, freshSession, laterSession, leave, listRequests, listsLanded, newSession, postFromPage, serverSteps, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
@@ -200,26 +200,73 @@ export default [
           .toEqual([words, 300, null, "A's own", false]);
         made.push(await newSession(ctx));
         expect(await page.eval<string>(BOX)).toBe("");
-        // (Stage 13.2m) another document's session (a frame's writes: the browser's own storage event here, as from another
-        // tab) takes the home's words: they leave this box, and the notice says so
-        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
-        await page.until(`document.documentElement.dataset.view === "empty"`, "the home again", 15_000);
-        await page.eval(setValue("#text", "taken there"));
-        await page.until(`${stored("piayn.draft.new")} === "taken there"`, "the words stored");
-        await page.eval(`(() => { const f = document.createElement("iframe"); f.id = "e2e-tab"; document.body.append(f); const s = f.contentWindow.localStorage;
-          s.setItem("piayn.draft.${made[1]}", "taken there"); s.removeItem("piayn.draft.new"); })()`);
-        await page.until(`${BOX} === "" && document.getElementById("notice").textContent.includes(${JSON.stringify(await tr(page, "composer.draftMoved"))})`, "the words gone from this box, the notice");
-        // (Stage 13.2w) other words sent there: this box's stay and are stored again, once (a write is not answered)
-        await page.eval(setValue("#text", "kept here"));
-        await page.until(`${stored("piayn.draft.new")} === "kept here"`, "the words stored");
-        await page.eval(`(() => { const w = document.getElementById("e2e-tab").contentWindow; w.seen = []; w.addEventListener("storage", (e) => { if (e.key === "piayn.draft.new") w.seen.push(e.newValue); });
-          w.localStorage.setItem("piayn.draft.new", "other"); w.localStorage.removeItem("piayn.draft.new"); })()`);
-        await page.until(`document.getElementById("e2e-tab").contentWindow.seen.length`, "this page's write heard there");
-        expect(await page.eval<unknown[]>(`new Promise((r) => setTimeout(() => r([${BOX}, ${stored("piayn.draft.new")}, document.getElementById("e2e-tab").contentWindow.seen]), 100))`)).toEqual(["kept here", "kept here", ["kept here"]]);
       } finally {
         // (the drafts of the step's sessions go: the open one's box is empty)
-        await page.eval(`(() => { document.getElementById("e2e-tab")?.remove(); for (const id of ${JSON.stringify([a, "new", ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
-        await page.eval(setValue("#text", ""));
+        await dropHomeWords(ctx);
+        await page.eval(`(() => { for (const id of ${JSON.stringify([a, ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
+        if (await page.eval<boolean>(`__piayn.current == null`)) await page.eval(`__piayn.openSession(${JSON.stringify(a)})`);
+      }
+    },
+  },
+  {
+    // (Stage 13.2m, 13.3f) real tabs of the one browser: its own sessionStorage and "storage" events (a fake one: the
+    // composer's tests). Each is a target of the page's DevTools connection; the page itself is the first tab.
+    name: "home (Stage 13.3f): three tabs with their own words at the home have them again after a reload; words a tab's New session took leave the other tab that showed them (a notice says so), and the same words typed in a third stay",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      type Tab = { eval: (x: string) => Promise<any> };
+      const a = await laterSession(ctx), made: string[] = [], opened: { targetId: string; tab?: Tab }[] = [];
+      const BOX = `document.getElementById("text").value`, HOME = `document.documentElement.dataset.view === "empty"`;
+      const until = (t: Tab, x: string, what: string) => poll(what, () => t.eval(`!!(${x})`).catch(() => false), { ok: (v) => v === true, ms: 15_000 * E2E_SLOW, every: 30 });
+      const goHome = async (t: Tab) => {
+        await until(t, `window.__piayn && __piayn.current`, "the tab's session open"); // (a load opens the newest one)
+        await t.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await until(t, HOME, "the tab's home");
+      };
+      /** Another tab, at its home. */
+      const newTab = async (): Promise<Tab> => {
+        const { targetId } = await page.send("Target.createTarget", { url: ctx.fragSrv.base });
+        const o: (typeof opened)[number] = { targetId };
+        opened.push(o);
+        const { sessionId } = await page.send("Target.attachToTarget", { targetId, flatten: true });
+        const t = { eval: async (x: string) => (await page.send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }, sessionId)).result.value };
+        o.tab = t;
+        await goHome(t);
+        return t;
+      };
+      const type = async (t: Tab, v: string) => { await t.eval(setValue("#text", v)); await until(t, `sessionStorage.getItem("piayn.draft.new") === ${JSON.stringify(v)}`, "the tab's words stored"); };
+      const reload = async (t: Tab) => {
+        await t.eval(`window.__old = true; setTimeout(() => location.reload()); 0`);
+        await until(t, `!window.__old && window.__piayn`, "the tab loaded again");
+        await goHome(t);
+      };
+      try {
+        await goHome(page);
+        const b = await newTab(), c = await newTab();
+        const tabs: [Tab, string][] = [[page, "first tab"], [b, "second tab"], [c, "third tab"]];
+        for (const [t, v] of tabs) await type(t, v);
+        for (const [t] of tabs) { if (t === page) { await leave(page); await goHome(page); } else await reload(t); }
+        expect(await Promise.all(tabs.map(([t]) => t.eval(BOX)))).toEqual(tabs.map(([, v]) => v));
+        // the third types what the first has; a new tab shows the browser's (the first's, stored last) and takes them
+        await type(c, "taken there");
+        await type(page, "taken there");
+        const d = await newTab();
+        expect(await d.eval(BOX)).toBe("taken there");
+        await d.eval(`document.getElementById("new").click()`);
+        await until(d, `__piayn.current && ${BOX} === "taken there"`, "the words in the new tab's session");
+        made.push(await d.eval(`__piayn.current`));
+        await page.until(`${BOX} === "" && document.getElementById("notice").textContent.includes(${JSON.stringify(await tr(page, "composer.draftMoved"))})`, "the words gone from the first tab, the notice");
+        expect(await Promise.all([b, c].map((t) => t.eval(BOX)))).toEqual(["second tab", "taken there"]);
+      } finally {
+        // (a tab stores what it holds as it closes: emptied first)
+        for (const { targetId, tab } of opened) {
+          if (tab) await tab.eval(setValue("#text", "")).then(() => until(tab, `!sessionStorage.getItem("piayn.draft.new")`, "the tab's words gone")).catch(() => {});
+          await page.send("Target.closeTarget", { targetId }).catch(() => {});
+        }
+        await page.send("Page.bringToFront");
+        await dropHomeWords(ctx);
+        await page.eval(`(() => { for (const id of ${JSON.stringify([a, ...made])}) for (const k of ["draft", "pastes"]) localStorage.removeItem("piayn." + k + "." + id); })()`);
         if (await page.eval<boolean>(`__piayn.current == null`)) await page.eval(`__piayn.openSession(${JSON.stringify(a)})`);
       }
     },
