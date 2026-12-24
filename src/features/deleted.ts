@@ -32,7 +32,7 @@
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, stepKept, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { refusalReply, refuse } from "../refusal.ts";
@@ -178,6 +178,7 @@ export function registerDeleted(d: DeletedDeps) {
    * `waiting`; Stage 12.9f: its own meta not read too). `held`: the folders of the ones kept or waiting (null: not known),
    * which its own worktree's step keeps or waits for when they are inside it (Stage 12.9f, D663); (Stage 12.9g) with a
    * `left` end, the folders whose removal failed (its own waits for them: removed with it, they were not looked at).
+   * (Stage 13.2a) Some kept and some not removed: `left` with `kept`, so the failure is not hidden behind the kept one.
    */
   const dropMade = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>): Promise<{ end: StepEnd | "wait" | undefined; held: string[] | null }> => {
     // (Stage 12.9f, D663) its own meta not read: not "done" (its records would be lost with its rows) — it waits
@@ -209,7 +210,7 @@ export function registerDeleted(d: DeletedDeps) {
       const w = workersIn(await folders(), look.path, { host: p.host, P, except: id });
       unread = w.unread;
       if (unread.length) { held.push(...recs.slice(i).map((x) => x.path)); break; }
-      if (w.ids.length) { if (it.mw !== "kept") log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${w.ids.length} session(s) still work in it`); held.push(look.path); continue; }
+      if (w.ids.length) { if (!stepKept(it.mw)) log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${w.ids.length} session(s) still work in it`); held.push(look.path); continue; }
       try {
         failingRead("remove", id); // (Stage 12.9g: a test's removal that fails, nothing touched)
         const r = await removeWorktree(b, p.path, { path: look.path, ...(rec.made ? { made: rec.made } : {}) });
@@ -237,10 +238,9 @@ export function registerDeleted(d: DeletedDeps) {
         ...(branchKept.length || was.kept ? { kept: [...(was.kept ?? []), ...branchKept] } : {}),
       };
     });
-    if (held.length) return { end: "kept", held };
-    if (!left.length) return { end: "done", held };
+    if (!left.length) return { end: held.length ? "kept" : "done", held };
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
-    return { end: { left: left.join("; ").slice(0, 300), tries }, held: failed };
+    return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}) }, held: [...held, ...failed] };
   };
   /** Its uploads: the step's end, or undefined to try again later. */
   const dropUploads = async (id: string, it: Deleted, readers: Set<string>): Promise<StepEnd | undefined> => {
@@ -346,7 +346,7 @@ export function registerDeleted(d: DeletedDeps) {
     seen = undefined;
     for (const [id, it] of Object.entries(await read())) {
       // (Stage 12.9e) and the worktrees that waited for a read (`waiting`; after a restart: dueOf's)
-      if (it.final !== undefined && (it.wt === "kept" || it.mw === "kept" || it.up === "kept" || waiting.has(id))) await finishOne(id, readers, folders);
+      if (it.final !== undefined && (it.wt === "kept" || stepKept(it.mw) || it.up === "kept" || waiting.has(id))) await finishOne(id, readers, folders);
     }
     await planRows(readers);
   };

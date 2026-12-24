@@ -885,16 +885,18 @@ export async function serve(opts: ServeOptions) {
    * would stay on disk. Not after a failure (the project stays, and they stay restorable). (Stage 13.1r) What they left is
    * looked at: a finishing that threw, or a step tried again later (deleted-doc.ts owes), would never go on without the
    * project — it stays (500 project_delete_failed), and its delete asked again goes on from there. At most
-   * PURGE_REFUSALS times in a row for a project, so one that never works does not hold it for good. Returns the deleted ids.
+   * PURGE_REFUSALS times in a row for a project, so one that never works does not hold it for good. Returns the deleted
+   * ids and (Stage 13.2a) how many of its deleted sessions may have left something on the disk (given up, a host not
+   * connected, a worktree another session works in).
    */
   const PURGE_REFUSALS = 4; // (its made worktrees' and then its own removal, 3 tries each, end by the fifth)
   const purgeRefused = new Map<string, number>();
-  const purgeSessions = async (pid: string, expect?: { active: number; archived: number; trash?: number }): Promise<string[]> => {
+  const purgeSessions = async (pid: string, expect?: { active: number; archived: number; trash?: number }): Promise<{ deleted: string[]; left: number }> => {
     const all = await projectSessions(agent, pid);
     if (expect) {
       const archived = all.filter((x) => x.archived).length, active = all.length - archived;
-      const trash = (await trashByProject(agent)).get(pid)?.trash.length ?? 0;
-      if (active !== expect.active || archived !== expect.archived || (expect.trash ?? 0) !== trash) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived, trash } });
+      const gone = (await trashByProject(agent)).get(pid), trash = gone?.trash.length ?? 0, left = (gone?.open.length ?? 0) - trash;
+      if (active !== expect.active || archived !== expect.archived || (expect.trash ?? 0) !== trash) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived, trash, ...(left ? { left } : {}) } });
     }
     const convs = [];
     for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
@@ -921,7 +923,8 @@ export async function serve(opts: ServeOptions) {
       ends = [...mine, ...rest];
     } finally { await settleDeleted(ends, (e) => log(`project ${pid}: finishing its deleted sessions failed: ${errLine(e)}`)); }
     const p = projects.get(pid), offline = !!p?.host && !quietBackend(p);
-    const left = ((await trashByProject(agent)).get(pid)?.open ?? []).filter(([, it]) => owes(it, offline)).map(([x]) => x);
+    const after = (await trashByProject(agent)).get(pid);
+    const left = (after?.open ?? []).filter(([, it]) => owes(it, offline)).map(([x]) => x);
     const n = purgeRefused.get(pid) ?? 0;
     if (left.length && n < PURGE_REFUSALS) {
       purgeRefused.set(pid, n + 1);
@@ -930,7 +933,7 @@ export async function serve(opts: ServeOptions) {
     }
     if (left.length) log(`project ${pid}: session(s) ${left.join(", ")} still not all deleted; the project goes, what they left stays on disk`);
     purgeRefused.delete(pid);
-    return deleted;
+    return { deleted, left: after?.left.length ?? 0 };
   };
   /**
    * A new session in project `pid` (POST /api/sessions; PiP's session_start, Stage 3.3h). The project's folder is checked

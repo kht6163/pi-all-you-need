@@ -39,20 +39,23 @@ export function cleanupSessionLines(r: any): Line[] {
   return out;
 }
 /**
- * Several sessions' lines from the totals `tot` ({worktrees, changes, changesMore?, env, unknown, made?}): undefined (asking:
- * a note), null (failed: a warning), no worktree: none; else a note of how many folders go, then a warning each for
- * the changes, the env files and the worktrees not checked.
+ * Several sessions' lines from the totals `tot` ({worktrees, changes, changesMore?, env, unknown, made?, nested?, offline?}):
+ * undefined (asking: a note), null (failed: a warning), no worktree: none; else a note of how many folders go, then a
+ * warning each for the changes, the env files and the worktrees not checked, and (Stage 13.2a) when another worktree is
+ * inside one, that it may keep it. Its SSH host not connected: only what stays there, and that it goes once connected.
  */
 export function cleanupTotalLines(tot: any): Line[] {
   if (tot === undefined) return [["cf-note", "cleanup.totalChecking"]];
   if (!tot || typeof tot !== "object") return [["cf-warn", "cleanup.totalFailed"]];
   const n = (v: any) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  if (tot.offline) return [["cf-warn", "cleanup.totalOffline"]];
   if (!n(tot.worktrees)) return [];
   const out: Line[] = [["cf-note", "cleanup.total", { count: n(tot.worktrees) }]];
   if (n(tot.made)) out.push(["cf-note", "cleanup.totalMade", { count: n(tot.made) }]); // (Stage 13.1e: a project's)
   if (n(tot.changes)) out.push(["cf-warn", tot.changesMore ? "cleanup.totalChangesMore" : "cleanup.totalChanges", { count: n(tot.changes) }]);
   if (n(tot.env)) out.push(["cf-warn", "cleanup.totalEnv", { count: n(tot.env) }]);
   if (n(tot.unknown)) out.push(["cf-warn", "cleanup.totalUnknown", { count: n(tot.unknown) }]);
+  if (tot.nested) out.push(["cf-note", "cleanup.totalNested"]);
   return out;
 }
 // ---- the archived sessions' cleanup (Stage 6.0l, D334; after pi-pocket (MIT) 0.30.0 #367): GET /api/cleanup's plan

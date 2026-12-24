@@ -86,7 +86,7 @@ export type ProjectRow = {
   createdAt: number; lastUsed: number; available: boolean; reason?: string; defaultModel: DefaultModel | null;
   /** (Stage 10.6ao) unavailable because its SSH host's last connection failed: a new session there tries it again */
   retry?: true;
-  sessions?: { active: number; archived: number; trash?: number };
+  sessions?: { active: number; archived: number; trash?: number; left?: number };
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
   /**
@@ -393,7 +393,7 @@ export class ProjectStore {
   }
 
   /** A public row (name display-masked by the caller's maskDeep; also here, like titles). */
-  row(p: Project, sessions?: { active: number; archived: number; trash?: number }): ProjectRow {
+  row(p: Project, sessions?: { active: number; archived: number; trash?: number; left?: number }): ProjectRow {
     const c = p.host && this.remote?.shown ? this.remote.shown(p) : this.check(p);
     return {
       id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: p.host ? (this.remote?.display?.(p) ?? p.path) : displayPath(p.path),

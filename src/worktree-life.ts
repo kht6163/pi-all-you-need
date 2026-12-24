@@ -201,6 +201,20 @@ export async function nestedLoss(r: WtBackend, root: string, outer: string, made
   const made = n.looks.filter(isMade);
   return { ...totals(n.looks.filter((l) => !isMade(l))), ...(made.length ? { made: totals(made) } : {}) };
 }
+/**
+ * (Stage 13.2a) Whether a worktree that does not go itself is inside one of `going` (the folders a project's delete
+ * removes; removeChecked keeps the outer one when it would lose something). Git's list not known: true.
+ */
+export async function othersInside(r: WtBackend, root: string, going: readonly string[]): Promise<boolean> {
+  if (!going.length) return false;
+  const l = await listWorktrees(r, root);
+  if ("unknown" in l) return true;
+  const P = r.path ?? POSIX_PATHS, os = projectKeyOs(r.kind);
+  const reals = await realsOf(r, [...going, ...l.entries.map((e) => e.path)]), real = (p: string) => reals.get(p) ?? p;
+  const goes = (e: WtEntry) => going.some((g) => P.same(g, e.path) || sameKey(os, real(g), real(e.path)));
+  const others = l.entries.filter((e) => !e.prunable && !goes(e));
+  return going.some((g) => nestedIn(others, g, P, os, reals).length > 0);
+}
 const totals = (looks: readonly NestedLook[]): NestedLoss => ({
   count: looks.length,
   changes: looks.reduce((s, l) => s + (l.loss?.changes?.count ?? 0), 0),

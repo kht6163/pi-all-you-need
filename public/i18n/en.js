@@ -928,6 +928,8 @@
     "cleanup.totalChangesMore": "More than {count} uncommitted changes in them will be lost.",
     "cleanup.totalEnv": "{count, plural, one {# env file} other {# env files}} that git ignores will be lost too.",
     "cleanup.totalUnknown": "{count, plural, one {# worktree} other {# worktrees}} could not be checked: uncommitted changes or env files in them are lost too.",
+    "cleanup.totalNested": "When another worktree inside one of these has uncommitted changes, ignored env files or a lock, or cannot be checked, the folder around it is not deleted. Otherwise it is deleted too.",
+    "cleanup.totalOffline": "The SSH host is not connected. Deleted like this, the sessions' worktrees and uploaded files stay on the host. If it connects before then, they are deleted too, with their uncommitted changes.",
     // the archived sessions' cleanup (Settings > Projects, the launcher; Stage 6.0l)
     "cleanup.title": "Clean up archived sessions",
     "cleanup.close": "Close",
@@ -3321,12 +3323,14 @@
     "project.deleteSessions": "Its {total, plural, one {# session} other {# sessions}} ({active} active, {archived} archived) will be deleted too. Deleted sessions can't be opened again.",
     "project.deleteNoSessions": "This project has no sessions.",
     "project.deleteTrash": "{count, plural, one {# session of this project in the trash is} other {# sessions of this project in the trash are}} deleted for good too and can't be restored.",
+    "project.deleteLeft": "The cleanup of {count, plural, one {# session} other {# sessions}} already deleted did not finish. Worktrees and uploaded files still left may be deleted now.",
     "project.deleteNotes": "{count, plural, one {# memory note} other {# memory notes}} of this project will be deleted too.",
     "project.deleteMcp": "{count, plural, one {# MCP server} other {# MCP servers}} added to this project will be deleted too, with their settings and secret values.",
     "project.deleteKeeps": "The project folder and its files on disk are kept; the sessions' uploaded files are deleted.",
     "project.deleteYes": "Delete", // SHORT
     "project.deleteCancel": "Cancel", // SHORT
     "project.deleted": "Deleted project {name} ({count, plural, one {# session} other {# sessions}})",
+    "project.deletedLeft": "Worktrees or uploaded files that could not be deleted may still be on the disk ({count, plural, one {# session} other {# sessions}})",
     "project.deleteFailed": "Couldn't delete the project: {error}",
     "picker.title": "Choose a project folder",
     "picker.places": "Places",

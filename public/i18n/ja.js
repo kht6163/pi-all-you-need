@@ -925,6 +925,8 @@
     "cleanup.totalChangesMore": "中のコミットしていない変更 {count} 件以上が失われます。",
     "cleanup.totalEnv": "{count, plural, other {git が無視している env ファイル # 個}}も失われます。",
     "cleanup.totalUnknown": "{count, plural, other {ワークツリー # 個}}は確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
+    "cleanup.totalNested": "これらのワークツリーの中に別のワークツリーがあり、そこにコミットしていない変更・無視された env ファイル・ロックがあるか、確認できない場合、外側のフォルダは削除しません。そうでなければ一緒に削除されます。",
+    "cleanup.totalOffline": "SSH ホストに接続していません。接続しないまま削除すると、セッションのワークツリーとアップロードしたファイルはホストに残ります。その前に接続されると、コミットしていない変更ごと削除されます。",
     // アーカイブしたセッションの整理 (設定 > プロジェクト、ランチャー; Stage 6.0l)
     "cleanup.title": "アーカイブしたセッションの整理",
     "cleanup.close": "閉じる",
@@ -3218,7 +3220,7 @@
     "err.project_required": "新しいセッションのプロジェクトを選んでください",
     "err.projects_unreadable": "プロジェクト一覧ファイルを読み込めません (サーバーログを確認してください)",
     "err.project_busy": "作業中のセッションがあるため削除できません ({busy} 件)。先に停止してください",
-    "err.project_delete_failed": "一部を削除できなかったため、プロジェクトは残しました (セッション {total} 件中 {deleted} 件削除済み)。もう一度お試しください",
+    "err.project_delete_failed": "一部を削除できなかったため、プロジェクトは残しました (セッション {total} 件中 {deleted} 件完了)。もう一度お試しください",
     "err.bad_remove_mode": "削除リクエストが正しくありません",
     "err.project_changed": "確認中にセッション数が変わりました (アクティブ {active}、アーカイブ {archived}{trash, plural, =0 {} other {、ゴミ箱 #}})",
     "err.text_too_long": "長すぎます (最大 {max} 文字)",
@@ -3317,12 +3319,14 @@
     "project.deleteSessions": "このプロジェクトのセッション {total} 件 (アクティブ {active}、アーカイブ {archived}) も一緒に削除されます。削除したセッションは再び開けません。",
     "project.deleteNoSessions": "このプロジェクトにはセッションがありません。",
     "project.deleteTrash": "ゴミ箱にあるこのプロジェクトの{count, plural, other {セッション # 件}}も完全に削除され、復元できなくなります。",
+    "project.deleteLeft": "すでに削除した{count, plural, other {セッション # 件}}の後片付けが終わっていません。残っているワークツリーとアップロードしたファイルが今回削除されることがあります。",
     "project.deleteNotes": "このプロジェクトの{count, plural, other {メモリのメモ # 件}}も削除されます。",
     "project.deleteMcp": "このプロジェクトに登録した{count, plural, other {MCP サーバー # 個}}の設定と秘密の値も削除されます。",
     "project.deleteKeeps": "プロジェクトのフォルダーとディスク上のファイルはそのまま残り、セッションにアップロードしたファイルは削除されます。",
     "project.deleteYes": "削除", // SHORT
     "project.deleteCancel": "キャンセル", // SHORT
     "project.deleted": "プロジェクト {name} を削除しました (セッション {count} 件)",
+    "project.deletedLeft": "削除できなかったワークツリーやアップロードしたファイルがディスクに残っている場合があります ({count, plural, other {セッション # 件}})",
     "project.deleteFailed": "プロジェクトを削除できませんでした: {error}",
     "picker.title": "プロジェクトフォルダーを選択",
     "picker.places": "場所",

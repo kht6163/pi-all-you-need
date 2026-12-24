@@ -926,6 +926,8 @@
     "cleanup.totalChangesMore": "其中超过 {count} 处未提交的更改将丢失。",
     "cleanup.totalEnv": "{count, plural, other {# 个被 git 忽略的 env 文件}}也将丢失。",
     "cleanup.totalUnknown": "{count, plural, other {# 个工作树}}无法检查。其中如有未提交的更改或 env 文件，会一起删除。",
+    "cleanup.totalNested": "如果这些工作树中还有另一个工作树，且其中有未提交的更改、被忽略的 env 文件或锁定，或无法检查，则不删除外层文件夹；否则会一并删除。",
+    "cleanup.totalOffline": "SSH 主机未连接。在未连接时删除，会话的工作树和上传的文件会留在主机上。如果在此之前连接上，它们会连同未提交的更改一起删除。",
     // 清理已归档的会话（设置 > 项目、启动器；Stage 6.0l）
     "cleanup.title": "清理已归档的会话",
     "cleanup.close": "关闭",
@@ -3219,7 +3221,7 @@
     "err.project_required": "请为新会话选择一个项目",
     "err.projects_unreadable": "无法读取项目列表文件（请查看服务器日志）",
     "err.project_busy": "有会话仍在运行，无法删除（{busy} 个）。请先停止",
-    "err.project_delete_failed": "部分内容未能删除，项目已保留（{total} 个会话中已删除 {deleted} 个）。请重试",
+    "err.project_delete_failed": "部分内容未能删除，项目已保留（{total} 个会话中已完成 {deleted} 个）。请重试",
     "err.bad_remove_mode": "删除请求无效",
     "err.project_changed": "确认期间会话数量已变化（活动 {active}，归档 {archived}{trash, plural, =0 {} other {，回收站 #}}）",
     "err.text_too_long": "太长了（最多 {max} 个字符）",
@@ -3318,12 +3320,14 @@
     "project.deleteSessions": "该项目的 {total} 个会话（活动 {active}，归档 {archived}）也会一并删除。删除的会话无法再打开。",
     "project.deleteNoSessions": "该项目没有会话。",
     "project.deleteTrash": "回收站中该项目的{count, plural, other {# 个会话}}也会被永久删除，无法恢复。",
+    "project.deleteLeft": "已删除的{count, plural, other {# 个会话}}尚未清理完毕。这次可能会删除其剩余的工作树和上传的文件。",
     "project.deleteNotes": "该项目的{count, plural, other {# 条记忆笔记}}也会被删除。",
     "project.deleteMcp": "在该项目中注册的{count, plural, other {# 个 MCP 服务器}}的设置和机密值也会被删除。",
     "project.deleteKeeps": "项目文件夹和磁盘上的文件会保留；会话中上传的文件会被删除。",
     "project.deleteYes": "删除", // SHORT
     "project.deleteCancel": "取消", // SHORT
     "project.deleted": "已删除项目 {name}（{count} 个会话）",
+    "project.deletedLeft": "磁盘上可能仍有未能删除的工作树或上传的文件（{count, plural, other {# 个会话}}）",
     "project.deleteFailed": "无法删除项目：{error}",
     "picker.title": "选择项目文件夹",
     "picker.places": "位置",

@@ -721,8 +721,9 @@ describe("a remote project", () => {
     f.fail("unreachable");
     try {
       expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+      expect((await c.get(`/api/cleanup/worktrees?project=${p2}`)).j).toMatchObject({ worktrees: 2, offline: true }); // (Stage 13.2a: the window says they stay there)
       const r = await c.post(`/api/projects/${p2}/remove`, { sessions: "delete", expect: { active: 1, archived: 0, trash: 1 } });
-      expect([r.status, r.j]).toEqual([200, { ok: true, deleted: [ids[0]] }]);
+      expect([r.status, r.j]).toEqual([200, { ok: true, deleted: [ids[0]], left: 2 }]);
       expect((await c.get("/api/projects")).j.projects.some((p: any) => p.id === p2)).toBe(false);
       const items = (await c.get("/api/trash")).j.items;
       expect(ids.map((id) => items.find((x: any) => x.id === id)?.state)).toEqual(["purging", "purging"]);

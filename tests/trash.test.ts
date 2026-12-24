@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
+import { DeletedDoc, dueOf, finished, mayLeave, stepEnded, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
 import { SessionMeta } from "../src/session-base.ts";
 import { tmpHome } from "./helpers/env.ts";
@@ -33,12 +33,15 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     expect([dueOf({ 5: it }, 1_000 + TRASH_MS - 1), dueOf({ 5: it }, 1_000 + TRASH_MS)]).toEqual([[], ["5"]]);
     const begun: Deleted = { ...it, final: 2_000, hooks: 2_000, wt: { left: "x", tries: 1 } };
     expect([trashState(begun, 2_000), dueOf({ 6: begun }, 2_000), finished(begun)]).toEqual(["purging", ["6"], false]);
-    const done: Deleted = { ...begun, wt: "done", up: "kept" };
+    const done: Deleted = { ...begun, wt: "done", mw: "done", up: "kept" };
     expect([dueOf({ 7: done }, 2_000), finished(done), finished({ ...done, up: { left: "not plain" } })]).toEqual([[], true, true]);
     // (Stage 12.9b) the made worktrees' step as the worktree's: ended counts, a left one to try again does not; (Stage
     // 12.9f, D663) a kept worktree (one it made, its own) does not either: its rows and records stay, due again
     expect([finished({ ...done, mw: "kept" }), finished({ ...done, mw: { left: "x", tries: 3 } }), finished({ ...done, mw: { left: "x", tries: 1 } })]).toEqual([false, true, false]);
     expect([finished({ ...done, wt: "kept" }), dueOf({ 8: { ...done, mw: "kept" } }, 2_000)]).toEqual([false, ["8"]]);
+    // (Stage 13.2a) one kept beside one that failed: looked at again whatever its tries; what may have stayed on the disk
+    expect([stepEnded({ left: "x", tries: 9, kept: true }), finished({ ...done, mw: { left: "x", tries: 9, kept: true } })]).toEqual([false, false]);
+    expect([mayLeave({ ...done, up: "done" }), mayLeave(done), mayLeave({ ...done, up: "done", mw: { left: "x", tries: 3 } })]).toEqual([false, true, true]);
     expect(trashState({ ...it, old: true }, 1_000)).toBe("purging");
   });
 });
@@ -486,17 +489,38 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
         return { id, path };
       };
       const B = await make("fail-once"), b1 = await madeBy(B, "made-once");
+      writeFileSync(join(b1.path, "new.txt"), "not committed\n");
       fails(`remove ${b1.id}`);
       r = await remove(B.id);
       expect([r.status, r.j.code, await inList(B.id), existsSync(b1.path)]).toEqual([500, "project_delete_failed", true, true]);
+      // (Stage 13.2a) what the next delete goes on with is said: one session not finished, its worktree's change
+      const now = async (id: string) => (await c.get("/api/projects?counts=1")).j.projects.find((x: any) => x.id === id).sessions;
+      expect([await now(B.id), (await c.get(`/api/cleanup/worktrees?project=${B.id}`)).j]).toEqual([{ active: 0, archived: 0, left: 1 }, { worktrees: 1, changes: 1, env: 0, unknown: 0, made: 1 }]);
+      r = await remove(B.id, { active: 1, archived: 0 });
+      expect([r.status, r.j.params]).toEqual([409, { active: 0, archived: 0, trash: 0, left: 1 }]);
       rmSync(READ_FAIL);
-      expect([(await remove(B.id)).status, existsSync(b1.path), await inList(B.id)]).toEqual([200, false, false]);
+      expect([(await remove(B.id)).j, existsSync(b1.path), await inList(B.id)]).toEqual([{ ok: true, deleted: [] }, false, false]);
+
+      // (Stage 13.2a) one of the two it made fails, another project's session works in the other: the failure is seen
+      // (before: only "kept", the project went at once and the failed one stayed); then only the kept one stays, said
+      const K = await make("fail-kept"), k1 = await madeBy(K, "made-failed"), used = join(tmp, "made-used");
+      expect((await c.post(`/api/sessions/${k1.id}/messages`, { text: `STUB_BASH:git worktree add -q -b made/used2 ${used}` })).status).toBe(202);
+      await idleState(c, k1.id);
+      await waitLog(s, `session ${k1.id} made worktree made-used`);
+      const op = String((await c.post("/api/projects", { path: used })).j.id);
+      expect((await c.post("/api/sessions", { projectId: op })).status).toBe(201);
+      fails(`remove ${k1.id}`);
+      expect([(await remove(K.id)).status, existsSync(k1.path), existsSync(used)]).toEqual([500, true, true]);
+      rmSync(READ_FAIL);
+      expect([(await remove(K.id)).j, existsSync(k1.path), existsSync(used)]).toEqual([{ ok: true, deleted: [], left: 1 }, false, true]);
 
       // never removed: given up at its third try; waiting for a read that never works: the fifth ask
       for (const [what, name, asks] of [["remove", "made-never", 3], ["own", "made-unread", 5]] as const) {
         const N = await make(`fail-${name}`), m = await madeBy(N, name), got: number[] = [];
         fails(`${what} ${m.id}`);
-        for (let i = 0; i < 8 && got.at(-1) !== 200; i++) got.push((await remove(N.id)).status);
+        let last: any;
+        for (let i = 0; i < 8 && got.at(-1) !== 200; i++) { last = await remove(N.id); got.push(last.status); }
+        expect(last.j.left).toBe(1); // (Stage 13.2a)
         expect([what, got, existsSync(m.path), await inList(N.id)]).toEqual([what, [...Array(asks - 1).fill(500), 200], true, false]);
         rmSync(READ_FAIL);
       }

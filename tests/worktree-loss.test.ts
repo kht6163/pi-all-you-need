@@ -157,6 +157,10 @@ describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktr
     expect([r.status, r.j]).toEqual([200, { worktrees: 2, changes: 2, env: 2, unknown: 0 }]);
     for (const q of ["project=nope", "project=p999999", ""]) expect([q, (await c.get(`/api/cleanup/worktrees?${q}`)).status]).toEqual([q, 404]);
     expect((await c.post(`/api/cleanup/worktrees?project=${pid}`, {})).status).toBe(405);
+    // (Stage 13.2a) another worktree inside one: said, it may keep that folder
+    hostGit(P, ["worktree", "add", "-q", "--detach", join(wt(clean), "in")]);
+    expect((await c.get(`/api/cleanup/worktrees?project=${pid}`)).j.nested).toBe(true);
+    hostGit(P, ["worktree", "remove", "--force", join(wt(clean), "in")]);
     hostGit(P, ["worktree", "remove", "--force", wt(clean)]); // (behind the server's back)
     r = await c.get(`/api/sessions/${clean}/worktree`);
     expect(r.j.loss).toEqual({ gone: true, changes: { count: 0 }, env: { count: 0, paths: [] }, nested: { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 } }); // (nested: Stage 11.9p, D596)

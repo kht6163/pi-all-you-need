@@ -235,7 +235,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
       expect(I18N.t("project.deleteKeeps")).toBe("The project folder and its files on disk are kept; the sessions' uploaded files are deleted."); // (Stage 9.5g3: the uploads go with the sessions, D449)
       expect(I18N.t("project.deleteSessions", { total: 1, active: 1, archived: 0 })).toBe("Its 1 session (1 active, 0 archived) will be deleted too. Deleted sessions can't be opened again.");
     });
-    const keys = ["project.menuLabel", "project.menuFor", "project.openSettings", "project.delete", "project.deleteTitle", "project.deleteSessions", "project.deleteNoSessions", "project.deleteTrash", "project.deleteNotes", "project.deleteMcp", "project.deleteKeeps", "project.deleteYes", "project.deleteCancel", "project.deleted", "project.deleteFailed", "err.project_busy", "err.project_delete_failed", "err.bad_remove_mode", "err.project_changed"];
+    const keys = ["project.menuLabel", "project.menuFor", "project.openSettings", "project.delete", "project.deleteTitle", "project.deleteSessions", "project.deleteNoSessions", "project.deleteTrash", "project.deleteLeft", "project.deletedLeft", "project.deleteNotes", "project.deleteMcp", "project.deleteKeeps", "project.deleteYes", "project.deleteCancel", "project.deleted", "project.deleteFailed", "err.project_busy", "err.project_delete_failed", "err.bad_remove_mode", "err.project_changed"];
     for (const k of keys) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { name: "N", total: 3, active: 2, archived: 1, trash: 1, count: 3, error: "E", busy: 1, deleted: 1 })));
       for (const x of texts) expect([k, x]).not.toEqual([k, k]);

@@ -301,6 +301,13 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
     expect(page.confirms.at(-1)!.body).toEqual([["cf-warn", tt("project.deleteTrash", { count: 2 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })], ["cf-warn", tt("project.deleteNotes", { count: 3 })], ["cf-warn", tt("project.deleteMcp", { count: 1 })], ["cf-note", tt("project.deleteKeeps")]]);
     expect(posts().at(-1)).toEqual(["/api/projects/p1/remove", { sessions: "delete", expect: { active: 0, archived: 0, trash: 2 } }]);
+    // (Stage 13.2a) asked again after a delete that did not end: no session is there any more, one is still being cleaned
+    // up — it and what its worktrees lose are said (before: "has no sessions"); the answer's `left` is said
+    answers["/api/projects?counts=1"] = { projects: [proj({ sessions: { active: 0, archived: 0, left: 1 } })] };
+    answers["/api/projects/p1/remove"] = { deleted: [], left: 1 };
+    await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
+    expect(page.confirms.at(-1)!.body.slice(0, 3)).toEqual([["cf-warn", tt("project.deleteLeft", { count: 1 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })]]);
+    expect(page.log.filter((x) => x[0] === "notice").at(-1)?.[1]).toBe(`${tt("project.deleted", { name: "alpha", count: 0 })}. ${tt("project.deletedLeft", { count: 1 })}`);
     // one of these not read: said, not asked (nothing goes unsaid)
     const asked = page.confirms.length;
     answers["/api/mcp?project=p1"] = coded("mcp_x");

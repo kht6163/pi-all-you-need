@@ -126,6 +126,9 @@ describe("the plan's pieces (moved from web/lib/cleanup.ts)", () => {
     expect(plan.cleanupTotalLines({ worktrees: 3, changes: 5, changesMore: true, env: 2, unknown: 1 })).toEqual([
       ["cf-note", "cleanup.total", { count: 3 }], ["cf-warn", "cleanup.totalChangesMore", { count: 5 }], ["cf-warn", "cleanup.totalEnv", { count: 2 }], ["cf-warn", "cleanup.totalUnknown", { count: 1 }],
     ]);
+    // (Stage 13.2a) another worktree inside one: a condition; its SSH host not connected: only what stays there
+    expect(plan.cleanupTotalLines({ worktrees: 1, changes: 0, env: 0, unknown: 0, nested: true })).toEqual([["cf-note", "cleanup.total", { count: 1 }], ["cf-note", "cleanup.totalNested"]]);
+    expect(plan.cleanupTotalLines({ worktrees: 2, changes: 0, env: 0, unknown: 2, offline: true })).toEqual([["cf-warn", "cleanup.totalOffline"]]);
   });
   const PLAN = {
     days: 30, more: true,

@@ -26,7 +26,7 @@
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, trashByProject, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
-import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, stepEnded, trashState } from "../deleted-doc.ts";
 import { failingRead, liveFolders, workersIn } from "../live-folders.ts";
 import type { PathFlavor } from "../path-flavor.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
@@ -43,7 +43,7 @@ import { removeSessionWorktree } from "./worktree.ts";
 import { SubagentsDoc } from "../subagents.ts";
 import { TeamDoc } from "../teams.ts";
 import { WorkflowDefsDoc, WorkflowDoc } from "../workflows.ts";
-import { keptText } from "../worktree-life.ts";
+import { keptText, othersInside } from "../worktree-life.ts";
 import { lookRecorded, markMadeGone } from "../worktree-track.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
@@ -139,22 +139,32 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
    * What goes with these sessions of project `pid`: each one's own worktree (a linked session's in its parent's is the
    * parent's) and (Stage 13.1e, D672) the ones its commands made (removed forced at its finish too: src/features/
    * deleted.ts dropMade; one that is not the recorded one any more is left alone, so not counted), each looked at.
-   * `made`: how many of them its commands made.
+   * `made`: how many of them its commands made. (Stage 13.2a) `open`: the deleted ones not finished — what is still
+   * tried of them; `offline`: its SSH host not connected (after the looks, which may connect it): deleted so, they stay
+   * there; `nested`: another worktree is inside one of them, which may keep it (or git's list is not known). A meta not
+   * read throws (the page says it could not look).
    */
-  const losses = async (pid: string, ids: readonly string[]): Promise<{ list: (WorktreeLoss | undefined)[]; made: number }> => {
-    const own: (() => Promise<WorktreeLoss | null>)[] = [], made: typeof own = [];
+  const losses = async (pid: string, ids: readonly string[], open: ReadonlyMap<string, Deleted>): Promise<{ list: (WorktreeLoss | undefined)[]; made: number; nested: boolean; offline: boolean }> => {
+    const own: (() => Promise<WorktreeLoss | null>)[] = [], made: typeof own = [], going: string[] = [];
     for (const id of ids) {
-      const m = await metaOf(id), wt = m?.worktree;
+      const m = await metaRead(id), wt = m?.worktree, it = open.get(id);
       const at = () => { const p = projects.resolveFor({ conversationId: Number(id) as any, projectId: pid }); return { p, b: backends.get(p) }; };
-      if (wt && !wt.shared && typeof wt.path === "string" && typeof wt.branch === "string") own.push(async () => worktreeLoss(at().b, wt.path, { copied: Array.isArray(wt.copied) ? wt.copied : undefined, source: String(wt.source ?? "") }));
-      for (const rec of madeRecords(m)) made.push(async () => {
+      if (wt && !wt.shared && typeof wt.path === "string" && typeof wt.branch === "string" && !stepEnded(it?.wt)) {
+        going.push(wt.path);
+        own.push(async () => worktreeLoss(at().b, wt.path, { copied: Array.isArray(wt.copied) ? wt.copied : undefined, source: String(wt.source ?? "") }));
+      }
+      if (!stepEnded(it?.mw)) for (const rec of madeRecords(m)) made.push(async () => {
         const { p, b } = at(), look = await lookRecorded(b, !!p.host, rec);
-        return "not" in look ? null : worktreeLoss(b, look.path, { from: p.path }); // (it may be outside the project's folder)
+        if ("not" in look) return null;
+        going.push(look.path);
+        return worktreeLoss(b, look.path, { from: p.path }); // (it may be outside the project's folder)
       });
     }
     const looks = await lossesWithin([...own, ...made], { budgetMs: LOOK_BUDGET_MS, parallel: LOOK_PARALLEL });
     const there = (l: (WorktreeLoss | null | undefined)[]) => l.filter((x): x is WorktreeLoss | undefined => x !== null);
-    return { list: there(looks), made: there(looks.slice(own.length)).length };
+    const p = projects.get(pid), offline = !!p?.host && !quietBackend?.(p);
+    const nested = !!p && !offline && await (async () => othersInside(backends.get(p), p.path, going))().catch(() => true);
+    return { list: there(looks), made: there(looks.slice(own.length)).length, nested, offline };
   };
   /** The plan: the archived sessions `days` old or older, each worktree's look and size (not known: null), added up. */
   const plan = async (days: number) => {
@@ -288,7 +298,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         if (m.deletedAt) {
           const it = items[id], w = wtOf(it?.worktree ?? m.worktree);
           const inTrash = !!it && trashState(it, now) === "trash";
-          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m), ...(it?.mw && typeof it.mw === "object" && "left" in it.mw ? { left: true as const } : {}) });
+          sessions.push({ id, title, state: inTrash ? "trash" : "deleted", ...(w ? { worktree: w } : {}), holds: !!w && !!it && (inTrash || it.wt === "kept" || !stepEnded(it.wt)), ...madeOf(m), ...(it?.mw && typeof it.mw === "object" && "left" in it.mw && !it.mw.kept ? { left: true as const } : {}) });
           continue;
         }
         const w = wtOf(m.worktree);
@@ -484,14 +494,15 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       }
       // GET /api/cleanup/worktrees?project=<id>: what deleting every session of the project loses with their
       // worktrees, added up -> {worktrees, changes, changesMore?, env, unknown, made?} (addLosses; Stage 13.1e: its
-      // sessions in the trash and the worktrees their commands made too, `made` of them when some); 404 no_such_project.
+      // sessions in the trash and the worktrees their commands made too, `made` of them when some; Stage 13.2a: those of
+      // its deleted sessions not finished too, nested?: true, offline?: true — losses); 404 no_such_project.
       if (url.pathname === "/api/cleanup/worktrees") {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
         const pid = url.searchParams.get("project") ?? "";
         if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
-        const ids = [...(await projectSessions(agent, pid)).map((s) => s.id), ...((await trashByProject(agent)).get(pid)?.trash ?? [])];
-        const { list, made } = await losses(pid, ids);
-        return json(200, { ...addLosses(list), ...(made ? { made } : {}) });
+        const open = new Map((await trashByProject(agent)).get(pid)?.open ?? []);
+        const { list, made, nested, offline } = await losses(pid, [...new Set([...(await projectSessions(agent, pid)).map((s) => s.id), ...open.keys()])], open);
+        return json(200, { ...addLosses(list), ...(made ? { made } : {}), ...(nested ? { nested: true } : {}), ...(offline ? { offline: true } : {}) });
       }
       if (url.pathname !== "/api/cleanup") return json(404, { error: "not found" });
       // GET /api/cleanup?days=<0|7|30|90>: the plan -> {days, sessions: [{id, title, projectId, updatedAt, worktree?:

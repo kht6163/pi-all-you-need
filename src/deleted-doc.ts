@@ -12,8 +12,11 @@ import { defineDoc } from "@earendil-works/pi-durable";
 export const TRASH_DAYS = 7;
 export const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
 
-/** What a finishing step left: done, kept (a fork or a linked session still reads it: looked at again), or why not. */
-export type StepEnd = "done" | "kept" | { left: string; tries?: number };
+/**
+ * What a finishing step left: done, kept (a fork or a linked session still reads it: looked at again), or why not
+ * (Stage 13.2a: `kept` with it: others of its worktrees are kept, so it is looked at again as one kept).
+ */
+export type StepEnd = "done" | "kept" | { left: string; tries?: number; kept?: true };
 
 export type Deleted = {
   /** the tombstone's time: in the trash until at + TRASH_MS */
@@ -76,7 +79,11 @@ export const DeletedDoc = defineDoc<DeletedState>({
 });
 
 /** A step that will not be tried again by itself (kept is looked at again when a fork or a sharer goes). */
-export const stepEnded = (s: StepEnd | undefined, maxTries = 3): boolean => s === "done" || (typeof s === "object" && (s.tries ?? maxTries) >= maxTries);
+export const stepEnded = (s: StepEnd | undefined, maxTries = 3): boolean => s === "done" || (typeof s === "object" && !s.kept && (s.tries ?? maxTries) >= maxTries);
+/** A step that kept something a session uses: looked at again at every finish. */
+export const stepKept = (s: StepEnd | undefined): boolean => s === "kept" || (typeof s === "object" && !!s.kept);
+/** Whether it has a worktree of its own that goes with it (a linked session's in its parent's is the parent's). */
+const ownWorktree = (it: Deleted): boolean => !!it.worktree && !it.worktree.shared;
 
 export type TrashState = "trash" | "purging";
 /** The item's state at `now`: in the trash (restorable) or being finished (its time up or asked for). */
@@ -104,9 +111,11 @@ export const finished = (it: Deleted): boolean => it.final !== undefined && it.h
 export function owes(it: Deleted, offline: boolean): boolean {
   if (it.final === undefined || it.hooks === undefined) return true;
   if (offline) return false;
-  const again = (s: StepEnd | undefined) => s === undefined || (s !== "kept" && !stepEnded(s));
-  return again(it.mw) || (!!it.worktree && !it.worktree.shared && again(it.wt)) || it.up === undefined;
+  const again = (s: StepEnd | undefined) => s === undefined || (typeof s === "object" && (s.tries ?? 3) < 3);
+  return again(it.mw) || (ownWorktree(it) && again(it.wt)) || it.up === undefined;
 }
+/** (Stage 13.2a) Whether a finished one may have left a worktree or uploads on the disk (a step given up, kept or never reached). */
+export const mayLeave = (it: Deleted): boolean => it.mw !== "done" || (ownWorktree(it) && it.wt !== "done") || it.up !== "done";
 
 /**
  * A test server's halt in the middle of a delete (PIAYN_DELETE_HALT=<point>, read only with PIAYN_STUB): the process

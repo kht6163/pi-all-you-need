@@ -948,6 +948,8 @@
     "cleanup.totalChangesMore": "그 안의 커밋하지 않은 변경 {count}개 넘게 사라져요.",
     "cleanup.totalEnv": "{count, plural, other {git이 무시하는 env 파일 #개}}도 사라져요.",
     "cleanup.totalUnknown": "{count, plural, other {워크트리 #개}}는 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
+    "cleanup.totalNested": "이 워크트리들 안에 다른 워크트리가 있고, 거기에 커밋하지 않은 변경·무시된 env 파일·잠금이 있거나 확인하지 못하면 바깥 폴더는 지우지 않아요. 아니면 함께 지워져요.",
+    "cleanup.totalOffline": "SSH 호스트에 연결되어 있지 않아요. 연결되지 않은 채 삭제하면 세션의 워크트리와 올린 파일은 호스트에 남아요. 그 전에 연결되면 커밋하지 않은 변경까지 함께 지워져요.",
     // 보관 세션 정리 (설정 > 프로젝트, 런처; Stage 6.0l)
     "cleanup.title": "보관 세션 정리",
     "cleanup.close": "닫기",
@@ -3242,7 +3244,7 @@
     "err.project_required": "세션을 만들 프로젝트를 고르세요",
     "err.projects_unreadable": "프로젝트 목록 파일을 읽을 수 없어요 (서버 로그 확인)",
     "err.project_busy": "실행 중인 세션이 있어 삭제할 수 없어요 ({busy}개). 먼저 중지하세요",
-    "err.project_delete_failed": "일부를 지우지 못해 프로젝트를 남겼어요 (세션 {total}개 중 {deleted}개 삭제됨). 다시 시도하세요",
+    "err.project_delete_failed": "일부를 지우지 못해 프로젝트를 남겼어요 (세션 {total}개 중 {deleted}개 정리 끝남). 다시 시도하세요",
     "err.bad_remove_mode": "잘못된 삭제 요청이에요",
     "err.project_changed": "확인하는 사이 세션 수가 바뀌었어요 (활성 {active}, 보관 {archived}{trash, plural, =0 {} other {, 휴지통 #}})",
     "err.text_too_long": "너무 길어요 (최대 {max}자)",
@@ -3341,12 +3343,14 @@
     "project.deleteSessions": "이 프로젝트의 세션 {total}개(활성 {active}, 보관 {archived})도 함께 삭제돼요. 삭제한 세션은 다시 열 수 없어요.",
     "project.deleteNoSessions": "이 프로젝트에는 세션이 없어요.",
     "project.deleteTrash": "휴지통에 있는 이 프로젝트의 {count, plural, other {세션 #개}}도 영구 삭제돼서 복원할 수 없어요.",
+    "project.deleteLeft": "이미 삭제한 {count, plural, other {세션 #개}}의 정리가 끝나지 않았어요. 이번에 남은 워크트리와 올린 파일이 지워질 수 있어요.",
     "project.deleteNotes": "이 프로젝트의 {count, plural, other {메모리 메모 #개}}도 지워져요.",
     "project.deleteMcp": "이 프로젝트에 등록한 {count, plural, other {MCP 서버 #개}}의 설정과 비밀 값도 지워져요.",
     "project.deleteKeeps": "프로젝트 폴더와 디스크의 파일은 그대로 남고, 세션에 올린 파일은 지워져요.",
     "project.deleteYes": "삭제", // SHORT
     "project.deleteCancel": "취소", // SHORT
     "project.deleted": "{name} 프로젝트를 삭제했어요 (세션 {count}개)",
+    "project.deletedLeft": "디스크에 지우지 못한 워크트리나 올린 파일이 남아 있을 수 있어요 ({count, plural, other {세션 #개}})",
     "project.deleteFailed": "프로젝트를 삭제하지 못했어요: {error}",
     "picker.title": "프로젝트 폴더 선택",
     "picker.places": "위치",

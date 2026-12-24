@@ -10,7 +10,7 @@ import { hiddenLink, linkKind } from "./links.ts";
 import { HeldDoc } from "./held.ts";
 import { wakeWorkflows } from "./workflows.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { DeletedDoc, type Deleted, finished, type GoneSpend, haltAt, trashState } from "./deleted-doc.ts";
+import { DeletedDoc, type Deleted, finished, type GoneSpend, haltAt, mayLeave, trashState } from "./deleted-doc.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
 import type { Agent } from "./agent.ts";
@@ -175,16 +175,17 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
 }
 /**
  * (Stage 13.1e, D672) The deleted sessions of each project: `trash`, those in the trash (restorable: what a project's
- * delete says and checks), and `open`, every one not finished (those too: what it finishes; Stage 13.1r: one whose made
- * worktrees' step waits, `mw` not written, too). A read that failed throws.
+ * delete says and checks), `open`, every one not finished (those too: what it finishes), and (Stage 13.2a) `left`, the
+ * ones, finished or not, that may have something on the disk (deleted-doc.ts mayLeave). A read that failed throws.
  */
-export async function trashByProject(agent: Agent): Promise<Map<string, { trash: string[]; open: [string, Deleted][] }>> {
-  const out = new Map<string, { trash: string[]; open: [string, Deleted][] }>(), now = Date.now();
+export type ProjectTrash = { trash: string[]; open: [string, Deleted][]; left: string[] };
+export async function trashByProject(agent: Agent): Promise<Map<string, ProjectTrash>> {
+  const out = new Map<string, ProjectTrash>(), now = Date.now();
   const items = ((await agent.harness.snapshot(DeletedDoc, context)) as any)?.items as Record<string, Deleted> | undefined;
   for (const [id, it] of Object.entries(items ?? {})) {
-    if (finished(it) && it.mw !== undefined) continue;
-    const k = agent.projectOf({ projectId: it.projectId }), e = out.get(k) ?? { trash: [], open: [] };
-    e.open.push([id, it]);
+    const k = agent.projectOf({ projectId: it.projectId }), e = out.get(k) ?? { trash: [], open: [], left: [] };
+    if (!finished(it) || it.mw === undefined) e.open.push([id, it]);
+    if (mayLeave(it)) e.left.push(id);
     if (trashState(it, now) === "trash") e.trash.push(id);
     out.set(k, e);
   }
