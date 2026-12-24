@@ -158,7 +158,8 @@ export function madeBranch(wt: { branch: string; made?: string }, sessionId: str
   return new RegExp(`^piayn/${sessionId}(?:-\\d+)?$`).test(wt.branch) ? wt.branch : undefined;
 }
 
-const depth = (P: PathFlavor, p: string) => P.resolve(p).split(/[\\/]+/).filter(Boolean).length;
+/** How many folders deep a path is (the deeper worktree goes first). */
+export const depth = (P: PathFlavor, p: string) => P.resolve(p).split(/[\\/]+/).filter(Boolean).length;
 /** Whether an inner one loses something (or is not known). */
 const loses = (l: NestedLook) => !l.loss || !l.loss.changes || !l.loss.env || l.loss.changes.count > 0 || l.loss.env.count > 0;
 

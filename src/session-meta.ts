@@ -184,7 +184,7 @@ export async function trashByProject(agent: Agent): Promise<Map<string, ProjectT
   const items = ((await agent.harness.snapshot(DeletedDoc, context)) as any)?.items as Record<string, Deleted> | undefined;
   for (const [id, it] of Object.entries(items ?? {})) {
     const k = agent.projectOf({ projectId: it.projectId }), e = out.get(k) ?? { trash: [], open: [], left: [] };
-    if (!finished(it) || it.mw === undefined) e.open.push([id, it]);
+    if (!finished(it)) e.open.push([id, it]);
     if (mayLeave(it)) e.left.push(id);
     if (trashState(it, now) === "trash") e.trash.push(id);
     out.set(k, e);

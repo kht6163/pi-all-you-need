@@ -41,11 +41,11 @@ import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHook
 import { SpendDoc } from "../spend.ts";
 import { failingRead, liveFolders, type LiveFolders, realOf, type Unread, unreadText, workersIn } from "../live-folders.ts";
 import { within } from "../fs-browse.ts";
-import { POSIX_PATHS } from "../path-flavor.ts";
+import { type PathFlavor, POSIX_PATHS } from "../path-flavor.ts";
 import type { Uploads } from "../upload.ts";
 import { ORPHAN_MIN_AGE_MS, removeSessionTmp, sweepOrphanTmp } from "../session-tmp.ts";
 import { removeWorktree } from "../worktrees.ts";
-import { branchText, keptText, madeBranch } from "../worktree-life.ts";
+import { branchText, depth, keptText, madeBranch } from "../worktree-life.ts";
 import { lookRecorded, markMadeGone, type MadeWorktree } from "../worktree-track.ts";
 import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
 
@@ -73,7 +73,8 @@ export type DeletedDeps = {
 export function registerDeleted(d: DeletedDeps) {
   const h = d.agent.harness;
   const { log } = d;
-  const read = async (): Promise<Record<string, Deleted>> => ((await h.snapshot(DeletedDoc, context).catch(() => undefined)) as DeletedState | undefined)?.items ?? {};
+  // (Stage 13.2b: a read that failed throws, it is not an empty trash: a session in it would count as gone)
+  const read = async (): Promise<Record<string, Deleted>> => ((await h.snapshot(DeletedDoc, context)) as DeletedState | undefined)?.items ?? {};
   const write = (id: string, fn: (it: Deleted) => void): Promise<void> =>
     h.commit(async (tx: any) => { const doc = await tx.doc(DeletedDoc), it = doc.items[id]; if (it) fn(it); }, context).catch((e: any) => log(`session ${id}: its delete record not written: ${errLine(e)}`));
   // one finishing (or restore) at a time: a restore never meets a half-finished item
@@ -81,10 +82,13 @@ export function registerDeleted(d: DeletedDeps) {
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
   const tell = (body: Record<string, unknown>) => d.notify(JSON.stringify(body), "trash");
 
-  /** The ids whose uploads a session that may still read them has in its fork chain (live, or in the trash). */
+  /**
+   * The ids whose uploads a session that may still read them has in its fork chain (live, or in the trash). (Stage 13.2b)
+   * A meta not read throws (before: read as no session, so the uploads a live fork shows went): none goes this time.
+   */
   const forkReaders = async (items: Record<string, Deleted>, now: number): Promise<Set<string>> => {
     const metas = new Map<string, any>();
-    const metaOf = async (id: string) => { if (!metas.has(id)) metas.set(id, await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined)); return metas.get(id); };
+    const metaOf = async (id: string) => { if (!metas.has(id)) metas.set(id, await h.snapshot(SessionMeta, Number(id) as any, context)); return metas.get(id); };
     const from = (m: any, id: string): unknown => m?.forkedFrom?.sessionId ?? items[id]?.forkedFrom;
     const out = new Set<string>();
     let cursor: any;
@@ -109,8 +113,12 @@ export function registerDeleted(d: DeletedDeps) {
    * dropWorktree): looked at again by the next finish's look again (after a restart: dueOf's, the step not written).
    */
   const waiting = new Set<string>();
-  /** The made worktrees that stayed this time, for its own worktree's step (dropWorktree's `held`). */
-  type Held = { end: "kept" | "wait"; paths: string[] | null; left?: true };
+  /** The made worktrees that stayed this time, for its own worktree's step (dropWorktree's `helds`). */
+  type Held = { end: "kept" | "wait"; paths: string[] | null; left?: true; host?: string };
+  /** (Stage 13.2b) Each session's at its last look: they hold the own worktree of another they are inside, too (a parent's). */
+  const heldBy = new Map<string, Held>();
+  /** Whether folder `x` is `outer` or in it (this computer's by their real paths). */
+  const insideOf = (host: string | undefined, P: PathFlavor, x: string, outer: string) => (host ? P.within(x, outer) : within(realOf(x), realOf(outer)));
 
   const projectOf = (id: string, it: Deleted): Project | undefined => {
     try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
@@ -120,18 +128,20 @@ export function registerDeleted(d: DeletedDeps) {
    * host not ready). (Stage 12.9f, D663) Kept while any session not deleted works in it — linked or not, of any project
    * (one a person opened in that folder), on the same host (src/live-folders.ts workersIn; before: its linked sessions
    * only, src/session-folder.ts worktreeSharers); "wait" while one cannot be read (fail closed). Kept or waiting too
-   * when a worktree its commands made inside it stayed this time (`held`: their folders; null: not known — all; Stage
-   * 12.9g: `left`, one whose removal failed — it waits, as the made one is tried again).
+   * when a worktree its commands made inside it stayed this time (`helds`: their folders; null: not known — all; Stage
+   * 12.9g: `left`, one whose removal failed — it waits, as the made one is tried again), or (Stage 13.2b) one another
+   * deleted session made there (a subagent's) that is still to be removed.
    */
-  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, held?: Held): Promise<StepEnd | "wait" | undefined> => {
+  const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, helds: Held[]): Promise<StepEnd | "wait" | undefined> => {
     const wt = it.worktree!;
     const p = projectOf(id, it);
     if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
     const P = b.path ?? POSIX_PATHS;
-    const inside = (x: string) => (p.host ? P.within(x, wt.path) : within(realOf(x), realOf(wt.path)));
-    if (held && (held.paths === null || held.paths.some(inside))) {
+    const holds = helds.filter((x) => x.paths === null || (x.host === (p.host || undefined) && x.paths.some((y) => insideOf(p.host, P, y, wt.path))));
+    const held = holds.find((x) => x.end === "wait") ?? holds[0];
+    if (held) {
       if (held.end === "wait") { log(`session ${id}: its worktree ${maskAll(wt.path)} waits: a worktree it made inside it ${held.left ? "was not removed" : "waits"}; looked at again at the next finish`); return "wait"; }
       if (it.wt !== "kept") log(`session ${id}: its worktree ${maskAll(wt.path)} kept: a worktree it made inside it is kept`);
       return "kept";
@@ -179,6 +189,7 @@ export function registerDeleted(d: DeletedDeps) {
    * which its own worktree's step keeps or waits for when they are inside it (Stage 12.9f, D663); (Stage 12.9g) with a
    * `left` end, the folders whose removal failed (its own waits for them: removed with it, they were not looked at).
    * (Stage 13.2a) Some kept and some not removed: `left` with `kept`, so the failure is not hidden behind the kept one.
+   * (Stage 13.2b) The deepest first (one inside another it made); one holding a folder whose removal failed stays too.
    */
   const dropMade = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>): Promise<{ end: StepEnd | "wait" | undefined; held: string[] | null }> => {
     // (Stage 12.9f, D663) its own meta not read: not "done" (its records would be lost with its rows) — it waits
@@ -196,6 +207,7 @@ export function registerDeleted(d: DeletedDeps) {
     // (Stage 12.9d) any session not deleted whose folder is in it, linked or not (one a person opened there), on the same
     // host; this one and the sessions its delete took (deleted too) do not count (Stage 12.9f: src/live-folders.ts)
     const P = b.path ?? POSIX_PATHS;
+    recs.sort((x, y) => depth(P, y.path) - depth(P, x.path));
     const done: MadeWorktree[] = [], branchGone: string[] = [], branchKept: { name: string; why: string; unique?: number }[] = [], left: string[] = [], failed: string[] = [];
     let nestedOnly = true, unread: Unread[] = [];
     const held: string[] = [];
@@ -211,6 +223,11 @@ export function registerDeleted(d: DeletedDeps) {
       unread = w.unread;
       if (unread.length) { held.push(...recs.slice(i).map((x) => x.path)); break; }
       if (w.ids.length) { if (!stepKept(it.mw)) log(`session ${id}: the worktree ${maskAll(look.path)} it made kept: ${w.ids.length} session(s) still work in it`); held.push(look.path); continue; }
+      if (failed.some((x) => insideOf(p.host, P, x, look.path))) {
+        log(`session ${id}: the worktree ${maskAll(look.path)} it made not removed: one it made inside it was not`);
+        failed.push(look.path);
+        continue;
+      }
       try {
         failingRead("remove", id); // (Stage 12.9g: a test's removal that fails, nothing touched)
         const r = await removeWorktree(b, p.path, { path: look.path, ...(rec.made ? { made: rec.made } : {}) });
@@ -229,7 +246,7 @@ export function registerDeleted(d: DeletedDeps) {
     if (done.length) await markMadeGone(h, id, done, log);
     if (unread.length) {
       log(`session ${id}: the worktrees it made wait, none removed: ${unreadText(unread)}; looked at again at the next finish`);
-      return { end: "wait", held };
+      return { end: "wait", held: [...held, ...failed] };
     }
     if (branchGone.length || branchKept.length) await write(id, (x) => {
       const was = x.mbr ?? {};
@@ -242,9 +259,10 @@ export function registerDeleted(d: DeletedDeps) {
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
     return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}) }, held: [...held, ...failed] };
   };
-  /** Its uploads: the step's end, or undefined to try again later. */
-  const dropUploads = async (id: string, it: Deleted, readers: Set<string>): Promise<StepEnd | undefined> => {
+  /** Its uploads: the step's end, or undefined to try again later (`readers` null: not read). */
+  const dropUploads = async (id: string, it: Deleted, readers: Set<string> | null): Promise<StepEnd | undefined> => {
     if (it.pip) return "done"; // (PiP's own folder, data/pip/uploads: its delete hook)
+    if (!readers) return undefined;
     if (readers.has(id)) { if (it.up !== "kept") log(`session ${id}: its uploads kept: a fork still reads them`); return "kept"; }
     const p = projectOf(id, it);
     if (!p) { log(`session ${id}: its uploads left: its project is gone`); return { left: "its project is gone" }; }
@@ -286,8 +304,12 @@ export function registerDeleted(d: DeletedDeps) {
     }
   });
 
-  /** Finishes one (inside serial). */
-  const finishOne = async (id: string, readers: () => Promise<Set<string>>, folders: () => Promise<LiveFolders>): Promise<void> => {
+  /**
+   * Finishes one (inside serial): begun, its final hooks, the worktrees it made; then finishOwn. (Stage 13.2b) Two parts,
+   * so those finished together remove what each made before any own folder (finishMany): a parent's holding one its
+   * subagent made there, with changes, was refused and stayed for good.
+   */
+  const finishMade = async (id: string, folders: () => Promise<LiveFolders>): Promise<void> => {
     let it = (await read())[id];
     if (!it) return;
     failingRead("finish", id); // (Stage 13.1r: a test's finishing that throws)
@@ -305,26 +327,35 @@ export function registerDeleted(d: DeletedDeps) {
     it = (await read())[id];
     if (!it) return;
     // (Stage 12.9e) a step that waited for a read is not written: looked at again (`waiting`; after a restart: dueOf's)
-    let waited = false, held: Held | undefined;
+    waiting.delete(id);
+    heldBy.delete(id);
     if (!stepEnded(it.mw)) {
-      const r = await dropMade(id, it, folders);
-      if (r.end === "wait") waited = true;
+      const r = await dropMade(id, it, folders), host = projectOf(id, it)?.host || undefined;
+      const hold = (x: Held) => heldBy.set(id, { ...x, ...(host ? { host } : {}) });
+      if (r.end === "wait") waiting.add(id);
       else if (r.end) await write(id, (x) => { x.mw = r.end as StepEnd; });
       // (Stage 12.9f, D663) one kept or waiting inside its own worktree keeps that one (or it waits) this time too
-      if (r.end === "kept" || r.end === "wait" || r.end === undefined) held = { end: r.end === "kept" ? "kept" : "wait", paths: r.held };
+      if (r.end === "kept" || r.end === "wait" || r.end === undefined) hold({ end: r.end === "kept" ? "kept" : "wait", paths: r.held });
       // (Stage 12.9g) one whose removal failed inside it: its own waits this time (not left to removeWorktree's look at
       // what is inside — a failed forced removal may have left what it would not see)
-      else if (typeof r.end === "object" && "left" in r.end && r.held?.length) held = { end: "wait", paths: r.held, left: true };
+      else if (typeof r.end === "object" && "left" in r.end && r.held?.length) hold({ end: "wait", paths: r.held, left: true });
     }
+  };
+  /** The rest: its own worktree folder, its uploads, its temporary folder. */
+  const finishOwn = async (id: string, readers: () => Promise<Set<string> | null>, folders: () => Promise<LiveFolders>): Promise<void> => {
+    const items = await read(), it = items[id];
+    if (!it || it.final === undefined) return;
     if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
-      const r = await dropWorktree(id, it, folders, held);
-      if (r === "wait") waited = true;
+      // (its own too when its step just ended, given up: this time it waits; another's only while it is tried again)
+      const helds = [...heldBy].filter(([x, y]) => x === id || (y.paths !== null && items[x] && !stepEnded(items[x]!.mw))).map(([, y]) => y);
+      const r = await dropWorktree(id, it, folders, helds);
+      if (r === "wait") waiting.add(id);
       else if (r) await write(id, (x) => { x.wt = r; });
     }
-    if (waited) waiting.add(id); else waiting.delete(id);
     if (!stepEnded(it.up, 1)) {
-      const r = await dropUploads(id, it, await readers());
+      const by = await readers(), r = await dropUploads(id, it, by);
       if (r) await write(id, (x) => { x.up = r; });
+      else if (!by) waiting.add(id);
     }
     if (it.tmp === undefined) { const r = await dropTmp(id, it); if (r) await write(id, (x) => { x.tmp = r; }); }
   };
@@ -335,30 +366,36 @@ export function registerDeleted(d: DeletedDeps) {
    * kept, then looked at again), not walked again for each (a project's or the trash's N sessions: 2N whole scans).
    */
   const finishMany = async (ids: string[]): Promise<void> => {
-    let cache: Set<string> | undefined;
-    const readers = async () => (cache ??= await forkReaders(await read(), Date.now()));
+    let cache: Set<string> | null | undefined;
+    const readers = async () => {
+      if (cache === undefined) cache = await forkReaders(await read(), Date.now()).catch((e: any) => { log(`trash: uploads wait, none removed: the sessions that may read them not read (${errLine(e, 200)}); looked at again at the next finish`); return null; });
+      return cache;
+    };
     // (Stage 12.9d) the sessions' folders: scanned once for `ids`, once for the look again, only when a worktree (one it
     // made; Stage 12.9f: its own too) is looked at
     let seen: LiveFolders | undefined;
     const folders = async () => (seen ??= await liveFolders(d.agent, d.projects));
-    for (const id of ids) await finishOne(id, readers, folders);
+    const finishAll = async (l: string[]) => {
+      for (const id of l) await finishMade(id, folders);
+      for (const id of l) await finishOwn(id, readers, folders);
+    };
+    await finishAll(ids);
     cache = undefined;
     seen = undefined;
-    for (const [id, it] of Object.entries(await read())) {
-      // (Stage 12.9e) and the worktrees that waited for a read (`waiting`; after a restart: dueOf's)
-      if (it.final !== undefined && (it.wt === "kept" || stepKept(it.mw) || it.up === "kept" || waiting.has(id))) await finishOne(id, readers, folders);
-    }
+    // (Stage 12.9e) and the worktrees that waited for a read (`waiting`; after a restart: dueOf's)
+    await finishAll(Object.entries(await read()).filter(([id, it]) => it.final !== undefined && (it.wt === "kept" || stepKept(it.mw) || it.up === "kept" || waiting.has(id))).map(([id]) => id));
     await planRows(readers);
   };
   /**
    * (Stage 9.5g2) data/purge-plan.json: the finished sessions whose rows the next start removes (src/purge.ts) — not
    * one a live or trashed session reads through its fork chain (the SQL checks pi-durable's own links again).
    */
-  const planRows = async (readers = async () => forkReaders(await read(), Date.now())): Promise<void> => {
+  const planRows = async (readers: () => Promise<Set<string> | null> = async () => forkReaders(await read(), Date.now())): Promise<void> => {
     try {
       const items = await read();
       const ready = Object.entries(items).filter(([, it]) => finished(it) && it.rows !== "purged");
       const held = ready.length ? await readers() : new Set<string>();
+      if (!held) throw new Error("the sessions that may read them not read");
       const sessions: Record<string, number[]> = {};
       for (const [id] of ready) if (!held.has(id)) sessions[id] = [Number(id)];
       writePlan(d.dataDir, sessions, Object.keys(sessions).length ? await currentNextSeq(d.dbPath) : 0);
@@ -487,11 +524,11 @@ export function registerDeleted(d: DeletedDeps) {
     const roots = d.projects.list().filter((p) => !p.host).map((p) => p.path);
     await sweepOrphanTmp(roots, await keepTmp(), { log });
   };
-  /** Whether a session's temporary folder stays at a sweep: the session is live or in the trash. */
+  /** Whether a session's temporary folder stays at a sweep: the session is live or in the trash. Its meta not read throws (Stage 13.2b): the sweeps keep the folder. */
   const keepTmp = async () => {
     const items = await read(), now = Date.now();
     return async (id: string) => {
-      const m: any = await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+      const m: any = await h.snapshot(SessionMeta, Number(id) as any, context);
       if (m?.createdAt && !m.deletedAt) return true;
       const it = items[id];
       return !!it && trashState(it, now) === "trash";

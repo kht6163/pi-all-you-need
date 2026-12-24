@@ -3,7 +3,7 @@
 // gone (its branch too when it has no commit of its own, Stage 11.9t), uploads gone unless a fork that may still be read has them in its chain; a delete cut short
 // (the server killed in the middle, PIAYN_DELETE_HALT) goes on at the next start (#34).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeletedDoc, dueOf, finished, mayLeave, stepEnded, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
@@ -39,6 +39,8 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     // 12.9f, D663) a kept worktree (one it made, its own) does not either: its rows and records stay, due again
     expect([finished({ ...done, mw: "kept" }), finished({ ...done, mw: { left: "x", tries: 3 } }), finished({ ...done, mw: { left: "x", tries: 1 } })]).toEqual([false, true, false]);
     expect([finished({ ...done, wt: "kept" }), dueOf({ 8: { ...done, mw: "kept" } }, 2_000)]).toEqual([false, ["8"]]);
+    // (Stage 13.2b) a step not written (it waited) is not ended: its rows and records stay, due again
+    expect([finished({ ...done, mw: undefined }), finished({ ...done, wt: undefined }), finished({ ...done, wt: undefined, worktree: { path: "/w", branch: "b" } })]).toEqual([false, true, false]);
     // (Stage 13.2a) one kept beside one that failed: looked at again whatever its tries; what may have stayed on the disk
     expect([stepEnded({ left: "x", tries: 9, kept: true }), finished({ ...done, mw: { left: "x", tries: 9, kept: true } })]).toEqual([false, false]);
     expect([mayLeave({ ...done, up: "done" }), mayLeave(done), mayLeave({ ...done, up: "done", mw: { left: "x", tries: 3 } })]).toEqual([false, true, true]);
@@ -56,12 +58,13 @@ describe("finishing many (src/features/deleted.ts)", () => {
     for (const id of trash) { items[id] = { at: now, spend: { t: "x" }, stop: now, ...(forkOf[id] ? { forkedFrom: String(forkOf[id]) } : {}) }; metas.set(String(id), { createdAt: 1, deletedAt: now }); }
     for (const id of live) metas.set(String(id), { createdAt: 1, ...(forkOf[id] ? { forkedFrom: { sessionId: String(forkOf[id]), entryId: 1 } } : {}) });
     let scans = 0, close: (() => void) | undefined;
+    const broken = new Set<string>(); // (Stage 13.2b) the metas a read of which throws
     const tx = {
       doc: async (D: unknown) => { if (D === DeletedDoc) return { items }; throw new Error("no such doc"); },
       scanConversations: async (_o: unknown, _n: number, cursor: unknown) => { if (cursor === undefined) scans++; return { items: [...metas.keys()].map((id) => ({ id: Number(id) })) }; },
     };
     const harness = {
-      snapshot: async (D: unknown, id?: unknown) => (D === DeletedDoc ? structuredClone({ items }) : D === SessionMeta ? structuredClone(metas.get(String(id))) : undefined),
+      snapshot: async (D: unknown, id?: unknown) => (D === DeletedDoc ? structuredClone({ items }) : D === SessionMeta ? (() => { if (broken.has(String(id))) throw new Error("no read"); return structuredClone(metas.get(String(id))); })() : undefined),
       commit: async (fn: (t: typeof tx) => unknown) => fn(tx),
       subscribeClose: (fn: () => void) => { close = fn; },
     };
@@ -69,12 +72,29 @@ describe("finishing many (src/features/deleted.ts)", () => {
     mkdirSync(dataDir, { recursive: true });
     const t = registerDeleted({
       route: () => {}, json: (() => {}) as any, log: () => {}, agent: { harness } as any,
-      projects: { resolveFor: () => ({ id: "p", path: join(tmp, "no-project") }), get: () => undefined } as any, backends: {} as any,
+      projects: { resolveFor: () => ({ id: "p", path: join(tmp, "no-project") }), get: () => undefined, list: () => [{ id: "p", path: join(tmp, "no-project") }] } as any, backends: {} as any,
       quietBackend: () => undefined, uploadsOf: () => ({ removeSession: async () => "done" }) as any,
       notify: () => {}, revive: () => {}, dataDir, dbPath: join(dataDir, "none.sqlite"),
     });
-    return { t, items, scans: () => scans, close: () => close?.() };
+    return { t, items, broken, scans: () => scans, close: () => close?.() };
   }
+
+  // (Stage 13.2b) before: a meta not read was read as no session, and the live fork's shown uploads and folder went
+  test("a session's meta not read: the uploads it may show and its temporary folder stay; read again, looked at again", async () => {
+    const f = fake([1, 2], [21], { 21: 1 }), root = join(tmp, "no-project"), dir = (id: string) => join(root, ".piayn", "tmp", id);
+    const old = new Date(Date.now() - 3 * 24 * 3600_000);
+    for (const id of ["21", "99"]) { mkdirSync(dir(id), { recursive: true }); utimesSync(dir(id), old, old); }
+    try {
+      f.broken.add("21");
+      await f.t.purgeNow();
+      expect([f.items[1]!.up, f.items[2]!.up, finished(f.items[1]!)]).toEqual([undefined, undefined, false]);
+      await f.t.resume();
+      expect([existsSync(dir("21")), existsSync(dir("99"))]).toEqual([true, false]); // (99: no such session)
+      f.broken.clear();
+      await f.t.finishDue();
+      expect([f.items[1]!.up, f.items[2]!.up]).toEqual(["kept", "done"]);
+    } finally { f.close(); rmSync(root, { recursive: true, force: true }); }
+  });
 
   test("emptying the trash scans the conversations twice, not once a session (Stage 11.4m, AU2 #3); a source the batch's own fork read goes too", async () => {
     const ids = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -376,6 +396,27 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     await poll("both gone", () => !existsSync(inner) && !existsSync(outer), { ms: 15_000 });
   }, 60000);
 
+  // (Stage 13.2b) one it made inside another it made, both changed: the inner goes first (before: the outer was refused for
+  // it and stayed). Its meta not read when it was finished: not over — after a restart its worktrees are still its (before:
+  // its rows and records went at that start, the folders stayed)
+  test("the worktrees it made go the deepest first; waiting for a read, they are looked at again after a restart", async () => {
+    const m = String((await c.post("/api/sessions", { projectId: pid })).j.id), outer = join(tmp, "nest-out"), inner = join(outer, "nest-in"), hand = join(tmp, "by-hand");
+    for (const cmd of ["git status", `git worktree add -q -b made/nest-out ${outer}`, `git worktree add -q -b made/nest-in ${inner}`]) { expect((await c.post(`/api/sessions/${m}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, m); }
+    for (const n of ["nest-out", "nest-in"]) await waitLog(s, `session ${m} made worktree ${n}`);
+    hostGit(R, ["worktree", "add", "-q", "-b", "by-hand", hand]);
+    for (const d of [outer, inner, hand]) writeFileSync(join(d, "new.txt"), "not committed\n");
+    writeFileSync(READ_FAIL, `own ${m}\n`);
+    expect((await c.post(`/api/sessions/${m}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${m}/purge`, {})).status).toBe(200);
+    expect([existsSync(outer), existsSync(inner)]).toEqual([true, true]);
+    await s.stop();
+    rmSync(READ_FAIL);
+    await start({ PIAYN_LIVE_READ_FAIL: READ_FAIL });
+    await poll("both gone", () => !existsSync(inner) && !existsSync(outer), { ms: 15_000 });
+    expect(existsSync(join(hand, "new.txt"))).toBe(true); // (not recorded: not its)
+    hostGit(R, ["worktree", "remove", "--force", hand]);
+  }, 60000);
+
   test("a restart keeps the trash; a delete cut short after its tombstone goes on, and it can be restored", async () => {
     const d = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     await s.stop();
@@ -513,6 +554,20 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
       expect([(await remove(K.id)).status, existsSync(k1.path), existsSync(used)]).toEqual([500, true, true]);
       rmSync(READ_FAIL);
       expect([(await remove(K.id)).j, existsSync(k1.path), existsSync(used)]).toEqual([{ ok: true, deleted: [], left: 1 }, false, true]);
+
+      // (Stage 13.2b) a session's worktree holding one another session of the project made there, both changed: the made one
+      // goes first, then the folder (before: the folder was refused for the changes in it and stayed for good). One nobody
+      // made there, changed: it and the folder around it stay, and the answer says something may have stayed
+      const N2 = await make("inside"), maker = String((await c.post("/api/sessions", { projectId: N2.id })).j.id); // (made first: finished last)
+      const outs: string[] = [];
+      for (let i = 0; i < 2; i++) { const o = await c.post("/api/sessions", { projectId: N2.id, worktree: true }); expect(o.status).toBe(201); outs.push(join(N2.dir, ".piayn", "worktrees", String(o.j.id))); }
+      for (const cmd of ["git status", `git worktree add -q -b made/inside ${join(outs[0]!, "in")}`]) { expect((await c.post(`/api/sessions/${maker}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, maker); }
+      await waitLog(s, `session ${maker} made worktree in`);
+      hostGit(N2.dir, ["worktree", "add", "-q", "-b", "hand", join(outs[1]!, "hand")]);
+      for (const d of [outs[0]!, join(outs[0]!, "in"), outs[1]!, join(outs[1]!, "hand")]) writeFileSync(join(d, "new.txt"), "not committed\n");
+      expect((await c.get(`/api/cleanup/worktrees?project=${N2.id}`)).j).toMatchObject({ worktrees: 3, made: 1, nested: true });
+      r = await remove(N2.id);
+      expect([r.status, r.j.left, existsSync(outs[0]!), existsSync(join(outs[1]!, "new.txt")), existsSync(join(outs[1]!, "hand", "new.txt"))]).toEqual([200, 1, false, true, true]);
 
       // never removed: given up at its third try; waiting for a read that never works: the fifth ask
       for (const [what, name, asks] of [["remove", "made-never", 3], ["own", "made-unread", 5]] as const) {

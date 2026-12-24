@@ -100,8 +100,10 @@ export function dueOf(items: Record<string, Deleted>, now: number): string[] {
  * Every finishing step ended (the uploads' kept counts: what keeps them is looked at again on its own). (Stage 12.9f,
  * D663) A worktree kept (its own, one it made) does not: its rows (and the meta's records of the worktrees it made) stay,
  * and dueOf gives it again at every finish (a start, each hour) until it goes — not lost from view at the next start.
+ * (Stage 13.2b) Nor does one whose step is not written (it waited for a read, its host): before, it counted as ended, so
+ * the next start took its rows and the records of the worktrees it made with them.
  */
-export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || stepEnded(it.wt)) && (it.mw === undefined || stepEnded(it.mw)) && (it.up === "kept" || stepEnded(it.up, 1));
+export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined ? !ownWorktree(it) : stepEnded(it.wt)) && stepEnded(it.mw) && (it.up === "kept" || stepEnded(it.up, 1));
 
 /**
  * (Stage 13.1r, D672) Whether finishing it again may still do something its project's delete must wait for: not begun or
