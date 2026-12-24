@@ -66,6 +66,17 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     // nothing left: nothing to stop
     const [again] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
     expect(again.output).toBe("bg-w is not at work and has nothing queued: nothing to stop.");
+    // (Stage 13.2d) a task of it ended and a send gate (its token limit) holds the message about it: dropped, and said so
+    await runTools(c, m, `STUB_TOOL:background ${JSON.stringify({ action: "start", command: "until [ -e go-held ]; do sleep 0.05; done" })}`);
+    expect((await tasks(m)).map((x) => x.status).sort()).toEqual(["running", "stopped"]);
+    expect((await c.post(`/api/sessions/${m}/spend`, { limit: 1 })).status).toBe(200);
+    writeFileSync(join(P, "go-held"), "");
+    await pollState(c, m, async () => (await tasks(m)).every((x) => x.status !== "running"), { ms: 15_000 });
+    const [held] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
+    expect(held.output).toBe("bg-w was not at work; the end message of 1 background task had not reached its session yet and is dropped. No answer comes back for this stop; send to bg-w to give it more work.");
+    expect((await c.post(`/api/sessions/${m}/spend`, { limit: null })).status).toBe(200);
+    quiet[0]!.turns = (await stateOf(c, m)).items.filter((x: any) => x.type === "assistant").length;
+    lastFlag = Date.now();
   }, 60_000);
 
   test("a parent's subagent stop: the child's notify task stopped first, nothing told, no run later", async () => {

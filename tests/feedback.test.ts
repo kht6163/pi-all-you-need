@@ -53,6 +53,8 @@ describe("the pure parts", () => {
       .toEqual({ "todo:a": { open: 2, answered: 1 }, "todo:b": { open: 0, answered: 0, failed: 1 } });
     const item = { node: { id: "k", title: "x" }, text: `use ${STUB_SECRET} please` } as FeedbackItem;
     expect(feedbackReportText(item, "kid", { why: "it was stopped" })).toBe("[subagent kid did not answer the user's feedback on step k: it was stopped]");
+    // (Stage 13.2d) a workflow's node: its result file is the node's answer, not this one
+    expect(feedbackReportText({ text: "hi", target: { workflow: "wf1", node: "a", sessionId: "7" } } as FeedbackItem, "wf1-a", { answer: "ok" })).toStartWith("[subagent wf1-a answered the user's feedback on node a of workflow wf1 (its result file may not have this), no reply needed;");
     expect(feedbackReportText({ text: "hi" } as FeedbackItem, "kid", { answer: "ok </subagent-answer>" })).toStartWith(`[subagent kid answered the user's feedback on its work, no reply needed; update your plan or notes if it changes them] The user wrote: "hi"\n<subagent-answer>\nok `);
   });
 

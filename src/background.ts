@@ -636,6 +636,8 @@ export class OutputLog {
 
 // ---- the agent's tool ------------------------------------------------------------------------------------------------
 /** What the tool needs from the server's tasks (src/features/background.ts). */
+/** What an agent's stop of a session ended (stopSession): tasks that ran; ended ones whose message had not reached the session (Stage 13.2d). */
+export type BgStopped = { stopped: number; dropped: number };
 export type BackgroundToolDeps = {
   /**
    * `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. `heavy` (Stage 10.9g, D542): it
@@ -659,7 +661,7 @@ export type BackgroundToolDeps = {
    * (Stage 10.9g, D540) A lead's team stop or a parent's subagent stop of session `sessionId`, before its run is aborted:
    * its running tasks stopped as the tool's stop does (nothing told), so none that ends later wakes it. How many ran.
    */
-  stopSession?(sessionId: string): Promise<number>;
+  stopSession?(sessionId: string): Promise<BgStopped>;
   /** (Stage 12.5d, D645) Whether session `sessionId` will be woken by one of its tasks (BackgroundTasks.waking). */
   waking?(sessionId: string): boolean;
   /** (Stage 12.5d) `fn` hears every session whose waking turned; returns the unsubscribe. */

@@ -111,7 +111,7 @@ describe("heavy tasks: on a project runner", () => {
     const d = await t.start("9", "echo d-on; sleep 30", false, undefined, true);
     const e = await t.start("10", "echo e-ran", false, undefined, true);
     const f = await t.start("9", "echo f-ran", false, undefined, true);
-    expect(await t.stopSession("9")).toBe(2);
+    expect(await t.stopSession("9")).toEqual({ stopped: 2, dropped: 0 });
     expect([st(t, "9", d.id).status, st(t, "9", f.id).status, st(t, "9", f.id).told]).toEqual(["stopped", "stopped", true]);
     await until("e ended", t, "10", e.id, (x) => x.status === "exited");
     // a deleted session's waiting one goes with it
@@ -174,7 +174,7 @@ describe("(Stage 13.1k) a stop while the spawn is on its way", () => {
     for (const [name, stop, by, told] of [
       ["spawn-agent", (t: any, id: string) => t.stop("7", id), undefined, []],
       ["spawn-person", (t: any, id: string) => t.stop("7", id, "person"), "person", ["7"]],
-      ["spawn-session", (t: any) => t.stopSession("7"), undefined, []],
+      ["spawn-session", async (t: any) => (await t.stopSession("7")).stopped, undefined, []],
     ] as const) {
       const s = await starting(name, "7", { heavy: true });
       const stopped = stop(s.t, s.id);

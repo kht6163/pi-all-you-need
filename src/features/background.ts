@@ -77,7 +77,7 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_PREVIEW_BYTES, bgPreview, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgRelay, type BgRelayer, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_PREVIEW_BYTES, bgPreview, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgRelay, type BgRelayer, type BgStatus, type BgStopped, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
@@ -671,19 +671,20 @@ export class BackgroundTasks {
    * stop does (record "stopped", nothing told; a kind's SIGINT first), and an ended task whose message is not in the
    * session yet (Stage 13.1p: also one on its way, held by a send gate) is not told either — a stopped session is not
    * woken by a task that ends a moment later (a new run its lead never asked for). Resolves once they ended (at most
-   * 5 s past the longest SIGINT grace); answers how many ran. A person's Stop (the session's Stop button) leaves the
+   * 5 s past the longest SIGINT grace); answers how many ran and (Stage 13.2d) how many ended ones' messages it dropped. A person's Stop (the session's Stop button) leaves the
    * tasks alone: the person sees them in the panel.
    */
-  async stopSession(sid: string): Promise<number> {
+  async stopSession(sid: string): Promise<BgStopped> {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid && !l.reason);
     // (Stage 13.1k) those whose spawn has not answered: killed as it does (spawnTask)
     const pre = [...this.spawning.values()].filter((l) => l.rec.sid === sid && !l.reason);
-    const hush = () => { let n = 0; for (const r of this.untold(sid)) { r.told = true; delete r.tellId; n++; } if (n) { this.save(); this.telling.get(sid)?.(); } };
+    let dropped = 0;
+    const hush = () => { let n = 0; for (const r of this.untold(sid)) { r.told = true; delete r.tellId; n++; } dropped += n; if (n) { this.save(); this.telling.get(sid)?.(); } };
     hush();
     // (Stage 10.9g, D542) its heavy tasks that wait for a slot end too, nothing told
     const waiting = this.queue.filter((q) => q.rec.sid === sid).map((q) => q.rec);
     for (const r of waiting) this.endWaiting(r, "stopped");
-    if (!ls.length && !pre.length) return waiting.length;
+    if (!ls.length && !pre.length) return { stopped: waiting.length, dropped };
     let grace = 0;
     for (const l of pre) { l.reason = "stopped"; grace = Math.max(grace, interruptOf(l.rec)?.graceMs ?? 0); }
     for (const l of ls) {
@@ -696,7 +697,7 @@ export class BackgroundTasks {
     hush(); // (one that was already ending for its output or its quiet limit as the stop came)
     const n = ls.length + pre.length + waiting.length;
     this.deps.log(`session ${sid}: ${n} background task(s) stopped with the session's work`);
-    return n;
+    return { stopped: n, dropped };
   }
   /**
    * (Stage 9.5i) Whole lines it printed since the agent last read, at most `max` bytes from the cursor on (OutputLog

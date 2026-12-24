@@ -196,12 +196,26 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
       g.release();
       await said;
       // (Stage 13.1p) noted for the run's report once it went
-      if (noted) await poll("its note", async () => ((await agent.harness.snapshot(WorkflowDoc, conv.id, A.context)) as any).runs.wf1.notes, { ok: (n: any) => n?.includes(noted) });
+      const notes = async () => ((await agent.harness.snapshot(WorkflowDoc, conv.id, A.context)) as any).runs.wf1.notes ?? [];
+      if (noted) await poll("its note", notes, { ok: (n: any) => n.includes(noted) });
+      // (Stage 13.2d) "three", still held as the node ends and the run's report goes
+      const late = noted ? holdSends(two) : undefined;
+      if (late) { said = say({ agent, conv, text: "three" }); await late.asked; }
       work.open();
       await poll("the node done", node, { ok: (x: any) => x.state === "completed" });
       await poll("it took the message", async () => { const s = await st(two); return !s.busy && (await got(two, "two")) === 1; });
       expect(await got(two, "one")).toBe(0);
-      if (noted) expect((await poll("the parent told again", reports, { ok: (r: string[]) => r.length === 2 }))[1]).toContain(noted);
+      if (!noted) return;
+      const told = async () => (await reports()).join("\n\n").split("\n\n[").map((x) => x.replace(/^\[/, ""));
+      const wfs = (all: string[]) => all.filter((x) => x.startsWith("workflow wf1 completed"));
+      expect(wfs(await poll("the run's report", told, { ok: (x: string[]) => wfs(x).length === 1 }))[0]).toContain(noted);
+      // (Stage 13.2d) "two" waited in the node's queue as it answered (no tool round to join): its own answer, told
+      const answers = (all: string[], text: string) => all.filter((x) => x.startsWith("subagent wf1-a answered the user's feedback on node a of workflow wf1") && x.includes(`The user wrote: "${text}"`)).length;
+      await poll("two's answer told", told, { ok: (x: string[]) => answers(x, "two") === 1 });
+      late!.release();
+      await said;
+      await poll("three's answer told", told, { ok: (x: string[]) => answers(x, "three") === 1 });
+      expect([await got(two, "three"), (await notes()).length, wfs(await told()).length, answers(await told(), "two")]).toEqual([1, 0, 1, 1]); // (no note for a later report either)
     } finally { work.open(); for (const off of offs) off(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
   };
 
@@ -221,7 +235,7 @@ describe("(Stage 13.1o) a message to a node at work that a send gate holds as th
       async ({ agent, conv }) => {
         const it = await poll("the feedback ended", async () => (await items(agent, conv))[0], { ok: (x: any) => x.state !== "sent" && x.state !== "held" });
         expect([it.state, it.why]).toEqual(["stopped", "the node was cancelled"]);
-      }, "node a took the user's feedback at work");
+      }, "node a was sent the user's feedback while it worked");
   }, 60_000);
 });
 

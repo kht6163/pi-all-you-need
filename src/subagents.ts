@@ -31,6 +31,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc, type JsonObject } from "@earendil-works/pi-durable";
+import type { BgStopped } from "./background.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
@@ -228,7 +229,7 @@ export type SubagentDeps = {
    * (Stage 10.9g, D540) Stops session `id`'s running background tasks, nothing told (src/features/background.ts
    * stopSession), before the tool's `stop`: one that ends later must not start a run in a stopped child. How many ran.
    */
-  stopBackground?: (id: string) => Promise<number>;
+  stopBackground?: (id: string) => Promise<BgStopped>;
   /** The open harness. */
   harness: () => any;
   /** The switch: off, no section (the tool is uninstalled by agent.ts). */
@@ -807,7 +808,7 @@ export function createSubagents(deps: SubagentDeps) {
           if (r) r.stops = (r.stops ?? 0) + 1;
         }, context);
         // (Stage 10.9g, D540) its background tasks before the abort: one that ended in between would start a run in it
-        const jobs = await deps.stopBackground?.(rec!.sessionId).catch(() => 0) ?? 0;
+        const jobs = (await deps.stopBackground?.(rec!.sessionId).catch(() => undefined))?.stopped ?? 0;
         await deps.stop(rec!.sessionId);
         deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent; ${jobs} background task(s) stopped`);
         changed(parentId);

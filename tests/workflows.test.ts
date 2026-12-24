@@ -408,9 +408,10 @@ describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
     await until(a, (s) => s.items.some((x: any) => x.queued)); // (in its queue: noted for the report as it went, Stage 13.1p)
     work.open();
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
-    expect(wfReports(st)[0]).toContain("(node a took the user's feedback at work)");
+    expect(wfReports(st)[0]).toContain("(node a was sent the user's feedback while it worked)");
     let it = await ended(parent, r.j.id);
     expect([it.state, it.target, it.answer.sessionId]).toEqual(["answered", { kind: "workflow", name: "a", run: "wf1", sessionId: a }, a]);
+    expect(it.takenAfter).toBe("bash"); // (it joined the node's work, so the run's report is all the parent is told: Stage 13.2d, checked below)
     expect((await state(a)).items.filter((x: any) => x.type === "feedback").map((x: any) => [x.text, x.fromId])).toEqual([["also say hi", parent]]);
     expect(st.items.filter((x: any) => x.type === "feedback").map((x: any) => x.to)).toEqual([{ kind: "workflow", name: "a", run: "wf1", sessionId: a }]);
     // a's result is in use by b; an ended node takes feedback only to run again
@@ -422,6 +423,7 @@ describe("Stage 12.2e: a person's feedback on a workflow's node", () => {
     expect([r.status, r.j.delivery, r.j.reopened, r.j.target]).toEqual([202, "rerun", true, { kind: "workflow", name: "solo", run: "wf1", sessionId: solo }]);
     expect((await fb(parent, { node: "solo", text: "one more thing", requestId: `wf-p${n}` })).j).toMatchObject({ id: r.j.id, again: true });
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(st.items.filter((x: any) => x.type === "subagent-report" && String(x.text).includes("the user's feedback on node a of")).length).toBe(0);
     expect(wfReports(st)[1]).toContain("- solo: stub reply: [piayn] The user's feedback on the work you were given (workflow wf1 node solo): one more thing");
     expect(wfReports(st)[1]).toContain("(node solo ran again on the user's feedback)");
     expect([node(st, "solo").attempt, node(st, "solo").sessionId, kid(st, "wf1-solo").id]).toEqual([2, solo, solo]);

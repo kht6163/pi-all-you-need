@@ -31,6 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, type JsonObject, type NextTaskState } from "@earendil-works/pi-durable";
+import type { BgStopped } from "./background.ts";
 import { answerText, BACKGROUND, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -305,7 +306,7 @@ export type TeamDeps = {
    * (Stage 10.9g, D540) Stops session `id`'s running background tasks, nothing told (src/features/background.ts
    * stopSession), before `stop`: one that ends later must not start a run in a stopped member. How many ran.
    */
-  stopBackground?: (id: string) => Promise<number>;
+  stopBackground?: (id: string) => Promise<BgStopped>;
   /** Tools a member never gets (the subagent tool), read when one starts. */
   removeTools?: () => any[];
   /** A team changed (a member started, a message sent): the server pushes the state of the lead's team. */
@@ -675,8 +676,8 @@ export function createTeams(deps: TeamDeps) {
         const queued = ((inbox?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
         // (Stage 10.9g, D540; after pi-pocket (MIT) 0.33 c7ed30fb) its background tasks first, before the abort: one
         // that ended in between would start a run in it (its message), the lead not knowing
-        const jobs = await deps.stopBackground?.(rec.sessionId).catch(() => 0) ?? 0;
-        if (!working && !queued && !jobs) return reply(`${name} is not at work and has nothing queued: nothing to stop.`, false, { action, name, sessionId: rec.sessionId });
+        const { stopped: jobs, dropped } = await deps.stopBackground?.(rec.sessionId).catch(() => undefined) ?? { stopped: 0, dropped: 0 };
+        if (!working && !queued && !jobs && !dropped) return reply(`${name} is not at work and has nothing queued: nothing to stop.`, false, { action, name, sessionId: rec.sessionId });
         const at = Date.now();
         await api.commit(async (tx: any) => {
           const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
@@ -687,9 +688,9 @@ export function createTeams(deps: TeamDeps) {
         // its transcript says who stopped it and why (display-only: the model reads the lead's next message)
         const conv: any = await deps.harness?.()?.conversation(Number(rec.sessionId), context).catch(() => undefined);
         await conv?.commit((tx: any) => tx.appendEntry(conv.id, { kind: STOP_ENTRY_KIND, data: { by: LEAD, leadId: callerId, ...(reason ? { reason } : {}), at } }), context).catch((e: any) => deps.log(`session ${rec.sessionId}: the lead's stop note not written: ${errLine(e)}`));
-        deps.log(`session ${callerId}: team member ${name} (session ${rec.sessionId}) stopped by the lead${working ? "" : " (not at work)"}; ${queued} queued message${queued === 1 ? "" : "s"} withdrawn; ${jobs} background task(s) stopped`);
+        deps.log(`session ${callerId}: team member ${name} (session ${rec.sessionId}) stopped by the lead${working ? "" : " (not at work)"}; ${queued} queued message${queued === 1 ? "" : "s"} withdrawn; ${jobs} background task(s) stopped${dropped ? `, the message of ${dropped} ended one(s) dropped` : ""}`);
         changed(callerId);
-        const did = `${working ? `Stopped ${name}: its current run is aborted` : `${name} was not at work`}${queued ? `; ${queued} message${queued === 1 ? "" : "s"} waiting in its queue ${queued === 1 ? "was" : "were"} withdrawn` : ""}${jobs ? `; ${jobs} background task${jobs === 1 ? "" : "s"} stopped` : ""}`;
+        const did = `${working ? `Stopped ${name}: its current run is aborted` : `${name} was not at work`}${queued ? `; ${queued} message${queued === 1 ? "" : "s"} waiting in its queue ${queued === 1 ? "was" : "were"} withdrawn` : ""}${jobs ? `; ${jobs} background task${jobs === 1 ? "" : "s"} stopped` : ""}${dropped ? `; the end message${dropped === 1 ? "" : "s"} of ${dropped} background task${dropped === 1 ? "" : "s"} had not reached its session yet and ${dropped === 1 ? "is" : "are"} dropped` : ""}`;
         return reply(`${did}. No answer comes back for this stop; send to ${name} to give it more work.`, false, { action, name, sessionId: rec.sessionId });
       }
       if (action !== "start" && action !== "send") return reply(`Unknown action ${action}: start, send, list or stop.`, true);

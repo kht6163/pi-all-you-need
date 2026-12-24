@@ -29,6 +29,7 @@
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
 import { defineDoc, defineTask, LiveDoc, SubmissionSettled, type JsonObject } from "@earendil-works/pi-durable";
+import type { BgStopped } from "./background.ts";
 import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
@@ -457,7 +458,7 @@ export type WorkflowDeps = {
    * (Stage 10.9g; D540's way) Stops session `id`'s running background tasks, nothing told (src/features/background.ts
    * stopSession), before a cancel's `stop`: one that ends later must not start a run in a cancelled node. How many ran.
    */
-  stopBackground?: (id: string) => Promise<number>;
+  stopBackground?: (id: string) => Promise<BgStopped>;
   /** src/subagents.ts SubagentDeps.send (`how.notify`, Stage 6.1o: the node task that follows it). */
   send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify; still?: (tx: any) => Promise<boolean> }) => Promise<string | undefined>;
   /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf). */
@@ -561,10 +562,17 @@ export const nodeLeft = async (tx: any, parentId: any, at: { run: string; node: 
 
 /** A line its next report carries (what a person did to it). */
 const note = (run: WorkflowRun, line: string) => { run.notes = [...(run.notes ?? []), line].slice(-10); };
-/** (Stage 13.1p) A person's feedback to a node at work went into its session: the run's report says so (inside the follower's commit after the send, src/feedback.ts). */
-export const noteNodeFeedback = async (tx: any, parentId: any, at: { run: string; node: string }): Promise<void> => {
+/**
+ * (Stage 13.1p) A person's feedback to a node at work went into its session: the run's report says so (inside the
+ * follower's commit after the send, src/feedback.ts). Stage 13.2d: whether it was noted; a node that has ended meanwhile, or
+ * works in another session, is not said to have been at work.
+ */
+export const noteNodeFeedback = async (tx: any, parentId: any, at: { run: string; node: string; sessionId: string }): Promise<boolean> => {
   const run = own((await tx.doc(WorkflowDoc, parentId) as WorkflowsState).runs, at.run);
-  if (run) note(run, `node ${at.node} took the user's feedback at work`);
+  const n = own(run?.nodes, at.node);
+  if (!run || !n || n.sessionId !== at.sessionId || (n.state !== "running" && n.state !== "held")) return false;
+  note(run, `node ${at.node} was sent the user's feedback while it worked`);
+  return true;
 };
 
 /** The node task's input. */
@@ -1233,7 +1241,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       out = done(list ? `Cancelled ${hit.join(", ") || "nothing (those nodes had ended)"} of ${rid}. The nodes after them will be skipped; the report comes by itself.` : `Cancelled workflow ${rid}${stop.length ? `; ${stop.length} node${stop.length === 1 ? "" : "s"} at work stopped` : ""}. Finished nodes keep their results; the report comes by itself.`);
     });
     for (const sid of stop) {
-      const jobs = await (deps.stopBackground?.(sid) ?? Promise.resolve(0)).catch(() => 0);
+      const jobs = (await deps.stopBackground?.(sid).catch(() => undefined))?.stopped ?? 0;
       if (jobs) deps.log(`workflow ${rid}: session ${sid}: ${jobs} background task(s) stopped with the cancel`);
       await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${errLine(e)}`));
     }
