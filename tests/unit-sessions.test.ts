@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -551,6 +551,16 @@ describe("Stage 5.0b: GET /api/sessions `more`", () => {
       const png = join(home, "workspace", ".piayn", "uploads", ids[0]!, "a.png");
       chmodSync(png, 0o000);
       try { expect(await images(ids[0]!)).toEqual([500, 200, 404]); } finally { chmodSync(png, 0o600); }
+      // (Stage 13.3m) the answer names no path of the server's, the log does (once, however often a tab asks)
+      const said = () => s.log().split("\n").filter((l) => l.includes("stored file not read") && l.includes("a.png")).length;
+      const n = await poll("the file's line", said);
+      chmodSync(dirname(png), 0o000);
+      try {
+        const asked = () => get(`/api/sessions/${ids[0]}/uploads?names=a.png`).then(async (r) => [r.status, await r.json()]);
+        const want = [500, { error: "the file could not be read", code: "fs" }];
+        expect([await asked(), await asked()]).toEqual([want, want]);
+        expect(await poll("the folder's line", said, { ok: (x) => x > n })).toBe(n + 1);
+      } finally { chmodSync(dirname(png), 0o755); }
       expect((await post(`/api/sessions/${ids[0]}/messages`, { text: `STUB_HOLD:${join(tmp, "s50b-never")}` })).status).toBe(202);
       await poll("the run at work", async () => (await (await get("/api/drain")).json()).counts.sessions === 1);
       const before = await me(), feed = (await fetch(`${s.base}/api/sessions/events`)).text();

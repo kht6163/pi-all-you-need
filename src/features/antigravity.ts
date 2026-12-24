@@ -760,7 +760,7 @@ export class AntigravityService {
         : `[background] Antigravity run ${s.id} was cut off by a server restart before it started a conversation; start it again if it is still needed.`;
     const agent = this.deps.agent();
     for (;;) {
-      const conv = await getSession(agent, s.sid);
+      const conv = await getSession(agent, s.sid, true); // (Stage 13.3m: one that cannot be read throws: not gone, asked at the next start)
       if (this.deps.tasks.closing) return;
       if (!conv) break;
       try { await sendMessage(conv, message, { requestId: `agy-resume:${s.id}`, whenBusy: "steer", choose: agent.chooseNext }); break; } catch (e) {

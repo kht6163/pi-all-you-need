@@ -87,7 +87,7 @@ export type Hook = {
   createdAt: number;
   /** Posts sent on as messages, and the last one's time. */
   count: number; lastAt?: number;
-  /** (Stage 13.3h) Verified posts not sent (429, 409): how many, the last one's time and reason. Absent: none (a file from before has none). */
+  /** (Stage 13.3h) Verified posts not sent (429, 409, 503): how many, the last one's time and reason. Absent: none (a file from before has none). */
   refused?: { count: number; at: number; why: RefusedWhy };
 };
 /** A hook as the browser sees it: never its secret. */

@@ -49,6 +49,8 @@ const SETTINGS_BODY = 4096 + 4 * 2000 + 4096;
 const safe = (s: string): string => s.replace(/[^\w.-]/g, "").slice(0, 40);
 /** What a GitHub post of an event its hook does not take is answered (Stage 3.4y): a 2xx, so GitHub shows it went. */
 const IGNORED: HookAnswer = { status: 200, body: { ok: true, message: "ignored: this webhook does not take this event" } };
+/** (Stage 13.3m) What a post is answered while its session cannot be read. */
+const UNREAD: HookAnswer = { status: 503, body: { error: "the session cannot be read now; try again later" }, headers: { "retry-after": "600" } };
 
 export function registerWebhookRoutes({ route, json, log, agent, file, extensions, gateWaitMs = 10_000, readTimeoutMs = READ_TIMEOUT_MS }: WebhookRouteDeps): { handle: (req: Request, url: URL) => Promise<Response>; store: WebhookStore } {
   const store = new WebhookStore({ file, log: (l) => log(l) });
@@ -74,11 +76,12 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
 
   /** The hooks with their sessions' titles (a session gone meanwhile: "", the hook goes at its next post). */
   /** The session a hook may post into: a live piayn session that is not PiP's (Stage 3.3h: PiP holds the tools over
-   * every session, so nothing from outside may start its runs). */
+   * every session, so nothing from outside may start its runs). (Stage 13.3m) One that cannot be read throws: undefined
+   * is gone, and takes its hooks with it. */
   const hookSession = async (sid: string): Promise<any> => {
-    const conv = await getSession(agent, sid);
+    const conv = await getSession(agent, sid, true);
     if (!conv) return undefined;
-    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context);
     return meta?.pip ? undefined : conv;
   };
   /**
@@ -97,9 +100,9 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     });
   };
   const withTitles = async (hooks: HookView[]) => Promise.all(hooks.map(async (h) => {
-    const conv = await getSession(agent, h.session).catch(() => undefined);
+    const conv = await getSession(agent, h.session, true).catch(() => null); // (Stage 13.3m: null, not read: not said to be gone)
     const meta: any = conv ? await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
-    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: !conv, ignored: ignoredBy.get(h.id) ?? 0 };
+    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: conv === undefined, ignored: ignoredBy.get(h.id) ?? 0 };
   }));
   const answer = async (extra: Record<string, unknown> = {}) =>
     ({ ok: true, enabled: enabled(), limits: WEBHOOK_LIMITS, hooks: maskDeep(await withTitles(store.list())), ...extra });
@@ -112,7 +115,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   // - GET /api/webhooks -> 200 {enabled, limits {hooks, name, instructions, perHour, payload, events}, hooks: [{id, name,
   //   kind "github" | "generic", session, sessionTitle, sessionGone, instructions, events, createdAt, count, lastAt?,
   //   ignored, refused?: {count, at, why}}]} (oldest first; no secret, no generic address; `ignored`: the posts the event
-  //   filter left out since the server started, Stage 3.4y; `refused`: the verified ones answered 429 / 409, stored since
+  //   filter left out since the server started, Stage 3.4y; `refused`: the verified ones answered 429 / 409 / 503, stored since
   //   Stage 13.3h, `why` the last one's RefusedWhy, Stage 13.2n).
   // - POST /api/webhooks {name, session, kind, instructions?, events?} -> 201 {ok, hook, secret, path, ...the list}: the
   //   secret (and for a generic hook the path that holds it) only here. `events` (Stage 3.4y): a GitHub hook's filter,
@@ -228,7 +231,10 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         return reply(IGNORED);
       }
     }
-    const conv = await hookSession(now.session);
+    // (Stage 13.3m) not read (the storage is closed until a restart): the hook stays, the post is counted as refused and may
+    // be sent again. No line a post: the storage's own says it
+    const conv = await hookSession(now.session).catch(() => null);
+    if (conv === null) { store.refused(id, Date.now(), "other"); return reply(UNREAD); }
     if (!conv) {
       for (const h of store.removeForSession(now.session)) forget(h.id);
       log(`webhook ${id}: its session ${now.session} is gone; the hook was removed`);

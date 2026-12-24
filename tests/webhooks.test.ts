@@ -18,6 +18,7 @@
 // tests/session-routes.test.ts pins /hook/ ahead of the Origin / 415 / auth checks in token mode.
 // Run: bun test tests/webhooks.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -718,12 +719,28 @@ describe("over HTTP (stub server, auth off)", () => {
     const n = stored();
     expect((await hook(ratePath, '{"i":"one more"}')).status).toBe(429);
     expect([(await c.get("/api/webhooks")).j.hooks[0].refused.count, stored()]).toEqual([n + 1, n]);
+    // (Stage 13.3m) the storage closes (its first error: a new session it cannot store): the hook's session cannot be read,
+    // which is not gone. 503, counted, the hook and its secret stay (before: the hook was removed for good); a create too
+    const db = new Database(join(home, "data", "piayn.sqlite"));
+    try {
+      db.run("CREATE TRIGGER closed BEFORE INSERT ON conversations BEGIN SELECT RAISE(ABORT, 'no'); END");
+      expect((await c.post("/api/sessions", { projectId: TEST_PROJECT })).status).toBe(500);
+    } finally { db.run("DROP TRIGGER closed"); db.close(); }
+    const lines = srv.log().split("\n").length;
+    for (const i of [1, 2]) {
+      const r = await fetch(`${srv.base}${ratePath}`, { method: "POST", headers: { "content-type": "application/json" }, body: `{"closed":${i}}` });
+      expect([r.status, r.headers.get("retry-after")]).toEqual([503, "600"]);
+    }
+    expect(srv.log().split("\n").slice(lines - 1).join("\n")).not.toContain("webhook"); // (no line a post)
+    // (nor does its card say the session is gone: someone would delete the hook for it)
+    expect((await c.get("/api/webhooks")).j.hooks[0]).toMatchObject({ refused: { count: n + 3, why: "other" }, session: sid2, sessionTitle: "", sessionGone: false });
+    expect((await c.post("/api/webhooks", { name: "x", session: sid2, kind: "generic" })).status).toBe(500);
     // switched off again: every address is 404 (the "rate" hook's right one too), the list still answers
     await sw(false);
     const rate = (await c.get("/api/webhooks")).j;
     expect([rate.enabled, rate.hooks.length]).toEqual([false, 1]);
     expect((await hook(ratePath, '{"i":"off"}')).status).toBe(404);
     await srv.stop();
-    expect(stored()).toBe(n + 1);
+    expect(stored()).toBe(n + 3);
   }, TURNS_MS);
 });

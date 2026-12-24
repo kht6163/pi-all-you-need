@@ -608,7 +608,10 @@ export class BackgroundTasks {
     // (Stage 11.6a, RV2 #5) until it goes, however long a full queue or a refusal lasts: told only once it went, the
     // session is gone, or the send failed otherwise (before: after 60 looks, ten minutes, told without a message)
     while (!this.closing && wanted()) {
-      const conv = await getSession(agent, sid).catch(() => undefined);
+      // (Stage 13.3m) a session that cannot be read (the storage is closed until a restart) is not gone: looked at again,
+      // with no line a look; not told as the server stops, so it goes after the restart
+      const conv = await getSession(agent, sid, true).catch(() => null);
+      if (conv === null) { await Promise.race([Bun.sleep(10_000), hushed.promise]); continue; }
       if (!conv) break;
       try {
         await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry, ...(notify ? { notify } : {}), still: async () => wanted() });
@@ -619,6 +622,7 @@ export class BackgroundTasks {
         if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000), hushed.promise]); continue; }
         if (e instanceof SendRefused || e instanceof QueueFull) { await Promise.race([Bun.sleep(10_000), hushed.promise]); continue; }
         this.deps.log(`session ${sid} background task(s) ${ids}: their message was not sent: ${errLine(e)}`);
+        if (await getSession(agent, sid, true).then(() => false, () => true)) continue; // (Stage 13.3m: the storage closed under it)
         break;
       }
     }

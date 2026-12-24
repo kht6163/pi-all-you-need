@@ -7,6 +7,7 @@
 // approved one (the run stopped, the agent told), and a restart (a run cut off goes on in the same conversation, one
 // message, no card). Tests run tests/fixtures/fake-agy only (tests/helpers/agy.ts).
 // Run: bun run t tests/antigravity.test.ts
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,13 +48,13 @@ describe("a restart's message a send gate holds", () => {
     mkdirSync(dir, { recursive: true });
     const agent: any = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
     const until = Promise.withResolvers<void>();
-    const shut = new Set<string>();
+    const shut = new Set<string>(), logs: string[] = [];
     let asked = 0;
     const off = A.registerSendGate((cid: string) => { if (!shut.has(cid)) return undefined; asked++; return refuse(A.SendRefused, "spend_daily_limit", "the day's limit", { status: 409, extra: { until: until.promise } }); });
     const sleep = spyOn(Bun, "sleep").mockImplementation(() => new Promise<void>((r) => setImmediate(r))); // (each wait of the message is over at once)
     try {
       agent.harness.resume();
-      const make = () => { const tasks: any = { find: () => undefined, findKey: () => undefined, closing: false }; return { tasks, svc: new AntigravityService({ tasks, extensions: { isEnabled: () => true } as any, log() {}, dataDir: dir, agent: () => agent, env: {}, hostHome: dir, runDir: dir, pgids: join(dir, "pgids") }) }; };
+      const make = () => { const tasks: any = { find: () => undefined, findKey: () => undefined, closing: false }; return { tasks, svc: new AntigravityService({ tasks, extensions: { isEnabled: () => true } as any, log: (l: string) => { logs.push(l); }, dataDir: dir, agent: () => agent, env: {}, hostHome: dir, runDir: dir, pgids: join(dir, "pgids") }) }; };
       const ids: string[] = [];
       for (let i = 0; i < 3; i++) ids.push(String((await A.createSession(agent, { id: "p1", path: dir }) as any).id));
       const [held, free, gone] = ids as [string, string, string];
@@ -94,6 +95,20 @@ describe("a restart's message a send gate holds", () => {
       await svc.resumeLost();
       await poll("told again", () => lostOf(held).told);
       expect([await said(held), await said(free)]).toEqual([1, 1]);
+      // (Stage 13.3m) a session that cannot be read (its table away: the storage closes) is not gone: not told, said once
+      // in the log, asked again at the next start (before: told, the message never sent)
+      const lost = JSON.parse(readFileSync(file(held), "utf8"));
+      delete lost.lost.told;
+      writeFileSync(file(held), JSON.stringify(lost));
+      const db = new Database(join(dir, "s.sqlite"));
+      db.run("ALTER TABLE conversations RENAME TO away");
+      try { await agent.harness.conversation(99999, A.context).catch(() => {}); } finally { db.run("ALTER TABLE away RENAME TO conversations"); db.close(); }
+      logs.length = 0;
+      ({ tasks, svc } = make());
+      await svc.resumeLost();
+      const line = () => logs.filter((l) => l.includes(`run bglost${held}`));
+      await poll("its end", line, { ok: (l) => l.length > 0 });
+      expect([line(), lostOf(held).told]).toEqual([[expect.stringContaining("its session not told of the restart")], undefined]);
     } finally { off(); until.resolve(); sleep.mockRestore(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
   }, 60_000);
 });

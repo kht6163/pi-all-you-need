@@ -6,6 +6,7 @@
 // log), the log's cap and a runaway task stopped, a person's stop, live output on the session's stream, the running
 // list and counts, a deleted session's task killed, and a restart marking a running task lost.
 // Run: bun test tests/background.test.ts
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -237,7 +238,33 @@ describe("the end message to a session whose queue stays full", () => {
       await poll("as many looks as the old bound (60)", () => looks, { ok: (n) => n >= 60 });
       expect(await withdrawQueued(conv, Number(fills[0]!.id))).toBe(1);
       const sub = await poll("the message", () => conv.commit((tx: any) => tx.submissionByRequest(conv.id, "background:bgfull1"), context), { ok: (s: any) => s !== undefined });
-      await poll("told", () => JSON.parse(readFileSync(join(data, "background", "tasks.json"), "utf8"))[0].told, { ok: (t) => t === true });
+      const stored = () => JSON.parse(readFileSync(join(data, "background", "tasks.json"), "utf8"))[0];
+      await poll("told", () => stored().told, { ok: (t) => t === true });
+      // (Stage 13.3m) the storage closes at the next one's send and no session can be read any more: neither is a session
+      // gone. The message waits (one log line, not one a look) and goes after the restart (before: marked told, never sent)
+      await bg.close();
+      const other: any = await createSession(agent, dir);
+      writeFileSync(join(data, "background", "tasks.json"), JSON.stringify([{ ...stored(), id: "bgshut1", sid: String(other.id), told: false }]));
+      const db = new Database(join(dir, "q.sqlite")), logs: string[] = [];
+      const again = () => new BackgroundTasks({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true } as any, log: (l: string) => { logs.push(l); }, dataDir: data, agent: () => open });
+      let open = agent;
+      try {
+        db.run("CREATE TRIGGER closed BEFORE INSERT ON submissions BEGIN SELECT RAISE(ABORT, 'no'); END");
+        looks = 0;
+        bg = again();
+        bg.resume();
+        await poll("looks after it, or told", () => looks >= 20 || stored().told);
+        expect([stored().told, logs]).toEqual([false, [expect.stringContaining("bgshut1: their message was not sent")]]);
+        await bg.close();
+        await h.close(context).catch(() => {});
+      } finally { db.run("DROP TRIGGER closed"); db.close(); }
+      open = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+      try {
+        bg = again();
+        bg.resume();
+        await poll("told after the restart", () => stored().told, { ok: (t) => t === true });
+        expect(await open.harness.commit((tx: any) => tx.submissionByRequest(other.id, "background:bgshut1"), context)).toBeDefined();
+      } finally { await bg.close(); await open.harness.close(context).catch(() => {}); }
     } finally {
       Bun.sleep = sleep;
       await bg?.close();

@@ -189,7 +189,6 @@ export type UploadsOptions = {
  * that name. Any other failure (no permission, an I/O error, a file helper or an SSH host away) is one of reading.
  */
 const notThere = (e: any): boolean => /^(path outside|invalid path)/.test(String(e?.message)) || /^(ENOENT|ENOTDIR|ELOOP|not_found|not_directory|is_directory|invalid|file_too_large)$/.test(String(e?.code));
-const unread = (e: any) => refuse(UploadError, "fs", maskAll(`cannot read the file: ${e?.message ?? "unknown"}`), { status: 500 });
 
 export class Uploads {
   private conf: { rootReal: string; safe: (p: string) => Promise<string> };
@@ -232,6 +231,14 @@ export class Uploads {
     if (!this.same(abs, want)) throw refuse(UploadError, "not_plain", "uploads directory is not a plain directory", { status: 409 });
     return abs;
   }
+  private saidUnread = "";
+  /** (Stage 13.3m) A read that failed (notThere): the answer names no path; why goes to the log, once while it stays the same (a tab asks again at each state). */
+  private unread(e: any): UploadError {
+    const why = maskAll(String(e?.message ?? "unknown"));
+    if (why !== this.saidUnread) this.o.log?.(`stored file not read: ${why}`);
+    this.saidUnread = why;
+    return refuse(UploadError, "fs", "the file could not be read", { status: 500 });
+  }
   /**
    * The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere).
    * `strict` (Stage 13.3g, the GET routes): a place that could not be looked at throws; else it counts as none.
@@ -243,7 +250,7 @@ export class Uploads {
     for (const prefix of [this.prefix, ...(this.o.legacyPrefix !== undefined ? [this.o.legacyPrefix] : [])]) {
       const want = this.join(this.conf.rootReal, prefix, id, name);
       let ok = false;
-      try { ok = this.same(await this.conf.safe(`${prefix}/${id}/${name}`), want); } catch (e) { if (strict && !notThere(e)) throw unread(e); }
+      try { ok = this.same(await this.conf.safe(`${prefix}/${id}/${name}`), want); } catch (e) { if (strict && !notThere(e)) throw this.unread(e); }
       if (!ok) continue;
       if (await this.exists(want)) return want;
       first ??= want;
@@ -358,7 +365,7 @@ export class Uploads {
     const abs = await this.file(id, name, true);
     if (!abs) return undefined;
     const r = await this.o.fs.call("readBinaryFile", [abs]);
-    if (!r?.ok && !notThere(r?.error)) throw unread(r?.error);
+    if (!r?.ok && !notThere(r?.error)) throw this.unread(r?.error);
     const bytes = r?.ok ? b64Bytes(r.value) : undefined;
     const mime = bytes && sniffImage(bytes);
     if (!bytes || !mime) return undefined;
@@ -497,7 +504,7 @@ export class Uploads {
       if (typeof name !== "string" || !STORED_NAME.test(name) || unsafeName(name)) continue;
       const abs = await this.file(id, name, true);
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
-      if (info && !info.ok && !notThere(info.error)) throw unread(info.error);
+      if (info && !info.ok && !notThere(info.error)) throw this.unread(info.error);
       if (info?.ok && info.value?.kind === "file") out.push({ name, size: Number(info.value.size) || 0 });
     }
     return out;
