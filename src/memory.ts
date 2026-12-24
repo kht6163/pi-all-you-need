@@ -13,7 +13,8 @@
  *   has a file from its first note on (kept when its notes are all gone, so an id is never given twice). Removing a
  *   project removes its file (ProjectStore.onRemoved, src/features/memory.ts); a startup sweep drops files of projects
  *   that are gone (an entry projects.json still has, even one skipped for a bad path, keeps its file: knownIds). An
- *   unreadable file is logged (masked) and read as no notes; it is replaced by the next change.
+ *   unreadable file is logged (masked) and read as no notes; the next change keeps it as <projectId>.json.bad (also one
+ *   with an entry left out; Stage 13.1g, home.ts keepBad) and replaces it.
  * - A project's texts are unique: a proposal of a text the project has is that note; the owner's note of a waiting
  *   proposal's text approves that proposal; an approval or edit to another note's text is refused (409 memory_exists).
  * - Text: one line (whitespace runs become one space, invisible characters go: the owner approves the text they see,
@@ -46,7 +47,7 @@ import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence as unfenceTag } from "./fence.ts";
-import { writeFileAtomic } from "./home.ts";
+import { keepBad, writeFileAtomic } from "./home.ts";
 import { errLine, maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
 import { Refusal, refuse } from "./refusal.ts";
@@ -172,6 +173,8 @@ export type MemoryStoreOptions = { dir: string; log?: (line: string) => void; no
  */
 export class MemoryStore {
   private cache = new Map<string, FileDoc>();
+  /** The projects whose file was not read whole: kept (keepBad) before the first write over it. */
+  private bad = new Set<string>();
   constructor(private o: MemoryStoreOptions) {}
   private now() { return this.o.now?.() ?? Date.now(); }
   private file(pid: string): string {
@@ -183,15 +186,21 @@ export class MemoryStore {
     const hit = this.cache.get(pid);
     if (hit) return hit;
     let doc = empty();
+    this.bad.delete(pid);
     if (existsSync(file)) {
       try {
         const raw = JSON.parse(readFileSync(file, "utf8"));
         if (!raw || raw.version !== 1 || !Array.isArray(raw.notes)) throw new Error("unknown format");
         const notes: MemoryNote[] = [];
-        for (const x of raw.notes) { const n = readNote(x); if (n && !notes.some((m) => m.id === n.id)) notes.push(n); }
+        for (const x of raw.notes) {
+          const n = readNote(x), ok = !!n && !notes.some((m) => m.id === n.id);
+          if (ok) notes.push(n);
+          if (!ok || (x.proposal && !n.proposal)) this.bad.add(pid);
+        }
         const top = notes.reduce((m, n) => Math.max(m, n.id), 0);
         doc = { version: 1, nextId: Math.max(Number.isSafeInteger(raw.nextId) ? raw.nextId : 1, top + 1), rev: Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 0, notes };
       } catch (e: any) {
+        this.bad.add(pid);
         this.o.log?.(`warning: ${file} cannot be used (${errLine(e)}); the project's memory reads as empty until its next change`);
       }
     }
@@ -201,7 +210,9 @@ export class MemoryStore {
   /** Writes `doc` as the project's notes; the cache follows only a write that succeeded. */
   private write(pid: string, doc: FileDoc): void {
     mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
+    if (this.bad.has(pid)) keepBad(this.file(pid), this.o.log);
     writeFileAtomic(this.file(pid), `${JSON.stringify(doc, null, 2)}\n`);
+    this.bad.delete(pid);
     this.cache.set(pid, doc);
   }
   /** Copy, change, write: the cached doc is replaced only when the write went through. */
@@ -384,10 +395,14 @@ export class MemoryStore {
       return view(n);
     });
   }
-  /** Every note of a removed project (its file). */
+  /** Every note of a removed project (its file, and what was kept of an unreadable one). */
   removeProject(pid: string): void {
     if (!PROJECT_ID.test(pid)) return;
     rmSync(this.file(pid), { force: true });
+    let names: string[] = [];
+    try { names = readdirSync(this.o.dir); } catch {}
+    for (const n of names) if (n.startsWith(`${pid}.json.bad`)) rmSync(join(this.o.dir, n), { force: true });
+    this.bad.delete(pid);
     this.cache.delete(pid);
   }
   /** Startup: the files of projects not in `keep` go (a project removed while this build was not running). */

@@ -9,7 +9,7 @@
 // out, back on), a removed project's notes, and the route errors. Run:
 //   bun test tests/memory.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
@@ -108,26 +108,48 @@ describe("the store", () => {
     expect(s.counts(P1)).toEqual({ pending: MAX_PENDING, approved: MAX_APPROVED });
   });
 
-  test("a bad file reads as none (logged, masked) and is replaced by the next change; removeProject; the sweep", () => {
+  test("a bad file reads as none (logged, masked), kept as .bad before the next change writes (Stage 13.1g); removeProject; the sweep", () => {
     const dir = join(tmp, "store3");
     mkdirSync(dir, { recursive: true });
     const logs: string[] = [];
     writeFileSync(join(dir, `${P1}.json`), `{not json ${FAKE_KEY}`);
-    writeFileSync(join(dir, `${P2}.json`), JSON.stringify({ version: 1, nextId: 2, notes: [{ id: 1, text: "kept\nline", status: "approved", by: "user", createdAt: 5 }, { id: "x" }, { id: 3, text: "", status: "approved" }, { id: 4, text: "odd", status: "maybe" }] }));
+    const partly = JSON.stringify({ version: 1, nextId: 2, notes: [{ id: 1, text: "kept\nline", status: "approved", by: "user", createdAt: 5 }, { id: "x" }, { id: 3, text: "", status: "approved" }, { id: 4, text: "odd", status: "maybe" }] });
+    writeFileSync(join(dir, `${P2}.json`), partly);
     const s = new MemoryStore({ dir, log: (l) => logs.push(l) });
     expect(s.list(P1)).toEqual([]);
     expect(logs.length).toBe(1);
     expect(logs[0]).toContain("cannot be used");
     expect(logs[0]).not.toContain(FAKE_KEY);
     expect(s.list(P2)).toEqual([{ id: 1, text: "kept line", status: "approved", by: "user", createdAt: 5 }]);
+    expect(readdirSync(dir).sort()).toEqual([`${P1}.json`, `${P2}.json`]); // reading alone moves and makes nothing
     s.add(P1, "fresh");
-    expect(JSON.parse(readFileSync(join(dir, `${P1}.json`), "utf8")).notes.map((n: any) => n.text)).toEqual(["fresh"]);
+    s.add(P1, "again");
+    s.add(P2, "more");
+    expect(JSON.parse(readFileSync(join(dir, `${P1}.json`), "utf8")).notes.map((n: any) => n.text)).toEqual(["fresh", "again"]);
+    const badOf = (p: string) => join(dir, `${p}.json.bad`);
+    expect([readFileSync(badOf(P1), "utf8"), readFileSync(badOf(P2), "utf8"), statSync(badOf(P1)).mode & 0o777]).toEqual([`{not json ${FAKE_KEY}`, partly, 0o600]);
+    expect([logs.length, logs[1]!.includes(badOf(P1)), logs.join("\n").includes(FAKE_KEY), logs.join("\n").includes("kept line")]).toEqual([3, true, false, false]);
+    // a version this build does not know, with a .bad there already: both stay; no room for the copy: nothing is written
+    const v2 = JSON.stringify({ version: 2, notes: { a: "from a newer piayn" } });
+    writeFileSync(join(dir, `${P1}.json`), v2);
+    new MemoryStore({ dir }).add(P1, "after v2");
+    expect([readFileSync(badOf(P1), "utf8"), readFileSync(`${badOf(P1)}-2`, "utf8")]).toEqual([`{not json ${FAKE_KEY}`, v2]);
+    const P3 = "pmemtest003", file3 = join(dir, `${P3}.json`);
+    writeFileSync(file3, v2);
+    mkdirSync(badOf(P3));
+    const s3 = new MemoryStore({ dir });
+    expect([code(() => s3.add(P3, "lost?")) === "ok", readFileSync(file3, "utf8"), s3.list(P3)]).toEqual([false, v2, []]);
+    rmSync(badOf(P3), { recursive: true });
+    s3.add(P3, "now");
+    expect([readFileSync(badOf(P3), "utf8"), s3.list(P3).length]).toEqual([v2, 1]);
+    s.removeProject(P3);
     writeFileSync(join(dir, "pzzzzzzzzzz.json"), "{}");
     writeFileSync(join(dir, "notes.txt"), "not a project file");
     expect(s.sweep(new Set([P1])).sort()).toEqual([P2, "pzzzzzzzzzz"]);
     expect([existsSync(join(dir, `${P1}.json`)), existsSync(join(dir, `${P2}.json`)), existsSync(join(dir, "notes.txt"))]).toEqual([true, false, true]);
     s.removeProject(P1);
     expect([existsSync(join(dir, `${P1}.json`)), s.list(P1)]).toEqual([false, []]);
+    expect(readdirSync(dir)).toEqual(["notes.txt"]); // a removed project's .bad files go with its notes
     // the sweep's keep set: an entry projects.json holds but load() skips (a bad path) keeps its notes until a save
     // writes the list without it
     const file = join(tmp, "store3-projects.json");

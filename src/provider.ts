@@ -9,7 +9,7 @@
 // errors carry fixed Korean messages chosen by code.
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic } from "./home.ts";
+import { keepBad, writeFileAtomic } from "./home.ts";
 import { resolveThinking, THINKING_LEVELS_ALL } from "./registry.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret, tooShortToMask } from "./mask.ts";
 import { DEFAULT_CODE_MODE, isCodeMode, isToolMode, type CodeMode } from "./codemode.ts";
@@ -320,14 +320,25 @@ export class ProviderStore {
     return this.raw.apiKey === STORED_KEY_REF ? "stored" : envRefName(this.raw.apiKey) ? "env" : "none";
   }
 
+  /** provider.json's last read left something out: the next write keeps the file as .bad first (Stage 13.1g, home.ts keepBad). */
+  private settingsBad = false;
+  private keepSettings() { if (this.settingsBad) { keepBad(this.statePath, this.opts.log); this.settingsBad = false; } }
   private readSettings(): Settings {
+    this.settingsBad = false;
     try {
       const s = JSON.parse(readFileSync(this.statePath, "utf8"));
       const model = typeof s?.model === "string" && MODEL_ID.test(s.model) ? s.model : null;
       // legacy files: "model" alone is a CLIProxyAPI model id
-      const defaultModel = readDefaultModel(s?.defaultModel) ?? (model ? { provider: PROVIDER_ID, modelId: model } : undefined);
+      const saved = readDefaultModel(s?.defaultModel);
+      const defaultModel = saved ?? (model ? { provider: PROVIDER_ID, modelId: model } : undefined);
       const favorites = readFavorites(s?.favorites);
       const subagentModels = readSubagentModels(s?.subagentModels);
+      const lost = (v: unknown, read: boolean) => v !== undefined && v !== null && !read;
+      const level = s?.defaultModel?.thinkingLevel;
+      // (a file from before "v" is a normal one)
+      this.settingsBad = !s || typeof s !== "object" || Array.isArray(s) || (s.v ?? 1) !== 1 || lost(s.model, !!model) || lost(s.baseUrl, typeof s.baseUrl === "string")
+        || lost(s.defaultModel, !!saved) || lost(level, saved?.thinkingLevel === level) || lost(s.codeMode, isCodeMode(s.codeMode))
+        || lost(s.favorites, s.favorites?.length === favorites.length) || lost(s.subagentModels, s.subagentModels?.length === subagentModels.length);
       return {
         v: 1,
         baseUrl: typeof s?.baseUrl === "string" ? s.baseUrl : undefined,
@@ -343,9 +354,10 @@ export class ProviderStore {
         ...(subagentModels.length ? { subagentModels } : {}),
         ...(s?.gptResponses === false ? { gptResponses: false as const } : {}),
       };
-    } catch { return { v: 1, model: null }; }
+    } catch { this.settingsBad = existsSync(this.statePath); return { v: 1, model: null }; }
   }
   private writeSettings() {
+    this.keepSettings();
     // "model" (string) only for a CLIProxyAPI default: an older binary reads it; any other default leaves it null there.
     const d = this.settings.defaultModel;
     this.settings.model = d && d.provider === PROVIDER_ID && MODEL_ID.test(d.modelId) ? d.modelId : null;
@@ -505,6 +517,8 @@ export class ProviderStore {
       // what this fetch changed, against the list in use (none before: no counts); for the page's "2 added, 1 removed"
       const changes = listChanges(this.raw?.models.map((m) => m.id), mapped.json.providers[PROVIDER_ID].models.map((m: { id: string }) => m.id));
       try {
+        this.readSettings();
+        this.keepSettings(); // (first: when it cannot be kept, neither the key nor the list is written)
         this.backupHandWritten();
         if (newKey) writeFileAtomic(this.keyPath, `${JSON.stringify({ v: 1, baseUrl: base, apiKey: key })}\n`);
         writeFileAtomic(this.opts.modelsJson, `${JSON.stringify(mapped.json, null, 2)}\n`);

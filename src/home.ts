@@ -87,12 +87,12 @@ export function deviceId(home = piaynHome()): string {
  * target, then chmod 600 (a file renamed over keeps the temp file's mode; chmod makes it exactly `mode` whatever the umask). On any
  * error the temp file is removed and the target is untouched.
  */
-export function writeFileAtomic(path: string, text: string, mode = 0o600): void {
+export function writeFileAtomic(path: string, text: string | Buffer, mode = 0o600): void {
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
   let fd: number | undefined;
   try {
     fd = openSync(tmp, "wx", mode);
-    const buf = Buffer.from(text, "utf8");
+    const buf = typeof text === "string" ? Buffer.from(text, "utf8") : text;
     let off = 0;
     while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
     fsyncSync(fd);
@@ -104,6 +104,27 @@ export function writeFileAtomic(path: string, text: string, mode = 0o600): void 
     if (fd !== undefined) { try { closeSync(fd); } catch {} }
     rmSync(tmp, { force: true });
     throw e;
+  }
+}
+/**
+ * (Stage 13.1g, D673) Keeps a data file its store could not read whole (broken, another version, an entry left out) as
+ * <path>.bad (600, byte for byte): called right before the first write over it, not when it is read, so a piayn put back
+ * to the newer version finds its file where it was. Another file kept there before stays (.bad-2, .bad-3, ...); the same
+ * bytes are not kept twice. Throws when it cannot be kept: the caller then does not write. The log line names the files,
+ * never what is in them.
+ */
+export function keepBad(path: string, log?: (line: string) => void): void {
+  if (!existsSync(path)) return;
+  const bytes = readFileSync(path);
+  for (let n = 1; ; n++) {
+    const to = `${path}.bad${n > 1 ? `-${n}` : ""}`;
+    if (existsSync(to)) {
+      if (readFileSync(to).equals(bytes)) return;
+      continue;
+    }
+    writeFileAtomic(to, bytes);
+    log?.(`warning: ${path} could not be read whole; it is kept as ${to} before a change replaces it`);
+    return;
   }
 }
 /**

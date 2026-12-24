@@ -14,6 +14,8 @@
 // whatever is at its path (unlink removes a link, not its target); the index files by tmp + rename. Reads: readInside
 // (O_NOFOLLOW, the opened file's own path inside the session's folder, a regular file). Nothing outside this folder is read or written here
 // (the routes read the project's file or the Archify folder and pass the text in).
+// An index or comments file that cannot be read counts as empty; the next write keeps it as .bad first (Stage 13.1g,
+// home.ts keepBad), and a design new to the index numbers its versions on from the files already in its folder.
 //
 // Limits (src/design/limits.ts, spec §5 / Q3): a version's bytes (413 too_large), designs per session and the session's
 // bytes (413 design_full), 100 versions per design (past it the oldest version without a comment is removed, counted
@@ -26,7 +28,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { sameOpened } from "../fs-ops.ts";
-import { writeFileAtomic } from "../home.ts";
+import { keepBad, writeFileAtomic } from "../home.ts";
 import { containsKnownSecret, maskAll, maskClip } from "../mask.ts";
 import { scanHtml, type DesignIds } from "./ids.ts";
 import {
@@ -155,28 +157,35 @@ export function designStore(deps: DesignStoreDeps) {
 
   const indexPath = (cid: string) => join(folderOf(cid), "designs.json");
   const commentsPath = (cid: string) => join(folderOf(cid), "comments.json");
-  const readIndex = (cid: string): DesignIndex => {
-    const t = readIn(cid, indexPath(cid), 64 * 1024 * 1024);
-    if (t === undefined) return { v: 1, rev: 0, designs: [] };
+  /** The files whose last read failed though they are there (every write of one follows a read of it). */
+  const bad = new Set<string>();
+  /** A file's {v: 1, <list>: [...]}; undefined when it is missing or cannot be used (then in `bad`; a link is not ours to keep). */
+  const readDoc = (cid: string, path: string, list: "designs" | "comments"): any => {
+    bad.delete(path);
+    const t = readIn(cid, path, 64 * 1024 * 1024);
     try {
-      const j = JSON.parse(t);
-      if (j?.v === 1 && Array.isArray(j.designs)) return { v: 1, rev: Number.isSafeInteger(j.rev) ? j.rev : 0, designs: j.designs };
+      const j = t === undefined ? undefined : JSON.parse(t);
+      if (j?.v === 1 && Array.isArray(j[list])) return j;
     } catch {}
-    log(`design index of session ${cid} unreadable: starting empty`);
+    try { if (lstatSync(path).isFile()) bad.add(path); } catch {}
+    return undefined;
+  };
+  /** Keeps a file that could not be read; throws when it cannot (nothing is written then). */
+  const keep = (path: string) => { if (bad.has(path)) { keepBad(path, log); bad.delete(path); } };
+  const readIndex = (cid: string): DesignIndex => {
+    const j = readDoc(cid, indexPath(cid), "designs");
+    if (j) return { v: 1, rev: Number.isSafeInteger(j.rev) ? j.rev : 0, designs: j.designs };
+    if (bad.has(indexPath(cid))) log(`design index of session ${cid} unreadable: starting empty`);
     return { v: 1, rev: 0, designs: [] };
   };
   const readComments = (cid: string): CommentFile => {
-    const t = readIn(cid, commentsPath(cid), 64 * 1024 * 1024);
-    if (t === undefined) return { v: 1, seq: 0, comments: [] };
-    try {
-      const j = JSON.parse(t);
-      if (j?.v === 1 && Array.isArray(j.comments)) return { v: 1, seq: Number.isSafeInteger(j.seq) ? j.seq : 0, comments: j.comments };
-    } catch {}
-    return { v: 1, seq: 0, comments: [] };
+    const j = readDoc(cid, commentsPath(cid), "comments");
+    return j ? { v: 1, seq: Number.isSafeInteger(j.seq) ? j.seq : 0, comments: j.comments } : { v: 1, seq: 0, comments: [] };
   };
-  const writeIndex = (cid: string, idx: DesignIndex) => { ensureDir(folderOf(cid)); idx.rev++; writeFileAtomic(indexPath(cid), JSON.stringify(idx), FILE_MODE); };
+  const writeIndex = (cid: string, idx: DesignIndex) => { ensureDir(folderOf(cid)); keep(indexPath(cid)); idx.rev++; writeFileAtomic(indexPath(cid), JSON.stringify(idx), FILE_MODE); };
   const writeComments = (cid: string, c: CommentFile) => {
     ensureDir(folderOf(cid));
+    keep(commentsPath(cid));
     writeFileAtomic(commentsPath(cid), JSON.stringify(c), FILE_MODE);
     // (the comments' rev is the index's: a tab reads both again)
     const idx = readIndex(cid);
@@ -188,6 +197,12 @@ export function designStore(deps: DesignStoreDeps) {
   const versionPaths = (cid: string, d: { source: DesignSource; name: string }, n: number) => d.source === "html"
     ? { html: join(versionDir(cid, d), `v${n}.html`) }
     : { dir: join(versionDir(cid, d), `v${n}`), html: join(versionDir(cid, d), `v${n}`, `${d.name}.html`) };
+  /** The highest version number among the files of a design's folder (0: none). */
+  const lastOnDisk = (cid: string, d: { source: DesignSource; name: string }): number => {
+    let names: string[] = [];
+    try { names = readdirSync(versionDir(cid, d)); } catch {}
+    return Math.max(0, ...names.map((f) => Number(/^v(\d{1,9})(?:\.html)?$/.exec(f)?.[1] ?? 0)));
+  };
   const removeVersionFiles = (cid: string, d: Design, n: number) => {
     const p = versionPaths(cid, d, n);
     try { rmSync("dir" in p ? p.dir! : p.html, { recursive: true, force: true }); } catch (e: any) { log(`design ${d.id} v${n} of session ${cid}: ${maskAll(String(e?.message ?? e))}`); }
@@ -242,13 +257,16 @@ export function designStore(deps: DesignStoreDeps) {
         if (!d && idx.designs.length >= L.perSession) throw refuse(DesignError, "design_full", `at most ${L.perSession} designs per session`, { status: 413, params: { max: L.perSession } });
         if (sessionBytes(idx) + size > L.sessionBytes) throw refuse(DesignError, "design_full", `a session's designs are at most ${L.sessionBytes} bytes`, { status: 413, params: { max: L.sessionBytes } });
         const now = Date.now();
+        keep(indexPath(cid)); // (before a version file is written: a refused save leaves none)
+        let last = 0;
         if (!d) {
+          last = lastOnDisk(cid, a); // (an index that could not be read: its versions' files are not written over)
           d = { id, source: a.source, name: a.name, createdAt: now, versions: [] };
           idx.designs.push(d);
         }
         if (typeof a.title === "string" && a.title.trim()) d.title = maskClip(a.title.trim(), 200);
         if (typeof a.type === "string" && /^[a-z][a-z0-9-]{0,30}$/.test(a.type)) d.type = a.type;
-        const n = Math.max(0, ...d.versions.map((v) => v.n)) + 1;
+        const n = Math.max(last, ...d.versions.map((v) => v.n)) + 1;
         const scan = scanHtml(a.html);
         const p = versionPaths(cid, d, n);
         ensureDir(versionDir(cid, d));

@@ -31,7 +31,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { existsSync, readFileSync } from "node:fs";
 import { registerExtension } from "./features/extensions.ts";
 import { CLIPPED, unfence } from "./fence.ts";
-import { writeFileAtomic } from "./home.ts";
+import { keepBad, writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, maskClip, registerSecret } from "./mask.ts";
 import { isJsonObject, Refusal, refuse } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
@@ -210,10 +210,12 @@ export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
 
 /**
  * The hooks, kept in `file` and in memory (one server owns its home: piayn.lock). Read once; every change is written
- * whole, atomically, mode 600.
+ * whole, atomically, mode 600; a file that was not read whole is kept as .bad first (Stage 13.1g, home.ts keepBad).
  */
 export class WebhookStore {
   private hooks: Hook[] = [];
+  /** The file was not read whole (broken, another version, a hook dropped). */
+  private bad = false;
   constructor(private o: { file: string; log?: (l: string) => void; now?: () => number }) {
     if (!existsSync(o.file)) return;
     try {
@@ -231,14 +233,18 @@ export class WebhookStore {
         registerSecret(h.secret, `webhook ${h.id} secret`);
         this.hooks.push(h);
       }
+      this.bad = dropped > 0 || raw.version !== 1;
       if (dropped) o.log?.(maskAll(`warning: ${o.file}: ${dropped} webhook(s) could not be read and were dropped`));
     } catch (e: any) {
+      this.bad = true;
       o.log?.(`warning: ${o.file} cannot be used (${errLine(e)}); no webhooks until the next change replaces it`);
     }
   }
   private now = () => (this.o.now ? this.o.now() : Date.now());
   private save(next: Hook[]): void {
+    if (this.bad) keepBad(this.o.file, this.o.log);
     writeFileAtomic(this.o.file, `${JSON.stringify({ version: 1, hooks: next }, null, 2)}\n`);
+    this.bad = false;
     this.hooks = next;
   }
   private newSecret(): string {

@@ -87,6 +87,22 @@ describe("the store and the checks", () => {
     // malformed entries are dropped, good ones kept
     writeFileSync(bad, JSON.stringify({ version: 1, hooks: [{ id: "short" }, { id: "abcdefgh", secret: "s".repeat(32), name: "ok", kind: "generic", session: "3", createdAt: 1, count: 2 }, { id: "abcdefgi", secret: "s".repeat(32), name: "x", kind: "nope", session: "3" }] }));
     expect(new WebhookStore({ file: bad }).list()).toEqual([{ id: "abcdefgh", name: "ok", kind: "generic", session: "3", instructions: "", events: [], createdAt: 1, count: 2 }]);
+    // (Stage 13.1g) what could not be read, whole or in part, or another version, is kept as it was before the first write
+    const partly = readFileSync(bad, "utf8"), keptLogs: string[] = [];
+    const openBad = () => new WebhookStore({ file: bad, log: (l) => keptLogs.push(l) });
+    openBad();
+    expect(existsSync(`${bad}.bad`)).toBe(false); // (only read)
+    const s3 = openBad();
+    s3.delivered("abcdefgh", 9);
+    s3.delivered("abcdefgh", 10);
+    expect([readFileSync(`${bad}.bad`, "utf8"), statSync(`${bad}.bad`).mode & 0o777, existsSync(`${bad}.bad-2`), JSON.parse(readFileSync(bad, "utf8")).hooks.length]).toEqual([partly, 0o600, false, 1]);
+    for (const [i, raw] of ["{not json", JSON.stringify({ version: 2, hooks: [{ id: "abcdefgh", secret: "s".repeat(32), name: "ok", kind: "generic", session: "3", createdAt: 1, count: 2, newer: "field" }] })].entries()) {
+      writeFileSync(bad, raw);
+      openBad().add(hookRequest({ name: "new", session: "1" }));
+      expect([readFileSync(`${bad}.bad-${i + 2}`, "utf8"), readFileSync(`${bad}.bad`, "utf8")]).toEqual([raw, partly]);
+    }
+    expect([keptLogs.some((l) => l.includes(`${bad}.bad-3`)), keptLogs.join("\n").includes("s".repeat(32))]).toEqual([true, false]);
+    expect(existsSync(`${file}.bad`)).toBe(false); // a good file's store never made one
     // a secret read from the file (never made in this process) is registered at load
     const loaded = "q7Zx9kLm2Pw4Rt8Yb3Nc6Vd1Hj5Gf0Kw";
     expect(maskAll(loaded)).toBe(loaded);

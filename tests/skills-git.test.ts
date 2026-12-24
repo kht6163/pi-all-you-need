@@ -169,21 +169,25 @@ describe("a skill's paths and limits (no network)", () => {
     expect(readdirSync(dir).sort()).toEqual([".hidden", "a", "b", "mine"]);
     expect(readFileSync(join(dir, "a", "SKILL.md"), "utf8")).toBe("old a");
   });
-  test("(AU5 #9) the lock: a file that does not parse or is over LOCK_MAX kept as .bad and read as empty (one log line each); an entry that does not check out left out, the rest kept; the next write a whole lock", () => {
+  test("(AU5 #9) the lock: a file that does not parse or is over LOCK_MAX read as empty (one log line each) and kept as .bad before the next write (Stage 13.1g); an entry that does not check out left out, the rest kept; the next write a whole lock", () => {
     const dir = join(tmp, "lock");
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [];
     const l = createSkillLock(dir, (x) => lines.push(x));
     writeFileSync(l.file, "{not json");
     expect(l.read()).toEqual({ version: 1, skills: {} });
-    expect([existsSync(l.file), readFileSync(`${l.file}.bad`, "utf8"), lines.length]).toEqual([false, "{not json", 1]);
+    l.read();
+    expect([readFileSync(l.file, "utf8"), existsSync(`${l.file}.bad`), lines.length]).toEqual(["{not json", false, 1]);
     const good = { name: "a", url: "https://example.com/a.git", refKind: "head", path: "", commit: "a".repeat(40), hash: "h", files: {}, installedAt: 1, updatedAt: 1, history: [{ commit: "b".repeat(40), at: 1 }, { commit: "nope", at: 2 }] };
     writeFileSync(l.file, JSON.stringify({ version: 1, lastCheck: 5, skills: { a: good, b: { ...good, name: "b", commit: "short" }, c: { ...good, name: "other" } } }));
     expect(l.read()).toEqual({ version: 1, lastCheck: 5, skills: { a: { ...good, history: [good.history[0]!] } } as any });
     writeFileSync(l.file, " ".repeat(LOCK_MAX + 1));
     expect(l.read()).toEqual({ version: 1, skills: {} });
-    expect([existsSync(l.file), statSync(`${l.file}.bad`).size, lines.length]).toEqual([false, LOCK_MAX + 1, 2]);
+    expect([statSync(l.file).size, existsSync(`${l.file}.bad`), lines.length]).toEqual([LOCK_MAX + 1, false, 2]);
     l.change((x) => { x.autoCheck = true; });
+    expect([statSync(`${l.file}.bad`).size, statSync(`${l.file}.bad`).mode & 0o777]).toEqual([LOCK_MAX + 1, 0o600]);
+    l.change(() => {});
+    expect(existsSync(`${l.file}.bad-2`)).toBe(false);
     expect([JSON.parse(readFileSync(l.file, "utf8")), statSync(l.file).mode & 0o777]).toEqual([{ version: 1, autoCheck: true, skills: {} }, 0o600]);
   });
   test("one skill job at a time", async () => {

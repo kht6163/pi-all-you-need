@@ -373,6 +373,41 @@ describe("Stage 2.2 provider", () => {
     } finally { a.stop(); }
   });
 
+  test("ProviderStore (Stage 13.1g): a provider.json that could not be read, whole or in part, is kept as .bad before the next write; a normal or older one is not", async () => {
+    const { ProviderStore } = await import("../src/provider.ts");
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }]);
+    try {
+      const cases: [string, string | undefined, boolean][] = [
+        ["none", undefined, false],
+        ["normal", JSON.stringify({ v: 1, baseUrl: "http://x", model: "m", defaultModel: { provider: "cliproxyapi", modelId: "m", thinkingLevel: "low" }, codeMode: "on", autoTitles: false, gptResponses: true, favorites: ["p/m"], subagentModels: [] }), false],
+        ["old", JSON.stringify({ model: "m" }), false],
+        ["broken", `{"v": 1, "favorites": ${DUMMY}`, true],
+        ["version", JSON.stringify({ v: 2, favorites: { "p/m": 1 } }), true],
+        ["entry", JSON.stringify({ v: 1, model: null, favorites: ["p/m", 7] }), true],
+        ["default", JSON.stringify({ v: 1, model: null, defaultModel: { provider: "P!", modelId: "m" } }), true],
+      ];
+      for (const [name, raw, kept] of cases) for (const how of ["save", "setting"] as const) {
+        const dir = join(tmp, `s131g-${name}-${how}`), file = join(dir, "data", "provider.json"), logs: string[] = [];
+        mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 });
+        if (raw !== undefined) writeFileSync(file, raw);
+        const st = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: (...x) => logs.push(x.join(" ")), managedExternally: false });
+        st.load();
+        expect([name, existsSync(`${file}.bad`)]).toEqual([name, false]);
+        if (how === "save") await st.save({ baseUrl: a.url, apiKey: DUMMY }); else await st.setDefault(null, async () => true);
+        await st.setDefault(null, async () => true);
+        expect([name, how, existsSync(`${file}.bad`) ? [readFileSync(`${file}.bad`, "utf8"), mode(`${file}.bad`)] : false, existsSync(`${file}.bad-2`), logs.join("\n").includes(DUMMY)]).toEqual([name, how, kept ? [raw!, "600"] : false, false, false]);
+      }
+      // no copy, no write: the save fails before the key or the list is written
+      const dir = join(tmp, "s131g-no-copy"), data = join(dir, "data");
+      mkdirSync(join(data, "provider.json.bad"), { recursive: true });
+      writeFileSync(join(data, "provider.json"), "{not json");
+      const st = new ProviderStore({ dataDir: data, modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: false });
+      st.load();
+      expect(await st.save({ baseUrl: a.url, apiKey: DUMMY }).then(() => "ok", (e: any) => e.code)).toBe("fs");
+      expect([readFileSync(join(data, "provider.json"), "utf8"), existsSync(join(data, "provider-key")), existsSync(join(dir, "models.json"))]).toEqual(["{not json", false, false]);
+    } finally { a.stop(); }
+  }, 30_000);
+
   test("fetchCatalog: one deadline for both requests (a slow detailed list cannot double the stated timeout)", async () => {
     const { fetchCatalog } = await import("../src/provider.ts");
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }]);

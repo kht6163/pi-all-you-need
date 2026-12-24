@@ -217,6 +217,44 @@ describe("model meta (Stage 5.0e)", () => {
     expect(o.list()[0]!.models).toEqual([{ id: "a", contextWindow: 512 }, { id: "b" }]);
   });
 
+  test("(Stage 13.1g) a file that could not be read, whole or in part, is kept as .bad before the first save, the keys with it", async () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    const at = join(tmp, "kept");
+    const good = { id: "ep-good", name: "Good", baseUrl: `${open.base}/v1`, net: "loopback", models: [{ id: "a" }], createdAt: 1, updatedAt: 1 };
+    const keys = JSON.stringify({ v: 1, keys: { "ep-good": { origin: open.base, apiKey: KEY } } });
+    const add = { name: "New", baseUrl: `${open.base}/v1`, noKey: true, allowLocal: true, models: ["m"] };
+    const cases: [string, string, string, boolean, boolean][] = [
+      ["whole", JSON.stringify({ v: 1, endpoints: [good] }), keys, false, false],
+      ["broken", "{not json", keys, true, true], // (the good keys too: the save drops a key whose endpoint it does not know)
+      ["version", JSON.stringify({ v: 2, endpoints: { good } }), keys, true, true],
+      ["entry", JSON.stringify({ v: 1, endpoints: [good, { ...good, id: "ep-odd", net: "moon" }] }), keys, true, true],
+      ["field", JSON.stringify({ v: 1, endpoints: [{ ...good, models: [{ id: "a", price: "a lot" }] }] }), keys, true, true],
+      ["keys", JSON.stringify({ v: 1, endpoints: [good] }), `{"v": 1, "keys": ${KEY}`, false, true],
+      ["key", JSON.stringify({ v: 1, endpoints: [good] }), JSON.stringify({ v: 1, keys: { "ep-good": { apiKey: KEY } } }), false, true],
+    ];
+    for (const [name, eps, ks, epsKept, keysKept] of cases) {
+      const dir = join(at, name), lines: string[] = [];
+      fs.mkdirSync(dir, { recursive: true });
+      const f = join(dir, "endpoints.json"), k = join(dir, "endpoint-keys.json");
+      fs.writeFileSync(f, eps); fs.writeFileSync(k, ks);
+      const s = new EndpointStore({ dataDir: dir, log: (...a) => lines.push(a.join(" ")), deps: { env: {}, self: noSelf } });
+      s.load();
+      expect([name, fs.readdirSync(dir).length]).toEqual([name, 2]);
+      await s.create(add);
+      const was = (p: string) => (fs.existsSync(`${p}.bad`) ? [fs.readFileSync(`${p}.bad`, "utf8"), statSync(`${p}.bad`).mode & 0o777] : undefined);
+      expect([name, was(f), was(k)]).toEqual([name, epsKept ? [eps, 0o600] : undefined, keysKept ? [ks, 0o600] : undefined]);
+      await s.create({ ...add, name: "Second" });
+      expect([name, fs.readdirSync(dir).length, lines.join("\n").includes(KEY)]).toEqual([name, 2 + Number(epsKept) + Number(keysKept), false]);
+    }
+    // no copy, no write: the save is refused and both files are as they were
+    const dir = join(at, "no-copy");
+    fs.mkdirSync(join(dir, "endpoints.json.bad"), { recursive: true });
+    fs.writeFileSync(join(dir, "endpoints.json"), "{not json"); fs.writeFileSync(join(dir, "endpoint-keys.json"), keys);
+    const s = new EndpointStore({ dataDir: dir, log: () => {}, deps: { env: {}, self: noSelf } });
+    s.load();
+    expect([await code(s.create(add)), readFileSync(s.file, "utf8"), readFileSync(s.keyFile, "utf8"), s.list()]).toEqual(["fs", "{not json", keys, []]);
+  });
+
   test("a provider that cannot be built is refused (ep_invalid) and nothing is saved (the build ran before no save)", async () => {
     const file = readFileSync(store.file, "utf8");
     const real = store.buildProvider.bind(store);

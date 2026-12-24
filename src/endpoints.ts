@@ -40,7 +40,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { classifyHost, egressHeaders, isSelfTarget, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "./egress.ts";
-import { writeFileAtomic } from "./home.ts";
+import { keepBad, writeFileAtomic } from "./home.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret, tooShortToMask } from "./mask.ts";
 import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./addresses.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
@@ -301,6 +301,10 @@ const readCapped = (res: Response, cap: number): Promise<string> => readResponse
 
 // ---- the store
 
+/** Whether reading a stored list (modelsOf, not strict) left out a model or a field of one. */
+const modelsLost = (raw: any[], read: EndpointModel[]): boolean => raw.length !== read.length
+  || raw.some((m, i) => !!m && typeof m === "object" && Object.keys(m).some((k) => m[k] !== null && m[k] !== false && !(k in read[i]!)));
+
 type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getProvider?(id: string): any };
 export type EndpointInput = { name?: unknown; baseUrl?: unknown; apiKey?: unknown; noKey?: unknown; models?: unknown; allowLocal?: unknown };
 
@@ -318,22 +322,31 @@ export class EndpointStore {
     this.keyFile = join(opts.dataDir, "endpoint-keys.json");
   }
 
-  /** Reads both files; a broken entry is skipped (logged), a broken file is an empty list (logged, kept until a save). */
+  /** The files load() did not read whole: the next save keeps them as .bad first (Stage 13.1g, home.ts keepBad). */
+  private bad = new Set<string>();
+  /** Reads both files; a broken entry is skipped (logged), a broken file is an empty list (logged, kept as .bad by the next save). */
   load(): void {
     this.endpoints = [];
     this.keys = new Map();
+    this.bad.clear();
     const read = (f: string) => {
       if (!existsSync(f)) return undefined;
-      try { return JSON.parse(readFileSync(f, "utf8")); } catch { this.opts.log(`endpoints: ${f} is not valid JSON; it is ignored until the next save`); return undefined; }
+      try {
+        const j = JSON.parse(readFileSync(f, "utf8"));
+        const list = f === this.file ? Array.isArray(j?.endpoints) : !!j?.keys && typeof j.keys === "object";
+        if (j?.v !== 1 || !list) this.bad.add(f);
+        return j;
+      } catch { this.bad.add(f); this.opts.log(`endpoints: ${f} is not valid JSON; it is ignored until the next save`); return undefined; }
     };
     const k = read(this.keyFile);
     for (const [id, rec] of Object.entries(k?.keys && typeof k.keys === "object" ? k.keys : {})) {
       const r = rec as any;
-      if (!isEndpointId(id) || typeof r?.origin !== "string" || typeof r?.apiKey !== "string" || !r.apiKey || r.apiKey.length > ENDPOINT_LIMITS.key || !KEY_SHAPE.test(r.apiKey)) continue;
+      if (!isEndpointId(id) || typeof r?.origin !== "string" || typeof r?.apiKey !== "string" || !r.apiKey || r.apiKey.length > ENDPOINT_LIMITS.key || !KEY_SHAPE.test(r.apiKey)) { this.bad.add(this.keyFile); continue; }
       registerSecret(r.apiKey, `endpoint ${id} API key`);
       this.keys.set(id, { origin: r.origin, apiKey: r.apiKey });
     }
     const e = read(this.file);
+    if (e?.endpoints?.length > ENDPOINT_LIMITS.endpoints) this.bad.add(this.file);
     for (const raw of Array.isArray(e?.endpoints) ? e.endpoints.slice(0, ENDPOINT_LIMITS.endpoints) : []) {
       try {
         if (!isEndpointId(raw?.id) || !NETS.includes(raw?.net) || this.endpoints.some((x) => x.id === raw.id)) throw new Error("bad id or class");
@@ -343,8 +356,11 @@ export class EndpointStore {
           createdAt: Number(raw.createdAt) || 0, updatedAt: Number(raw.updatedAt) || 0,
         };
         this.endpoints.push(ep);
-      } catch { this.opts.log(`endpoints: an entry of ${this.file} is not usable and is skipped`); }
+        if (Array.isArray(raw.models) && modelsLost(raw.models, ep.models)) this.bad.add(this.file);
+      } catch { this.bad.add(this.file); this.opts.log(`endpoints: an entry of ${this.file} is not usable and is skipped`); }
     }
+    // a save drops the key of an endpoint it does not know: the keys of the ones not read are kept with them
+    if (this.bad.has(this.file)) this.bad.add(this.keyFile);
     this.apply();
   }
 
@@ -455,12 +471,14 @@ export class EndpointStore {
   private save(next: Endpoint[], keys: Map<string, KeyRec>): void {
     const keep = new Map([...keys].filter(([id]) => next.some((e) => e.id === id)));
     try {
+      for (const f of this.bad) keepBad(f, this.opts.log);
       writeFileAtomic(this.keyFile, `${JSON.stringify({ v: 1, keys: Object.fromEntries(keep) })}\n`);
       writeFileAtomic(this.file, `${JSON.stringify({ v: 1, endpoints: next }, null, 2)}\n`);
     } catch (e: any) {
       this.opts.log(`endpoints save failed: ${maskAll(String(e?.message ?? e))}`);
       throw refuse(EndpointError, "fs", "could not save the endpoints (see the server log)", { status: 500 });
     }
+    this.bad.clear();
     this.endpoints = next;
     this.keys = keep;
     this.apply();

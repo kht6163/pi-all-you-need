@@ -155,6 +155,33 @@ describe("design store", () => {
     expect([existsSync(join(dataDir, "design", "5")), (await store.list("6")).length]).toEqual([false, 1]);
   });
 
+  test("(Stage 13.1g) an index or comments file that cannot be read is kept as .bad before the next write; new versions count on past the files there", async () => {
+    for (const raw of ["{not json", JSON.stringify({ v: 2, designs: { newer: true } })]) {
+      const { store, dataDir } = fresh();
+      const dir = join(dataDir, "design", "4"), index = join(dir, "designs.json"), comments = join(dir, "comments.json");
+      const arc = { source: "archify", name: "flow", origin: "pi", candidate: { file: "candidate.json", text: "{}" } } as const;
+      for (const v of ["one", "two"]) await store.addVersion("4", { source: "html", name: "a", origin: "pi", html: page(v) });
+      await store.addVersion("4", { ...arc, html: page("arc one") });
+      expect(readdirSync(dir).filter((f) => f.includes(".bad"))).toEqual([]);
+      writeFileSync(index, raw);
+      expect([await store.list("4"), existsSync(`${index}.bad`)]).toEqual([[], false]); // (only read)
+      const a = await store.addVersion("4", { source: "html", name: "a", origin: "pi", html: page("three") });
+      const b = await store.addVersion("4", { ...arc, html: page("arc two") });
+      expect([a.version.n, b.version.n, readFileSync(`${index}.bad`, "utf8"), mode(`${index}.bad`)]).toEqual([3, 2, raw, "600"]);
+      expect([1, 2, 3].map((v) => readFileSync(join(dir, "html", "a", `v${v}.html`), "utf8"))).toEqual([page("one"), page("two"), page("three")]);
+      expect(readFileSync(join(dir, "archify", "flow", "v1", "flow.html"), "utf8")).toBe(page("arc one"));
+      writeFileSync(comments, raw);
+      await store.addComment("4", { design: "h-a", version: 3, target: { kind: "pid", id: "hero", tag: "h1", text: "t", at: { x: 0, y: 0 } }, text: "c" });
+      expect([readFileSync(`${comments}.bad`, "utf8"), readdirSync(dir).filter((f) => f.includes(".bad")).length]).toEqual([raw, 2]);
+      // no copy, no write: neither the index nor a version file
+      writeFileSync(index, "[]");
+      rmSync(`${index}.bad`);
+      mkdirSync(`${index}.bad`);
+      expect(await code(store.addVersion("4", { source: "html", name: "a", origin: "pi", html: page("four") }))).not.toBe("ok");
+      expect([readFileSync(index, "utf8"), existsSync(join(dir, "html", "a", "v4.html"))]).toEqual(["[]", false]);
+    }
+  });
+
   test("one change at a time per session: parallel saves get distinct version numbers", async () => {
     const { store } = fresh();
     const r = await Promise.all(Array.from({ length: 8 }, (_, i) => store.addVersion("9", { source: "html", name: "p", origin: "pi", html: page(`p${i}`) })));
