@@ -79,7 +79,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       expect((await c.post(`/api/projects/${pid}/rename`, { name: "Old stuff" })).j.name).toBe("Old stuff");
       expect((await c.post(`/api/projects/${pid}/recolor`, { color: "green" })).j.color).toBe("green");
       const n = (await c.get("/api/projects?counts=1")).j.projects[0].sessions;
-      expect(n).toEqual({ active: 3, archived: 1 });
+      expect(n).toEqual({ active: 3, archived: 1, trash: 1 }); // (Stage 13.1e: its deleted one, in the trash)
       const r = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: n });
       expect([r.status, r.j.deleted?.length, r.j.code]).toEqual([200, 4, undefined]);
       expect(r.j.deleted).toEqual(expect.arrayContaining([L.plain, L.dflt, L.archived]));
@@ -121,7 +121,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     try {
       const c = client(s.base);
       const pj = (await c.get("/api/projects?counts=1")).j.projects;
-      expect(pj).toEqual([expect.objectContaining({ path: ws, available: false, reason: "project_missing", sessions: { active: 2, archived: 1 } })]);
+      expect(pj).toEqual([expect.objectContaining({ path: ws, available: false, reason: "project_missing", sessions: { active: 2, archived: 1, trash: 1 } })]);
       const pid = pj[0].id;
       expect((await c.get("/api/sessions")).j.sessions.map((x: any) => x.projectId)).toEqual([pid, pid]);
       const t = await sh(c, L.plain, "pwd");

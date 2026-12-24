@@ -93,7 +93,7 @@ export { scannedProgress, sessionProgress } from "./progress.ts";
 export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSchedule } from "./schedules.ts";
 import { sessionTmpDir, tmpFits, tmpPromptLine, tmpWriteRefusal } from "./session-tmp.ts"; // a session's temporary folder (Stage 12.1v, D624)
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
-export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, settleDeleted, submittedRequest } from "./session-meta.ts";
+export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, settleDeleted, submittedRequest, trashByProject } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
 import { MessageGone } from "./durable-wait.ts"; // a relayed background message that never went ends its reporter (Stage 12.5k, D648)
 import { linkKind, type SessionLink } from "./links.ts"; // a relayed background task's lead or parent (Stage 12.5k, D648)

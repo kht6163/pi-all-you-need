@@ -117,14 +117,14 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     await c.post(`/api/sessions/${s2}/archive`, { archived: true });
     // the dialog showed 1 active, 0 archived; meanwhile another tab made s2 (and archived it)
     let r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: { active: 1, archived: 0 } });
-    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 1, archived: 1 }]);
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 1, archived: 1, trash: 0 }]);
     expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toContain(e.id);
     expect(await ids()).toContain(s1);
     expect(await ids(true)).toContain(s2);
     // only the split changed (unarchived elsewhere): still refused
     await c.post(`/api/sessions/${s2}/archive`, { archived: false });
     r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: { active: 1, archived: 1 } });
-    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 2, archived: 0 }]);
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 2, archived: 0, trash: 0 }]);
     for (const bad of [{ active: -1, archived: 0 }, { active: 1.5, archived: 0 }, { active: "2", archived: 0 }, { active: 2 }, null, [2, 0]]) {
       r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: bad });
       expect([JSON.stringify(bad), r.status, r.j.code]).toEqual([JSON.stringify(bad), 400, "bad_remove_mode"]);

@@ -2,7 +2,7 @@
  * Projects and the folder picker (/api/projects*, /api/fs*: src/projects.ts). Moved out of src/server.ts in Stage 3.0v,
  * unchanged; registered by registerProjectRoutes with src/server.ts route (global route table, src/features/route.ts).
  */
-import { checkModelChoice, countByProject, type Agent } from "../agent.ts";
+import { checkModelChoice, countByProject, trashByProject, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, type Project, type ProjectRow, type ProjectStore } from "../projects.ts";
 import { commandRows, type createCommandSources } from "../prompts.ts";
@@ -66,7 +66,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
    */
   const withModelState = async (row: ProjectRow): Promise<ProjectRow & { defaultModelState?: string }> => row.defaultModel ? { ...row, defaultModelState: await refState(row.defaultModel) } : row;
   /** A project's row (Stage 6.5a, D353: no `sandbox` any more; the host mode's state was added here since Stage 4.7c). */
-  const rowOf = (x: Project, sessions?: { active: number; archived: number }): ProjectRow => projects.row(x, sessions);
+  const rowOf = (x: Project, sessions?: { active: number; archived: number; trash?: number }): ProjectRow => projects.row(x, sessions);
   async function projectRoutes({ req, url, smallJson, peer }: RouteContext): Promise<Response> {
     const p = url.pathname, method = req.method;
     const body = async (max: number) => {
@@ -78,8 +78,10 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (method === "GET") {
         await projects.freshen(); // (Stage 3.9o: a remote row whose folder came back is listed available)
         const withCounts = url.searchParams.get("counts") === "1";
-        const [counts] = await Promise.all([withCounts ? countByProject(agent) : undefined, freshCapable(projects.listAll())]);
-        const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, counts ? (counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
+        // (Stage 13.1e: sessions.trash, how many of its sessions are in the trash, when some are: they go with the project)
+        const [counts, trash] = await Promise.all([withCounts ? countByProject(agent) : undefined, withCounts ? trashByProject(agent) : undefined, freshCapable(projects.listAll())]);
+        const countsOf = (id: string) => { const n = trash?.get(id)?.trash.length; return counts ? { ...(counts.get(id) ?? { active: 0, archived: 0 }), ...(n ? { trash: n } : {}) } : undefined; };
+        const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, countsOf(x.id)))));
         return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable }));
       }
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -148,15 +150,20 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         return json(200, maskDeep(row));
       }
       // {} : only a project without sessions (409 project_in_use); {sessions: "delete"}: together with its sessions;
-      // + expect {active, archived} (optional): only when the project still has exactly those (409 project_changed)
+      // + expect {active, archived, trash?} (optional): only when the project still has exactly those (409 project_changed).
+      // (Stage 13.1e, D672) Its sessions in the trash are deleted for good first either way: no restore without the project
       const { body: b, error } = await body(1024);
       if (error) return error;
       if (b.sessions !== undefined && b.sessions !== "delete") throw refuse(ProjectError, "bad_remove_mode", 'sessions must be "delete" or absent', { status: 400 });
       const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
       const ex = b.expect;
-      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw refuse(ProjectError, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"', { status: 400 });
-      const deleted = await projects.remove(id, async () => (await countByProject(agent)).get(id) ?? { active: 0, archived: 0 },
-        b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
+      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived) || (ex.trash !== undefined && !n(ex.trash)))) throw refuse(ProjectError, "bad_remove_mode", 'expect must be {active, archived, trash?} (non-negative integers) with sessions "delete"', { status: 400 });
+      const count = async () => (await countByProject(agent)).get(id) ?? { active: 0, archived: 0 };
+      const deleted = await projects.remove(id, count, async (pid) => {
+        if (b.sessions === "delete") return purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived, ...(ex.trash !== undefined ? { trash: ex.trash } : {}) });
+        const c = await count(); // (some: refused by the store's own count, right after)
+        return c.active || c.archived ? [] : purgeSessions(pid, c);
+      });
       uploadsCache.delete(id);
       await runners.release(id); // (Stage 10.5l: its reap off the event loop; the answer after it)
       backends?.release(id);

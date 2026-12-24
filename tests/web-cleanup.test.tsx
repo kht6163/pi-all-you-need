@@ -210,9 +210,9 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/
     const me = P.cleanupProjectAsk("p1");
     expect([W.calls, P.cleanupProjectLines(me)]).toEqual([["/api/cleanup/worktrees?project=p1"], [["cf-note", tt("cleanup.totalChecking")]]]);
     const before = redraws();
-    done({ worktrees: 2, changes: 1, env: 0, unknown: 0 });
+    done({ worktrees: 2, changes: 1, env: 0, unknown: 0, made: 1 });
     await me.done;
-    expect([redraws() - before, P.cleanupProjectLines(me)]).toEqual([1, [["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 1 })]]]);
+    expect([redraws() - before, P.cleanupProjectLines(me)]).toEqual([1, [["cf-note", tt("cleanup.total", { count: 2 })], ["cf-note", tt("cleanup.totalMade", { count: 1 })], ["cf-warn", tt("cleanup.totalChanges", { count: 1 })]]]);
   });
 });
 

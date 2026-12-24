@@ -7,7 +7,7 @@ import { deviceId, ensureDirs, modelsJsonPath, prepareTranspilerCache, resolvePa
 import type { CodeMode } from "./codemode.ts";
 import type { AuthMode } from "./serve-settings.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, settleDeleted, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, settleDeleted, trashByProject, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { git, ProjectRunners } from "./project-runner.ts";
@@ -870,7 +870,7 @@ export async function serve(opts: ServeOptions) {
    * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
    * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
    * longer match them (one created, unarchived or deleted elsewhere while the dialog was open), 409 project_changed with
-   * the fresh {active, archived} and nothing is deleted; without it every session goes (API compatibility). Then every
+   * the fresh {active, archived, trash} and nothing is deleted (`trash`, Stage 13.1e: checked when it is given); without it every session goes (API compatibility). Then every
    * session is checked: one working (a run, queued messages or a "!" command: agent.ts sessionOccupied, Stage 3.3a)
    * refuses the whole delete
    * (409 project_busy {busy}) before anything is deleted. Then each goes the way POST /api/sessions/:id/delete goes
@@ -879,13 +879,16 @@ export async function serve(opts: ServeOptions) {
    * and a session's delete is withdrawn by that delete, as with a single session delete, and a "!" command started
    * meanwhile is stopped by it (src/features/shell.ts onSessionDeleted). (Stage 9.5g1) Never into the trash (the project
    * goes): they are finished before the project goes, their worktree folders and uploads gone (Stage 11.4m, AU2 #3: all
-   * at once after the deletes, settleDeleted — one at a time walked every conversation twice a session). Returns the deleted ids.
+   * at once after the deletes, settleDeleted — one at a time walked every conversation twice a session). (Stage 13.1e, D672) The project's sessions
+   * in the trash are finished with them: without the project they could not be restored, and their worktrees and uploads
+   * would stay on disk. Not after a failure (the project stays, and they stay restorable). Returns the deleted ids.
    */
-  const purgeSessions = async (pid: string, expect?: { active: number; archived: number }): Promise<string[]> => {
+  const purgeSessions = async (pid: string, expect?: { active: number; archived: number; trash?: number }): Promise<string[]> => {
     const all = await projectSessions(agent, pid);
     if (expect) {
       const archived = all.filter((x) => x.archived).length, active = all.length - archived;
-      if (active !== expect.active || archived !== expect.archived) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived } });
+      const trash = (await trashByProject(agent)).get(pid)?.trash.length ?? 0;
+      if (active !== expect.active || archived !== expect.archived || (expect.trash ?? trash) !== trash) throw refuse(ProjectError, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { status: 409, params: { active, archived, trash } });
     }
     const convs = [];
     for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
@@ -893,6 +896,7 @@ export async function serve(opts: ServeOptions) {
     for (const c of convs) if (await sessionOccupied(c)) busy++;
     if (busy) throw refuse(ProjectError, "project_busy", "a session of the project is working; stop it first", { status: 409, params: { busy } });
     const deleted: string[] = [], mine: string[] = []; // (mine: deleted here, not gone meanwhile — another delete's)
+    let ends = mine;
     try {
       for (const c of convs) {
         const sid = String(c.id);
@@ -906,7 +910,10 @@ export async function serve(opts: ServeOptions) {
         deleted.push(sid);
         log(`session ${sid} deleted (project ${pid})`);
       }
-    } finally { await settleDeleted(mine); }
+      const rest = (await trashByProject(agent)).get(pid)?.open.filter((x) => !mine.includes(x)) ?? [];
+      if (rest.length) log(`project ${pid}: ${rest.length} session(s) in the trash go with it`);
+      ends = [...mine, ...rest];
+    } finally { await settleDeleted(ends); }
     return deleted;
   };
   /**

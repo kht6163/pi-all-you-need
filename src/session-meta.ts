@@ -10,7 +10,7 @@ import { hiddenLink, linkKind } from "./links.ts";
 import { HeldDoc } from "./held.ts";
 import { wakeWorkflows } from "./workflows.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { DeletedDoc, type Deleted, type GoneSpend, haltAt } from "./deleted-doc.ts";
+import { DeletedDoc, type Deleted, finished, type GoneSpend, haltAt, trashState } from "./deleted-doc.ts";
 import { Refusal, refuse } from "./refusal.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
 import type { Agent } from "./agent.ts";
@@ -172,6 +172,22 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
     if (!page.next) return ids;
     cursor = page.next;
   }
+}
+/**
+ * (Stage 13.1e, D672) The deleted sessions of each project: `trash`, those in the trash (restorable: what a project's
+ * delete says and checks), and `open`, every one not finished (those too: what it finishes). A read that failed throws.
+ */
+export async function trashByProject(agent: Agent): Promise<Map<string, { trash: string[]; open: string[] }>> {
+  const out = new Map<string, { trash: string[]; open: string[] }>(), now = Date.now();
+  const items = ((await agent.harness.snapshot(DeletedDoc, context)) as any)?.items as Record<string, Deleted> | undefined;
+  for (const [id, it] of Object.entries(items ?? {})) {
+    if (finished(it)) continue;
+    const k = agent.projectOf({ projectId: it.projectId }), e = out.get(k) ?? { trash: [], open: [] };
+    e.open.push(id);
+    if (trashState(it, now) === "trash") e.trash.push(id);
+    out.set(k, e);
+  }
+  return out;
 }
 /**
  * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A

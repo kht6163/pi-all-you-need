@@ -21,6 +21,7 @@ mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 const hostGit = hostGitFor(testHome);
 const SERVER_ENV = { HOME: testHome };
+const tmpDir = (n: string) => { const d = join(tmp, n); mkdirSync(d); return d; };
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const idleState = (c: Client, id: string): Promise<any> =>
   pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000, every: 50, what: "the session settled" });
@@ -404,13 +405,44 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect(branches()).not.toContain(`piayn/${e}`); // (Stage 11.9t, D601)
   }, 90000);
 
-  test("a project deleted with its sessions skips the trash: their worktree folders and uploads go at once", async () => {
-    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
-    const g = String(r.j.id);
+  // (Stage 13.1e, D672) and those of it in the trash go with it (before: their restore was refused for good, their
+  // worktrees and uploads left on disk), counted in what the confirmation reads and in its check
+  test("a project deleted with its sessions skips the trash, and takes its sessions in the trash along: worktree folders (made ones too) and uploads go at once; another project's trash stays", async () => {
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200); // (what the tests before left there)
+    const g = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id);
     await upload(g);
-    const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" });
-    expect(del.status).toBe(200);
-    expect([existsSync(wtPath(g)), existsSync(upPath(g))]).toEqual([false, false]);
-    expect(await item(g)).toMatchObject({ state: "purging", restorable: false });
+    const t = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id), made = join(tmp, "made-by-t");
+    await upload(t);
+    for (const cmd of ["git status", `git worktree add -q -b made/t ${made}`]) { expect((await c.post(`/api/sessions/${t}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202); await idleState(c, t); }
+    await waitLog(s, `session ${t} made worktree made-by-t`);
+    writeFileSync(join(made, "new.txt"), "not committed\n");
+    const other = String((await c.post("/api/projects", { path: tmpDir("other") })).j.id), o = String((await c.post("/api/sessions", { projectId: other })).j.id);
+    const counts = async (p: string) => (await c.get("/api/projects?counts=1")).j.projects.find((x: any) => x.id === p).sessions;
+    const { active, archived, ...none } = await counts(pid);
+    expect(none).toEqual({}); // (no trash key: none there)
+    const look = async () => (await c.get(`/api/cleanup/worktrees?project=${pid}`)).j;
+    const before = await look();
+    expect(before).toMatchObject({ worktrees: 3, changes: 3, made: 1, unknown: 0 }); // (new.txt; an earlier test's keep.txt, carried into g and t)
+    for (const id of [t, o]) expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect([await counts(pid), await counts(other)]).toEqual([{ active: active - 1, archived, trash: 1 }, { active: 0, archived: 0, trash: 1 }]);
+    expect(await look()).toEqual(before); // (in the trash: lost with the project all the same)
+    // counted before the delete to the trash: refused, nothing deleted
+    const no = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: active - 1, archived, trash: 0 } });
+    expect([no.status, no.j.code, no.j.params]).toEqual([409, "project_changed", { active: active - 1, archived, trash: 1 }]);
+    expect([existsSync(wtPath(g)), existsSync(wtPath(t)), (await item(t)).restorable]).toEqual([true, true, true]);
+    expect((await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: 0, archived, trash: -1 } })).j.code).toBe("bad_remove_mode");
+    // without `sessions`: still refused while it has live ones, its trash as it was
+    expect([(await c.post(`/api/projects/${pid}/remove`, {})).j.code, (await item(t)).restorable]).toEqual(["project_in_use", true]);
+    const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: { active: active - 1, archived, trash: 1 } });
+    expect([del.status, del.j.deleted.includes(g), del.j.deleted.includes(t)]).toEqual([200, true, false]);
+    for (const id of [g, t]) {
+      expect([existsSync(wtPath(id)), existsSync(upPath(id))]).toEqual([false, false]);
+      expect(await item(id)).toMatchObject({ state: "purging", restorable: false });
+    }
+    expect(existsSync(made)).toBe(false);
+    // the other project's stays restorable; that project has only it: the same way, without `sessions` too
+    expect(await item(o)).toMatchObject({ state: "trash", restorable: true });
+    expect((await c.post(`/api/projects/${other}/remove`, {})).j).toEqual({ ok: true, deleted: [] });
+    expect(await item(o)).toMatchObject({ state: "purging", restorable: false });
   }, 60000);
 });

@@ -24,7 +24,7 @@
  * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
  * gone since Stage 7.0d, D377.)
  */
-import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
+import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, trashByProject, type Agent } from "../agent.ts";
 import { actGit, GIT_ITEMS_MAX, lookGit, type GitHome, type GitMade, type GitOwner, type GitPick, type GitSession } from "../cleanup-git.ts";
 import { DeletedDoc, stepEnded, trashState } from "../deleted-doc.ts";
 import { failingRead, liveFolders, workersIn } from "../live-folders.ts";
@@ -44,7 +44,7 @@ import { SubagentsDoc } from "../subagents.ts";
 import { TeamDoc } from "../teams.ts";
 import { WorkflowDefsDoc, WorkflowDoc } from "../workflows.ts";
 import { keptText } from "../worktree-life.ts";
-import { markMadeGone } from "../worktree-track.ts";
+import { lookRecorded, markMadeGone } from "../worktree-track.ts";
 
 /** A look at several worktrees: at most this many at once, and none started after LOOK_BUDGET_MS (those: not known). */
 export const LOOK_PARALLEL = 3;
@@ -135,19 +135,26 @@ async function archivedSessions(agent: Agent, before: number): Promise<Archived[
 }
 
 export function registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, quietBackend }: CleanupRouteDeps): void {
-  /** The worktrees of these sessions' own (a linked session's in its parent's is the parent's), each looked at. */
-  const losses = async (ids: readonly string[]): Promise<(WorktreeLoss | undefined)[]> => {
-    const jobs: (() => Promise<WorktreeLoss>)[] = [];
+  /**
+   * What goes with these sessions of project `pid`: each one's own worktree (a linked session's in its parent's is the
+   * parent's) and (Stage 13.1e, D672) the ones its commands made (removed forced at its finish too: src/features/
+   * deleted.ts dropMade; one that is not the recorded one any more is left alone, so not counted), each looked at.
+   * `made`: how many of them its commands made.
+   */
+  const losses = async (pid: string, ids: readonly string[]): Promise<{ list: (WorktreeLoss | undefined)[]; made: number }> => {
+    const own: (() => Promise<WorktreeLoss | null>)[] = [], made: typeof own = [];
     for (const id of ids) {
-      const conv = await getSession(agent, id);
-      const wt = conv ? await sessionWorktree(agent, conv) : undefined;
-      if (!conv || !wt || wt.shared) continue;
-      jobs.push(async () => {
-        const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        return worktreeLoss(backends.get(p), wt.path, { copied: wt.copied, source: wt.source });
+      const m = await metaOf(id), wt = m?.worktree;
+      const at = () => { const p = projects.resolveFor({ conversationId: Number(id) as any, projectId: pid }); return { p, b: backends.get(p) }; };
+      if (wt && !wt.shared && typeof wt.path === "string" && typeof wt.branch === "string") own.push(async () => worktreeLoss(at().b, wt.path, { copied: Array.isArray(wt.copied) ? wt.copied : undefined, source: String(wt.source ?? "") }));
+      for (const rec of madeRecords(m)) made.push(async () => {
+        const { p, b } = at(), look = await lookRecorded(b, !!p.host, rec);
+        return "not" in look ? null : worktreeLoss(b, look.path, { from: p.path }); // (it may be outside the project's folder)
       });
     }
-    return lossesWithin(jobs, { budgetMs: LOOK_BUDGET_MS, parallel: LOOK_PARALLEL });
+    const looks = await lossesWithin([...own, ...made], { budgetMs: LOOK_BUDGET_MS, parallel: LOOK_PARALLEL });
+    const there = (l: (WorktreeLoss | null | undefined)[]) => l.filter((x): x is WorktreeLoss | undefined => x !== null);
+    return { list: there(looks), made: there(looks.slice(own.length)).length };
   };
   /** The plan: the archived sessions `days` old or older, each worktree's look and size (not known: null), added up. */
   const plan = async (days: number) => {
@@ -476,13 +483,15 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
         return json(200, { done, stayed });
       }
       // GET /api/cleanup/worktrees?project=<id>: what deleting every session of the project loses with their
-      // worktrees, added up -> {worktrees, changes, changesMore?, env, unknown} (addLosses); 404 no_such_project.
+      // worktrees, added up -> {worktrees, changes, changesMore?, env, unknown, made?} (addLosses; Stage 13.1e: its
+      // sessions in the trash and the worktrees their commands made too, `made` of them when some); 404 no_such_project.
       if (url.pathname === "/api/cleanup/worktrees") {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
         const pid = url.searchParams.get("project") ?? "";
         if (!PROJECT_ID.test(pid) || !projects.get(pid)) throw refuse(ProjectError, "no_such_project", "no such project", { status: 404 });
-        const ids = (await projectSessions(agent, pid)).map((s) => s.id);
-        return json(200, addLosses(await losses(ids)));
+        const ids = [...(await projectSessions(agent, pid)).map((s) => s.id), ...((await trashByProject(agent)).get(pid)?.trash ?? [])];
+        const { list, made } = await losses(pid, ids);
+        return json(200, { ...addLosses(list), ...(made ? { made } : {}) });
       }
       if (url.pathname !== "/api/cleanup") return json(404, { error: "not found" });
       // GET /api/cleanup?days=<0|7|30|90>: the plan -> {days, sessions: [{id, title, projectId, updatedAt, worktree?:

@@ -390,7 +390,7 @@ export function registerDeleted(d: DeletedDeps) {
       const pm: any = await h.snapshot(SessionMeta, Number(it.link) as any, context).catch(() => undefined);
       if (!pm?.createdAt || pm.deletedAt) throw refuse(RestoreRefused, "restore_parent_deleted", `the session it belongs to (${it.link}) is deleted; restore that one`);
     }
-    if (it.projectId && !d.projects.get(it.projectId)) throw refuse(RestoreRefused, "restore_project_gone", "its project is no longer in the list");
+    if (it.projectId && !d.projects.get(it.projectId)) throw refuse(RestoreRefused, "restore_project_gone", "its project was deleted; it cannot be restored (the folder added again is another project)");
     const conv = await h.conversation(Number(id) as any, context).catch(() => undefined);
     if (!conv) throw refuse(RestoreRefused, "not_in_trash", "the session is not in the trash");
     await restoreSession(conv, late);

@@ -269,7 +269,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     page.answer = false;
     await act(async () => { fireEvent.click(row().querySelector('[data-act="remove"]')!); });
     await flush();
-    expect([calls.map((c) => c.path), page.confirms.at(-1)!.title]).toEqual([["/api/cleanup/worktrees?project=p1", "/api/projects?counts=1"], tt("project.deleteTitle", { name: "alpha" })]);
+    expect([calls.map((c) => c.path), page.confirms.at(-1)!.title]).toEqual([["/api/cleanup/worktrees?project=p1", "/api/projects?counts=1", "/api/memory/p1", "/api/mcp?project=p1"], tt("project.deleteTitle", { name: "alpha" })]);
     expect(page.confirms.at(-1)!.body).toEqual([["cf-warn", tt("project.deleteSessions", { total: 3, active: 2, archived: 1 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })], ["cf-note", tt("project.deleteKeeps")]]);
     expect(posts()).toEqual([]);
     // yes: the server saw other counts first (409 project_changed): asked again with them, saying they changed
@@ -277,14 +277,15 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     let n = 0;
     answers["/api/projects/p1/remove"] = (i?: RequestInit) => {
       n++;
-      if (n === 1) throw coded("project_changed", { active: 4, archived: 0 });
+      if (n === 1) throw coded("project_changed", { active: 4, archived: 0, trash: 2 });
       expect(page.log.filter((x) => x[0] === "deleting").at(-1)).toEqual(["deleting", "s7"]); // (the open session's own `gone` shows no notice)
       return { deleted: ["s7", "s8"] };
     };
     await act(async () => { await S.deleteProject(proj() as never, "settings"); });
     await flush();
-    expect(posts()).toEqual([["/api/projects/p1/remove", { sessions: "delete", expect: { active: 2, archived: 1 } }], ["/api/projects/p1/remove", { sessions: "delete", expect: { active: 4, archived: 0 } }]]);
-    expect(page.confirms.at(-1)!.body[0]).toEqual(["cf-warn", tt("err.project_changed", { active: 4, archived: 0 })]);
+    expect(posts()).toEqual([["/api/projects/p1/remove", { sessions: "delete", expect: { active: 2, archived: 1, trash: 0 } }], ["/api/projects/p1/remove", { sessions: "delete", expect: { active: 4, archived: 0, trash: 2 } }]]);
+    expect(page.confirms.at(-1)!.body[0]).toEqual(["cf-warn", tt("err.project_changed", { active: 4, archived: 0, trash: 2 })]);
+    expect(page.confirms.at(-1)!.body[2]).toEqual(["cf-warn", tt("project.deleteTrash", { count: 2 })]);
     expect(page.log.filter((x) => x[0] === "forget")).toEqual([["forget", "s7", false], ["forget", "s8", false]]);
     expect([q("#sp-msg")!.textContent, document.activeElement?.id]).toEqual([tt("project.deleted", { name: "alpha", count: 2 }), "sp-add"]);
     // from the sidebar: the notice line, the focus on New session
@@ -292,6 +293,20 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     answers["/api/projects/p1/remove"] = { deleted: [] };
     await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
     expect([page.log.find((x) => x[0] === "notice"), document.activeElement?.id]).toEqual([["notice", tt("project.deleted", { name: "alpha", count: 0 }), "info"], "new"]);
+    // (Stage 13.1e, D672) only sessions in the trash, its notes and its own MCP servers (not a global one): each said
+    const rows = answers["/api/projects?counts=1"];
+    answers["/api/projects?counts=1"] = { projects: [proj({ sessions: { active: 0, archived: 0, trash: 2 } })] };
+    answers["/api/memory/p1"] = { notes: [{ id: "a" }, { id: "b" }, { id: "c" }] };
+    answers["/api/mcp?project=p1"] = { servers: [{ id: "g", scope: "global" }, { id: "x", scope: "project", projectId: "p1" }] };
+    await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
+    expect(page.confirms.at(-1)!.body).toEqual([["cf-warn", tt("project.deleteTrash", { count: 2 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })], ["cf-warn", tt("project.deleteNotes", { count: 3 })], ["cf-warn", tt("project.deleteMcp", { count: 1 })], ["cf-note", tt("project.deleteKeeps")]]);
+    expect(posts().at(-1)).toEqual(["/api/projects/p1/remove", { sessions: "delete", expect: { active: 0, archived: 0, trash: 2 } }]);
+    // one of these not read: said, not asked (nothing goes unsaid)
+    const asked = page.confirms.length;
+    answers["/api/mcp?project=p1"] = coded("mcp_x");
+    await act(async () => { await S.deleteProject(proj() as never, "sidebar"); });
+    expect([page.confirms.length, page.log.filter((x) => x[0] === "notice").at(-1)?.[2]]).toEqual([asked, "error"]);
+    answers["/api/projects?counts=1"] = rows;
   });
 
   test("the folder picker's \"add\": said in the tab's line, the lists again", async () => {
