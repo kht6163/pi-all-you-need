@@ -3,7 +3,7 @@
 import { containsKnownSecret, containsKnownSecretDeep, maskEpoch, maskExec, maskExecDeep, maskedStreamingPrefix, StreamingPrefix } from "./mask.ts";
 import { PROVIDER_ID, providerBaseUrls, readProviderIfPresent, resolveHeaders, resolveKey, type RawProvider } from "./models-config.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { calculateCost, createModels, createProvider } from "@earendil-works/pi-ai/models";
+import { calculateCost, createProvider } from "@earendil-works/pi-ai/models";
 import type { Model } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -130,13 +130,6 @@ function retryingStream(inner: (...a: any[]) => any) {
     })();
     return out;
   };
-}
-
-export function createCliproxyModels() {
-  const registry = createModels();
-  const p = readProviderIfPresent();
-  if (p) registry.setProvider(buildCliproxyProvider(p) as any);
-  return registry;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

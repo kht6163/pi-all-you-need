@@ -3064,7 +3064,6 @@ scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a
                                 # default no-login mode first, then --auth token): stub model for all HTTP tests
                                 # (PIAYN_STUB=1, no model calls), then ONE short real-model turn in the first mode
                                 # (QA_SKIP_REAL=1 skips it)
-bun scripts/smoke.ts ab         # Stage 0 smoke test (project-local data/; kept for reference)
 ```
 
 ### Shared test helpers

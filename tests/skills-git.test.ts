@@ -174,10 +174,11 @@ describe("a skill's paths and limits (no network)", () => {
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [];
     const l = createSkillLock(dir, (x) => lines.push(x));
-    writeFileSync(l.file, "{not json");
+    // (Stage 13.2o) an unquoted word of the file, which the parser's message repeats, is not logged
+    writeFileSync(l.file, "{\"skills\":[unquotedword");
     expect(l.read()).toEqual({ version: 1, skills: {} });
     l.read();
-    expect([readFileSync(l.file, "utf8"), existsSync(`${l.file}.bad`), lines.length]).toEqual(["{not json", false, 1]);
+    expect([readFileSync(l.file, "utf8"), existsSync(`${l.file}.bad`), lines]).toEqual(["{\"skills\":[unquotedword", false, ["skills: data/skill-lock.json could not be read (not valid JSON); no skill counts as installed from git until the next change replaces it"]]);
     const good = { name: "a", url: "https://example.com/a.git", refKind: "head", path: "", commit: "a".repeat(40), hash: "h", files: {}, installedAt: 1, updatedAt: 1, history: [{ commit: "b".repeat(40), at: 1 }, { commit: "nope", at: 2 }] };
     writeFileSync(l.file, JSON.stringify({ version: 1, lastCheck: 5, skills: { a: good, b: { ...good, name: "b", commit: "short" }, c: { ...good, name: "other" } } }));
     expect(l.read()).toEqual({ version: 1, lastCheck: 5, skills: { a: { ...good, history: [good.history[0]!] } } as any });

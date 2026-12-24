@@ -33,7 +33,6 @@
     "capped": "${npm_execpath:-bun} scripts/capped.ts",
     "serve": "bun bin/piayn.ts serve",
     "token": "bun bin/piayn.ts token",
-    "smoke": "bun scripts/smoke.ts",
     "qa": "bash scripts/qa.sh",
     "orders": "bun scripts/orders.ts",
     "related": "${npm_execpath:-bun} scripts/related-tests.ts",

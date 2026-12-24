@@ -189,7 +189,10 @@ export class MemoryStore {
     this.bad.delete(pid);
     if (existsSync(file)) {
       try {
-        const raw = JSON.parse(readFileSync(file, "utf8"));
+        const text = readFileSync(file, "utf8");
+        let raw: any;
+        // (Stage 13.2o) the parser's message can repeat a word of the file: not logged
+        try { raw = JSON.parse(text); } catch { throw new Error("not valid JSON"); }
         if (!raw || raw.version !== 1 || !Array.isArray(raw.notes)) throw new Error("unknown format");
         const notes: MemoryNote[] = [];
         for (const x of raw.notes) {

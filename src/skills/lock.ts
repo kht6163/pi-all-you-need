@@ -46,7 +46,10 @@ export function createSkillLock(dataDir: string, log: (l: string) => void = () =
     if (!existsSync(file)) return { version: 1, skills: {} };
     try {
       if (statSync(file).size > LOCK_MAX) throw new Error("too large");
-      const j = JSON.parse(readFileSync(file, "utf8"));
+      const text = readFileSync(file, "utf8");
+      let j: any;
+      // (Stage 13.2o) the parser's message can repeat a word of the file: not logged
+      try { j = JSON.parse(text); } catch { throw new Error("not valid JSON"); }
       if (!j || j.version !== 1 || !j.skills || typeof j.skills !== "object") throw new Error("not a skill lock");
       const skills: Record<string, LockedSkill> = {};
       for (const [k, e] of Object.entries(j.skills)) if (!okEntry(k, e)) bad = true; else skills[k] = { ...e, history: e.history.filter((h: any) => h && COMMIT_RE.test(h.commit)).slice(0, HISTORY_MAX) };

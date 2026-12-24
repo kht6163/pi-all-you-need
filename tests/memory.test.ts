@@ -112,6 +112,10 @@ describe("the store", () => {
     const dir = join(tmp, "store3");
     mkdirSync(dir, { recursive: true });
     const logs: string[] = [];
+    // (Stage 13.2o) the parser's message repeats an unquoted word of the file: none is logged
+    writeFileSync(join(dir, `${P1}.json`), `{"notes":[unquotedword`);
+    expect(new MemoryStore({ dir, log: (l) => logs.push(l) }).list(P1)).toEqual([]);
+    expect(logs.splice(0)).toEqual([`warning: ${join(dir, `${P1}.json`)} cannot be used (not valid JSON); the project's memory reads as empty until its next change`]);
     writeFileSync(join(dir, `${P1}.json`), `{not json ${FAKE_KEY}`);
     const partly = JSON.stringify({ version: 1, nextId: 2, notes: [{ id: 1, text: "kept\nline", status: "approved", by: "user", createdAt: 5 }, { id: "x" }, { id: 3, text: "", status: "approved" }, { id: 4, text: "odd", status: "maybe" }] });
     writeFileSync(join(dir, `${P2}.json`), partly);
