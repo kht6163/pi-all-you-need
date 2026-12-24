@@ -48,7 +48,8 @@ export const WEBTOOLS_LIMITS = Object.freeze({
   cutBack: 2000,
   /** The cache: how long an entry lives, its most characters in all and per entry (UTF-16: 2 bytes each). */
   cacheMs: 15 * 60_000,
-  /** (Stage 13.2p) How long an answer that may pass lives (429, 5xx, a page that could not be rendered now). */
+  /** (Stage 13.2p) How long an answer that may pass lives (429, 5xx, a page that could not be rendered now,
+   * (13.3i) any page of render "always": its status is not known). */
   passingMs: 60_000,
   cacheChars: 32 * MiB,
   entryChars: 4 * MiB,

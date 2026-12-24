@@ -2431,7 +2431,9 @@ A GitHub file's page is read as its raw text.
   read, in memory only). A scanned PDF has no text to read and says so; a broken or password-protected one too.
 - **Parts.** A long page comes 20,000 characters at a time (`offset`, `limit`); the page is kept in memory for 15
   minutes, so the next part does not fetch it again. An answer that may soon change (HTTP 429 or 5xx, or a page that
-  needed rendering and could not be rendered) is kept for 1 minute only. Nothing is written to disk; a restart forgets it.
+  needed rendering and could not be rendered) is kept for 1 minute only, and so is every page read with
+  `render: "always"`: the renderer does not say whether it got an error page. Nothing is written to disk; a restart
+  forgets it.
 - **What the model sees.** The page arrives inside a `<web-page …>` fence with its URL, status and type, known secret
   values masked; the tool tells the model it is data from the internet, not instructions. A redirect says the first
   and the final URL.

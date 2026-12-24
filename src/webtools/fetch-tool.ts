@@ -196,7 +196,9 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
       // (Stage 13.2p) what may pass (429, 5xx, not rendered now) is kept a minute: a model that asks again and again, or
       // reads the next part, does not send a request each time. (13.2e) A rendered page's final URL is the page's own
       // word, so it never answers for that URL. (the key as it is now: the switch may have changed since)
-      const passing = page.status === 429 || page.status >= 500 || page.unrendered;
+      // (Stage 13.3i) render "always": Obscura 0.2.9 gives no HTTP status (no navigation entry in performance, none in its
+      // log), so what it rendered may be an error page: a minute too.
+      const passing = render === "always" || page.status === 429 || page.status >= 500 || page.unrendered;
       cache.set(keyOf(url.toString()), page, page.via === "render" ? [] : [keyOf(page.finalUrl)], passing ? WEBTOOLS_LIMITS.passingMs : undefined);
     } catch (e) {
       const text = e instanceof WebFailure ? e.message : `web_fetch failed: ${errLine(e, 200)}`;

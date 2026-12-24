@@ -212,6 +212,16 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
       for (const later of [0, MIN, 1]) { now += later; texts.push((await webFetch({ url: at("/spa") }, d)).text); }
       expect([texts[0]!.includes(said), texts[1] === texts[0], texts[2]!.includes("drawn text"), calls]).toEqual([true, true, true, 2]);
     }
+    // (13.3i) render "always" has no HTTP status (the renderer gives none), so any page it gave may be an error page: a
+    // minute; a page rendered by auto has the status HTTP gave: 15 minutes
+    for (const [mode, ms] of [["always", MIN], ["auto", 15 * MIN]] as const) {
+      let drawn = 0;
+      const render = async (u: URL) => ({ html: `<article><p>drawing ${++drawn} ${"drawn text ".repeat(50)}</p></article>`, finalUrl: u.toString() });
+      const d = deps({ cache: new WebCache<WebPage>(() => now), render });
+      const texts: string[] = [];
+      for (const later of [0, ms, 1]) { now += later; texts.push((await webFetch({ url: at("/spa"), render: mode }, d)).text); }
+      expect([mode, texts[1] === texts[0], texts[2]!.includes("drawing 2"), drawn]).toEqual([mode, true, true, 2]);
+    }
     const past = await webFetch({ url: at("/long"), offset: 10_000_000 }, deps({ cache }));
     expect(past.text).toMatch(/^No more: the page has \d+ characters/);
     const always = await webFetch({ url: at("/long"), render: "always" }, deps({ cache }));
