@@ -217,9 +217,20 @@ export async function checkKeychain(h: Host): Promise<void> {
 export async function lockKeychain(h: Host): Promise<void> {
   await verb(h, "keychain-lock", () => t("ssh.kc.lockDone", { name: h.name }), {});
 }
+/**
+ * A card's [Remove]. (Stage 13.1f) The MCP servers added to the host go with it, their settings and secret values too
+ * (src/mcp/store.ts removeHost): named in the confirmation; not read: said, not asked.
+ */
 export async function remove(h: Host): Promise<void> {
-  const yes = await confirm({ title: () => t("ssh.removeTitle", { name: h.name }), body: () => [["", t(h.projects ? "ssh.removeInUse" : "ssh.removeBody", { count: h.projects })]], ok: () => t("ssh.remove"), cancel: () => t("ssh.cancel") });
-  if (!yes) return;
+  const r0 = await call(`/api/mcp?host=${encodeURIComponent(h.id)}`, null, null, { host: h, get: true });
+  if (r0 === undefined) return;
+  const mcp: string[] = (Array.isArray(r0.servers) ? r0.servers : []).filter((s: any) => s.scope === "host" && s.host?.id === h.id).map((s: any) => String(s.name));
+  const yes = await confirm({
+    title: () => t("ssh.removeTitle", { name: h.name }),
+    body: () => (h.projects ? [["", t("ssh.removeInUse", { count: h.projects })]] : [["", t("ssh.removeBody")], ...(mcp.length ? [["cf-warn", t("ssh.removeMcp", { count: mcp.length, names: mcp.join(", ") })]] : [])]),
+    ok: () => t("ssh.remove"), cancel: () => t("ssh.cancel"),
+  });
+  if (!yes) { focus(`#st-ssh [data-ui-key=${JSON.stringify(`remove:${h.id}`)}]`); return; } // (its button was off during the read)
   const r = await call(path(h.id, "remove"), null, () => t("ssh.removed", { name: h.name }), { host: h });
   if (r !== undefined) { S.autoKey.delete(h.id); await fetchList(); }
   focus("#ssh-add-btn");

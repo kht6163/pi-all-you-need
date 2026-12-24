@@ -4596,7 +4596,8 @@
     "ssh.projNoteGo": "SSH ホスト", // SHORT
     "ssh.remove": "削除", // SHORT
     "ssh.removeTitle": "{name} を削除",
-    "ssh.removeBody": "このホストと piayn が信頼したホスト鍵を削除します。ホスト上のファイルはそのままです。",
+    "ssh.removeBody": "このホストと piayn が信頼したホスト鍵を削除します。接続中なら、piayn がそのホストに置いた MCP サーバー用のファイルと実行記録も削除します。ほかのファイルはそのままです。",
+    "ssh.removeMcp": "このホストに登録した{count, plural, other {MCP サーバー # 個}}の設定と秘密の値も削除されます: {names}",
     "ssh.removeInUse": "{count, plural, other {このホストを使うリモートプロジェクトが # 個あります。先にそれを削除してください。}}",
     "ssh.removed": "{name} を削除しました。",
     "ssh.retry": "再試行", // SHORT

@@ -367,7 +367,24 @@ describe("Stage 8.2f: SSH (React)", () => {
     expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID2}`, { name: "renamed", channels: 5 }]);
     await act(() => M.remove(b));
     expect([posts().at(-1), ui.confirms.at(-1).body.map((r: string[]) => r[1])]).toEqual([[`/api/ssh/hosts/${HID2}/remove`, {}], [W.I18N.t("ssh.removeInUse", { count: 1 })]]);
-    void a;
+    // (Stage 13.1f) one no project uses: its own MCP servers named (not a global one, which stays); they could not be read: said, not asked
+    const body = async (servers: unknown) => {
+      const was = answer;
+      answer = (p) => (p === `/api/mcp?host=${HID}` ? servers : was(p));
+      await act(() => M.remove(a));
+      answer = was;
+      return ui.confirms.at(-1).body;
+    };
+    const own = (name: string) => ({ name, scope: "host", host: { id: HID, name: "devbox" } });
+    expect(await body({ servers: [{ name: "everywhere", scope: "global", host: null }, own("files"), own("db")] })).toEqual([["", W.I18N.t("ssh.removeBody")], ["cf-warn", W.I18N.t("ssh.removeMcp", { count: 2, names: "files, db" })]]);
+    expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID}/remove`, {}]);
+    expect(await body({ servers: [] })).toEqual([["", W.I18N.t("ssh.removeBody")]]);
+    const [asked, sent] = [ui.confirms.length + 1, posts().length];
+    ui.answer = false;
+    await body({ servers: [] });
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-ui-key")).toBe(`remove:${HID}`));
+    await body(coded("io_failed"));
+    expect([ui.confirms.length, posts().length]).toEqual([asked, sent]);
   });
 
   test("elsewhere: the session's host chip (name, tone, opens the card), the picker's remote group, the projects tab's line; with the switch off no SSH request", async () => {

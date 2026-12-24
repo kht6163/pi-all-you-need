@@ -4601,7 +4601,8 @@
     "ssh.projNoteGo": "SSH hosts", // SHORT
     "ssh.remove": "Remove", // SHORT
     "ssh.removeTitle": "Remove {name}",
-    "ssh.removeBody": "This removes the host and the host keys piayn trusted for it. Nothing on the host changes.",
+    "ssh.removeBody": "This removes the host and the host keys piayn trusted for it. While it is connected, the files piayn keeps there for MCP servers and its run records go too. Its other files stay.",
+    "ssh.removeMcp": "{count, plural, one {# MCP server} other {# MCP servers}} added to this host will be deleted too, with their settings and secret values: {names}",
     "ssh.removeInUse": "{count, plural, one {# remote project uses this host: remove it first.} other {# remote projects use this host: remove them first.}}",
     "ssh.removed": "Removed {name}.",
     "ssh.retry": "Retry", // SHORT

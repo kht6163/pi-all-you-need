@@ -4597,7 +4597,8 @@
     "ssh.projNoteGo": "SSH 主机", // SHORT
     "ssh.remove": "删除", // SHORT
     "ssh.removeTitle": "删除 {name}",
-    "ssh.removeBody": "这会删除此主机以及 piayn 为其信任的主机密钥。主机上的文件不变。",
+    "ssh.removeBody": "这会删除此主机以及 piayn 为其信任的主机密钥。如果当前已连接，piayn 在该主机上为 MCP 服务器保留的文件和运行记录也会被删除。其他文件不变。",
+    "ssh.removeMcp": "在此主机上注册的{count, plural, other {# 个 MCP 服务器}}的设置和机密值也会被删除：{names}",
     "ssh.removeInUse": "{count, plural, other {有 # 个远程项目使用此主机：请先删除它们。}}",
     "ssh.removed": "已删除 {name}。",
     "ssh.retry": "重试", // SHORT

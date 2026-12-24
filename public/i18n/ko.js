@@ -4622,7 +4622,8 @@
     "ssh.projNoteGo": "SSH 호스트", // SHORT
     "ssh.remove": "삭제", // SHORT
     "ssh.removeTitle": "{name} 삭제",
-    "ssh.removeBody": "이 호스트와 piayn이 믿은 그 호스트 키를 지워요. 호스트의 파일은 그대로예요.",
+    "ssh.removeBody": "이 호스트와 piayn이 믿은 그 호스트 키를 지워요. 지금 연결돼 있으면 piayn이 그 호스트에 둔 MCP 서버용 파일과 실행 기록도 지워요. 그 밖의 파일은 그대로예요.",
+    "ssh.removeMcp": "이 호스트에 등록한 {count, plural, other {MCP 서버 #개}}의 설정과 비밀 값도 지워져요: {names}",
     "ssh.removeInUse": "{count, plural, other {이 호스트를 쓰는 원격 프로젝트가 #개 있어요. 먼저 그 프로젝트를 지워야 해요.}}",
     "ssh.removed": "{name}을(를) 지웠어요.",
     "ssh.retry": "다시 시도", // SHORT
