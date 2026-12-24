@@ -68,6 +68,34 @@ describe("fillMarkdown", () => {
     n.remove();
   });
 
+  test("(Stage 13.2l) text that grows, by a character or by pieces, shows at every step what the whole text drawn afresh shows", () => {
+    const texts = [
+      "# Title\n\nA *b* `c.ts` [l](https://a.b/c)\nnext **line**\nSetext\n---\n\nend",
+      "- a\n- b\n  - c\n\n  more\n\n- d\n\n\n1. x\n2. y\n\n   z\n3) w\n* s\n+ t\n\ntext\n    ind",
+      "a | b\n--|:-:\n1 | 2\n3 | `x\\|y`\n\n| c |\n|---|\n| d |\ntail\n# h\n| e | f |\nno",
+      "> q\n> - a\n> ```js\n> x\n\n> r\nlazy\n\n```ts\nlet a = 1;\n\n# no\n```\n~~~\nopen\n```\n~~~\n***\nz",
+      "[ref]: https://a.b\n\n[ref] and [x][ref]\n\n[x]: https://c.d\n\n![i](img/p.png) $$\nx\n\ny\n$$\n\n\\[\na\n\\]\r\nend\r\n\r\n- z",
+    ];
+    // and lines put together by chance (a fixed seed): what may follow what, more than one thinks of
+    const POOL = ["", "", "text", "- a", "- b", "  - c", "  more", "1. x", "2. y", "> q", ">", "# h", "---", "a | b", "--|--", "1 | 2", "```js", "```", "~~~", "    ind", "$$", "\\[", "\\]", "[r]: https://a.b", "**b", "b**"];
+    let seed = 13;
+    const next = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let i = 0; i < 60; i++) texts.push(Array.from({ length: 14 }, () => POOL[next(POOL.length)]).join("\n"));
+    const bad: unknown[] = [];
+    texts.forEach((text, at) => {
+      for (const step of at < 5 ? [1, 7] : [3]) {
+        const grown = document.createElement("div");
+        for (let i = step; i < text.length + step; i += step) {
+          const fresh = document.createElement("div"), now = text.slice(0, i);
+          fillMarkdown(grown, now, "7");
+          fillMarkdown(fresh, now, "7");
+          if (grown.innerHTML !== fresh.innerHTML) bad.push([now, grown.innerHTML, fresh.innerHTML]);
+        }
+      }
+    });
+    expect(bad.slice(0, 2)).toEqual([]);
+  });
+
   test("images load through the session's raw route (no session: none); a code block's opened fold stays through a tick", () => {
     const n = document.createElement("div");
     fillMarkdown(n, "![x](img/p.png)", "7");

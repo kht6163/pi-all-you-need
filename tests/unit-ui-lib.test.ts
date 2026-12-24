@@ -482,6 +482,13 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     // a shifted index (a block inserted before) is rebuilt, not mistaken for the shown one
     const shifted = UI.renderMarkdown(fakeDoc, "intro\n\n" + done, prev);
     expect(shifted.map((b: any) => !!b.__same)).toEqual([false, false, false, false, false]);
+    // (Stage 13.2l) every kind of finished block, not code alone; an item more, a row more, a loose list: built again
+    const kinds = ["# h", "a **p**", "- a\n- b", "| a | b |\n|---|---|\n| 1 | 2 |", "> q", "---", "$$\nx\n$$"];
+    const shown = UI.renderMarkdown(fakeDoc, kinds.join("\n\n")).map((b: any) => b.__src);
+    expect(shown).toEqual(kinds);
+    expect(UI.renderMarkdown(fakeDoc, kinds.join("\n\n") + "\n\nmore", shown).map((b: any) => !!b.__same)).toEqual([...kinds.map(() => true), false]);
+    expect(["- a\n- b\n\n- c", "- a\n- b\n\n  more"].map((s) => UI.renderMarkdown(fakeDoc, s, ["- a\n- b"]).map((b: any) => !!b.__same))).toEqual([[false], [false]]);
+    expect(UI.renderMarkdown(fakeDoc, kinds[3] + "\n| 3 | 4 |", [kinds[3]]).map((b: any) => !!b.__same)).toEqual([false]);
     // without prev nothing changes: every block is a real node
     expect(UI.renderMarkdown(fakeDoc, done).every((b: any) => !b.__same && b.className === "codeblock")).toBe(true);
   });

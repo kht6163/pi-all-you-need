@@ -394,60 +394,62 @@ export function codeBlock(doc: any, lang: any, code: any, streaming: any) {
 
 /**
  * Block-level parse of lines -> array of top-level nodes; each carries __src (its source) for in-place updates.
- * prev (top level only): the __src of the blocks already shown, by index. A code block whose source equals the shown
- * one at its index is not built at all (no highlight(), no spans): a {__src, __same: true} stand-in is returned, which
- * the caller keeps the shown node for. Without this, every 80 ms tick of a streaming answer re-lexed and rebuilt every
- * FINISHED code block in it (thousands of nodes thrown away per tick); now only the open (streaming) fence is.
+ * prev (top level only): the __src of the blocks already shown, by index. A block whose source equals the shown one at
+ * its index is not built at all: a {__src, __same: true} stand-in is returned, which the caller keeps the shown node
+ * for. Without this, every 80 ms tick of a streaming answer rebuilt every FINISHED block in it (thousands of nodes
+ * thrown away per tick); now only the one still growing is. A block's lines are found first, and its node is made of
+ * them alone (no text after it, no link definitions elsewhere): the same source is the same node. What the text after it
+ * does change (an item after a blank line, a table's delimiter row, a closing fence) changes its lines, so its source.
  */
 function blocks(doc: any, lines: any, depth: any, prev?: any) {
-  const out = [];
-  const push = (node: any, src: any) => { node.__src = src; out.push(node); };
+  const out: any[] = [];
+  const push = (src: any, build: () => any) => {
+    if (prev && prev[out.length] === src) { out.push({ __src: src, __same: true }); return; }
+    const node = build();
+    node.__src = src; out.push(node);
+  };
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
     let m;
     if ((m = FENCE.exec(line))) {
-      const fence = m[1], body = [];
+      const fence = m[1], lang = m[2], body: any[] = [];
       const closing = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
       let j = i + 1;
       while (j < lines.length && !closing.test(lines[j])) body.push(lines[j++]);
       const closed = j < lines.length;
       const src = lines.slice(i, closed ? j + 1 : j).join("\n") + (closed ? "" : "\u0000open");
-      if (prev && prev[out.length] === src) out.push({ __src: src, __same: true });
-      else {
-        const cb = codeBlock(doc, m[2], body.join("\n"), !closed);
+      push(src, () => {
+        const cb = codeBlock(doc, lang, body.join("\n"), !closed);
         // a closed ```mermaid / ```math fence (Stage 4.7p, D228) is drawn by app.d/render.js; it stays this code block
         // while it streams, and when drawing it fails
-        const kind = closed && api.renderKind ? api.renderKind(m[2]) : "";
+        const kind = closed && api.renderKind ? api.renderKind(lang) : "";
         if (kind) cb.setAttribute("data-render", kind);
-        push(cb, src);
-      }
+        return cb;
+      });
       i = closed ? j + 1 : j; continue;
     }
     const bm = api.blockMath ? api.blockMath(lines, i) : null; // $$ … $$ / \[ … \] on lines of their own (Stage 4.7p)
-    if (bm) { push(mathNode(doc, bm.text, true, lines.slice(i, bm.end).join("\n"), true), lines.slice(i, bm.end).join("\n")); i = bm.end; continue; }
+    if (bm) { const src = lines.slice(i, bm.end).join("\n"); push(src, () => mathNode(doc, bm.text, true, src, true)); i = bm.end; continue; }
     if ((m = HEADING.exec(line)) && (m[2] !== undefined || /^ {0,3}#{1,6}\s*$/.test(line))) {
-      const h = doc.createElement(`h${m[1].length}`);
-      for (const k of inline(doc, (m[2] || "").trim())) h.appendChild(k);
-      push(h, line); i++; continue;
+      const tag = `h${m[1].length}`, words = (m[2] || "").trim();
+      push(line, () => { const h = doc.createElement(tag); for (const k of inline(doc, words)) h.appendChild(k); return h; });
+      i++; continue;
     }
-    if (HR.test(line)) { push(doc.createElement("hr"), line); i++; continue; }
+    if (HR.test(line)) { push(line, () => doc.createElement("hr")); i++; continue; }
     if (QUOTE.test(line) && depth < 8) {
-      const body = [];
+      const body: any[] = [];
       let j = i;
       while (j < lines.length && QUOTE.test(lines[j])) body.push(lines[j++].replace(QUOTE, ""));
-      const q = doc.createElement("blockquote");
-      for (const k of blocks(doc, body, depth + 1)) q.appendChild(k);
-      push(q, lines.slice(i, j).join("\n")); i = j; continue;
+      push(lines.slice(i, j).join("\n"), () => { const q = doc.createElement("blockquote"); for (const k of blocks(doc, body, depth + 1)) q.appendChild(k); return q; });
+      i = j; continue;
     }
     if ((m = ITEM.exec(line)) && depth < 8) {
-      const ordered = /\d/.test(m[2]);
-      const list = doc.createElement(ordered ? "ol" : "ul");
-      if (ordered && parseInt(m[2], 10) !== 1) list.setAttribute("start", String(parseInt(m[2], 10)));
+      const ordered = /\d/.test(m[2]), from = parseInt(m[2], 10);
       const baseIndent = m[1].length;
       let j = i, loose = false;
-      const items = [];
+      const items: any[] = [];
       while (j < lines.length) {
         const im = ITEM.exec(lines[j]);
         if (!im || im[1].length !== baseIndent || /\d/.test(im[2]) !== ordered) break;
@@ -471,30 +473,35 @@ function blocks(doc: any, lines: any, depth: any, prev?: any) {
         }
         items.push(body);
       }
-      for (const body of items) {
-        const li = doc.createElement("li");
-        const kids: any = blocks(doc, body, depth + 1);
-        if (!loose && kids.length && kids[0].nodeName === "P") { // tight list: the first paragraph's inline content directly in <li>
-          for (const k of Array.from(kids[0].childNodes)) li.appendChild(k);
-          kids.shift();
+      push(lines.slice(i, j).join("\n"), () => {
+        const list = doc.createElement(ordered ? "ol" : "ul");
+        if (ordered && from !== 1) list.setAttribute("start", String(from));
+        for (const body of items) {
+          const li = doc.createElement("li");
+          const kids: any = blocks(doc, body, depth + 1);
+          if (!loose && kids.length && kids[0].nodeName === "P") { // tight list: the first paragraph's inline content directly in <li>
+            for (const k of Array.from(kids[0].childNodes)) li.appendChild(k);
+            kids.shift();
+          }
+          for (const k of kids) li.appendChild(k);
+          list.appendChild(li);
         }
-        for (const k of kids) li.appendChild(k);
-        list.appendChild(li);
-      }
-      push(list, lines.slice(i, j).join("\n")); i = j; continue;
+        return list;
+      });
+      i = j; continue;
     }
     const table = tableStart(lines, i);
     if (table) {
       let j = i + 2;
       while (j < lines.length && lines[j].trim() && !startsBlock(lines[j])) j++;
-      push(tableBlock(doc, table, lines.slice(i + 2, j)), lines.slice(i, j).join("\n")); i = j; continue;
+      const rows = lines.slice(i + 2, j);
+      push(lines.slice(i, j).join("\n"), () => tableBlock(doc, table, rows)); i = j; continue;
     }
     const para = [line];
     let j = i + 1;
     while (j < lines.length && lines[j].trim() && !startsBlock(lines[j]) && !tableStart(lines, j)) para.push(lines[j++]);
-    const p = doc.createElement("p");
-    for (const k of inline(doc, para.map((l) => l.trim()).join("\n"))) p.appendChild(k);
-    push(p, para.join("\n")); i = j;
+    push(para.join("\n"), () => { const p = doc.createElement("p"); for (const k of inline(doc, para.map((l) => l.trim()).join("\n"))) p.appendChild(k); return p; });
+    i = j;
   }
   return out;
 }

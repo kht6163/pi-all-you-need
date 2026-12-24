@@ -1,8 +1,7 @@
 // Answers are rendered as markdown built from DOM nodes (lib renderMarkdown, no HTML string parsing; TS since Stage 8.6k,
 // was app.js fillMarkdown). While an answer streams, only blocks whose source changed are replaced, so finished
-// paragraphs and code blocks stay untouched; code blocks whose source is unchanged are not even rebuilt (renderMarkdown
-// gets the shown sources and returns __same stand-ins for them), so only the streaming fence is highlighted again on
-// each tick. An image path in an answer (Stage 2.5m: ![alt](shot.png)) loads through the viewer's raw route, relative to
+// blocks stay untouched and are not even rebuilt (renderMarkdown gets the shown sources and returns __same stand-ins for
+// them): each tick makes only the block still growing. An image path in an answer (Stage 2.5m: ![alt](shot.png)) loads through the viewer's raw route, relative to
 // the session's folder (sid); a click opens it in the viewer (paths.ts). The one renderer of every answer: the log's
 // (web/features/transcript items.tsx), PiP's and the session preview's (web/ui/pip-rows.tsx), a team message's (the
 // vanilla teams.js, through bridgeCall("fillMarkdown")).
