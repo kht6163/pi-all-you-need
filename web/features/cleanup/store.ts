@@ -9,6 +9,8 @@ import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/
 
 /** The age the sheet starts on (days not used; ./plan.ts CLEANUP_AGES has the others). */
 export const CLEANUP_AGE_FIRST = 30;
+/** (Stage 13.1n) The most lines ./plan.ts cleanupSessionLines gives: the slots a delete confirmation keeps for them. */
+export const DELETE_LINES = 5;
 
 export type Mode = "worktrees" | "sessions" | "orphans" | "git" | "tmp";
 /** (Stage 11.2d) What the sheet cleans up: the archived sessions, or the sessions left without their parent. */

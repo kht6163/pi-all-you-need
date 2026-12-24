@@ -138,25 +138,49 @@ describe("the routes, a local project and an SSH remote project (the fake ssh)",
   // (Stage 12.9b, D662) a worktree its own bash made inside its session's worktree (recorded on its meta,
   // src/worktree-track.ts) goes first at its finish, forced (its uncommitted change too, user decision Q1), its empty
   // made branch with it; then the session's own one, which has nothing inside it any more (before: refused, both kept)
-  test("local: a worktree its bash made inside its own worktree goes first at its finish (forced), then its own", async () => {
+  // (Stage 13.1n) and what GET said before the delete is what happened: the ones it made apart (nested.made); with one it
+  // did not make that has changes, the made ones go and its own folder stays; a made one holding such a one stays too
+  test("local: a worktree its bash made inside its own worktree goes first at its finish (forced), then its own; one it did not make keeps it; GET says which", async () => {
     const root = repo(join(tmp, "local-made"));
     const p = await c.post("/api/projects", { path: root });
     expect(p.status).toBe(201);
-    const r = await c.post("/api/sessions", { projectId: String(p.j.id), worktree: true });
-    const id = String(r.j.id), outer = join(root, ".piayn", "worktrees", id), inner = join(outer, ".worktrees", "m");
-    const bash = async (cmd: string) => {
-      expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202);
-      await pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000 });
+    /** A worktree session whose bash made `names` inside its worktree, a change in each. */
+    const withMade = async (...names: string[]) => {
+      const r = await c.post("/api/sessions", { projectId: String(p.j.id), worktree: true });
+      const id = String(r.j.id), outer = join(root, ".piayn", "worktrees", id), at = (n: string) => join(outer, ".worktrees", n);
+      const bash = async (cmd: string) => {
+        expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_BASH:${cmd}` })).status).toBe(202);
+        await pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000 });
+      };
+      await bash("git status"); // (the repository's first look: a baseline)
+      for (const n of names) {
+        await bash(`git worktree add -q -b made/${n}-${id} ${at(n)}`);
+        await waitLog(srv, `session ${id} made worktree ${n}`);
+        writeFileSync(join(at(n), "a.txt"), "inner change\n");
+      }
+      return { id, outer, at };
     };
-    await bash("git status"); // (the repository's first look: a baseline)
-    await bash(`git worktree add -q -b made/in-${id} ${inner}`);
-    await waitLog(srv, `session ${id} made worktree m`);
-    writeFileSync(join(inner, "a.txt"), "inner change\n");
+    const nested = async (id: string) => (await c.get(`/api/sessions/${id}/worktree`)).j.loss.nested;
+    const NONE = { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 };
+    const { id, outer } = await withMade("in");
+    expect(await nested(id)).toEqual({ ...NONE, made: { ...NONE, count: 1, changes: 1, stay: 0 } });
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
     expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
     await poll("both worktrees gone", () => !existsSync(outer), { ms: 20_000 });
     expect([listed(root), branches(root).includes(`made/in-${id}`)]).toEqual([[root], false]);
-  }, 60_000);
+    // with others: `go` goes; `hold` stays for the one inside it nobody recorded, and so does the session's own
+    const s = await withMade("go", "hold");
+    hostGit(root, ["worktree", "add", "-q", "-b", `hand-${s.id}`, join(s.at("hold"), ".worktrees", "hand"), "HEAD"]);
+    const hand = join(s.at("hold"), ".worktrees", "hand", "a.txt");
+    writeFileSync(hand, "by hand\n");
+    expect(await nested(s.id)).toEqual({ ...NONE, count: 2, changes: 2, made: { ...NONE, count: 1, changes: 1, stay: 1 } });
+    expect((await c.post(`/api/sessions/${s.id}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${s.id}/purge`, {})).status).toBe(200);
+    await waitLog(srv, new RegExp(`session ${s.id}: its worktree \\S+ (waits|was not removed)`));
+    expect([existsSync(s.at("go")), existsSync(s.at("hold")), readFileSync(hand, "utf8"), existsSync(join(s.outer, "a.txt"))]).toEqual([false, true, "by hand\n", true]);
+    expect((await c.post("/api/trash/purge", {})).status).toBe(200); // (looked at again: the same)
+    expect([existsSync(s.at("hold")), existsSync(hand), existsSync(join(s.outer, "a.txt"))]).toEqual([true, true, true]);
+  }, 90_000);
 
   for (const where of ["local", "ssh"] as const) {
     test(`${where}: GET says what is inside, DELETE refuses (409 nested_worktrees, nothing changed), clean it is removed; the trash keeps a dirty one`, async () => {

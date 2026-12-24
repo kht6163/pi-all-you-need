@@ -187,12 +187,36 @@ export async function lookNested(r: WtBackend, root: string, outer: string, o: {
   return { looks, entries: there };
 }
 
-/** The totals the delete confirmation shows (D333's loss.nested); a list not known counts as one unknown. */
-export async function nestedLoss(r: WtBackend, root: string, outer: string): Promise<NestedLoss> {
+/**
+ * (Stage 13.1n) What a deleted session's finish does with the worktrees inside its own, `made`: the folders of the ones
+ * its commands made (src/worktree-track.ts recordedPaths, in the records' order). It removes those first, forced
+ * (src/features/deleted.ts dropMade: with the clean ones inside them) — but one that has another inside it with something
+ * to lose stays (removeChecked). `made`: the ones that go so; `rest`: the others, which removeChecked then looks at for
+ * the session's own worktree (one with something to lose or locked keeps its folder); `stay`: how many of `made` are there.
+ */
+export function finishSplit(looks: readonly NestedLook[], made: readonly string[], P: PathFlavor = POSIX_PATHS): { made: NestedLook[]; rest: NestedLook[]; stay: number } {
+  const isMade = (l: NestedLook) => made.some((m) => P.same(m, l.path));
+  let left = [...looks];
+  for (const path of made) {
+    const inside = left.filter((l) => P.within(l.path, path) && !P.same(l.path, path));
+    if (inside.some((l) => loses(l) || l.locked)) continue;
+    left = left.filter((l) => !P.same(l.path, path) && !inside.includes(l));
+  }
+  const gone = looks.filter((l) => !left.includes(l) && isMade(l));
+  return { made: gone, rest: looks.filter((l) => !gone.includes(l)), stay: left.filter(isMade).length };
+}
+
+/**
+ * The totals the delete confirmation shows (D333's loss.nested); a list not known counts as one unknown. (Stage 13.1n)
+ * `madePaths`: the worktrees the session's commands made; the ones inside `outer` its finish removes anyway are apart, in
+ * `made` (`stay`: how many of them it leaves), there when any is inside.
+ */
+export async function nestedLoss(r: WtBackend, root: string, outer: string, madePaths: readonly string[] = []): Promise<NestedLoss & { made?: NestedLoss & { stay: number } }> {
   if (await r.pathKind(outer, { follow: true }).catch(() => "other") !== "dir") return { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 };
   const n = await lookNested(r, root, outer);
   if ("unknown" in n) return { count: 0, changes: 0, env: 0, unknown: 1, locked: 0 };
-  return totals(n.looks);
+  const s = finishSplit(n.looks, madePaths, r.path);
+  return { ...totals(s.rest), ...(s.made.length || s.stay ? { made: { ...totals(s.made), stay: s.stay } } : {}) };
 }
 const totals = (looks: readonly NestedLook[]): NestedLoss => ({
   count: looks.length,

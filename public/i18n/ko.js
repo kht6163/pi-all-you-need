@@ -933,7 +933,9 @@
     "cleanup.wtEnvUnknown": "git이 무시하는 env 파일을 확인하지 못했어요(파일이 너무 많거나 오래 걸림). 있다면 함께 지워져요.",
     // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
     "cleanup.wtNested": "그 안의 워크트리 {count, plural, other {#개}}도 함께 지워요(커밋하지 않은 변경 없음).",
-    "cleanup.wtNestedKept": "그 안에 커밋하지 않은 변경·무시된 env 파일·잠금이 있는 워크트리가 있어요(또는 확인하지 못했어요). 워크트리 폴더는 지우지 않고 남겨요.",
+    "cleanup.wtNestedKept": "그 안에 커밋하지 않은 변경·무시된 env 파일·잠금이 있는 워크트리가 있어요(또는 확인하지 못했어요). 휴지통 기간이 끝나도 이 워크트리 폴더는 지우지 않고 남겨요.",
+    // (Stage 13.1n) the ones the session itself made inside it (loss.nested.made)
+    "cleanup.wtNestedMade": "이 세션이 그 안에 만든 워크트리 {count, plural, other {#개}}도 함께 지워지고, 커밋하지 않은 변경과 무시된 env 파일이 있으면 같이 사라져요.",
     "cleanup.wtUnknown": "워크트리를 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
     "cleanup.deleteWorktrees": "{count, plural, other {워크트리 #개}}는 휴지통 기간이 끝나면 지워져요(그 안에서 일하는 세션이 있으면 그때까지 남아요). 커밋 안 한 변경도 함께 지워지고, 그 브랜치에만 있는 커밋이 있는 브랜치는 남아요. 지금 지우려면 휴지통에서 영구 삭제하세요.",
     "cleanup.deleteWorktreesMade": "{count, plural, other {워크트리 #개}}({made, plural, other {에이전트가 만든 #개}})는 휴지통 기간이 끝나면 지워져요(그 안에서 일하는 세션이 있으면 그때까지 남아요). 커밋 안 한 변경도 함께 지워지고, 그 브랜치에만 있는 커밋이 있는 브랜치는 남아요. 지금 지우려면 휴지통에서 영구 삭제하세요.",

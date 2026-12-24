@@ -97,8 +97,19 @@ describe("the plan's pieces (moved from web/lib/cleanup.ts)", () => {
     const nested = (n: object) => plan.cleanupSessionLines({ branch: "b", loss: { changes: { count: 0 }, env: { count: 0, paths: [] }, nested: n } }).slice(1);
     expect(nested({ count: 0, changes: 0, env: 0, unknown: 0, locked: 0 })).toEqual([]);
     expect(nested({ count: 2, changes: 0, env: 0, unknown: 0, locked: 0 })).toEqual([["cf-note", "cleanup.wtNested", { count: 2 }]]);
-    for (const bad of [{ changes: 1 }, { env: 1 }, { unknown: 1 }, { locked: 1 }]) expect(nested({ count: 2, changes: 0, env: 0, unknown: 0, locked: 0, ...bad })).toEqual([["cf-warn", "cleanup.wtNestedKept"]]);
-    for (const k of ["cleanup.wtNested", "cleanup.wtNestedKept", "err.nested_worktrees"]) expect(tt(k, { count: 2 })).not.toBe(k);
+    // (Stage 13.1n) the folder that stays loses nothing of its own: only that it stays. The ones the session made (made)
+    // go all the same: with something to lose their own line, clean ones counted with the others
+    const NONE = { count: 0, changes: 0, env: 0, unknown: 0, locked: 0 };
+    const all = (n: object) => plan.cleanupSessionLines({ ...LOSS, loss: { ...LOSS.loss, nested: { ...NONE, ...n } } });
+    const OWN = plan.cleanupSessionLines(LOSS), KEPT = ["cf-warn", "cleanup.wtNestedKept"], MADE = (count: number) => ["cf-warn", "cleanup.wtNestedMade", { count }];
+    for (const bad of [{ changes: 1 }, { env: 1 }, { unknown: 1 }, { locked: 1 }]) expect(all({ count: 2, ...bad })).toEqual([KEPT] as any);
+    for (const bad of [{ changes: 1 }, { env: 1 }, { unknown: 1 }]) expect(all({ made: { ...NONE, count: 2, ...bad, stay: 0 } })).toEqual([...OWN, MADE(2)] as any);
+    expect(all({ count: 1, made: { ...NONE, count: 2, locked: 1, stay: 0 } })).toEqual([...OWN, ["cf-note", "cleanup.wtNested", { count: 3 }]]);
+    expect(all({ count: 1, made: { ...NONE, count: 2, changes: 1, stay: 0 } })).toEqual([...OWN, MADE(2), ["cf-note", "cleanup.wtNested", { count: 1 }]] as any);
+    expect(all({ count: 1, made: { ...NONE, count: 2, changes: 1, stay: 0 } }).length).toBe(store.DELETE_LINES); // (the most: a slot each)
+    expect(all({ count: 1, changes: 1, made: { ...NONE, count: 2, changes: 1, stay: 0 } })).toEqual([KEPT, MADE(2)] as any);
+    expect(all({ count: 1, changes: 1, made: { ...NONE, stay: 1 } })).toEqual([KEPT] as any);
+    for (const k of ["cleanup.wtNested", "cleanup.wtNestedKept", "cleanup.wtNestedMade", "err.nested_worktrees"]) expect(tt(k, { count: 2 })).not.toBe(k);
   });
   test("cleanupTotalLines: asking, failed, no worktree, the folders then changes, env files and the ones not checked", () => {
     expect(plan.cleanupTotalLines(undefined)).toEqual([["cf-note", "cleanup.totalChecking"]]);
@@ -148,14 +159,28 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/
     expect((await confirm({ id: "3", worktree: {} })).slots).toBe(0);
     expect(W.calls).toEqual([]);
   });
-  test("an answer in time: three slots, the lines at once (the empty ones none); the confirmation drawn again harmlessly", async () => {
+  test("an answer in time: a slot for every line, the lines at once (the empty ones none); the confirmation drawn again harmlessly", async () => {
     W.fakeApi({ "/api/sessions/7/worktree": LOSS, "/api/sessions/8/worktree": { branch: "piayn/8", loss: { changes: { count: 0 }, env: { count: 0, paths: [] } } } });
     const c = await confirm({ id: "7", worktree: { branch: "piayn/7" } });
-    expect([W.calls, c.slots]).toEqual([["/api/sessions/7/worktree"], 3]);
+    expect([W.calls, c.slots]).toEqual([["/api/sessions/7/worktree"], store.DELETE_LINES]);
     expect(c.lines()).toEqual([
       ["cf-note", tt("cleanup.wtNote", { branch: "piayn/7" })], ["cf-warn", tt("cleanup.wtChanges", { count: 2 })], ["cf-warn", tt("cleanup.wtEnv", { count: 4, paths: ".env, a/prod.env, b/.env.local, …" })],
     ]);
     expect((await confirm({ id: "8", worktree: { branch: "piayn/8" } })).lines()).toEqual([["cf-note", tt("cleanup.wtNote", { branch: "piayn/8" })]]);
+    // (Stage 13.1n) every line has its slot (the worktrees inside it were cut: three slots); the line of how many go (39)
+    // does not count the folder that stays, nor the made ones that stay in it
+    const nested = (n: object) => ({ branch: "piayn/9", loss: { ...LOSS.loss, nested: { count: 1, changes: 0, env: 0, unknown: 0, locked: 0, ...n } } });
+    const texts = async (n: object, count: object) => {
+      W.fakeApi({ "/api/sessions/9/worktree": nested(n), "/api/cleanup/session-worktrees?id=9": { own: 1, made: 0, children: { own: 0, made: 0 }, members: [], ...count } });
+      const s = { id: "9", worktree: { branch: "piayn/9" } }, a = await confirm(s), b = await confirm(s, 39);
+      return [...a.lines(), ...b.lines()].map((l: string[]) => l[1]);
+    };
+    const own = [tt("cleanup.wtNote", { branch: "piayn/9" }), tt("cleanup.wtChanges", { count: 2 }), tt("cleanup.wtEnv", { count: 4, paths: ".env, a/prod.env, b/.env.local, …" })];
+    const made = (stay: number) => ({ made: { count: 2, changes: 1, env: 0, unknown: 0, locked: 0, stay } });
+    expect(await texts({}, {})).toEqual([...own, tt("cleanup.wtNested", { count: 1 }), tt("cleanup.deleteWorktrees", { count: 1 })]);
+    expect(await texts(made(0), { made: 2 })).toEqual([...own, tt("cleanup.wtNestedMade", { count: 2 }), tt("cleanup.wtNested", { count: 1 }), tt("cleanup.deleteWorktreesMade", { count: 3, made: 2 })]);
+    expect(await texts({ changes: 1 }, {})).toEqual([tt("cleanup.wtNestedKept")]);
+    expect(await texts({ changes: 1, ...made(1) }, { made: 3 })).toEqual([tt("cleanup.wtNestedKept"), tt("cleanup.wtNestedMade", { count: 2 }), tt("cleanup.deleteWorktreesMade", { count: 2, made: 2 })]);
   });
   test("a late answer: the confirmation opens with \"checking\" after the short wait, and the answer draws it again with the lines", async () => {
     let done!: (v: unknown) => void;

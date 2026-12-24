@@ -8,12 +8,13 @@
  * (Stage 11.9w, D605; design-worktree-life §4.10) A worktree folder deleted outside piayn: goneLook (the state's
  * worktreeGone) and POST {action: "remake" | "detach"}, the banner's two ways on (remakeSessionWorktree, removeSessionWorktree).
  */
-import { attachWorktree, clearWorktreeClaim, deleteSession, deleteSessionLocked, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
+import { attachWorktree, clearWorktreeClaim, context, deleteSession, deleteSessionLocked, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, SessionMeta, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { refuseOthersIn } from "../live-folders.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
+import { recordedPaths } from "../worktree-track.ts";
 import { branchText, branchVerdict, keptText, listWorktrees, madeBranch, nestedLoss } from "../worktree-life.ts";
 import { copyPlan, nameBranch, setupEnv } from "../worktree-finish.ts";
 import { fullWorktreeSettings, type FullWorktreeSettings } from "../worktree-settings.ts";
@@ -282,7 +283,8 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
   // What deleting the session would lose with its worktree (Stage 6.0k, D333): GET -> 200 {branch, loss}
   // (src/worktree-loss.ts worktreeLoss: its uncommitted changes, the env files git ignores; a part not known: null; a
   // folder already gone: loss.gone; Stage 11.9p, D596: loss.nested {count, changes, env, unknown, locked}, the worktrees
-  // of the repository inside it — with something to lose the folder stays); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
+  // of the repository inside it — with something to lose the folder stays; Stage 13.1n: nested.made {the same, stay}, the
+  // ones the session's commands made, which its finish removes first, changes too: not in nested's own numbers); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
   // project_unavailable. No lock: a look, not a change (git with no optional locks, in the project's folder or on its
   // SSH host). The worktree may still stay after a delete (a team member that stays works in it): this says what would go.
   sessionRoute("worktree", {}, async ({ req, len, conv, id, gone, smallJson }) => {
@@ -292,7 +294,9 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
         if (!wt || wt.shared) throw refuse(WorktreeError, "no_worktree", "this session has no worktree", { status: 404 });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
         const b = backends.get(p);
-        const [loss, nested] = await Promise.all([worktreeLoss(b, wt.path, { copied: wt.copied, source: wt.source }), nestedLoss(b, p.path, wt.path).catch(() => ({ count: 0, changes: 0, env: 0, unknown: 1, locked: 0 }))]);
+        // (Stage 13.1n: its meta not read: refused, as a look that failed — not "it made none")
+        const made = recordedPaths(b, !!p.host, await agent.harness.snapshot(SessionMeta, conv.id, context));
+        const [loss, nested] = await Promise.all([worktreeLoss(b, wt.path, { copied: wt.copied, source: wt.source }), made.then((paths) => nestedLoss(b, p.path, wt.path, paths)).catch(() => ({ count: 0, changes: 0, env: 0, unknown: 1, locked: 0 }))]);
         return json(200, { branch: maskAll(wt.branch), loss: { ...loss, nested } });
       } catch (e) {
         if (e instanceof SessionGone) return gone();

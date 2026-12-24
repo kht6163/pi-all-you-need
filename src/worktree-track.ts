@@ -317,6 +317,12 @@ export async function lookRecorded(b: Pick<ProjectBackend, "fs" | "path">, remot
   return { path };
 }
 
+/** (Stage 13.1n) The folders of the worktrees a session made (`meta`'s records not gone, still the ones recorded), in their order. */
+export async function recordedPaths(b: Pick<ProjectBackend, "fs" | "path">, remote: boolean, meta: any): Promise<string[]> {
+  const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
+  return (await Promise.all(recs.map((rec) => lookRecorded(b, remote, rec)))).flatMap((l) => ("path" in l ? [l.path] : []));
+}
+
 /**
  * The writes of the records: one queue per session, apart from any run; each one commit under the session lock on its
  * meta (a deleted session's too: the trash's end reads them; a purged one's: nothing). Logs what it wrote.

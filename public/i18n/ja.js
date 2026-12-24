@@ -910,7 +910,9 @@
     "cleanup.wtEnvUnknown": "git が無視している env ファイルを確認できませんでした (ファイルが多すぎるか、時間がかかりすぎ)。あれば一緒に削除されます。",
     // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
     "cleanup.wtNested": "その中のワークツリー {count, plural, other {# 個}}も一緒に削除します (コミットしていない変更はありません)。",
-    "cleanup.wtNestedKept": "その中に、コミットしていない変更・git が無視している env ファイル・ロックがあるワークツリーがあります (または確認できませんでした)。ワークツリーのフォルダは削除せずに残します。",
+    "cleanup.wtNestedKept": "その中に、コミットしていない変更・git が無視している env ファイル・ロックがあるワークツリーがあります (または確認できませんでした)。ゴミ箱の期間が終わっても、このワークツリーのフォルダは削除せずに残します。",
+    // (Stage 13.1n) the ones the session itself made inside it (loss.nested.made)
+    "cleanup.wtNestedMade": "このセッションがその中に作ったワークツリー {count, plural, other {# 個}}も一緒に削除され、コミットしていない変更や無視された env ファイルがあれば失われます。",
     "cleanup.wtUnknown": "ワークツリーを確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
     "cleanup.deleteWorktrees": "{count, plural, other {ワークツリー #個}}はゴミ箱の期間が終わると削除されます(その中で作業しているセッションがあれば、それまで残ります)。コミットしていない変更も一緒に削除され、そのブランチにしかないコミットがあるブランチは残ります。今すぐ削除するには、ゴミ箱で完全に削除してください。",
     "cleanup.deleteWorktreesMade": "{count, plural, other {ワークツリー #個}}({made, plural, other {エージェントが作った #個}})はゴミ箱の期間が終わると削除されます(その中で作業しているセッションがあれば、それまで残ります)。コミットしていない変更も一緒に削除され、そのブランチにしかないコミットがあるブランチは残ります。今すぐ削除するには、ゴミ箱で完全に削除してください。",

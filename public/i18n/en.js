@@ -913,7 +913,9 @@
     "cleanup.wtEnvUnknown": "The env files git ignores in it could not be checked (too many files, or too slow): any there are lost with it.",
     // (Stage 11.9p, D596) the worktrees of the repository inside it (GET /api/sessions/:id/worktree loss.nested)
     "cleanup.wtNested": "Inside it, {count, plural, one {# worktree goes} other {# worktrees go}} with it (no uncommitted changes in them).",
-    "cleanup.wtNestedKept": "Inside it are worktrees with uncommitted changes, ignored env files or a lock (or they could not be checked): the worktree folder is kept, nothing in it is removed.",
+    "cleanup.wtNestedKept": "Inside it are worktrees with uncommitted changes, ignored env files or a lock (or they could not be checked): this worktree folder is kept, also after the trash period ends.",
+    // (Stage 13.1n) the ones the session itself made inside it (loss.nested.made)
+    "cleanup.wtNestedMade": "{count, plural, one {# worktree} other {# worktrees}} this session made inside it will be deleted too; uncommitted changes and ignored env files there are lost.",
     "cleanup.wtUnknown": "Its worktree could not be checked: uncommitted changes or env files in it are lost with it.",
     "cleanup.deleteWorktrees": "{count, plural, one {# worktree is} other {# worktrees are}} deleted when the trash period ends (while a session works in one, it stays until then), uncommitted changes in them too; a branch with commits found nowhere else stays. To delete now, delete it for good in the trash.",
     "cleanup.deleteWorktreesMade": "{count, plural, one {# worktree} other {# worktrees}} ({made, plural, other {# made by agents}}) will be deleted when the trash period ends (while a session works in one, it stays until then), uncommitted changes in them too; a branch with commits found nowhere else stays. To delete now, delete it for good in the trash.",
