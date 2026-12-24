@@ -14,6 +14,8 @@ import { taskGraphOnce } from "../src/durable-views.ts";
 import { compileWorkflow, nodeFingerprint, writesOverlap } from "../src/workflow-graph.ts";
 import { blockedWrite, dependsBranchesLine, nodeFooter, nodeLine, scheduleRuns, scratchWrite, workflowsView, worktreeLine, WorkflowDoc, type WorkflowRun } from "../src/workflows.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
+import { FeedbackDoc } from "../src/feedback-doc.ts";
+import { refuse } from "../src/refusal.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -142,6 +144,79 @@ describe("(Stage 13.1j) a node cancelled while its worktree is made", () => {
       const n = await poll("the retry done", node, { ok: (x: any) => x.state === "completed" });
       expect([n.attempt, n.sessionId === sid, await inputs(n.sessionId)]).toEqual([2, false, 1]);
     } finally { go.resolve(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 60_000);
+});
+
+describe("(Stage 13.1o) a message to a node at work that a send gate holds as the node is cancelled", () => {
+  /**
+   * Node a at work (its answer held), `say` sends it "one" and a gate holds that; the node cancelled, the gate opened:
+   * "one" never goes. Retried: "two", held by a gate too and nothing cancelled, goes once.
+   */
+  const run = async (name: string, say: (x: { agent: any; conv: any; text: string }) => Promise<unknown>, blocked: (x: { agent: any; conv: any; said: unknown }) => Promise<void>) => {
+    const dir = join(tmp, name);
+    mkdirSync(dir, { recursive: true });
+    const agent: any = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true });
+    const work = gate(dir, "work");
+    const offs: (() => void)[] = [];
+    /** A send gate on session `id`: `asked` once a send came to it; `release` opens it. */
+    const holdSends = (id: string) => {
+      const asked = Promise.withResolvers<void>(), until = Promise.withResolvers<void>();
+      const off = A.registerSendGate((cid) => { if (cid !== id) return undefined; asked.resolve(); return refuse(A.SendRefused, "shell_running", "a command runs", { status: 409, extra: { until: until.promise } }); });
+      const release = () => { off(); until.resolve(); };
+      offs.push(release);
+      return { asked: asked.promise, release };
+    };
+    try {
+      agent.harness.resume();
+      const conv = await A.createSession(agent, { id: "p1", path: dir });
+      const st = async (id: unknown) => summarizedState(await agent.harness.conversation(Number(id), A.context));
+      const tell = async (w: unknown) => { const { id } = await A.sendMessage(conv, `STUB_TOOL:subagent ${JSON.stringify(w)}`); await (await agent.harness.submission(Number(id), A.context)).wait(A.context); };
+      const node = async () => ((await agent.harness.snapshot(WorkflowDoc, conv.id, A.context)) as any).runs.wf1.nodes.a;
+      const atWork = async (attempt: number): Promise<string> => { const n = await poll("the node running", node, { ok: (x: any) => x.state === "running" && x.attempt === attempt }); await poll("its answer on", async () => (await st(n.sessionId)).busy); return n.sessionId; };
+      const got = async (id: string, text: string) => (await st(id)).items.filter((x: any) => (x.type === "subagent-message" || x.type === "feedback") && x.text === text).length;
+      await tell(wf("guide"));
+      await tell(wf("start", { nodes: [{ id: "a", brief: work.hold, toolset: "read-only" }] }));
+      const one = await atWork(1);
+      let g = holdSends(one);
+      let said = say({ agent, conv, text: "one" });
+      await g.asked;
+      expect((await agent.workflows.cancel(conv, "wf1", undefined)).ok).toBe(true);
+      g.release();
+      await blocked({ agent, conv, said: await said });
+      expect([(await node()).state, await got(one, "one"), (await st(one)).busy]).toEqual(["cancelled", 0, false]);
+      await poll("the parent told", async () => { const s = await st(conv.id); return !s.busy && s.items.some((x: any) => x.type === "subagent-report"); });
+      expect((await agent.workflows.retry(conv, "wf1", undefined)).ok).toBe(true);
+      const two = await atWork(2);
+      expect(two).not.toBe(one);
+      g = holdSends(two);
+      said = say({ agent, conv, text: "two" });
+      await g.asked;
+      g.release();
+      await said;
+      work.open();
+      await poll("the node done", node, { ok: (x: any) => x.state === "completed" });
+      await poll("it took the message", async () => { const s = await st(two); return !s.busy && (await got(two, "two")) === 1; });
+      expect(await got(two, "one")).toBe(0);
+    } finally { work.open(); for (const off of offs) off(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  };
+
+  test("the agent's op send: refused once the node is cancelled; one to the retried node goes", async () => {
+    await run("gated-send",
+      async ({ agent, conv, text }) => { const { id } = await A.sendMessage(conv, `STUB_TOOL:subagent ${JSON.stringify(wf("send", { run: "wf1", node: "a", message: text }))}`); await (await agent.harness.submission(Number(id), A.context)).wait(A.context); },
+      async ({ conv }) => { const t = (await summarizedState(conv)).items.filter((x: any) => x.type === "tool").at(-1); expect([t.status, t.output]).toEqual(["error", "The message to node a did not go: the node was cancelled."]); });
+  }, 60_000);
+
+  test("a person's feedback: ends stopped, saying the node was cancelled; one to the retried node goes", async () => {
+    const items = async (agent: any, conv: any) => ((await agent.harness.snapshot(FeedbackDoc, conv.id, A.context)) as any).items as any[];
+    await run("gated-feedback",
+      async ({ agent, conv, text }) => {
+        const r = await agent.workflows.send(conv, "wf1", "a", { ask: { key: "wf:wf1:a", text, when: "pause", tellParent: true, redo: true, requestId: text, mark: `fb-${text}` }, redo: true, steer: async (ask: any) => ({ ok: true, item: (await agent.feedback.start(conv, ask)).item }) });
+        expect(r.made.delivery).toBe("steer");
+      },
+      async ({ agent, conv }) => {
+        const it = await poll("the feedback ended", async () => (await items(agent, conv))[0], { ok: (x: any) => x.state !== "sent" && x.state !== "held" });
+        expect([it.state, it.why]).toEqual(["stopped", "the node was cancelled"]);
+      });
   }, 60_000);
 });
 

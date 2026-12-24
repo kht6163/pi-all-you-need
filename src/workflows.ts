@@ -29,7 +29,7 @@
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
 import { defineDoc, defineTask, LiveDoc, SubmissionSettled, type JsonObject } from "@earendil-works/pi-durable";
-import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FEEDBACK_OPEN, noteFeedbackChanged, type FeedbackAsk } from "./feedback-doc.ts";
@@ -545,6 +545,19 @@ export async function wakeWorkflows(tx: any, parentId: any): Promise<boolean> {
   const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
   return doc.scheduler !== undefined && (await wakeDoc(tx, parentId, doc)).woke;
 }
+
+/**
+ * (Stage 13.1o) Why a message made for node `node` of run `run` while it worked in session `sessionId` is not wanted
+ * there any more (inside the commit that would admit it: a send gate may have held it): the node was cancelled, or a
+ * retry or an amendment gives it another session. undefined: it goes (an ended node's too, as before).
+ */
+export const nodeLeft = async (tx: any, parentId: any, at: { run: string; node: string; sessionId: string }): Promise<string | undefined> => {
+  const n: WorkflowNode | undefined = own(own((await tx.doc(WorkflowDoc, parentId) as WorkflowsState).runs, at.run)?.nodes, at.node);
+  if (n?.state === "cancelled") return "the node was cancelled";
+  // (waiting to start without a message to revive it: its next attempt gets a new session)
+  const anew = !n || n.sessionId !== at.sessionId || ((n.state === "pending" || n.state === "queued") && n.revive === undefined);
+  return anew ? "the node was started again or removed" : undefined;
+};
 
 /** The node task's input. */
 /** (Stage 12.0g, D615) pid: the project; wt: a worktree node's — the folder its worktree comes from, a retry's earlier session. */
@@ -1253,9 +1266,12 @@ export function createWorkflows(deps: WorkflowDeps) {
             }
             return { ...done(`Sent to node ${id} of ${rid}: it takes it ${person.ask.when === "after" ? "after its current work" : "at its next pause"}.`), made: { id: r.item.id, delivery: person.ask.when === "after" ? "followUp" : "steer", ...(r.again ? { again: true as const } : {}) } };
           }
+          let left: string | undefined; // (Stage 13.1o)
+          const at = { run: rid, node: id, sessionId: n.sessionId };
           try {
-            await deps.send(n.sessionId, message, steerId, undefined, { kind: deps.messageKind, data: { fromId: String(io.parentId) } });
+            await deps.send(n.sessionId, message, steerId, undefined, { kind: deps.messageKind, data: { fromId: String(io.parentId) } }, { still: async (tx) => !(left = await nodeLeft(tx, io.parentId, at)) });
           } catch (e: any) {
+            if (e instanceof SendStale) return no(refuse(Refusal, "node_not_retryable", `The message to node ${id} did not go: ${left}.`, { status: 409 }));
             // a refusal as the tool's text, as a team send's (src/teams.ts deliver)
             const code = typeof e?.code === "string" ? e.code : "";
             if (code === "queue_full") return no(refuse(Refusal, "queue_full", `Node ${id}'s queue of messages is full; wait for it, then send again.`, { status: 409 }));

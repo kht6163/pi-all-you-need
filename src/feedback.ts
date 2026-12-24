@@ -24,12 +24,13 @@
  * (src/transcript.ts item "feedback"). Model bytes only when there is feedback: no section, no tool.
  */
 import { defineExtension, defineTask } from "@earendil-works/pi-durable";
-import { BACKGROUND, notifyFor, parkUntilEnded, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { BACKGROUND, notifyFor, parkUntilEnded, SendStale, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { addFeedback, endFeedback, FEEDBACK_ENTRY_KIND, FeedbackDoc, feedbackOpen, mirrorFeedback, noteFeedbackChanged, targetKind, type FeedbackAsk, type FeedbackDocState, type FeedbackItem, type FeedbackOutcome } from "./feedback-doc.ts";
 import { unfence } from "./fence.ts";
 import { errLine, maskClip, maskExec } from "./mask.ts";
 import { modelFailure, REPORT_PREFIX, REPORT_TAG, whyUnanswered, type PendingReport } from "./subagents.ts";
 import { LEAD, MESSAGE_ENTRY_KIND, teamAnswerText } from "./teams.ts";
+import { nodeLeft } from "./workflows.ts";
 
 // (Stage 12.2e) the document, its types and helpers: src/feedback-doc.ts (named here as before)
 export { FEEDBACK_ANSWER, FEEDBACK_ENTRY_KIND, FEEDBACK_KEEP, FEEDBACK_OPEN, FEEDBACK_TEXT, FeedbackDoc, FeedbackGotDoc, feedbackCounts, feedbackModelText, feedbackOpen, noteFeedbackChanged, onFeedbackChanged, targetKind, targetName } from "./feedback-doc.ts";
@@ -56,7 +57,7 @@ export type FeedbackDeps = {
   harness: () => any;
   log: (...a: unknown[]) => void;
   /** agent.ts sendInto: a message into a session (send gates waited for, the model a typed message gets); its submission id, undefined when the session is gone. */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; notify?: Notify }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; notify?: Notify; still?: (tx: any) => Promise<boolean> }) => Promise<string | undefined>;
   /** src/subagents.ts putReports: reports into a parent's outbox, carried by its courier (inside the parent's commit). */
   putReports?: (tx: any, parentId: any, reports: PendingReport[]) => Promise<void>;
 };
@@ -164,9 +165,16 @@ export function createFeedback(deps: FeedbackDeps) {
         const input = task.input;
         const signal = signalOf(runtime, context);
         let sub: string | undefined;
+        // (Stage 13.1o) a workflow node's, cancelled or started again while a send gate held it: it does not go
+        let left: string | undefined;
+        const still = async (tx: any) => {
+          const t = (await tx.doc(FeedbackDoc, runtime.conversationId) as FeedbackDocState).items.find((i) => i.id === input.feedback)?.target;
+          left = t && "workflow" in t ? await nodeLeft(tx, runtime.conversationId, { run: t.workflow, node: t.node, sessionId: input.sessionId }) : undefined;
+          return !left;
+        };
         try {
-          sub = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: FEEDBACK_ENTRY_KIND, data: input.entry }, { whenBusy: input.whenBusy, notify: notifyFor(runtime, input.requestId) });
-        } catch (e: any) { return finish(runtime, context, input, errorOutcome(e, signal)); }
+          sub = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: FEEDBACK_ENTRY_KIND, data: input.entry }, { whenBusy: input.whenBusy, notify: notifyFor(runtime, input.requestId), still });
+        } catch (e: any) { if (e instanceof SendStale) return finish(runtime, context, input, { state: "stopped", why: left }); return finish(runtime, context, input, errorOutcome(e, signal)); }
         if (sub === undefined) return finish(runtime, context, input, { state: "failed", why: "its session was deleted" });
         // (queued behind what a failed run left in an idle session: taken back now, as the subagent reporter does)
         await withdrawStranded(deps.harness(), Number(input.sessionId), context, Number(sub)).catch((e) => { if (signal?.aborted) throw e; });
