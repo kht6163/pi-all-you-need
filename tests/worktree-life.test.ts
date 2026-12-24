@@ -320,6 +320,31 @@ describe("removeWorktree: the branches of what it removes", () => {
     expect(held(r2, made)).toEqual([`piayn/kept-${made.slice(0, 12)}`]);
   });
 
+  // (Stage 13.3l) before: the changes were in no status and went with the folder
+  for (const [how, name] of [["rebase --merge", "rebase-merge/autostash"], ["rebase --apply", "rebase-apply/autostash"], ["merge", "MERGE_AUTOSTASH"]] as const) {
+    test(`(D671) the changes a ${how} --autostash put away are kept on a branch git stash apply takes, with the commits under them; not read: the folder stays`, async () => {
+      const root = fresh(), outer = outerAt(root, "46"), tip = five(outer)[4]!;
+      writeFileSync(join(root, "c3.txt"), "other\n"); hostGit(root, ["add", "-A"]); hostGit(root, ["commit", "-q", "-m", "conflict"]);
+      if (how === "merge") hostGit(outer, ["checkout", "-q", "-B", "piayn/46"]); // (the HEAD on a branch)
+      writeFileSync(join(outer, "a.txt"), "mine\n"); writeFileSync(join(outer, "added.txt"), "added\n"); hostGit(outer, ["add", "added.txt"]);
+      expect(() => hostGit(outer, [...how.split(" "), "--autostash", "main"])).toThrow();
+      expect([readFileSync(join(outer, "a.txt"), "utf8"), existsSync(join(outer, "added.txt"))]).toEqual(["one\n", false]);
+      const file = gitOut(outer, ["rev-parse", "--path-format=absolute", "--git-path", name]), was = readFileSync(file, "utf8"), stash = was.trim();
+      const stays = async (why: string) => {
+        await expect(removeWorktree(host.runner, root, { path: outer, made: "piayn/46" })).rejects.toThrow(`the read of ${name}`);
+        expect([why, existsSync(outer), branches(root).filter((b) => b.startsWith("piayn/kept-"))]).toEqual([why, true, []]);
+      };
+      for (const bad of ["", "no hash\n"]) { writeFileSync(file, bad); await stays(bad); }
+      writeFileSync(file, was); chmodSync(file, 0o000); await stays("not readable"); chmodSync(file, 0o644);
+      const out = await removeWorktree(host.runner, root, { path: outer, made: "piayn/46" }), on = `piayn/kept-${stash.slice(0, 12)}`;
+      // (the stash's parent is the tip: it has no branch of its own, and is held by the stash's)
+      expect([existsSync(outer), held(root, stash), out.kept?.includes(`piayn/kept-${tip.slice(0, 12)}`), held(root, tip).includes(on)]).toEqual([false, [on], false, true]);
+      const back = outerAt(root, "47");
+      hostGit(back, ["checkout", "-q", "--detach", tip]); hostGit(back, ["stash", "apply", on]);
+      expect(["a.txt", "added.txt"].map((f) => readFileSync(join(back, f), "utf8"))).toEqual(["mine\n", "added\n"]);
+    });
+  }
+
   test("(D671) a todo that is not read, or is too long, keeps the folder; a commit that is gone holds nothing back", async () => {
     const root = fresh(), outer = outerAt(root, "44"), c = five(outer);
     hostGit(outer, ["checkout", "-q", "piayn/44"]);

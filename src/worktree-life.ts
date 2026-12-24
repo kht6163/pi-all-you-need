@@ -233,9 +233,10 @@ export const outcomeTotals = (o: Extract<RemoveOutcome, { removed: false }>): Ne
  * takes (a finished one's ORIG_HEAD is not among them). A bisect's good and bad ones are its refs/bisect/, what a rebase
  * --rebase-merges has made so far its refs/rewritten/. (Stage 13.3d) The todos: the commits a cherry-pick or revert of
  * several has not taken yet, and those a person added to a rebase's (its own are its orig-head's; REBASE_HEAD: the one it
- * stopped at, out of the todo by then).
+ * stopped at, out of the todo by then). (Stage 13.3l) The autostashes: the uncommitted changes `--autostash` put away, a
+ * stash commit (`git stash apply <its branch>` brings them back) on the HEAD it was made on.
  */
-const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/orig-head", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "sequencer/todo", "rebase-merge/git-rebase-todo"] as const;
+const IN_PROGRESS = ["BISECT_START", "rebase-merge/orig-head", "rebase-apply/orig-head", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "sequencer/todo", "rebase-merge/git-rebase-todo", "rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"] as const;
 /** A todo's lines at most, and the reflog's looked through for a rebase's start (more: not known, the folder stays). */
 export const TODO_MAX = 5000;
 const REFLOG_MAX = 1000;
@@ -288,12 +289,12 @@ async function inProgress(r: WtBackend, root: string, path: string): Promise<{ t
     if (res.truncated) return no(unread("it is too long"));
     const lines = res.stdout.split("\n");
     // (Stage 13.2t) an empty file names no commit: git read it (exit 1; 128 when it cannot) and says a new file, no content.
-    // A rebase's orig-head and a cherry-pick's todo are never empty: which commits it was to take is then not known, the
-    // folder stays — but for a rebase whose start tells (beforeRebase)
+    // A rebase's orig-head, a cherry-pick's todo and an autostash are never empty: which commits it was to take (or bring
+    // back) is then not known, the folder stays — but for a rebase whose start tells (beforeRebase)
     if (res.code === 1 && lines[1]?.startsWith("new file mode ") && !lines.some((l) => /^(?:@@|\+\+\+|Binary files) /.test(l))) {
       const before = name.endsWith("/orig-head") ? await beforeRebase(r, root, path) : undefined;
       if (before) names.push(before);
-      else if (name.endsWith("/orig-head") || name === "sequencer/todo") return no(unread("it is empty"));
+      else if (/(?:orig-head|^sequencer\/todo|autostash)$/i.test(name)) return no(unread("it is empty"));
       continue;
     }
     const said = lines.slice(lines.findIndex((l) => l.startsWith("@@")) + 1).filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim());
