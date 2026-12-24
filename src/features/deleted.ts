@@ -87,30 +87,49 @@ export function registerDeleted(d: DeletedDeps) {
   const tell = (body: Record<string, unknown>) => d.notify(JSON.stringify(body), "trash");
 
   /**
-   * The ids whose uploads a session that may still read them has in its fork chain (live, or in the trash). (Stage 13.2b)
-   * A meta not read throws (before: read as no session, so the uploads a live fork shows went): none goes this time.
+   * The ids whose uploads a session that may still read them has in its fork chain (live, or in the trash): `reads`.
+   * (Stage 13.2b) A meta not read is not "no session" (the uploads a live fork shows would go). (Stage 13.3b) It holds what
+   * it may read, not everything (before: nothing went, in any project, while one could not be read): its trash item says
+   * its source, or pi-durable's own fork parent is it; with neither it may be a resend of a first message (a source, no
+   * parent: src/fork.ts branchSession) — any older session's: every id under `below` waits (ids only grow).
    */
-  const forkReaders = async (items: Record<string, Deleted>, now: number): Promise<Set<string>> => {
-    const metas = new Map<string, any>();
-    const metaOf = async (id: string) => { if (!metas.has(id)) metas.set(id, await h.snapshot(SessionMeta, Number(id) as any, context)); return metas.get(id); };
-    const from = (m: any, id: string): unknown => m?.forkedFrom?.sessionId ?? items[id]?.forkedFrom;
-    const out = new Set<string>();
+  type Readers = { reads: Set<string>; below: number };
+  const forkReaders = async (items: Record<string, Deleted>, now: number): Promise<Readers> => {
+    const metas = new Map<string, any>(), parents = new Map<string, string>();
+    let below = 0, why = "";
+    const unread: string[] = [];
+    const metaOf = async (id: string) => {
+      if (!metas.has(id)) metas.set(id, await h.snapshot(SessionMeta, Number(id) as any, context).catch((e: any) => { unread.push(id); why ||= errLine(e, 200); return null; }));
+      return metas.get(id);
+    };
+    const from = (m: any, id: string): unknown => {
+      const f = m?.forkedFrom?.sessionId ?? items[id]?.forkedFrom ?? (m === null ? parents.get(id) : undefined);
+      if (f === undefined && m === null && !items[id]) below = Math.max(below, Number(id));
+      return f;
+    };
+    const out = new Set<string>(), found: string[] = [];
     let cursor: any;
     for (let pages = 0; pages < 100_000; pages++) {
       const c0 = cursor;
       const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
       for (const c of page.items as any[]) {
-        const id = String(c.id), m = await metaOf(id);
-        if (!m?.createdAt) continue;
-        if (m.deletedAt) { const it = items[id]; if (!it || trashState(it, now) !== "trash") continue; }
-        let f = from(m, id);
-        for (let i = 0; i < FORK_WALK && typeof f === "string" && ID.test(f) && !out.has(f); i++) { out.add(f); f = from(await metaOf(f), f); }
+        const id = String(c.id), m = await metaOf(id), it = items[id];
+        if (c.parent) parents.set(id, String(c.parent.conversationId));
+        if (m === null ? it && trashState(it, now) !== "trash" : !m?.createdAt || (m.deletedAt && (!it || trashState(it, now) !== "trash"))) continue;
+        found.push(id);
       }
       if (!page.next) break;
       cursor = page.next;
     }
-    return out;
+    for (const id of found) {
+      let f = from(await metaOf(id), id);
+      for (let i = 0; i < FORK_WALK && typeof f === "string" && ID.test(f) && !out.has(f); i++) { out.add(f); f = from(await metaOf(f), f); }
+    }
+    if (unread.length) log(`trash: session(s) ${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ` and ${unread.length - 5} more` : ""} not read (${why}): the uploads and rows of what they were forked from${below ? `, and of every session before ${below},` : ""} stay; looked at again at the next finish`);
+    return { reads: out, below };
   };
+  /** Whether a session may still read `id` (undefined: not known). */
+  const readBy = (r: Readers | null, id: string): boolean | undefined => (!r ? undefined : r.reads.has(id) ? true : Number(id) < r.below ? undefined : false);
 
   /**
    * (Stage 12.9e) The sessions whose made worktrees (Stage 12.9f: or own worktree) waited for a read (dropMade,
@@ -125,8 +144,13 @@ export function registerDeleted(d: DeletedDeps) {
   /** Whether folder `x` is `outer` or in it (this computer's by their real paths). */
   const insideOf = (host: string | undefined, P: PathFlavor, x: string, outer: string) => (host ? P.within(x, outer) : within(realOf(x), realOf(outer)));
 
-  const projectOf = (id: string, it: Deleted): Project | undefined => {
-    try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
+  /**
+   * Its project; undefined: gone. (Stage 13.3b) "away": in the list but not usable now (its SSH host failed or waits for
+   * its next try, its folder is not there, the list not read): its steps wait, not written (before: taken for gone, given
+   * up for good).
+   */
+  const projectOf = (id: string, it: Deleted): Project | "away" | undefined => {
+    try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return it.projectId && d.projects.mayHold(it.projectId) ? "away" : undefined; }
   };
   /**
    * (Stage 13.3a, D674) Whether its worktree `path` is a project's folder or holds one, on its host: one in the list, or one
@@ -138,8 +162,6 @@ export function registerDeleted(d: DeletedDeps) {
     const removed = ((await h.snapshot(DeletedDoc, context)) as DeletedState | undefined)?.removed ?? [];
     return !!placeIn([...d.projects.listAll(), ...removed.filter((x) => x.at >= it.at)], path, { ...(host ? { host } : {}), P });
   };
-  /** Why projectOf gave none: its SSH host is not connected, or the project is gone or its folder cannot be used. */
-  const noProject = (it: Deleted): LeftWhy => (it.projectId && d.projects.get(it.projectId)?.host ? "offline" : "no_project");
   /**
    * (Stage 13.2k) Why worktrees of a session deleted for good were not removed (its own, those it made); none: all are
    * gone, or its finishing has not come to them yet.
@@ -155,8 +177,9 @@ export function registerDeleted(d: DeletedDeps) {
     if (why) out.add(why);
     // (a step not written that waits for no read: the host's; heldBy: it has some it made)
     else if ((own && it.wt === undefined) || (it.mw === undefined && heldBy.has(id))) {
-      const p = it.projectId ? d.projects.get(it.projectId) : undefined;
-      if (p?.host && !d.quietBackend(p)) out.add("offline");
+      const p = projectOf(id, it), at = p === "away" ? d.projects.get(it.projectId!) : p;
+      if (at?.host && !d.quietBackend(at)) out.add("offline");
+      else if (!p || p === "away") out.add("no_project");
     }
     return [...out];
   };
@@ -172,7 +195,8 @@ export function registerDeleted(d: DeletedDeps) {
   const dropWorktree = async (id: string, it: Deleted, folders: () => Promise<LiveFolders>, helds: Held[]): Promise<StepEnd | { wait: LeftWhy } | undefined> => {
     const wt = it.worktree!;
     const p = projectOf(id, it);
-    if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3, why: noProject(it) }; }
+    if (p === "away") return undefined;
+    if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3, why: "no_project" }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return undefined;
     const P = b.path ?? POSIX_PATHS;
@@ -240,7 +264,8 @@ export function registerDeleted(d: DeletedDeps) {
     const recs: MadeWorktree[] = (Array.isArray(meta?.madeWorktrees) ? meta.madeWorktrees : []).filter((x: any) => x && x.gone === undefined && typeof x.path === "string" && typeof x.common === "string" && typeof x.admin === "string");
     if (!recs.length) return { end: "done", held: [] };
     const p = projectOf(id, it);
-    if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { end: { left: "its project is gone", tries: 3, why: noProject(it) }, held: [] }; }
+    if (p === "away") return { end: undefined, held: null };
+    if (!p) { log(`session ${id}: the ${recs.length} worktree(s) it made left: its project is gone`); return { end: { left: "its project is gone", tries: 3, why: "no_project" }, held: [] }; }
     const b = p.host ? d.quietBackend(p) : d.backends.get(p);
     if (!b) return { end: undefined, held: null };
     // (Stage 12.9d) any session not deleted whose folder is in it, linked or not (one a person opened there), on the same
@@ -311,12 +336,20 @@ export function registerDeleted(d: DeletedDeps) {
     const tries = nestedOnly ? 3 : (typeof it.mw === "object" ? it.mw.tries ?? 0 : 0) + 1;
     return { end: { left: left.join("; ").slice(0, 300), tries, ...(held.length ? { kept: true as const } : {}), ...(nestedOnly ? { why: left.length > theirs ? "nested" as const : "project" as const } : {}) }, held: [...held, ...failed] };
   };
-  /** Its uploads: the step's end, or undefined to try again later (`readers` null: not read). */
-  const dropUploads = async (id: string, it: Deleted, readers: Set<string> | null): Promise<StepEnd | undefined> => {
+  /** Its uploads: the step's end, or undefined to try again later (`read`: whether a session may still read them; undefined: not known). */
+  const dropUploads = async (id: string, it: Deleted, read: boolean | undefined): Promise<StepEnd | undefined> => {
     if (it.pip) return "done"; // (PiP's own folder, data/pip/uploads: its delete hook)
-    if (!readers) return undefined;
-    if (readers.has(id)) { if (it.up !== "kept") log(`session ${id}: its uploads kept: a fork still reads them`); return "kept"; }
+    if (read === undefined) return undefined;
+    if (read) { if (it.up !== "kept") log(`session ${id}: its uploads kept: a fork still reads them`); return "kept"; }
     const p = projectOf(id, it);
+    // (Stage 13.3b) away: they wait with its worktrees, or for its host. A folder of this computer not there has them in it:
+    // alone they end as before (else no session of a project whose folder was deleted would ever leave the database)
+    if (p === "away") {
+      const waits = it.mw === undefined || (!!it.worktree && !it.worktree.shared && it.wt === undefined);
+      if (waits || d.projects.get(it.projectId!)?.host) return undefined;
+      log(`session ${id}: its uploads left: its project's folder is not there`);
+      return { left: "its project's folder is not there" };
+    }
     if (!p) { log(`session ${id}: its uploads left: its project is gone`); return { left: "its project is gone" }; }
     if (p.host && !d.quietBackend(p)) return undefined;
     try {
@@ -335,8 +368,8 @@ export function registerDeleted(d: DeletedDeps) {
   const dropTmp = async (id: string, it: Deleted): Promise<StepEnd | undefined> => {
     if (it.pip) return "done";
     const p = projectOf(id, it);
-    // (an SSH project whose host is down does not resolve: not gone — its folder waits for the host)
-    if (!p) return it.projectId && d.projects.get(it.projectId)?.host ? undefined : "done";
+    if (p === "away") return undefined;
+    if (!p) return "done";
     let r: StepEnd;
     if (p.host) {
       const b = d.quietBackend(p);
@@ -382,7 +415,7 @@ export function registerDeleted(d: DeletedDeps) {
     waiting.delete(id);
     heldBy.delete(id);
     if (!stepEnded(it.mw)) {
-      const r = await dropMade(id, it, folders), host = projectOf(id, it)?.host || undefined;
+      const r = await dropMade(id, it, folders), p = projectOf(id, it), host = (p !== "away" && p?.host) || undefined;
       const hold = (x: Held) => heldBy.set(id, { ...x, ...(host ? { host } : {}) });
       if (r.end === "wait") waiting.set(id, "unread");
       else if (r.end) await write(id, (x) => { x.mw = r.end as StepEnd; });
@@ -394,7 +427,7 @@ export function registerDeleted(d: DeletedDeps) {
     }
   };
   /** The rest: its own worktree folder, its uploads, its temporary folder. */
-  const finishOwn = async (id: string, readers: () => Promise<Set<string> | null>, folders: () => Promise<LiveFolders>): Promise<void> => {
+  const finishOwn = async (id: string, readers: () => Promise<Readers | null>, folders: () => Promise<LiveFolders>): Promise<void> => {
     const items = await read(), it = items[id];
     if (!it || it.final === undefined) return;
     if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
@@ -405,9 +438,9 @@ export function registerDeleted(d: DeletedDeps) {
       else if (r) await write(id, (x) => { x.wt = r; });
     }
     if (!stepEnded(it.up, 1)) {
-      const by = await readers(), r = await dropUploads(id, it, by);
+      const by = readBy(await readers(), id), r = await dropUploads(id, it, by);
       if (r) await write(id, (x) => { x.up = r; });
-      else if (!by && !waiting.has(id)) waiting.set(id, null);
+      else if (by === undefined && !waiting.has(id)) waiting.set(id, null);
     }
     if (it.tmp === undefined) { const r = await dropTmp(id, it); if (r) await write(id, (x) => { x.tmp = r; }); }
   };
@@ -418,7 +451,7 @@ export function registerDeleted(d: DeletedDeps) {
    * kept, then looked at again), not walked again for each (a project's or the trash's N sessions: 2N whole scans).
    */
   const finishMany = async (ids: string[]): Promise<void> => {
-    let cache: Set<string> | null | undefined;
+    let cache: Readers | null | undefined;
     const readers = async () => {
       if (cache === undefined) cache = await forkReaders(await read(), Date.now()).catch((e: any) => { log(`trash: uploads wait, none removed: the sessions that may read them not read (${errLine(e, 200)}); looked at again at the next finish`); return null; });
       return cache;
@@ -445,14 +478,14 @@ export function registerDeleted(d: DeletedDeps) {
    * (Stage 9.5g2) data/purge-plan.json: the finished sessions whose rows the next start removes (src/purge.ts) — not
    * one a live or trashed session reads through its fork chain (the SQL checks pi-durable's own links again).
    */
-  const planRows = async (readers: () => Promise<Set<string> | null> = async () => forkReaders(await read(), Date.now())): Promise<void> => {
+  const planRows = async (readers: () => Promise<Readers | null> = async () => forkReaders(await read(), Date.now())): Promise<void> => {
     try {
       const items = await read();
       const ready = Object.entries(items).filter(([, it]) => finished(it) && it.rows !== "purged");
-      const held = ready.length ? await readers() : new Set<string>();
+      const held = ready.length ? await readers() : { reads: new Set<string>(), below: 0 };
       if (!held) throw new Error("the sessions that may read them not read");
       const sessions: Record<string, number[]> = {};
-      for (const [id] of ready) if (!held.has(id)) sessions[id] = [Number(id)];
+      for (const [id] of ready) if (readBy(held, id) === false) sessions[id] = [Number(id)];
       writePlan(d.dataDir, sessions, Object.keys(sessions).length ? await currentNextSeq(d.dbPath) : 0);
     } catch (e: any) { log(`purge: its plan was not written: ${errLine(e)}`); }
   };

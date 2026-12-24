@@ -731,6 +731,19 @@ describe("a remote project", () => {
     expect([(await c.post(`/api/projects/${p4}/remove`, { sessions: "delete" })).j, existsSync(wt4)]).toEqual([{ ok: true, deleted: [String(o4.j.id)], left: 1 }, true]);
     expect((await c.get("/api/trash")).j.items.find((x: any) => x.id === String(o4.j.id)).worktree).toEqual({ left: ["project"] });
     expect([(await c.post(`/api/projects/${p5}/remove`, { sessions: "delete" })).j.deleted, existsSync(wt4)]).toEqual([[String(u4.j.id)], true]);
+    // (Stage 13.3b) deleted for good while the host's last connection failed (its next try later): nothing ends, the trash
+    // says why; the host connected again, it goes by itself (before: given up as a project gone, it stayed for good)
+    const w5 = String((await c.post("/api/sessions", { projectId: pid, worktree: true })).j.id), at5 = join(root, ".piayn", "worktrees", w5);
+    expect(existsSync(at5)).toBe(true);
+    f.fail("unreachable");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    expect((await c.get(`/api/cleanup/worktrees?project=${p2}`)).j).toMatchObject({ offline: true });
+    expect(await row()).toMatchObject({ available: false, reason: "ssh_unreachable" });
+    for (const x of [`sessions/${w5}/delete`, `trash/${w5}/purge`]) expect((await c.post(`/api/${x}`, {})).status).toBe(200);
+    expect((await c.get("/api/trash")).j.items.find((x: any) => x.id === w5).worktree).toEqual({ left: ["offline"] });
+    f.fail("");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).status).toBe(200);
+    await poll("its worktree gone from the host", () => !existsSync(at5), { ms: 30_000 });
     f.fail("unreachable");
     try {
       expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
@@ -740,7 +753,7 @@ describe("a remote project", () => {
       expect((await c.get("/api/projects")).j.projects.some((p: any) => p.id === p2)).toBe(false);
       const items = (await c.get("/api/trash")).j.items;
       expect(ids.map((id) => items.find((x: any) => x.id === id)?.state)).toEqual(["purging", "purging"]);
-      expect(ids.map((id) => items.find((x: any) => x.id === id)?.worktree)).toEqual([{ left: ["offline"] }, { left: ["offline"] }]); // (Stage 13.2k)
+      expect(ids.map((id) => items.find((x: any) => x.id === id)?.worktree)).toEqual([{ left: ["no_project"] }, { left: ["no_project"] }]); // (Stage 13.2k; 13.3b: connecting it would not bring them on, the project is gone)
       expect(ids.map((id) => existsSync(join(dir, ".piayn", "worktrees", id)))).toEqual([true, true]);
     } finally { f.fail(""); }
   }, 60_000);

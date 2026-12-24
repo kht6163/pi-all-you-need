@@ -748,8 +748,9 @@ with its uncommitted changes, and its branch when that has no commit of its own.
 in the result and in the session's row, with why (Stage 13.2k; `worktree.left` of `GET /api/trash`, `left` of a purge's
 answer): `in_use` (another session works in it, or one in the trash that can still be restored did), `nested` (a worktree inside it has something to lose or could not be
 checked), `offline` (the SSH host is not connected), `unread` (the sessions or its git record could not be read), `no_project`
-(the project cannot be used), `failed`, `project` (the folder was added as a project, or holds one's: it stays, Stage 13.3a).
-A session deleted before the trash existed
+(the project was deleted, or its folder is not there now), `failed`, `project` (the folder was added as a project, or holds
+one's: it stays, Stage 13.3a). A worktree that waits for its project's folder or SSH host is looked at again (at a start,
+every hour, when the host connects); only a project no longer in the list ends it (Stage 13.3b). A session deleted before the trash existed
 shows as not restorable. The same card's database line shows the database's size and free space, how many deleted
 sessions' records leave it at the next start, what the last clean-up did (or why it skipped or failed: **Try again**),
 the backup kept from before the first clean-up, and **Compact the database** (at the next start; a database over

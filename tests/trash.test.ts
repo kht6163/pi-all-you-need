@@ -8,6 +8,7 @@ import { join, relative } from "node:path";
 import { DeletedDoc, dueOf, finished, mayLeave, restorable, stepEnded, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
 import { registerDeleted } from "../src/features/deleted.ts";
 import { namedTrashed, refuseOthersIn } from "../src/live-folders.ts";
+import { PLAN_FILE, readPlan } from "../src/purge.ts";
 import { WorktreeError } from "../src/worktrees.ts";
 import { SessionMeta } from "../src/session-base.ts";
 import { tmpHome } from "./helpers/env.ts";
@@ -90,9 +91,9 @@ test("a session restored while a folder's sessions are looked at still counts as
 describe("finishing many (src/features/deleted.ts)", () => {
   /**
    * registerDeleted over a harness in memory: `trash` sessions in the trash (forkOf: id -> its source), `live` ones; the
-   * whole conversation scans (forkReaders' walks) counted.
+   * whole conversation scans (forkReaders' walks) counted; `parentOf`: pi-durable's own fork parents (record.parent).
    */
-  function fake(trash: number[], live: number[], forkOf: Record<number, number> = {}) {
+  function fake(trash: number[], live: number[], forkOf: Record<number, number> = {}, parentOf: Record<number, number> = {}) {
     const now = Date.now(), items: Record<string, Deleted> = {}, metas = new Map<string, any>();
     for (const id of trash) { items[id] = { at: now, spend: { t: "x" }, stop: now, ...(forkOf[id] ? { forkedFrom: String(forkOf[id]) } : {}) }; metas.set(String(id), { createdAt: 1, deletedAt: now }); }
     for (const id of live) metas.set(String(id), { createdAt: 1, ...(forkOf[id] ? { forkedFrom: { sessionId: String(forkOf[id]), entryId: 1 } } : {}) });
@@ -100,7 +101,7 @@ describe("finishing many (src/features/deleted.ts)", () => {
     const broken = new Set<string>(); // (Stage 13.2b) the metas a read of which throws
     const tx = {
       doc: async (D: unknown) => { if (D === DeletedDoc) return { items }; throw new Error("no such doc"); },
-      scanConversations: async (_o: unknown, _n: number, cursor: unknown) => { if (cursor === undefined) scans++; return { items: [...metas.keys()].map((id) => ({ id: Number(id) })) }; },
+      scanConversations: async (_o: unknown, _n: number, cursor: unknown) => { if (cursor === undefined) scans++; return { items: [...metas.keys()].map((id) => ({ id: Number(id), ...(parentOf[Number(id)] ? { parent: { conversationId: parentOf[Number(id)], at: 1 } } : {}) })) }; },
     };
     const harness = {
       snapshot: async (D: unknown, id?: unknown) => (D === DeletedDoc ? structuredClone({ items }) : D === SessionMeta ? (() => { if (broken.has(String(id))) throw new Error("no read"); return structuredClone(metas.get(String(id))); })() : undefined),
@@ -115,7 +116,7 @@ describe("finishing many (src/features/deleted.ts)", () => {
       quietBackend: () => undefined, uploadsOf: () => ({ removeSession: async () => "done" }) as any,
       notify: () => {}, revive: () => {}, dataDir, dbPath: join(dataDir, "none.sqlite"),
     });
-    return { t, items, broken, scans: () => scans, close: () => close?.() };
+    return { t, items, broken, add: (id: number) => { metas.set(String(id), { createdAt: 1, ...(items[id] ? { deletedAt: now } : {}) }); if (items[id]) broken.add(String(id)); }, scans: () => scans, close: () => close?.() };
   }
 
   // (Stage 13.2b) before: a meta not read was read as no session, and the live fork's shown uploads and folder went
@@ -133,6 +134,34 @@ describe("finishing many (src/features/deleted.ts)", () => {
       await f.t.finishDue();
       expect([f.items[1]!.up, f.items[2]!.up]).toEqual(["kept", "done"]);
     } finally { f.close(); rmSync(root, { recursive: true, force: true }); }
+  });
+
+  // (Stage 13.3b) before: one session not read held every project's uploads and rows, for as long as it was not
+  test("a session's meta not read holds only what it may read: its fork chain by pi-durable's record or its trash item, else every older session's", async () => {
+    // 31 (live, not read) is a fork of 12, itself (deleted for good, not read) one of 11; later in the trash, not read: 32, a fork of 13, and 33, none
+    const f = fake([10, 11, 12, 13, 34], [31, 35], { 12: 11, 31: 12 }, { 12: 11, 31: 12 }), now = Date.now(), plan = () => Object.keys(readPlan(join(tmp, "finish-5-2", PLAN_FILE))?.sessions ?? {});
+    try {
+      for (const id of [31, 12]) f.broken.add(String(id));
+      await f.t.purgeNow();
+      const up = () => [10, 11, 12, 13, 34].map((id) => f.items[id]!.up);
+      expect([up(), plan()]).toEqual([["done", "kept", "kept", "done", "done"], ["10", "13", "34"]]);
+      // one in the trash not read: its item knows its source
+      Object.assign(f.items, { 32: { at: now, spend: { t: "x" }, stop: now, forkedFrom: "13" }, 33: { at: now, spend: { t: "x" }, stop: now } });
+      f.add(32);
+      f.add(33);
+      f.items[13]!.up = f.items[10]!.up = "kept";
+      await f.t.finishDue();
+      expect([up(), plan()]).toEqual([["done", "kept", "kept", "kept", "done"], ["10", "34"]]);
+      // no record of a source at all (it may be a resend of any older session's first message): the older ones wait, the newer go
+      f.broken.add("20");
+      f.add(20);
+      for (const id of [10, 34]) delete f.items[id]!.up;
+      await f.t.finishDue();
+      expect([up(), plan()]).toEqual([[undefined, "kept", "kept", "kept", "done"], ["34"]]);
+      f.broken.clear();
+      await f.t.finishDue();
+      expect([up(), plan()]).toEqual([["done", "kept", "kept", "kept", "done"], ["10", "34"]]);
+    } finally { f.close(); }
   });
 
   test("emptying the trash scans the conversations twice, not once a session (Stage 11.4m, AU2 #3); a source the batch's own fork read goes too", async () => {
@@ -699,6 +728,26 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
       rmSync(rec, { recursive: true });
       renameSync(`${rec}.was`, rec);
       expect([(await remove(G.id)).j, existsSync(g1.path)]).toEqual([{ ok: true, deleted: [] }, false]);
+
+      // (Stage 13.3b) its folder not there for a while: nothing ends (before: given up, "its project is gone", never looked
+      // at again), the trash says why; there again, it goes on. The project's own delete does not wait for it
+      const M = await make("moved"), away = () => renameSync(M.dir, `${M.dir}.was`), back = () => renameSync(`${M.dir}.was`, M.dir);
+      const m1 = await madeBy(M, "made-moved"), m2 = String((await c.post("/api/sessions", { projectId: M.id, worktree: true })).j.id), folder2 = join(M.dir, ".piayn", "worktrees", m2);
+      await upload(m2);
+      const m3 = String((await c.post("/api/sessions", { projectId: M.id })).j.id);
+      for (const id of [m1.id, m2, m3]) expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+      away();
+      expect((await c.post("/api/trash/purge", {})).j).toMatchObject({ ok: true, left: ["no_project"] });
+      // (one without a worktree does not wait: its rows go at the next start)
+      expect([m1.id, m2, m3].map((id) => id in readPlan(join(home, "data", PLAN_FILE))!.sessions)).toEqual([false, false, true]);
+      expect([(await item(m1.id)).worktree, (await item(m2)).worktree]).toEqual([{ left: ["no_project"] }, { left: ["no_project"] }]);
+      back();
+      expect([existsSync(m1.path), existsSync(folder2)]).toEqual([true, true]);
+      for (const id of [m1.id, m2]) expect((await c.post(`/api/trash/${id}/purge`, {})).j).toEqual({ ok: true, purged: [id] });
+      expect([existsSync(m1.path), existsSync(folder2), existsSync(join(M.dir, ".piayn", "uploads", m2))]).toEqual([false, false, false]);
+      expect((await c.post("/api/sessions", { projectId: M.id, worktree: true })).status).toBe(201);
+      away();
+      expect([(await remove(M.id)).j, await inList(M.id)]).toEqual([{ ok: true, deleted: [expect.any(String)], left: 2 }, false]); // (m3's uploads, if any)
 
       // never removed: given up at its third try; waiting for a read that never works: the fifth ask
       for (const [what, name, asks] of [["remove", "made-never", 3], ["own", "made-unread", 5]] as const) {

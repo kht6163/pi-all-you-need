@@ -133,7 +133,7 @@ export const finished = (it: Deleted): boolean => it.final !== undefined && it.h
 /**
  * (Stage 13.1r, D672) Whether finishing it again may still do something its project's delete must wait for: not begun or
  * cut short (its hooks, a step never reached or waiting for a read), or a removal that failed and is tried again. Not one
- * that ended, was given up or is kept (a session works there); `offline` (its SSH host not ready): only its begin.
+ * that ended, was given up or is kept (a session works there); `offline` (its SSH host not ready; Stage 13.3b: its folder not there): only its begin.
  */
 export function owes(it: Deleted, offline: boolean): boolean {
   if (it.final === undefined || it.hooks === undefined) return true;

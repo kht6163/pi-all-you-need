@@ -935,7 +935,8 @@ export async function serve(opts: ServeOptions) {
       if (rest.length) log(`project ${pid}: ${rest.length} session(s) in the trash go with it`);
       ends = [...mine, ...rest];
     } finally { await settleDeleted(ends, (e) => log(`project ${pid}: finishing its deleted sessions failed: ${errLine(e)}`)); }
-    const p = projects.get(pid), offline = !!p?.host && !quietBackend(p);
+    // (Stage 13.3b: its folder not there now as its host not connected — what waits for it does not hold the project)
+    const p = projects.get(pid), offline = !!p && (!projects.check(p).available || (!!p.host && !quietBackend(p)));
     const after = (await trashByProject(agent)).get(pid);
     const left = (after?.open ?? []).filter(([, it]) => owes(it, offline)).map(([x]) => x);
     const n = purgeRefused.get(pid) ?? 0;

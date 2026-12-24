@@ -311,6 +311,8 @@ export class ProjectStore {
    * owner may still fix). Stage 3.1b's startup sweep keeps their memory notes (src/features/memory.ts).
    */
   knownIds(): string[] { return [...this.stored.map((p) => p.id), ...this.skipped]; }
+  /** (Stage 13.3b) Whether project `id` is in the list, or may be (one of its files could not be read): only one that is not is gone for good. */
+  mayHold(id: string): boolean { return this.unreadable || this.remoteUnreadable || this.knownIds().includes(id); }
   get(id: string): Project | undefined {
     const p = this.stored.find((x) => x.id === id);
     return p && copy(p);
