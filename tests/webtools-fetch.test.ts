@@ -161,6 +161,9 @@ describe("web_fetch over HTTP (Stage 12.4g, D637)", () => {
     expect(plain.text).toContain('via="http"'); // a full page: not rendered
     const always = await webFetch({ url: at("/page"), render: "always" }, deps({ render }));
     expect(always.text).toContain('via="render"');
+    // (13.3k) its status is not known: neither the text nor the card names one
+    expect(always.text).toStartWith(`<web-page url="${at("/page")}" type="text/html" via="render" chars="0-`);
+    expect(["status" in always.details.webtools, "status" in webCall(always.details)!, webCall(auto.details)]).toEqual([false, false, expect.objectContaining({ status: 200, via: "render" })]);
     const never = await webFetch({ url: at("/spa"), render: "never" }, deps({ render }));
     expect([never.text.includes('via="http"'), never.text.includes("may need JavaScript"), asked.length]).toEqual([true, false, 2]);
     // (13.2e) the status HTTP gave stays on the rendered page

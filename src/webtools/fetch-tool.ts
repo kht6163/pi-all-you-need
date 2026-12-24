@@ -47,7 +47,8 @@ export type WebPage = {
   url: string;
   finalUrl: string;
   redirects: string[];
-  status: number;
+  /** The HTTP status. (Stage 13.3k) Absent: not known (render "always": the renderer gives none). */
+  status?: number;
   type: string;
   via: "http" | "render";
   markdown: string;
@@ -149,7 +150,7 @@ export async function renderedPage(url: URL, r: Rendered): Promise<WebPage> {
   const page = await extractHtml(r.html, r.finalUrl);
   const finalUrl = r.finalUrl || url.toString();
   return {
-    url: url.toString(), finalUrl, redirects: finalUrl !== url.toString() ? [url.toString()] : [], status: 200, type: "text/html", via: "render",
+    url: url.toString(), finalUrl, redirects: finalUrl !== url.toString() ? [url.toString()] : [], type: "text/html", via: "render",
     markdown: page.markdown, ...(page.title ? { title: page.title } : {}), ...(page.siteName ? { siteName: page.siteName } : {}), ...(page.byline ? { byline: page.byline } : {}), ...(page.publishedTime ? { publishedTime: page.publishedTime } : {}),
     notes: page.plain ? ["(plain text: the page could not be parsed)"] : [],
   };
@@ -198,7 +199,7 @@ export async function webFetch(args: WebFetchArgs, deps: WebFetchDeps = {}, sign
       // word, so it never answers for that URL. (the key as it is now: the switch may have changed since)
       // (Stage 13.3i) render "always": Obscura 0.2.9 gives no HTTP status (no navigation entry in performance, none in its
       // log), so what it rendered may be an error page: a minute too.
-      const passing = render === "always" || page.status === 429 || page.status >= 500 || page.unrendered;
+      const passing = page.status === undefined || page.status === 429 || page.status >= 500 || page.unrendered;
       cache.set(keyOf(url.toString()), page, page.via === "render" ? [] : [keyOf(page.finalUrl)], passing ? WEBTOOLS_LIMITS.passingMs : undefined);
     } catch (e) {
       const text = e instanceof WebFailure ? e.message : `web_fetch failed: ${errLine(e, 200)}`;
@@ -226,7 +227,7 @@ async function autoRender(page: WebPage, deps: WebFetchDeps, signal?: AbortSigna
 function cardOf(p: WebPage, offset: number, limit: number): WebFetchCall {
   const part = cutPart(p.markdown, offset, limit);
   return {
-    kind: "fetch", url: safeUrl(p.url), finalUrl: safeUrl(p.finalUrl), status: p.status, type: p.type, via: p.via,
+    kind: "fetch", url: safeUrl(p.url), finalUrl: safeUrl(p.finalUrl), ...(p.status === undefined ? {} : { status: p.status }), type: p.type, via: p.via,
     chars: part.total, offset: part.start, length: part.end - part.start, ...(p.title ? { title: attribute(p.title, 300) } : {}),
   };
 }
@@ -235,7 +236,7 @@ function cardOf(p: WebPage, offset: number, limit: number): WebFetchCall {
 export function resultText(p: WebPage, offset: number, limit: number): string {
   const part = cutPart(p.markdown, offset, limit);
   if (part.total > 0 && offset >= part.total) return `No more: the page has ${part.total} characters (offset ${offset}).`;
-  const attrs = `url="${attribute(safeUrl(p.finalUrl), WEBTOOLS_LIMITS.urlMax)}" status="${p.status}" type="${attribute(p.type, 100)}" via="${p.via}" chars="${part.start}-${part.end} of ${part.total}"`;
+  const attrs = `url="${attribute(safeUrl(p.finalUrl), WEBTOOLS_LIMITS.urlMax)}"${p.status === undefined ? "" : ` status="${p.status}"`} type="${attribute(p.type, 100)}" via="${p.via}" chars="${part.start}-${part.end} of ${part.total}"`;
   const head: string[] = [];
   if (part.start === 0) {
     if (p.title) head.push(`Title: ${p.title}`);
@@ -246,7 +247,7 @@ export function resultText(p: WebPage, offset: number, limit: number): string {
   const tail: string[] = [];
   if (part.end < part.total) tail.push(`More: characters ${part.end}–${part.total} remain. Call web_fetch with the same url and offset=${part.end}.`);
   if (p.redirects.length) tail.push(`Redirected from ${attribute(safeUrl(p.redirects[0]!), 300)} to ${attribute(safeUrl(p.finalUrl), 300)}; use the final URL next time.`);
-  if (p.status >= 400) tail.push(`The server answered ${p.status}.`);
+  if (p.status !== undefined && p.status >= 400) tail.push(`The server answered ${p.status}.`);
   tail.push(...p.notes, DATA_LINE);
   return `<web-page ${attrs}>\n${inside}\n</web-page>\n${tail.join("\n")}`;
 }

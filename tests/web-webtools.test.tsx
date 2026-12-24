@@ -55,6 +55,12 @@ describe("web tools (page)", () => {
     // a failed search: said, no list
     await act(async () => { page.fns.get("toolCard:55")!(document.createElement("div"), { name: "web_search", webtools: { kind: "search", query: "x", results: [], error: true } }, body); });
     await waitFor(() => expect(body.querySelector(".wt-search-line")!.textContent).toBe(`${tt("wt.card.search", { query: "x" })} · ${tt("wt.card.searchFailed")}`));
+    // (Stage 13.3k) a web_fetch call: the status it has (a record of before too), none when it is not known
+    for (const [status, said] of [[200, " · 200"], [undefined, ""]] as const) {
+      const webtools = { kind: "fetch", url: "https://zod.dev/api", ...(status ? { status } : {}), type: "text/html", via: "render", chars: 900, offset: 0, length: 900 };
+      await act(async () => { page.fns.get("toolCard:55")!(document.createElement("div"), { name: "web_fetch", webtools }, body); });
+      await waitFor(() => expect(body.querySelector(".wt-call")?.textContent).toBe(`zod.dev/api${said} · ${tt("wt.card.whole", { total: "900" })} · ${tt("wt.card.via.render")}`));
+    }
     // another tool: the host goes
     await act(async () => { page.fns.get("toolCard:55")!(document.createElement("div"), { name: "bash" }, body); });
     expect(body.querySelector(".wt-call-host")).toBeNull();
