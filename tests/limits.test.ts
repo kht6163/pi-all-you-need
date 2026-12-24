@@ -172,6 +172,17 @@ describe("LimitGate", () => {
     expect(rb.stopReason).toBe("stop");
   });
 
+  test("Gemini's per-minute quota waits and is sent again, though pi-ai alone would not retry its text (Stage 13.1l)", async () => {
+    const error = gemini429(GEMINI_MINUTE);
+    expect(isRetryableAssistantError({ role: "assistant", stopReason: "error", errorMessage: error, content: [] } as any)).toBe(false);
+    const g = setup([{ error }, { text: "after" }]);
+    const a = await run(g.models);
+    expect(a.stopReason).toBe("deferred");
+    g.clock.add(60_000);
+    expect((await g.models.fetchDeferred(MODEL, a.deferred, {})).stopReason).toBe("stop");
+    expect(g.inner.calls.length).toBe(2);
+  });
+
   test("a weekly window, a reset beyond the longest wait, billing and a sign-in fail at once, with the reset time", async () => {
     const week = setup([{ error: "429", status: 429, headers: { "anthropic-ratelimit-unified-7d-status": "rejected", "anthropic-ratelimit-unified-7d-reset": String(now0 / 1000 + 3 * 86400) } }]);
     const w = await run(week.models);
@@ -382,6 +393,9 @@ const real = (message: string, status: number | undefined, headers: Record<strin
   classify({ provider, message, now: now0, ...(status === undefined ? {} : { facts: responseFacts(status, new Headers(headers)) }) }) as any;
 const iso = (ms: number) => new Date(now0 + ms).toISOString().replace(/\.000Z$/, "Z");
 const epoch = (ms: number) => String((now0 + ms) / 1000);
+/** Gemini's 429 in full, its quota's metric line in it (Stage 13.1l). */
+const gemini429 = (quotaId: string, limit = 10) => JSON.stringify({ error: { code: 429, message: `You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: ${limit}, model: gemini-2.5-flash\nPlease retry in 34.074824224s.`, status: "RESOURCE_EXHAUSTED", details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaMetric: "generativelanguage.googleapis.com/generate_content_free_tier_requests", quotaId, quotaValue: String(limit) }] }, { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "34s" }] } });
+const GEMINI_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier";
 const ANTHROPIC_429 = `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed the rate limit for your organization (x) of 50 requests per minute. For details, refer to: https://docs.claude.com/en/api/rate-limits."},"request_id":"req_011CTest"}`;
 
 describe("real shapes (Anthropic, OpenAI, Codex)", () => {
@@ -443,6 +457,12 @@ describe("real shapes (Anthropic, OpenAI, Codex)", () => {
     // OpenAI's insufficient_quota (pi-ai keeps the message, not the code) is billing; Google's per-minute quota in the same words, with a retry time, waits
     expect(real("429 You exceeded your current quota, please check your plan and billing details. For more information on this error, read the docs: https://platform.openai.com/docs/guides/error-codes/api-errors.", 429)).toEqual({ type: "other", why: "billing" });
     expect(real('{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 53.016342224s.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"53s"}]}}', undefined, {}, "google")).toMatchObject({ type: "limit", resetAt: now0 + 53_000 });
+    // (Stage 13.1l) the same with its metric line ("Quota exceeded for metric: …"): the minute's waits; the day's, a quota of zero and one with no time do not
+    expect(real(gemini429(GEMINI_MINUTE), undefined, {}, "google")).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 34_000 });
+    expect(real(gemini429(GEMINI_MINUTE.replace("Minute", "Day")), undefined, {}, "google")).toEqual({ type: "other", why: "billing" });
+    expect(real(gemini429(GEMINI_MINUTE, 0), undefined, {}, "google")).toEqual({ type: "other", why: "billing" });
+    expect(real("429 Quota exceeded for metric: generativelanguage.googleapis.com/x, limit: 10", 429, {}, "google")).toEqual({ type: "other", why: "billing" });
+    expect(real("429 insufficient_quota: please try again in 20s", 429)).toEqual({ type: "other", why: "billing" });
   });
 
   test("Codex: usage_limit_reached with resets_in_seconds / resets_at, pi-ai's wording, and the x-codex-* windows", () => {

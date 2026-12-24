@@ -572,6 +572,12 @@ export function classify(input: LimitInput): Classified {
         billingMessage = billingMessage.replace(/insufficient balance for extra usage\.?/gi, "");
     }
 
+    // Gemini's per-minute 429 names its quota ("Quota exceeded for metric: …, limit: 10, model: …") and says when to retry:
+    // a wait, not money. A quota of days, or one of zero (the plan has none of this model), stays as it is.
+    if (!LONG_WINDOW.test(message) && !/\blimit: 0(?![\d.])/i.test(message) && fromText(message, now) !== undefined) {
+        billingMessage = billingMessage.replace(/quota exceeded for metric:/gi, "");
+    }
+
     if (BILLING.test(billingMessage) || status === 402) {
         return { type: "other", why: "billing" };
     }
