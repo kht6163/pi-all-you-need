@@ -7,6 +7,7 @@
 // server, no agent; notify off: no courier).
 // Run: bun run t tests/background-heavy.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as BGS from "../src/background.ts";
 import * as FBG from "../src/features/background.ts";
@@ -146,6 +147,54 @@ describe("heavy tasks: on a project runner", () => {
     expect(st(t, "7", b.id).status).toBe("quiet"); // (its own clock, once it ran: 2 s of nothing past its 400 ms)
     expect(B.bgOutcome({ status: "starting", code: null, waiting: true })).toBe("waiting for a heavy slot");
   }, 30000);
+});
+
+describe("(Stage 13.1k) a stop while the spawn is on its way", () => {
+  /** A task whose backend answers its spawn when the test says so; what was told, the process the spawn answers. */
+  const starting = async (name: string, sid: string, o: { heavy?: boolean } = {}) => {
+    const came = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+    const told: string[] = [];
+    let proc: any;
+    const backend = { spawn: async (...a: any[]) => { came.resolve(); await go.promise; proc = await (R.runner as any).spawn(...a); return proc; } };
+    const t: any = new (class extends (FBG as any).BackgroundTasks {
+      protected async place(cid: string) { return { sid: String(Number(cid)), cwd: R.ws, backend }; }
+      tellSoon(s: string) { told.push(s); }
+    })({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true }, log: () => {}, dataDir: join(tmp, name), agent: () => { throw new Error("no agent here"); } });
+    t.quietMinutes = 0;
+    const started = t.start(sid, "echo on; sleep 30", true, undefined, o.heavy);
+    await came.promise;
+    const id: string = t.of(sid)[0].id;
+    expect(t.find(sid, id).status).toBe("starting");
+    /** The spawn answers: its start's record, once its process is gone. */
+    const answer = async () => { go.resolve(); const r = await started; await proc.exited; return r; };
+    return { t, id, told, answer };
+  };
+
+  test("the tool's stop, a person's and the session's: its process killed as the spawn answers, the record stopped, told as a running one's stop", async () => {
+    for (const [name, stop, by, told] of [
+      ["spawn-agent", (t: any, id: string) => t.stop("7", id), undefined, []],
+      ["spawn-person", (t: any, id: string) => t.stop("7", id, "person"), "person", ["7"]],
+      ["spawn-session", (t: any) => t.stopSession("7"), undefined, []],
+    ] as const) {
+      const s = await starting(name, "7", { heavy: true });
+      const stopped = stop(s.t, s.id);
+      const r = await s.answer();
+      const got = await stopped;
+      expect([name, name === "spawn-session" ? got : got.status]).toEqual([name, name === "spawn-session" ? 1 : "stopped"]);
+      expect([name, r.status, r.by, r.told, s.told, s.t.heavyCounts().running]).toEqual([name, "stopped", by, !told.length, [...told], 0]);
+      await s.t.close();
+    }
+  }, 40000);
+
+  test("a deleted session's: its process killed, no record and no log left, nothing told", async () => {
+    const s = await starting("spawn-drop", "7");
+    const dropped = s.t.dropSession("7");
+    await s.answer();
+    await dropped;
+    expect([s.t.of("7"), s.t.running(), s.told]).toEqual([[], [], []]);
+    expect(readdirSync(join(tmp, "spawn-drop", "background", "logs"))).toEqual([]);
+    await s.t.close();
+  }, 40000);
 });
 
 describe("(Stage 11.2b, D566) tasks a restart cut off: told once after it", () => {

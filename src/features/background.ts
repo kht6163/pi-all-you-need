@@ -139,6 +139,12 @@ export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, 
 /** (Stage 12.3m) A task's process as spawnTask holds it: an SSH host's says when its output cannot be seen (blind). */
 type BgProc = LongProc & { blind?(): boolean };
 
+/**
+ * (Stage 13.1k) A task whose spawn has not answered yet: a stop meanwhile leaves its reason here (Live's), and its
+ * process is killed as the spawn answers. `done`: it ended, or it runs with no stop asked.
+ */
+type Spawning = Pick<Live, "rec" | "reason" | "by" | "tell" | "done">;
+
 export type BackgroundDeps = {
   projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
   extensions: Pick<ExtensionSettings, "isEnabled">; log: Log; dataDir: string; agent: () => Agent;
@@ -153,6 +159,7 @@ export type BackgroundDeps = {
 export class BackgroundTasks {
   private recs: BgRecord[] = [];
   private live = new Map<string, Live>();
+  private spawning = new Map<string, Spawning>();
   private seq = 0;
   private closing = false;
   /** (Stage 12.3m, D629) the SSH projects whose tasks the last server run left running: their hosts connected by resume(). */
@@ -401,6 +408,9 @@ export class BackgroundTasks {
     this.save();
     this.changed(sid);
     let proc: BgProc;
+    let ended!: () => void;
+    const pre: Spawning = { rec, done: new Promise<void>((r) => { ended = r; }) };
+    this.spawning.set(rec.id, pre);
     try {
       if (this.closing) throw new Error("the server is stopping");
       if (!b.spawn) throw new Error("this project cannot run background tasks");
@@ -408,15 +418,20 @@ export class BackgroundTasks {
       await this.deps.track?.open(`bg:${rec.id}`, sid, "background", command);
       proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(Object.keys(env).length ? { env } : {}) });
     } catch (e: any) {
+      this.spawning.delete(rec.id);
       void this.deps.track?.close(`bg:${rec.id}`);
-      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
+      // (Stage 13.1k) stopped meanwhile: stopped, and told as a running one's stop (finish)
+      if (pre.reason) Object.assign(rec, { status: "stopped" as BgStatus, ...(pre.by ? { by: pre.by } : {}), endedAt: Date.now(), told: !(rec.notify && (pre.by || pre.tell)) });
+      else Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
       this.save();
       this.changed(sid);
       this.deps.log(`session ${sid} background task ${rec.id} could not start`);
       this.freeSlot(rec.id);
       if (!rec.told) this.tellSoon(sid);
+      ended();
       return rec;
     }
+    this.spawning.delete(rec.id);
     proc.end(); // (stdin: nothing to read, as bash's /dev/null; a prompt never waits)
     const log = new OutputLog(join(this.logsDir, rec.id), rec.id, this.logBytes);
     let live!: Live;
@@ -431,8 +446,7 @@ export class BackgroundTasks {
       ...(lines ? { observe: (text: string) => lines!.push(text) } : {}),
       fail: (e: any) => { if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); } },
     });
-    let ended!: () => void;
-    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }), ...(lines ? { lines } : {}), ...(place.remote ? { remote: true as const } : {}) };
+    live = { ...pre, proc, out, win: { at: Date.now(), bytes: 0 }, ...(lines ? { lines } : {}), ...(place.remote ? { remote: true as const } : {}) };
     // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (its whole process group)
     if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
       if (live.reason) return;
@@ -454,6 +468,8 @@ export class BackgroundTasks {
       ended();
     });
     this.changed(sid);
+    // (Stage 13.1k) stopped (or its session deleted) while the spawn was on its way
+    if (pre.reason) { const soft = pre.reason === "session" ? undefined : interruptOf(rec); proc.kill(soft); await Promise.race([live.done, Bun.sleep(5000 + (soft?.graceMs ?? 0))]); }
     return rec;
   }
   private async pump(live: Live, stream: ReadableStream<Uint8Array>): Promise<void> {
@@ -486,6 +502,8 @@ export class BackgroundTasks {
     live.lines?.end();
     this.live.delete(live.rec.id);
     const r = live.rec;
+    // (Stage 13.1k: its log too, when the delete did not wait for a slow spawn)
+    if (live.reason === "session" && !this.recs.includes(r)) rmSync(join(this.logsDir, r.id), { recursive: true, force: true });
     if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
     const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
     // (Stage 4.9l, D256) a person's stop of a notify task is told too: the agent may wait for it; its own stop is not
@@ -630,6 +648,12 @@ export class BackgroundTasks {
       await Promise.race([l.done, Bun.sleep(5000 + (soft?.graceMs ?? 0))]);
       this.deps.log(`session ${sid} background task ${id} stopped`);
     }
+    // (Stage 13.1k) its spawn has not answered: killed as it does (spawnTask)
+    const pre = this.spawning.get(id);
+    if (pre) {
+      if (!pre.reason) { pre.reason = "stopped"; if (by === "person") pre.by = "person"; if (o.tell) pre.tell = true; }
+      await Promise.race([pre.done, Bun.sleep(5000 + (interruptOf(r)?.graceMs ?? 0))]);
+    }
     return r;
   }
   /**
@@ -642,23 +666,27 @@ export class BackgroundTasks {
    */
   async stopSession(sid: string): Promise<number> {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid && !l.reason);
+    // (Stage 13.1k) those whose spawn has not answered: killed as it does (spawnTask)
+    const pre = [...this.spawning.values()].filter((l) => l.rec.sid === sid && !l.reason);
     const hush = () => { let n = 0; for (const r of this.untold(sid)) if (!r.tellId) { r.told = true; n++; } if (n) this.save(); };
     hush();
     // (Stage 10.9g, D542) its heavy tasks that wait for a slot end too, nothing told
     const waiting = this.queue.filter((q) => q.rec.sid === sid).map((q) => q.rec);
     for (const r of waiting) this.endWaiting(r, "stopped");
-    if (!ls.length) return waiting.length;
+    if (!ls.length && !pre.length) return waiting.length;
     let grace = 0;
+    for (const l of pre) { l.reason = "stopped"; grace = Math.max(grace, interruptOf(l.rec)?.graceMs ?? 0); }
     for (const l of ls) {
       l.reason = "stopped";
       const soft = interruptOf(l.rec);
       grace = Math.max(grace, soft?.graceMs ?? 0);
       l.proc.kill(soft);
     }
-    await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000 + grace)]);
+    await Promise.race([Promise.all([...ls, ...pre].map((l) => l.done)), Bun.sleep(5000 + grace)]);
     hush(); // (one that was already ending for its output or its quiet limit as the stop came)
-    this.deps.log(`session ${sid}: ${ls.length + waiting.length} background task(s) stopped with the session's work`);
-    return ls.length + waiting.length;
+    const n = ls.length + pre.length + waiting.length;
+    this.deps.log(`session ${sid}: ${n} background task(s) stopped with the session's work`);
+    return n;
   }
   /**
    * (Stage 9.5i) Whole lines it printed since the agent last read, at most `max` bytes from the cursor on (OutputLog
@@ -710,7 +738,9 @@ export class BackgroundTasks {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid);
     this.queue = this.queue.filter((q) => q.rec.sid !== sid); // (Stage 10.9g: its waiting heavy tasks go with it)
     for (const l of ls) { l.reason = "session"; l.proc.kill(); }
-    await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000)]);
+    const pre = [...this.spawning.values()].filter((l) => l.rec.sid === sid); // (Stage 13.1k: killed as their spawn answers)
+    for (const l of pre) l.reason = "session";
+    await Promise.race([Promise.all([...ls, ...pre].map((l) => l.done)), Bun.sleep(5000)]);
     const had = this.recs.some((r) => r.sid === sid);
     for (const r of this.recs.filter((x) => x.sid === sid)) this.drop(r);
     if (had) { this.save(); this.changed(sid); }
