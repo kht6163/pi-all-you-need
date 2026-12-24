@@ -6,6 +6,7 @@
 // (that request waits while the server is stopped). The server goes on (SIGCONT): the new stream brings the state, its
 // own first ping sets the server's period back, and a message another client sends is drawn. Before 6.0f no stream was
 // opened while the server was stopped. The page's EventSource is wrapped to see what it opens (restored after).
+// Stage 13.2g: an answer that is not a stream ends an EventSource for good in Chrome; the page makes the stream again.
 import { expect } from "bun:test";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
 
@@ -45,6 +46,31 @@ export default [
       } finally {
         if (stopped) process.kill(fragSrv.pid, "SIGCONT");
         await page.eval(`(() => { if (window.__e2eSwES) window.EventSource = window.__e2eSwES; })()`);
+      }
+    },
+  },
+  {
+    name: "stream-watch (Stage 13.2g): a session's stream answered with an HTTP error (Chrome gives it up) is opened again by the page and draws",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await freshSession(ctx);
+      await submit(page, "before the error");
+      await page.until(answered("before the error"), "the first answer", 15000);
+      await freshSession(ctx);
+      // back to the first session: its first stream goes to a path that answers 404
+      await page.eval(`(() => { window.__e2eSwMade = []; const ES = window.EventSource; window.__e2eSwES = ES;
+        window.EventSource = class extends ES { constructor(url, o) { const miss = /^\\/api\\/sessions\\/\\d+\\/events/.test(url) && !window.__e2eSwMade.length; super(miss ? "/api/e2e-no-stream" : url, o); if (miss || window.__e2eSwMade.length) window.__e2eSwMade.push(this); } }; })()`);
+      try {
+        await page.eval(`location.hash = "#${a}"`);
+        await page.until(`__piayn.current === "${a}" && window.__e2eSwMade.length > 1 && window.__e2eSwMade[0].readyState === 2 && __piayn.events !== window.__e2eSwMade[0] && !!__piayn.events && __piayn.events.readyState === 1`, "the session's stream opened again", 15000);
+        await submit(page, "after the error");
+        await page.until(answered("after the error"), "the answer drawn", 15000);
+        // the refused stream: the browser's network log entry, not the app's error
+        const mine = page.errors.splice(0);
+        expect(mine.filter((e) => !/^log \(network\): Failed to load resource: the server responded with a status of 404 \(Not Found\) \S+\/api\/e2e-no-stream$/.test(e))).toEqual([]);
+      } finally {
+        await page.eval(`(() => { window.EventSource = window.__e2eSwES; })()`);
       }
     },
   },

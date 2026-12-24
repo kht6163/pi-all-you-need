@@ -37,7 +37,7 @@
 // handler gets the event (this: the source); one that throws stops no other (thrown again in a microtask, as a
 // listener's error is); the same function twice for one event runs once (as addEventListener).
 
-import { STREAM_PARK_MS, auxStreamRegistry } from "./aux-streams";
+import { STREAM_BACKOFF, STREAM_PARK_MS, auxStreamRegistry } from "./aux-streams";
 import { streamWatcher } from "./stream-watch";
 const STREAMS = ["session", "list"];
 const CLOSED = 2; // EventSource.CLOSED
@@ -82,7 +82,29 @@ export function sseHub(env: any) {
   // ---- the two page streams and their watches
   let session: any = null, list: any = null;
   let erred = false; // (any page stream's, so a stream made again after it still counts)
-  const opened = () => { if (erred) { erred = false; env.reconnected?.(); } };
+  const opened = () => { step = 0; if (erred) { erred = false; env.reconnected?.(); } };
+  // (Stage 13.2g) An answer that is not a stream (a proxy's 502 while the server restarts) ends an EventSource for good:
+  // no retry by the browser. The page's stream is then made again after the next wait (STREAM_BACKOFF), or at once when
+  // the tab shows or is online again; never while the tab is hidden or the login form shows. A 404 too: some proxies
+  // answer so while the server is away, and a deleted session's tab must not lose it by their word.
+  let dead: any = null; // the page's stream the browser gave up on
+  let step = 0, againTimer: any = null;
+  function failed(source: any): void {
+    erred = true;
+    if (source.readyState !== CLOSED || (source !== session && source !== list)) return;
+    dead = source;
+    if (againTimer != null) env.clear(againTimer);
+    againTimer = env.later(again, STREAM_BACKOFF[Math.min(step++, STREAM_BACKOFF.length - 1)]);
+  }
+  function again(): void {
+    if (!dead || env.hidden() || env.appHidden()) return; // (kept: the tab's show asks again)
+    if (againTimer != null) env.clear(againTimer);
+    againTimer = null;
+    const source = dead, id = env.current();
+    dead = null;
+    if (source === session) { if (id) openSession(id); }
+    else if (source === list) syncList();
+  }
   const watches: any = {};
   function watch(source: any, stream: string): void {
     watches[stream]?.w.stop();
@@ -120,7 +142,7 @@ export function sseHub(env: any) {
     s.onmessage = (ev: any) => { const st = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (st) env.state(st); };
     attach(s, "session");
     syncList(); // (closes the list's own feed: this stream carries its events)
-    s.onerror = () => { erred = true; env.down(); return env.authCheck(); };
+    s.onerror = () => { failed(s); env.down(); return env.authCheck(); };
     s.onopen = opened;
     watch(s, "session");
   }
@@ -135,7 +157,7 @@ export function sseHub(env: any) {
     const l = env.open("/api/sessions/events");
     list = l;
     attach(l, "list");
-    l.onerror = () => { erred = true; return env.authCheck(); };
+    l.onerror = () => { failed(l); return env.authCheck(); };
     l.onopen = opened;
     watch(l, "list");
   }
@@ -184,10 +206,10 @@ export function sseHub(env: any) {
     sessionOpened(): void { parked = null; if (env.hidden()) startPark(); },
     /** A page's close (sessionClose): a rest ends. */
     sessionClosed(): void { parked = null; },
-    /** document's visibilitychange: the rest, the watches, the aux streams. */
-    visibility(): void { parkVisibility(); back(); aux.auxVisibility(); },
+    /** document's visibilitychange: the rest, the watches, a stream the browser gave up on, the aux streams. */
+    visibility(): void { parkVisibility(); back(); again(); aux.auxVisibility(); },
     /** window's online. */
-    online(): void { back(); aux.auxWake(); },
+    online(): void { back(); again(); aux.auxWake(); },
     aux,
   };
 }

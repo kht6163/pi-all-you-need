@@ -14,6 +14,8 @@ const CALLBACKS = ["open", "down", "closed"];
 const CLOSED = 2; // EventSource.CLOSED: the browser will not retry
 /** How long a hidden tab keeps a stream open: the aux streams' parkMs, and the open session's own (Stage 5.7f2, D304). */
 export const STREAM_PARK_MS = 60000;
+/** The waits before a stream the browser gave up on is made again, the last one kept: the aux streams' and the page's two. */
+export const STREAM_BACKOFF = [1000, 2000, 4000, 8000, 16000, 30000];
 /**
  * The aux stream registry. Pure: `env` injects the browser.
  *   env = { open(url) -> source (an EventSource: addEventListener, onmessage, onerror, close(), readyState),
@@ -44,7 +46,7 @@ export const STREAM_PARK_MS = 60000;
  */
 export function auxStreamRegistry(env: any) {
   const max = env.max ?? 2, parkMs = env.parkMs ?? STREAM_PARK_MS;
-  const backoff = env.backoff ?? [1000, 2000, 4000, 8000, 16000, 30000];
+  const backoff = env.backoff ?? STREAM_BACKOFF;
   const report = env.report || ((what: any, err: any) => console.error(what, err));
   const kinds = new Map(); // kind -> spec
   const live: any = []; // records in opening order: { h, spec, source, seq, timer, step, down }

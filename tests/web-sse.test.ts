@@ -191,6 +191,65 @@ describe("the open session's stream and the list's feed", () => {
     expect(h.p.back).toBe(2);
   });
 
+  test("(Stage 13.2g) an answer that is not a stream (a proxy's 502) ends it for the browser: made again after waits that grow; at once when shown or online; never hidden, signed out, or no longer the page's", () => {
+    const refuse = (s: Src) => { s.readyState = 2; s.onerror!(); };
+    for (const kind of ["session", "list"] as const) {
+      const h = page({ resume: () => ({ query: "have=c", take: (m: unknown) => m }) });
+      const url = kind === "session" ? "/api/sessions/7/events?have=c" : "/api/sessions/events";
+      const begin = () => (kind === "session" ? h.openSession("7") : h.hub.syncList());
+      const n = () => h.p.sources.length, last = () => h.p.sources.at(-1)!;
+      begin();
+      last().onerror!(); // (the browser retries by itself: not ours)
+      h.tick(900);
+      expect([kind, n()]).toEqual([kind, 1]);
+      // the server away a long time: one request a wait, up to 30 s apart
+      for (const ms of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+        const before = n();
+        refuse(last());
+        h.tick(ms - 1);
+        expect([kind, ms, n()]).toEqual([kind, ms, before]);
+        h.tick(1);
+        expect([kind, ms, n(), last().url, h.hub[kind] === (last() as any)]).toEqual([kind, ms, before + 1, url, true]);
+      }
+      // open again: the waits start over
+      last().fire("open");
+      expect(h.p.back).toBe(1);
+      let before = n();
+      refuse(last());
+      h.tick(1000);
+      expect([kind, n()]).toEqual([kind, before + 1]);
+      // hidden: no request however long; shown: at once, once
+      before = n();
+      refuse(last());
+      h.p.hidden = true; // (less than the minute after which the session's stream rests)
+      h.tick(50_000);
+      expect([kind, "hidden", n()]).toEqual([kind, "hidden", before]);
+      h.vis(false);
+      expect([kind, "shown", n()]).toEqual([kind, "shown", before + 1]);
+      // online again: at once, and its wait asks no second time
+      refuse(last());
+      h.hub.online();
+      h.tick(9000);
+      expect([kind, "online", n()]).toEqual([kind, "online", before + 2]);
+      // the login form over the app: not
+      refuse(last());
+      h.p.appHidden = true;
+      h.tick(60_000);
+      h.vis(false);
+      expect([kind, "login", n()]).toEqual([kind, "login", before + 2]);
+    }
+    // another session opened, or it was closed, before the wait was up: nothing of the old one
+    for (const meanwhile of ["open", "close"]) {
+      const h = page();
+      h.openSession("7");
+      refuse(h.p.sources[0]!);
+      if (meanwhile === "open") h.openSession("8");
+      else { h.p.current = null; h.hub.closeSession(); h.hub.syncList(); }
+      h.tick(5000);
+      expect([meanwhile, h.p.sources.length]).toEqual([meanwhile, 2]);
+    }
+  });
+
   test("the list's feed: open while the app shows and no session stream is (a closed one still counts); once; again after it closed", () => {
     const h = page();
     h.p.appHidden = true;
