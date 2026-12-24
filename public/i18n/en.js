@@ -466,7 +466,7 @@
     "ask.count": "{count, plural, one {# question} other {# questions}}",
     "ask.auto": "Asked after a message a person did not send ({source}): it may hold words from outside.",
     "ask.pickAny": "Pick any, and add your own words if you like",
-    "ask.otherPlaceholder": "Or type your own answer",
+    "ask.otherPlaceholder": "Type your own answer or add to your picks",
     "ask.otherLabel": "Your own answer to {header}",
     "ask.send": "Send answer",
     "ask.decline": "Decline",

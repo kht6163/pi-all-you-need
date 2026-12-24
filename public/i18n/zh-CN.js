@@ -466,7 +466,7 @@
     "ask.count": "{count} 个问题",
     "ask.auto": "这个问题出现在一条不是人发送的消息（{source}）之后，其中可能含有外部文字。",
     "ask.pickAny": "可多选，也可以补充自己的话",
-    "ask.otherPlaceholder": "或输入你自己的答案",
+    "ask.otherPlaceholder": "输入自己的答案或补充",
     "ask.otherLabel": "你对 {header} 的回答",
     "ask.send": "发送答案",
     "ask.decline": "拒绝",

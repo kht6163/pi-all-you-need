@@ -488,7 +488,7 @@
     "ask.count": "질문 {count}개",
     "ask.auto": "사람이 보내지 않은 메시지({source}) 뒤에 나온 질문이에요. 바깥 글이 담겼을 수 있어요.",
     "ask.pickAny": "여러 개를 고를 수 있고, 직접 쓴 말을 더할 수 있어요",
-    "ask.otherPlaceholder": "또는 직접 답을 쓰세요",
+    "ask.otherPlaceholder": "직접 답을 쓰거나 덧붙이세요",
     "ask.otherLabel": "{header}에 대한 직접 쓴 답",
     "ask.send": "답 보내기",
     "ask.decline": "거절",

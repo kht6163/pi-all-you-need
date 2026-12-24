@@ -465,7 +465,7 @@
     "ask.count": "{count} 件の質問",
     "ask.auto": "人が送っていないメッセージ（{source}）の後に出た質問です。外部の文章が含まれている可能性があります。",
     "ask.pickAny": "いくつでも選べます。自分の言葉も加えられます",
-    "ask.otherPlaceholder": "または自分で答えを入力",
+    "ask.otherPlaceholder": "自分の答えや補足を入力",
     "ask.otherLabel": "{header} への自分の答え",
     "ask.send": "答えを送る",
     "ask.decline": "断る",
