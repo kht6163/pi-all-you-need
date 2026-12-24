@@ -162,7 +162,8 @@ export class BackgroundTasks {
   private live = new Map<string, Live>();
   private spawning = new Map<string, Spawning>();
   private seq = 0;
-  private closing = false;
+  /** The server stops (close): no more messages now, they go after the restart (features/antigravity.ts reads it too). */
+  closing = false;
   /** (Stage 12.3m, D629) the SSH projects whose tasks the last server run left running: their hosts connected by resume(). */
   private lostOn: string[] = [];
   limit = DEFAULT_BG_LIMIT;

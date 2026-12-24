@@ -7,9 +7,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import * as A from "../src/agent.ts";
+import { refuse } from "../src/refusal.ts";
 import { callTimeoutMs, clock, progressPrint, stallStep, waitingOn, type StallItem } from "../src/stall.ts";
 import { stalledText } from "../src/subagents.ts";
-import { teamStalledText } from "../src/teams.ts";
+import { TeamDoc, teamStalledText } from "../src/teams.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
@@ -79,8 +83,10 @@ describe("the pure core", () => {
     expect(stallStep({}, [item({ stored, print: "x", askedAt: 70 * MIN })], 90 * MIN, SOFT).marks).toEqual([]);
     // the next look's print change is progress, as ever
     expect(stallStep(t.seen, [item({ stored, print: "y" })], 91 * MIN, SOFT).marks).toEqual([]);
-    // a mark not told yet (none stored), or from the future, starts from now
-    expect(stallStep({}, [item({ stored: { since: 5 * MIN, print: "p" } })], 90 * MIN, SOFT).marks).toEqual([]);
+    // (Stage 13.2c) a mark not told yet (its message did not go, or a crash hid that it did): the same spell, told now
+    const u = stallStep({}, [item({ stored: { since: 5 * MIN, print: "p" } })], 90 * MIN, SOFT);
+    expect([u.tell.map((t) => t.since), u.marks]).toEqual([[5 * MIN], [{ key: "7", since: 5 * MIN }]]);
+    // one from the future starts from now
     expect(stallStep({}, [item({ stored: { ...stored, since: 95 * MIN } })], 90 * MIN, SOFT).marks).toEqual([]);
   });
 
@@ -103,9 +109,59 @@ describe("the pure core", () => {
   });
 });
 
+cleanEnv();
+const tmp = tmpHome("piayn-stall-");
+
+// (Stage 13.2c) in-process: the lead's session takes no message as its member stalls
+describe("a team member's stall a send gate holds", () => {
+  test("not marked told until it went; the next look sends it, once (a crash before the mark too); one over meanwhile does not go", async () => {
+    const dir = join(tmp, "inproc");
+    mkdirSync(dir, { recursive: true });
+    const agent: any = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, teams: true, extensions: { isEnabled: (id: string) => id === "teams" } });
+    const work = gate(dir, "stall-work");
+    let shut = true, lead: any;
+    const never = Promise.withResolvers<void>();
+    const off = A.registerSendGate((cid: string) => (shut && lead && cid === String(lead.id) ? refuse(A.SendRefused, "spend_daily_limit", "the day's limit", { status: 409, extra: { until: never.promise } }) : undefined));
+    try {
+      agent.harness.resume();
+      const conv: any = await A.createSession(agent, { id: "p1", path: dir });
+      const { id } = await A.sendMessage(conv, `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "mate", message: "hi" })}`) as any;
+      await (await agent.harness.submission(Number(id), A.context)).wait(A.context);
+      const rec = async () => ((await agent.harness.snapshot(TeamDoc, conv.id, A.context)) as any).members.mate;
+      const mate = String((await rec()).sessionId);
+      const items = async () => (await summarizedState(conv)).items as any[];
+      await poll("its answer at the lead", async () => (await items()).some((x) => x.type === "team-message" && x.note === "answer"));
+      await A.sendMessage(await agent.harness.conversation(Number(mate), A.context), work.hold);
+      const live = () => agent.harness.snapshot(LiveDoc, Number(mate), A.context) as Promise<any>;
+      await poll("the member at work", async () => (await live())?.generation?.message);
+      let print = "";
+      await poll("its answer waits", async () => { const p = progressPrint(await live()); const same = p === print; print = p; return same; }, { every: 100 });
+      const since = Date.now();
+      const news = (o: { since?: number; print?: string } = {}) => [{ name: "mate", sessionId: mate, quiet: 31 * MIN, on: "its model", mark: { since: o.since ?? since, told: true as const, print: o.print ?? print } }];
+      const stalls = async () => (await items()).filter((x) => x.type === "team-message" && x.note === "stalled").length;
+      lead = conv;
+      expect(await agent.tellTeamStalled(String(conv.id), news())).toEqual([]);
+      expect([(await rec()).stall, await stalls()]).toEqual([{ since, print }, 0]);
+      // the gate opens: the next look's goes; told: not again
+      shut = false;
+      expect(await agent.tellTeamStalled(String(conv.id), news())).toEqual(["mate"]);
+      expect([(await rec()).stall, await stalls()]).toEqual([{ since, told: true, print }, 1]);
+      expect(await agent.tellTeamStalled(String(conv.id), news())).toEqual([]);
+      // a crash between the send and the mark: sent again under the same id, there once
+      await conv.commit(async (tx: any) => { delete (await tx.doc(TeamDoc, conv.id)).members.mate.stall.told; }, A.context);
+      expect(await agent.tellTeamStalled(String(conv.id), news())).toEqual(["mate"]);
+      expect([(await rec()).stall.told, await stalls()]).toEqual([true, 1]);
+      // progress since the look, then its work stopped: neither is told
+      expect(await agent.tellTeamStalled(String(conv.id), news({ since: since + 1, print: "older" }))).toEqual([]);
+      await A.stopSession(await agent.harness.conversation(Number(mate), A.context));
+      await poll("the member stopped", async () => (await live())?.run === undefined);
+      expect(await agent.tellTeamStalled(String(conv.id), news({ since: since + 2 }))).toEqual([]);
+      expect(await stalls()).toBe(1);
+    } finally { off(); work.open(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 60_000);
+});
+
 describe("over HTTP (stub server)", () => {
-  cleanEnv();
-  const tmp = tmpHome("piayn-stall-");
   const fakeHome = join(tmp, "fake-home");
   mkdirSync(fakeHome, { recursive: true });
   // a child at work counts as stalled after STALLED ms (Stage 7.8c: 1 s, was 1.5 s; Stage 10.6ay: 600 ms — still many

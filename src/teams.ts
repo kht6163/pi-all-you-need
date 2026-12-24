@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, type JsonObject, type NextTaskState } from "@earendil-works/pi-durable";
-import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { answerText, BACKGROUND, parkUntilEnded, SendStale, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
@@ -40,7 +40,7 @@ import { charCount, clipEnds, errLine, maskClip } from "./mask.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
-import { clock, span, type StallMark } from "./stall.ts";
+import { clock, progressPrint, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 import { heldCount } from "./held.ts";
 import { sameFileHook, sameFileTracker } from "./team-same-file.ts";
@@ -291,7 +291,7 @@ export type TeamDeps = {
    * when the session is gone. Throws a refusal (queue_full, shell_running, ...) with its code. `how.notify` (Stage 6.1p,
    * D343): the team reporter that follows it (src/durable-wait.ts notifyFor).
    */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; waitMs?: number; notify?: Notify }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; waitMs?: number; notify?: Notify; still?: (tx: any) => Promise<boolean> }) => Promise<string | undefined>;
   /** The switch: off, no section (the tool is uninstalled by agent.ts). */
   enabled: () => boolean;
   /** (Stage 9.5d, D450) The team-lead switch (TEAM_LEAD_EXTENSION): on, the team_lead section and the worker lines. Absent: off. */
@@ -894,36 +894,50 @@ export function createTeams(deps: TeamDeps) {
     return canLead(meta, alive(meta) ? deps.projectOf(meta) : "") ? LEAD_TEXT : undefined;
   };
   /**
-   * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each member's mark stored in
-   * one commit, then a team message from it (note "stalled") under "team:stall:<member>:<since>", which pi-durable takes
-   * once, so a restart between the two sends it once. A member
-   * that is gone, another session under that name, or a spell told already is left out. The names told.
+   * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each a team message from the
+   * member (note "stalled") under "team:stall:<member>:<since>", which pi-durable takes once; its mark is told only once
+   * that went (Stage 13.2c). Before the send the mark is stored without `told`, so a restart in between goes on with the
+   * same spell and id (stallStep). A send gate or a full queue is not waited for: the watch's next look tries again. A
+   * member that is gone, another session under that name, a spell told already, or one that is over as the message would
+   * go in (it stopped, made progress or got a message) is left out. The names told.
    */
   const tellStalled = async (leadId: string, news: readonly StallNews[], context: any): Promise<string[]> => {
     const conv: any = await deps.harness?.()?.conversation(Number(leadId), context).catch(() => undefined);
     if (!conv || !news.length) return [];
-    const marked: StallNews[] = await conv.commit(async (tx: any) => {
+    /** The member's record while this news of it is still to be told. */
+    const untold = async (tx: any, n: StallNews): Promise<TeamMember | undefined> => {
+      const rec = own((await tx.doc(TeamDoc, conv.id) as TeamState).members, n.name) as TeamMember | undefined;
+      return !rec || rec.deletedAt || rec.sessionId !== n.sessionId || (rec.stall?.told && rec.stall.since === n.mark.since) ? undefined : rec;
+    };
+    const due: StallNews[] = await conv.commit(async (tx: any) => {
       const meta = await tx.doc(deps.meta, conv.id);
       if (!meta.createdAt || meta.deletedAt) return [];
-      const state: TeamState = await tx.doc(TeamDoc, conv.id);
       const out: StallNews[] = [];
       for (const n of news) {
-        const rec = own(state.members, n.name) as TeamMember | undefined;
-        if (!rec || rec.deletedAt || rec.sessionId !== n.sessionId) continue;
-        if (rec.stall?.told && rec.stall.since === n.mark.since) continue;
-        rec.stall = { ...n.mark };
-        out.push({ ...n, mark: { ...n.mark } });
+        const rec = await untold(tx, n);
+        if (!rec) continue;
+        if (rec.stall?.since !== n.mark.since) rec.stall = { since: n.mark.since, ...(n.mark.print !== undefined ? { print: n.mark.print } : {}) };
+        out.push(n);
       }
       return out;
     }, context);
     const told: string[] = [];
-    for (const n of marked) {
+    for (const n of due) {
+      const still = async (tx: any) => {
+        const rec = await untold(tx, n);
+        return !!rec && (rec.askedAt ?? 0) <= n.mark.since && progressPrint(await tx.doc(LiveDoc, Number(n.sessionId))) === n.mark.print;
+      };
       try {
-        const sub = await deps.send(leadId, teamStalledText(n.name, n.sessionId, n.quiet, n.on, n.mark.since), `team:stall:${n.sessionId}:${n.mark.since}`, undefined, { kind: MESSAGE_ENTRY_KIND, data: { from: n.name, fromId: n.sessionId, to: LEAD, note: "stalled" } }, { whenBusy: "steer", waitMs: waitMs });
-        if (sub !== undefined) told.push(n.name);
-      } catch (e: any) { deps.log(`session ${leadId}: team member ${n.name}'s stall not told: ${errLine(e)}`); }
+        const sub = await deps.send(leadId, teamStalledText(n.name, n.sessionId, n.quiet, n.on, n.mark.since), `team:stall:${n.sessionId}:${n.mark.since}`, undefined, { kind: MESSAGE_ENTRY_KIND, data: { from: n.name, fromId: n.sessionId, to: LEAD, note: "stalled" } }, { whenBusy: "steer", waitMs: 0, still });
+        if (sub === undefined) continue;
+        await conv.commit(async (tx: any) => { const rec = await untold(tx, n); if (rec) rec.stall = { ...n.mark }; }, context);
+        told.push(n.name);
+      } catch (e: any) {
+        // (held or over: nothing to say, the next look sees)
+        if (!(e instanceof SendStale) && e?.code !== "queue_full" && !e?.until) deps.log(`session ${leadId}: team member ${n.name}'s stall not told: ${errLine(e)}`);
+      }
     }
-    if (marked.length) changed(leadId);
+    if (told.length) changed(leadId);
     return told;
   };
   /** (Stage 5.0h) The team reporter, in an extension of its own: always installed (not selected), so answers keep coming while the switch is off. */

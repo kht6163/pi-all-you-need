@@ -113,7 +113,8 @@ export function callTimeoutMs(entries: readonly any[] | undefined, callId: strin
 /** A time of day for a message to an agent: UTC, as the server's and people's zones differ (pi-pocket clock). */
 export const clock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
-/** What the watch stored of a stall it told (ChildRecord.stall, TeamMember.stall): the quiet spell's start and print. */
+/** What the watch stored of a stall (ChildRecord.stall, TeamMember.stall): the quiet spell's start and print; `told`: its
+ * news went (Stage 13.2c: a team member's is stored before the send without it, and told once the message went). */
 export type StallMark = { since: number; told?: true; print?: string };
 /** One session at work the watch looks at. */
 export type StallItem = {
@@ -145,7 +146,8 @@ export type StallTell = { key: string; since: number; quiet: number; mark: Stall
  * session seen for the first time (a restart: nothing seen yet) with a stored told mark continues that spell, whatever
  * its print now (Stage 5.6a, D291: a restart changes the print, the generation's attempt, without progress; progress
  * since then is its transcript's last activity or the last message, and the next look's print), so it is marked at once
- * and not told twice. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
+ * and not told twice; a mark not told yet (Stage 13.2c: its message did not go, or a crash hid that it did) continues it
+ * too, so it is told under the same `since`, the message's request id. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
  */
 export function stallStep(seen: StallSeen, items: readonly StallItem[], now: number, softMs: number): { seen: StallSeen; tell: StallTell[]; marks: { key: string; since: number }[] } {
   const next: StallSeen = {};
@@ -154,7 +156,7 @@ export function stallStep(seen: StallSeen, items: readonly StallItem[], now: num
     const prev = Object.hasOwn(seen, it.key) ? seen[it.key] : undefined;
     let at: number;
     if (prev) at = prev.print === it.print ? prev.at : now;
-    else at = it.stored?.told && it.stored.since <= now ? it.stored.since : now;
+    else at = it.stored && it.stored.since <= now ? it.stored.since : now;
     if (it.paused) { next[it.key] = { print: it.print, at: now }; continue; }
     next[it.key] = { print: it.print, at };
     const since = Math.max(it.lastAt ?? 0, at, it.askedAt ?? 0);

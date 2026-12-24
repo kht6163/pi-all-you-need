@@ -7,15 +7,18 @@
 // approved one (the run stopped, the agent told), and a restart (a run cut off goes on in the same conversation, one
 // message, no card). Tests run tests/fixtures/fake-agy only (tests/helpers/agy.ts).
 // Run: bun run t tests/antigravity.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGY_DESCRIPTION, AGY_GUIDE, AGY_TOOL, createAntigravityTool } from "../src/agy-tool.ts";
 import { agySpecHash, AGY_DEFAULTS } from "../src/agy.ts";
 import { parksCall } from "../src/codemode.ts";
-import { agyModeOf } from "../src/features/antigravity.ts";
+import * as A from "../src/agent.ts";
+import { agyModeOf, AntigravityService } from "../src/features/antigravity.ts";
 import { registerSecret } from "../src/mask.ts";
+import { refuse } from "../src/refusal.ts";
 import { agyEnv, fakeAgyDir, fakeAgyRuns } from "./helpers/agy.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, stateOf, stubTools, waitReply, type Client } from "./helpers/http.ts";
 import { maskingOn } from "./helpers/masking.ts";
@@ -35,6 +38,64 @@ describe("the tool and the mode check", () => {
     expect(AGY_DESCRIPTION).not.toMatch(/[\n]/);
     expect(["plan", "PLAN", "accept_edits", "accept-edits", "auto", "skip_permissions", "dangerously-skip-permissions", "weird"].map(agyModeOf)).toEqual(["plan", "plan", "accept-edits", "accept-edits", "auto", "skip-permissions", "skip-permissions", undefined]);
   });
+});
+
+// (Stage 13.2c) in-process: a session that takes no message when the server starts again
+describe("a restart's message a send gate holds", () => {
+  test("it waits however long the gate does, other sessions' go meanwhile; not told as the server stops: sent after the next start, once; a session deleted for good gets no sidecar back", async () => {
+    const dir = join(tmp, "inproc-lost");
+    mkdirSync(dir, { recursive: true });
+    const agent: any = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    const until = Promise.withResolvers<void>();
+    const shut = new Set<string>();
+    let asked = 0;
+    const off = A.registerSendGate((cid: string) => { if (!shut.has(cid)) return undefined; asked++; return refuse(A.SendRefused, "spend_daily_limit", "the day's limit", { status: 409, extra: { until: until.promise } }); });
+    const sleep = spyOn(Bun, "sleep").mockImplementation(() => new Promise<void>((r) => setImmediate(r))); // (each wait of the message is over at once)
+    try {
+      agent.harness.resume();
+      const make = () => { const tasks: any = { find: () => undefined, findKey: () => undefined, closing: false }; return { tasks, svc: new AntigravityService({ tasks, extensions: { isEnabled: () => true } as any, log() {}, dataDir: dir, agent: () => agent, env: {}, hostHome: dir, runDir: dir, pgids: join(dir, "pgids") }) }; };
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++) ids.push(String((await A.createSession(agent, { id: "p1", path: dir }) as any).id));
+      const [held, free, gone] = ids as [string, string, string];
+      const file = (sid: string) => join(dir, "antigravity", sid, `bglost${sid}.json`);
+      const lostOf = (sid: string) => JSON.parse(readFileSync(file(sid), "utf8")).lost;
+      const said = async (sid: string) => (await summarizedState(await agent.harness.conversation(Number(sid), A.context))).items.filter((x: any) => x.type === "user" && String(x.text).startsWith(`[background] Antigravity run bglost${sid} was cut off by a server restart`)).length;
+      for (const sid of ids) {
+        mkdirSync(join(dir, "antigravity", sid), { recursive: true });
+        writeFileSync(file(sid), JSON.stringify({ v: 1, id: `bglost${sid}`, sid, key: `k${sid}`, taskFile: "t.md", folder: "", mode: "plan", model: "", effort: "", agent: "", specHash: "x", createdAt: Date.now(), taskChars: 1, lost: { at: Date.now() } }));
+      }
+      shut.add(held); shut.add(gone);
+      let { tasks, svc } = make();
+      void svc.resumeLost();
+      await poll("the free session told, the held ones asked again and again", () => asked, { ok: (n: number) => n > 80, ms: 20_000 });
+      expect([lostOf(held).told, lostOf(gone).told, await said(held)]).toEqual([undefined, undefined, 0]);
+      await poll("the free session told", () => lostOf(free).told);
+      expect(await said(free)).toBe(1);
+      // deleted for good while its message waits
+      await A.deleteSession(await agent.harness.conversation(Number(gone), A.context));
+      svc.dropSession(gone);
+      // the server stops: nothing marked; the next start goes on
+      tasks.closing = true;
+      const n = asked;
+      await poll("the waits ended", async () => { const was = asked; for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); return was === asked; });
+      expect([asked >= n, lostOf(held).told, existsSync(file(gone))]).toEqual([true, undefined, false]);
+      ({ tasks, svc } = make());
+      void svc.resumeLost();
+      const m = asked;
+      await poll("the message waits again", () => asked > m);
+      shut.clear();
+      until.resolve();
+      await poll("the held session told", () => lostOf(held).told);
+      // sent, and a crash before it was marked: the same request id, once
+      const side = JSON.parse(readFileSync(file(held), "utf8"));
+      delete side.lost.told;
+      writeFileSync(file(held), JSON.stringify(side));
+      ({ tasks, svc } = make());
+      await svc.resumeLost();
+      await poll("told again", () => lostOf(held).told);
+      expect([await said(held), await said(free)]).toEqual([1, 1]);
+    } finally { off(); until.resolve(); sleep.mockRestore(); await agent.harness.close(A.context).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 60_000);
 });
 
 describe("Antigravity over HTTP (the fake agy)", () => {

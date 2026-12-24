@@ -699,7 +699,8 @@ export class AntigravityService {
 
   /**
    * (design §3 (A)) The runs a server stop cut off ("lost"), at the next start: each goes on in the same conversation
-   * (a run of its own, no card) when it may, and the session is told once either way. Sidecars of runs that ended more
+   * (a run of its own, no card) when it may, and the session is told once either way (Stage 13.2c: tellLost, not waited
+   * for: a session that takes no message now keeps no other run from going on). Sidecars of runs that ended more
    * than AGY_KEEP_MS ago go.
    */
   async resumeLost(): Promise<void> {
@@ -731,6 +732,7 @@ export class AntigravityService {
     rmSync(this.sidePath(s.sid, s.id), { force: true });
     rmSync(join(this.sideDir(s.sid), s.taskFile), { force: true });
   }
+  /** Run `s` goes on when it may; then its session is told. */
   private async resumeOne(s: AgySide): Promise<void> {
     if (!s.lost) { s.lost = { at: Date.now() }; this.saveSide(s); }
     const lost = s.lost!;
@@ -742,21 +744,33 @@ export class AntigravityService {
       const r = this.deps.tasks.findKey(s.sid, `agy:resume:${s.id}`);
       if (r && r.status !== "failed") { lost.as = r.id; this.saveSide(s); } else this.deps.log(`session ${s.sid} antigravity run ${s.id}: not resumed after the restart: ${maskClip(text, 200, ONE_LINE)}`);
     }
+    void this.tellLost(s).catch((e) => this.deps.log(`session ${s.sid} antigravity run ${s.id}: its session not told of the restart: ${errLine(e)}`));
+  }
+  /**
+   * The message about lost run `s`, until it goes, however long a token limit or a full queue lasts (Stage 13.2c, as
+   * features/background.ts tell): told only once it went or the session is gone. Not yet as the server stops, or the send
+   * failed otherwise: sent at the next start, under the same request id (placed once).
+   */
+  private async tellLost(s: AgySide): Promise<void> {
+    const lost = s.lost!;
     const message = lost.as
       ? `[background] Antigravity run ${s.id} was cut off by a server restart; it goes on as run ${lost.as} in the same conversation.`
       : s.conversation
         ? `[background] Antigravity run ${s.id} was cut off by a server restart; continue it with the antigravity tool: action resume, id ${s.id}.`
         : `[background] Antigravity run ${s.id} was cut off by a server restart before it started a conversation; start it again if it is still needed.`;
     const agent = this.deps.agent();
-    for (let tries = 0; tries < 30; tries++) {
-      const conv = await getSession(agent, s.sid).catch(() => undefined);
+    for (;;) {
+      const conv = await getSession(agent, s.sid);
+      if (this.deps.tasks.closing) return;
       if (!conv) break;
       try { await sendMessage(conv, message, { requestId: `agy-resume:${s.id}`, whenBusy: "steer", choose: agent.chooseNext }); break; } catch (e) {
         if (e instanceof SessionGone) break;
-        if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
-        throw e;
+        if (!(e instanceof SendRefused || e instanceof QueueFull)) throw e;
+        const until = e instanceof SendRefused ? e.until : undefined;
+        await (until ? Promise.race([until.catch(() => {}), Bun.sleep(10 * 60_000)]) : Bun.sleep(10_000));
       }
     }
+    if (this.sides.get(s.id) !== s) return; // (deleted for good meanwhile: its sidecar stays gone)
     lost.told = true;
     this.saveSide(s);
     this.deps.log(`session ${s.sid} antigravity run ${s.id} was cut off by the restart${lost.as ? `: it goes on as ${lost.as}` : ""}`);
